@@ -30,7 +30,7 @@ PROCESSED_SERIES_INDEX = ORIGINAL_SERIES_INDEX + 1
 RGB_IMAGE_TYPE = 6
 SCANNER_LUT_OUTPUT = "scanner_lut"
 GRAYSCALE_OUTPUT = "none"
-SCANNER_LUT_FILENAME = "MicroDeltaHotMetal.pal"
+SCANNER_LUT_FILENAME = "Awave.pal"
 DEFAULT_REPETITION_TIME_SECONDS = 1.0
 
 
@@ -670,12 +670,15 @@ def get_stimulus_files(config, skip_rest=True):
         config, 'runOrder', default=1
     )
     # Get stimulus onset times for each condition in the run order.
-    schedule = generate_trial_schedule(run_order_blocks(run_order_number, None))
+    schedule = generate_trial_schedule(run_order_blocks(int(run_order_number), None))
     onset_dict = defaultdict(list)
     for entry in schedule:
         if skip_rest and entry['condition'].lower() == 'rest':
             continue
         onset_dict[entry['condition']].append(entry['simulated_onset'])
+
+    for cond, times in onset_dict.items():
+        logging.debug(f'Condition {cond} onset times: {times}')
 
     datetag = time.strftime("%Y_%m_%d_%H_%M")
     onset_files = save_onset_1d_files(onset_dict, '/opt/code/python-ismrmrd-server/bodylocaliser/', 'for_afni', datetag)
