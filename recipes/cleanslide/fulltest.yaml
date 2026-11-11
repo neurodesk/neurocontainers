@@ -1,0 +1,18 @@
+name: cleanslide
+version: 0.1.0
+
+tests:
+  - name: cleanslide launcher available
+    description: Verify the CLI entry point is installed and on PATH.
+    command: command -v cleanslide
+    expected_output_contains: "cleanslide"
+
+  - name: reports its version
+    command: cleanslide --version
+    expected_output_contains: "${version}"
+
+  - name: headless opencv imports
+    description: The pipeline runs on nodes with no display, so cv2 must
+      import without X11 libraries present.
+    command: python -c "import cv2, numpy, scipy; print('imports ok')"
+    expected_output_contains: "imports ok"
