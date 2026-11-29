@@ -1,0 +1,192 @@
+name: protoqc
+version: "0.1.0"
+
+copyright:
+  - license: MIT
+    url: https://github.com/NeuroDesk/neurocontainers/blob/main/LICENSE
+
+architectures:
+  - x86_64
+  - aarch64
+
+variables:
+  base_image_digest: "sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b"
+  numpy_version: "2.5.5"
+  scipy_version: "1.18.1"
+  nibabel_version: "5.5.0"
+  pydicom_version: "3.0.2"
+  pyyaml_version: "6.0.4"
+  packaging_version: "26.4"
+  typing_extensions_version: "4.16.0"
+
+files:
+  - name: protoqc
+    filename: protoqc
+  - name: __init__.py
+    filename: __init__.py
+  - name: __main__.py
+    filename: __main__.py
+  - name: profile.py
+    filename: profile.py
+  - name: io_loader.py
+    filename: io_loader.py
+  - name: missing_slices.py
+    filename: missing_slices.py
+  - name: local_qc.py
+    filename: local_qc.py
+  - name: calibrate.py
+    filename: calibrate.py
+  - name: engine.py
+    filename: engine.py
+  - name: report.py
+    filename: report.py
+  - name: phantom.py
+    filename: phantom.py
+  - name: cli.py
+    filename: cli.py
+
+auto_update:
+  container_version: false
+  method: sources
+  local: []
+  sources:
+    - id: base_image
+      method: oci_digest
+      image: python
+      tag: "3.12-slim"
+      target:
+        variable: base_image_digest
+    - id: numpy
+      dependency: true
+      method: pypi
+      package: numpy
+      target:
+        variable: numpy_version
+    - id: scipy
+      dependency: true
+      method: pypi
+      package: scipy
+      target:
+        variable: scipy_version
+    - id: nibabel
+      dependency: true
+      method: pypi
+      package: nibabel
+      target:
+        variable: nibabel_version
+    - id: pydicom
+      dependency: true
+      method: pypi
+      package: pydicom
+      target:
+        variable: pydicom_version
+    - id: pyyaml
+      dependency: true
+      method: pypi
+      package: PyYAML
+      target:
+        variable: pyyaml_version
+    - id: packaging
+      dependency: true
+      method: pypi
+      package: packaging
+      target:
+        variable: packaging_version
+    - id: typing_extensions
+      dependency: true
+      method: pypi
+      package: typing-extensions
+      target:
+        variable: typing_extensions_version
+
+build:
+  kind: neurodocker
+  base-image: python:3.12-slim@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        OMP_NUM_THREADS: "1"
+        OPENBLAS_NUM_THREADS: "1"
+        MKL_NUM_THREADS: "1"
+        NUMEXPR_NUM_THREADS: "1"
+        PYTHONHASHSEED: "0"
+        PYTHONDONTWRITEBYTECODE: "1"
+
+    - run:
+        - python3 -m venv /opt/protoqc/venv
+        - >-
+          /opt/protoqc/venv/bin/pip install --no-cache-dir --only-binary=:all: --no-deps
+          "numpy=={{ context.numpy_version }}"
+          "scipy=={{ context.scipy_version }}"
+          "nibabel=={{ context.nibabel_version }}"
+          "pydicom=={{ context.pydicom_version }}"
+          "PyYAML=={{ context.pyyaml_version }}"
+          "packaging=={{ context.packaging_version }}"
+          "typing-extensions=={{ context.typing_extensions_version }}"
+        - mkdir -p /opt/protoqc/protoqc
+        - install -m 0644 {{ get_file("__init__.py") }} /opt/protoqc/protoqc/__init__.py
+        - install -m 0644 {{ get_file("__main__.py") }} /opt/protoqc/protoqc/__main__.py
+        - install -m 0644 {{ get_file("profile.py") }} /opt/protoqc/protoqc/profile.py
+        - install -m 0644 {{ get_file("io_loader.py") }} /opt/protoqc/protoqc/io_loader.py
+        - install -m 0644 {{ get_file("missing_slices.py") }} /opt/protoqc/protoqc/missing_slices.py
+        - install -m 0644 {{ get_file("local_qc.py") }} /opt/protoqc/protoqc/local_qc.py
+        - install -m 0644 {{ get_file("calibrate.py") }} /opt/protoqc/protoqc/calibrate.py
+        - install -m 0644 {{ get_file("engine.py") }} /opt/protoqc/protoqc/engine.py
+        - install -m 0644 {{ get_file("report.py") }} /opt/protoqc/protoqc/report.py
+        - install -m 0644 {{ get_file("phantom.py") }} /opt/protoqc/protoqc/phantom.py
+        - install -m 0644 {{ get_file("cli.py") }} /opt/protoqc/protoqc/cli.py
+        - printf '/opt/protoqc\n' > /opt/protoqc/venv/lib/python3.12/site-packages/protoqc.pth
+        - install -m 0755 {{ get_file("protoqc") }} /usr/local/bin/protoqc
+        - chmod -R a+rX /opt/protoqc
+        - protoqc --version
+        - protoqc selftest
+        - rm -rf /root/.cache/pip
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - protoqc
+
+domains:
+  - neuroimaging
+
+categories:
+  - "quality control"
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwZjE3MmEiLz48cmVjdCB4PSIxMCIgeT0iMTAiIHdpZHRoPSI0NCIgaGVpZ2h0PSI0NCIgcng9IjYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzM4YmRmOCIgc3Ryb2tlLXdpZHRoPSIyLjUiLz48bGluZSB4MT0iMTAiIHkxPSIyNCIgeDI9IjU0IiB5Mj0iMjQiIHN0cm9rZT0iIzMzNDE1NSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz48bGluZSB4MT0iMTAiIHkxPSIzOSIgeDI9IjU0IiB5Mj0iMzkiIHN0cm9rZT0iIzMzNDE1NSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz48bGluZSB4MT0iMjUiIHkxPSIxMCIgeDI9IjI1IiB5Mj0iNTQiIHN0cm9rZT0iIzMzNDE1NSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz48bGluZSB4MT0iNDAiIHkxPSIxMCIgeDI9IjQwIiB5Mj0iNTQiIHN0cm9rZT0iIzMzNDE1NSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz48cGF0aCBkPSJNMTggMzRsOSA5IDE5LTIwIiBmaWxsPSJub25lIiBzdHJva2U9IiMyMmM1NWUiIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+
+
+readme: |-
+  ----------------------------------
+  ## protoqc/{{ context.version }} ##
+
+  `protoqc` is a deterministic, protocol-customisable MRI quality control (QC) CLI supporting both NIfTI (+ BIDS JSON/`.bval`) and DICOM (classic single-frame and Enhanced MR multi-frame) inputs across `x86_64` and `aarch64`. Reports, TSV tables, HTML, and `.nii.gz` maps are byte-identical across repeated runs within the same container image and CPU architecture (cross-architecture `x86_64` vs `aarch64` floating-point rounding may differ at machine epsilon).
+
+  ### Key Capabilities
+  - **Fully customisable MRI scan protocols**: Declarative YAML/JSON profiles with strict schema validation, `extends` inheritance from built-in presets (`t1w-3d`, `t2w-2d`, `flair`, `epi-bold`, `dwi-4d`, `gre-swi`, `generic-3d`), acquisition/metadata conformance rules, ROI exclusions, and deterministic reference-scan baseline calibration (`protoqc calibrate`).
+  - **Missing slices & slice integrity (header + image)**:
+    - DICOM normal-projected slice position gaps (with estimated missing count, including 2x/interleaved drops relative to `SpacingBetweenSlices`), duplicate positions + pixel hashing, irregular spacing, full 3D orientation/origin/pixel-spacing consistency, multi-echo isolation (`--echo`), explicit component separation (`ComplexImageComponent`/`FrameType`/`ImageType`/`RescaleType`; untagged unsigned phase without component metadata cannot be inferred purely from pixel sign), and multi-volume completeness. Note: terminal first/last slice drops are caught via `acquisition.num_slices` (automatically populated by `protoqc init-profile`).
+    - Image-level non-finite/blank/constant slice detection (across all 4D volumes), local sliding-median detrended adjacent correlation and neighbour-prediction error with 2-hop skip-correlation disambiguation (separating single corrupted slices from omitted-slice gaps), interior two-sided slice intensity jumps, duplicated slices, odd/even interleave modulation, 4D/b-shell temporal intensity dropout & non-finite detection (intensity-preserving single-volume corruption is outside intensity-based temporal dropout), and opt-in slab truncation.
+  - **Localised quality effects (native-space mm tiles, 3D isotropic & 2D anisotropic)**:
+    - Edge-excluded Immerkaer 70%-trimmed half-normal local noise & SNR (works even when air background is zeroed) plus non-zero Rayleigh air noise and 4D repeat-difference noise.
+    - Edge-gated local sharpness loss (two-scale Parseval sharpness ratio, Marziliano edge-rise width, mid-band Hann FFT HFER), directional PE-vs-RO motion blur anisotropy, and calibrated air-background signal elevation.
+    - Masked smooth relative-field signal voids (with attenuated-halo core recovery and enclosed sharp total-void 3D EDT detection), peripheral coil-element dropout, and B1 shading.
+    - Per-slice 2D FFT RF spike/herringbone detection (zero-fill/support-edge verified) and background-air column/row zipper line detection across all 4D volumes.
+    - Phase-encode Nyquist ghosting with readout-axis null control and readout-strip localisation across all 4D volumes.
+    - Axis-aligned strong-edge Gibbs ringing oscillation maps.
+  - **External masks (`--mask` / `mask.file`)**: Supplying an external mask scopes slice-integrity and tissue-domain local checks to the masked ROI (while background-air checks such as `zipper_line` and `pe_ghosting` continue to inspect the full background air region). Masks should tightly match imaged tissue: masks extending into zeroed background air, or broad EPI masks covering normal orbitofrontal/temporal susceptibility-dropout pockets, are evaluated as requested and can trigger `blank_slice` or `local_signal_void` findings, while very small ROIs under ~8 voxels per slice are more sensitive to head motion in 4D `temporal_slice_dropout`.
+
+  ### Example Usage
+  ```bash
+  protoqc list-presets
+  protoqc list-metrics
+  protoqc init-profile /data/ref_dicom/ --preset t1w-3d --out my_protocol.yaml
+  protoqc validate-profile my_protocol.yaml
+  protoqc calibrate /data/good_*.nii.gz --profile my_protocol.yaml --out baseline.json
+  protoqc run /data/scan_dicom/ --profile my_protocol.yaml --baseline baseline.json --out /tmp/qc_out --write-maps --html
+  ```
+
+  To run applications outside of this container: `ml protoqc/{{ context.version }}`
+  ----------------------------------
