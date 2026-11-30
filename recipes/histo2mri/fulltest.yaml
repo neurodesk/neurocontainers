@@ -1,0 +1,37 @@
+name: histo2mri
+version: 0.1.0
+
+tests:
+  - name: histo2mri launcher available
+    description: Verify the CLI entry point is installed and on PATH.
+    command: command -v histo2mri
+    expected_output_contains: "histo2mri"
+
+  - name: reports its version
+    command: histo2mri --version
+    expected_output_contains: "${version}"
+
+  - name: register subcommand
+    command: histo2mri register --help
+    expected_output_contains: "--histo"
+
+  - name: bids subcommand
+    command: histo2mri bids --help
+    expected_output_contains: "participant"
+
+  - name: cleanslide launcher available
+    description: The [cleanslide] extra must put the cleanslide CLI on PATH,
+      since --cleanslide is offered in the container.
+    command: command -v cleanslide
+    expected_output_contains: "cleanslide"
+
+  - name: cleanslide is the pinned version
+    description: histo2mri v0.1.0 pins cleanslide v0.2.0 in pyproject.toml.
+    command: cleanslide --version
+    expected_output_contains: "0.2.0"
+
+  - name: core imports
+    description: Registration needs torch and SimpleITK; cv2 comes in with
+      cleanslide and must import headless.
+    command: python -c "import torch, SimpleITK, skimage, cv2, histo2mri, cleanslide; print('imports ok')"
+    expected_output_contains: "imports ok"
