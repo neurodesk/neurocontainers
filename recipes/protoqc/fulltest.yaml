@@ -1,0 +1,55 @@
+name: protoqc
+version: "0.1.0"
+
+tests:
+  - name: protoqc version
+    description: Verify deployed launcher reports expected container version.
+    command: protoqc --version
+    expected_output_contains: "${version}"
+
+  - name: list deterministic metrics
+    description: Verify missing-slice and localised quality metrics are registered.
+    command: protoqc list-metrics
+    expected_output_contains: "missing_slice_header"
+
+  - name: built-in deterministic selftest
+    description: Run clean, zero-slice, DICOM gap, signal-void, and byte-determinism checks inside /tmp.
+    command: protoqc selftest
+    expected_output_contains: "selftest passed"
+
+  - name: end-to-end NIfTI and DICOM defect detection with outputs
+    description: Generate synthetic phantoms in /tmp, verify clean pass (exit 0) and injected failure (exit 1) plus report artifacts.
+    command: |
+      set -eu
+      TD=$(mktemp -d /tmp/protoqc-fulltest.XXXXXX)
+      trap 'rm -rf "$TD"' EXIT
+      protoqc phantom --shape 64,64,32 --voxel 2,2,2 --seed 42 --out "$TD/clean.nii.gz"
+      protoqc run "$TD/clean.nii.gz" --preset t1w-3d --out "$TD/out_clean" --write-maps --html
+      test -f "$TD/out_clean/report.json"
+      test -f "$TD/out_clean/slices.tsv"
+      test -f "$TD/out_clean/tiles.tsv"
+      test -f "$TD/out_clean/report.html"
+      test -f "$TD/out_clean/maps/local_noise_log_ratio.nii.gz"
+      protoqc phantom --dicom --oblique --shape 64,64,32 --voxel 2,2,2 --seed 42 --inject drop-file:15 --out "$TD/dcm_gap"
+      set +e
+      protoqc run "$TD/dcm_gap" --preset t1w-3d --out "$TD/out_gap"
+      RC=$?
+      set -e
+      test "$RC" -eq 1
+      grep -q '"missing_estimated": 1' "$TD/out_gap/report.json"
+      echo "fulltest end-to-end ok"
+    expected_output_contains: "fulltest end-to-end ok"
+
+  - name: bundled real MRI scans do not falsely fail
+    description: Verify protoqc runs cleanly on NiBabel's real MRI test images without false FAIL verdicts.
+    command: |
+      set -eu
+      TD=$(mktemp -d /tmp/protoqc-real.XXXXXX)
+      trap 'rm -rf "$TD"' EXIT
+      SCAN1=$(/opt/protoqc/venv/bin/python -c 'import pathlib, nibabel; print(pathlib.Path(nibabel.__file__).parent / "tests" / "data" / "example4d.nii.gz")')
+      SCAN2=$(/opt/protoqc/venv/bin/python -c 'import pathlib, nibabel; print(pathlib.Path(nibabel.__file__).parent / "tests" / "data" / "anatomical.nii")')
+      protoqc run "$SCAN1" --preset generic-3d --out "$TD/out1"
+      protoqc run "$SCAN2" --preset generic-3d --out "$TD/out2"
+      protoqc run "$SCAN2" --preset t1w-3d --out "$TD/out3"
+      echo "real scans ok"
+    expected_output_contains: "real scans ok"
