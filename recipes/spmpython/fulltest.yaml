@@ -1,5 +1,5 @@
 # spmpython container test suite
-# Tests for SPM-Python v25.1.2.post1 - Python interface to SPM (Statistical Parametric Mapping)
+# Tests for SPM-Python - Python interface to SPM (Statistical Parametric Mapping)
 #
 # SPM-Python provides full access to all SPM functions via MATLAB Runtime.
 # This test suite verifies:
@@ -7,7 +7,7 @@
 #   - SPM data structures (Cell, Array, Struct) - pure Python
 #   - SPM submodule imports
 #   - SPM function availability
-#   - SPM computational functions (require MATLAB Runtime R2025a)
+#   - SPM computational functions (require the MATLAB Runtime declared in package metadata)
 #
 # Test data: ds000001/sub-01 (OpenNeuro Balloon Analog Risk-taking Task)
 #   - T1w: 160x192x192, 1x1.33x1.33mm (3D structural)

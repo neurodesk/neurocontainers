@@ -5,7 +5,7 @@ copyright:
     url: https://github.com/spm/spm-python/blob/main/LICENCE
   - license: GPL-3.0-or-later
     name: Bundled FieldTrip wrappers
-    url: https://pypi.org/project/spm-python/25.1.2.post2/
+    url: https://pypi.org/project/spm-python/{{ context.upstream_version }}/
 architectures:
   - x86_64
   - aarch64
