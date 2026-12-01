@@ -1,5 +1,5 @@
 # itksnap container test suite
-# Tests for itksnap v4.4.0 - medical image viewer and segmentation tool
+# Tests for itksnap - medical image viewer and segmentation tool
 #
 # This container includes:
 #   - itksnap: Interactive medical image viewer with manual segmentation
@@ -42,8 +42,8 @@ tests:
     command: itksnap --help 2>&1 | head -5
     expected_output_contains: "ITK-SnAP Command Line Usage"
 
-  - name: ITK-SNAP version check
-    description: Verify itksnap version information
+  - name: ITK-SNAP CLI banner check
+    description: Verify itksnap help text identifies SNAP
     command: itksnap --help 2>&1 | grep -i "snap"
     expected_output_contains: "SNAP"
 

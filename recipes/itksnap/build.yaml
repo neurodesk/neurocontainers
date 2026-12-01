@@ -1,9 +1,9 @@
 name: itksnap
 version: 4.6.0
-# make sure to update the download link below: https://www.itksnap.org/pmwiki/pmwiki.php?n=Downloads.SNAP4
-# they started including the build date: e.g. 20241202
 architectures:
   - x86_64
+variables:
+  upstream_version: "4.6.0"
 structured_readme:
   description: |
     itksnap is an image viewer for DICOM and NII files and supports manual segmentation of data.
@@ -11,9 +11,21 @@ structured_readme:
   documentation: http://www.itksnap.org/pmwiki/pmwiki.php
   citation: 'Paul A. Yushkevich, Joseph Piven, Heather Cody Hazlett, Rachel Gimpel Smith, Sean Ho, James C. Gee, and Guido Gerig. User-guided 3D active contour segmentation of anatomical structures: Significantly improved efficiency and reliability. Neuroimage 2006 Jul 1;31(3):1116-28.'
 auto_update:
-  method: webpage
-  url: https://www.itksnap.org/pmwiki/pmwiki.php?n=Main.Downloads
-  version_regex: <h3>ITK-SNAP (?P<version>\d+\.\d+\.\d+) \(LATEST RELEASE\)</h3>
+  method: sources
+  container_version: itksnap
+  sources:
+    - id: itksnap
+      method: webpage
+      url: https://www.itksnap.org/pmwiki/pmwiki.php?n=Main.Downloads
+      version_regex: <h3>ITK-SNAP (?P<version>\d+\.\d+\.\d+) \(LATEST RELEASE\)</h3>
+      target:
+        variable: upstream_version
+    - id: archive_digest
+      dependency: true
+      method: http_digest
+      url: https://downloads.sourceforge.net/project/itk-snap/itk-snap/{{ context.upstream_version }}/itksnap-{{ context.upstream_version }}-linux-x64.tar.gz
+      target:
+        file: downloaded_tar_file
 
 build:
   kind: neurodocker
@@ -84,6 +96,7 @@ copyright:
 # locate libQt6Core.so.6
 files:
   - name: downloaded_tar_file
-    url: https://sourceforge.net/projects/itk-snap/files/itk-snap/{{ context.version }}/itksnap-{{ context.version }}-20250909-Linux-x86_64.tar.gz
+    url: https://downloads.sourceforge.net/project/itk-snap/itk-snap/{{ context.upstream_version }}/itksnap-{{ context.upstream_version }}-linux-x64.tar.gz
+    sha256: eae220d843cdaf0217ce1a2386de1d058b7636f7e7c529e5563b3552e8b59f27
   - name: MRI_crop_zip
     url: https://www.nitrc.org/frs/download.php/750/MRI-crop.zip
