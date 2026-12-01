@@ -1,5 +1,6 @@
 name: qsmxt
 version: "12.2.0"
+epoch: 1
 copyright:
   - license: GPL-3.0-only
     url: https://github.com/QSMxT/QSMxT/blob/main/LICENSE
@@ -24,7 +25,7 @@ variables:
   upstream_version: "12.2.0"
   qsmxt_source_sha256: "a79c00ef114fa72204f37b94bc3a40703cc6f388b925033eec90181fc9b449b0"
   qsm_core_commit: "dff62e20144fb9c79a31b88ae7b1617010b49282"
-  native_build_script_sha256: afb1d6bd8bd223a6798fc4c0fc70a088ca00710d571bd51adbf0afc18f2ddd82
+  native_build_script_sha256: a75e4b8914d0ecf718a721255b5ba2596daa4b7bd97380877660a8df93d64791
   rust_version: "1.100.0"
   rust_x86_64_sha256: "98ee6bec240e1cfe944f17e7092412dc5ef6e008484bb668c6936d35a7d15acd"
   rust_aarch64_sha256: "a21f6a21818df07c1e2e7addb570af5444b3fa9dd61e3a207f4fb1c5a5e665c9"
