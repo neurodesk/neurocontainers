@@ -28,7 +28,7 @@ from .ir import (
     Workdir,
 )
 from .staging import CopySource, DeclaredFile, StagingPlan, declared_file_from_mapping
-from .template import RenderContext, TemplateRenderer
+from .template import RenderContext, TemplateError, TemplateRenderer
 from .template_backend import expand_builtin_template
 from .fragments import load_fragment, resolve_macro
 from .validation import NESTED_TEST_DIRECTIVE_ERROR, validate_recipe_dict
@@ -102,6 +102,19 @@ def _render_release_recipe(
     return rendered_recipe
 
 
+def _render_citation(
+    recipe: dict[str, Any],
+    renderer: TemplateRenderer,
+    context: RenderContext,
+) -> str:
+    citation = str((recipe.get("structured_readme") or {}).get("citation") or "")
+    try:
+        return renderer.render_string(citation, context)
+    except TemplateError:
+        # BibTeX titles such as {{nilearn}} are literal braces, not templates.
+        return citation
+
+
 def _render_structured_readme(
     recipe: dict[str, Any],
     renderer: TemplateRenderer,
@@ -116,7 +129,9 @@ def _render_structured_readme(
         key: str(rendered.get(key) or "").strip()
         for key in ("description", "example", "documentation", "citation")
     }
-    if not any(fields.values()):
+    # Without a description or example the fields are catalogue metadata, such
+    # as a citation; they must not replace a readme_url README in the image.
+    if not (fields["description"] or fields["example"]):
         return ""
 
     sections = [
@@ -294,7 +309,7 @@ def _default_template_command(pkg_manager: str) -> str:
             "  echo '#!/usr/bin/env bash' >> \"$ND_ENTRYPOINT\"\n"
             "  echo 'set -e' >> \"$ND_ENTRYPOINT\"\n"
             '  echo \'export USER="${USER:=`whoami`}"\' >> "$ND_ENTRYPOINT"\n'
-            '  echo \'if [ -n "$1" ]; then "$@"; else /usr/bin/env bash; fi\' >> "$ND_ENTRYPOINT";\n'
+            '  echo \'if [ -n "$1" ]; then exec "$@"; else exec /usr/bin/env bash; fi\' >> "$ND_ENTRYPOINT";\n'
             "fi\n"
             "chmod -R 777 /neurodocker && chmod a+s /neurodocker"
         )
@@ -320,7 +335,7 @@ def _default_template_command(pkg_manager: str) -> str:
             "  echo '#!/usr/bin/env bash' >> \"$ND_ENTRYPOINT\"\n"
             "  echo 'set -e' >> \"$ND_ENTRYPOINT\"\n"
             '  echo \'export USER="${USER:=`whoami`}"\' >> "$ND_ENTRYPOINT"\n'
-            '  echo \'if [ -n "$1" ]; then "$@"; else /usr/bin/env bash; fi\' >> "$ND_ENTRYPOINT";\n'
+            '  echo \'if [ -n "$1" ]; then exec "$@"; else exec /usr/bin/env bash; fi\' >> "$ND_ENTRYPOINT";\n'
             "fi\n"
             "chmod -R 777 /neurodocker && chmod a+s /neurodocker"
         )
@@ -331,7 +346,7 @@ def _default_template_command(pkg_manager: str) -> str:
         "  echo '#!/usr/bin/env bash' >> \"$ND_ENTRYPOINT\"\n"
         "  echo 'set -e' >> \"$ND_ENTRYPOINT\"\n"
         '  echo \'export USER="${USER:=`whoami`}"\' >> "$ND_ENTRYPOINT"\n'
-        '  echo \'if [ -n "$1" ]; then "$@"; else /usr/bin/env bash; fi\' >> "$ND_ENTRYPOINT";\n'
+        '  echo \'if [ -n "$1" ]; then exec "$@"; else exec /usr/bin/env bash; fi\' >> "$ND_ENTRYPOINT";\n'
         "fi\n"
         "chmod -R 777 /neurodocker && chmod a+s /neurodocker"
     )
@@ -694,5 +709,6 @@ def compile_recipe(
                 },
             },
             context,
-        ),
+        )
+        | {"citation": _render_citation(recipe, renderer, context)},
     )

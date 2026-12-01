@@ -44,6 +44,10 @@ CATEGORIES = [
     "spectroscopy",
     "image registration",
     "rodent imaging",
+    "preclinical imaging",
+    "molecular imaging",
+    "digital pathology",
+    "optical imaging",
     "data organisation",
     "diffusion imaging",
     "structural imaging",
@@ -387,6 +391,56 @@ def validate_directive_template_syntax(directive_dict: Dict[str, Any], path: str
             )
 
 
+# scigetorg/apps-catalog reads `copyright` from recipe git history without the
+# builder and renders only these substitutions (scripts/license_terms.py
+# render_copyright) before writing the catalog and minting Zenodo DOIs.
+_COPYRIGHT_TEMPLATE = re.compile(r"\{\{\s*(?:context\.)?([A-Za-z_]\w*)\s*\}\}")
+
+
+def validate_copyright_templates(recipe_dict: Dict[str, Any]) -> None:
+    """Allow only `{{ context.<key> }}` in copyright, key = version, name or a scalar variable."""
+    entries = recipe_dict.get("copyright")
+    if not isinstance(entries, list):
+        return
+    variables = recipe_dict.get("variables")
+    allowed = {"version", "name"} | {
+        key
+        for key, value in (variables if isinstance(variables, dict) else {}).items()
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool)
+    }
+    for number, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict):
+            continue
+        for field in ("license", "name", "url"):
+            value = entry.get(field)
+            if not isinstance(value, str) or ("{{" not in value and "{%" not in value):
+                continue
+            keys = _COPYRIGHT_TEMPLATE.findall(value)
+            remainder = _COPYRIGHT_TEMPLATE.sub("", value)
+            unknown = sorted(set(keys) - allowed)
+            if "{{" in remainder or "{%" in remainder or unknown:
+                raise ValueError(
+                    f"copyright[{number - 1}].{field} {value!r}: copyright templates may "
+                    "only be {{ context.<key> }} where key is version, name or a scalar "
+                    "top-level variable (rendered by apps-catalog for DOI publication)"
+                    + (
+                        f"; unknown or non-scalar: {', '.join(unknown)}"
+                        if unknown
+                        else ""
+                    )
+                )
+        license_value = entry.get("license")
+        if isinstance(license_value, str) and "{{" in license_value:
+            context = dict(variables) if isinstance(variables, dict) else {}
+            context.update(
+                name=recipe_dict.get("name"), version=recipe_dict.get("version")
+            )
+            rendered = _COPYRIGHT_TEMPLATE.sub(
+                lambda match: str(context[match.group(1)]), license_value
+            )
+            parse_copyright_from_dict({**entry, "license": rendered})
+
+
 def validate_recipe_template_syntax(recipe_dict: Dict[str, Any]):
     """Validate Jinja2 syntax in recipe fields rendered by builder."""
     if "readme" in recipe_dict:
@@ -434,13 +488,22 @@ def validate_license(instance, attribute, value: Any) -> None:
     if "{{" in value or "{%" in value:
         _jinja_env.parse(value)
         return
+    if "licenseref-" in value.lower():
+        raise ValueError(
+            "LicenseRef identifiers cannot be published to Zenodo; "
+            "use a custom license with 'name' and 'url'"
+        )
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", value):
+        raise ValueError(
+            "license must be a single Zenodo/SPDX license ID; "
+            "for a custom license, use 'name' and 'url'"
+        )
     try:
         canonicalize_license_expression(value)
     except InvalidLicenseExpression as error:
         raise ValueError(
-            f"Invalid SPDX license expression '{value}'. For a custom license, "
-            "use 'name' with a URL, or 'license: other-open' / "
-            "'license: other-closed' with a URL for Zenodo publication."
+            f"Invalid Zenodo/SPDX license ID '{value}'. For a custom license, "
+            "use 'name' and 'url'."
         ) from error
 
 
@@ -468,9 +531,10 @@ class SPDXCopyrightInfo:
     )
 
     def __attrs_post_init__(self) -> None:
-        if self.license in {"other-open", "other-closed", "NOASSERTION", "NONE"} or (
-            "licenseref-" in self.license.lower()
-        ):
+        if self.license in {"other-open", "other-closed"}:
+            validate_non_empty_string(self, attrs.fields(type(self)).name, self.name)
+            validate_license_url(self, attrs.fields(type(self)).url, self.url)
+        elif self.license in {"NOASSERTION", "NONE"}:
             validate_license_url(self, attrs.fields(type(self)).url, self.url)
 
 
@@ -481,8 +545,12 @@ class SPDXCopyrightInfo:
 
 @attrs.define
 class StructuredReadme:
-    description: str = attrs.field()
-    example: str = attrs.field()
+    description: str = attrs.field(
+        default="", converter=lambda value: "" if value is None else value
+    )
+    example: str = attrs.field(
+        default="", converter=lambda value: "" if value is None else value
+    )
     documentation: str = attrs.field(
         default="", converter=lambda value: "" if value is None else value
     )
@@ -1052,6 +1120,7 @@ def validate_recipe_dict(
         recipe_copy = recipe_dict.copy()
 
         validate_recipe_template_syntax(recipe_copy)
+        validate_copyright_templates(recipe_copy)
 
         # Parse copyright if present
         if "copyright" in recipe_copy and recipe_copy["copyright"]:
@@ -1063,11 +1132,8 @@ def validate_recipe_dict(
 
         # Parse structured_readme if present
         if "structured_readme" in recipe_copy and recipe_copy["structured_readme"]:
-            structured_readme_dict = recipe_copy["structured_readme"].copy()
-            structured_readme_dict.setdefault("documentation", "")
-            structured_readme_dict.setdefault("citation", "")
             recipe_copy["structured_readme"] = StructuredReadme(
-                **structured_readme_dict
+                **recipe_copy["structured_readme"]
             )
 
         # parse auto_update if present

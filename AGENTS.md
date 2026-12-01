@@ -5,8 +5,8 @@
 - always use `{{ get_file("filename") }}` to reference declared files in run directives instead of using `wget` or `curl` directly
 - the home directory will not be available during container runtime! Files cannot be stored under /home if they are needed during runtime!
 - make sure that every build.yaml recipe has a base64 encoded icon - first try to find the official icon, if none exist make one up based on the tool description.
-- Declare `domains:` in every recipe. The apps.json catalog repository's `domains.json` is the allowed list; a domain-only change updates catalog routing without a container build.
-- these are the available categories: functional imaging, arterial spin labelling, fetal imaging, image reconstruction, spectroscopy, rodent imaging, data organisation, diffusion imaging, structural imaging, quantitative imaging, image segmentation, image registration, visualization, statistics, quality control, spine, electrophysiology, bids apps, machine learning, phase processing, molecular biology, hippocampus, body, shape analysis, cryo EM, programming, workflows.
+- Declare `domains:` in every recipe. The [apps-catalog](https://github.com/scigetorg/apps-catalog) `domains.json` (https://apps-catalog.scigetorg.workers.dev/domains.json) is the allowed list; a domain-only change updates catalog routing without a container build.
+- these are the available categories: functional imaging, arterial spin labelling, fetal imaging, image reconstruction, spectroscopy, rodent imaging, preclinical imaging, molecular imaging, digital pathology, optical imaging, data organisation, diffusion imaging, structural imaging, quantitative imaging, image segmentation, image registration, visualization, statistics, quality control, spine, electrophysiology, bids apps, machine learning, phase processing, molecular biology, hippocampus, body, shape analysis, cryo EM, programming, workflows.
 
 ## Environment Setup
 
@@ -71,7 +71,7 @@ name: toolname
 version: 1.0.0
 
 copyright:
-  - license: MIT                    # SPDX identifier required
+  - license: MIT                    # Single Zenodo/SPDX license ID
     url: https://example.com/license
 
 architectures:
@@ -222,8 +222,16 @@ pin_container: true
 
 Recipe validation (`builder/validation.py`) enforces:
 - **Architectures**: Must be `x86_64` or `aarch64`
-- **Categories**: Must match the 27-entry `CATEGORIES` list in `builder/validation.py` (reproduced under "Does and Don't" above)
-- **Licenses**: Should use SPDX identifiers
+- **Categories**: Must match the 31-entry `CATEGORIES` list in `builder/validation.py` (reproduced under "Does and Don't" above)
+- **Licenses**: Use a single Zenodo/SPDX license ID. SPDX expressions and
+  `LicenseRef-` identifiers are rejected. Custom licenses require `name` and
+  `url`; `other-open`/`other-closed` also require both. `NOASSERTION`/`NONE`
+  require a `url` to the upstream source and mean that no license is known;
+  apps-catalog publishes such images' DOIs without a license, so use them only
+  when upstream truly has none. When suggesting a license ID, check the
+  [Zenodo license list](https://apps-catalog.scigetorg.workers.dev/licenses/zenodo.json)
+  and confirm its terms match the upstream license. If none matches, use the
+  upstream license's `name` and `url` instead of inventing an ID
 - **Required fields**: `name`, `version`, `architectures`, `build` (with `kind`, `base-image`, `pkg-manager`, `directives`), `categories`, `domains`, `icon`
 - **Optional**: `deploy` — omitting it is valid, though most recipes want it
 

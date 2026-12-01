@@ -1,5 +1,11 @@
 name: mgltools
 version: "1.5.7"
+
+copyright:
+  - name: MGLTools license agreements
+    url: https://ccsb.scripps.edu/mgltools/downloads/
+  - name: MSMS academic use terms
+    url: https://ccsb.scripps.edu/msms/license/
 # check for latest version: https://ccsb.scripps.edu/mgltools/downloads/
 
 architectures:
@@ -79,6 +85,11 @@ readme: |
   More documentation can be found here: https://ccsb.scripps.edu/mgltools/
 
   To run container outside of this environment: ml mgltools/{{ context.version }}
+
+  Citation:
+  ```
+  Sanner MF. Python: a programming language for software integration and development. J Mol Graph Model. 1999;17(1):57-61. https://pubmed.ncbi.nlm.nih.gov/10660911/
+  ```
 
   ----------------------------------
 

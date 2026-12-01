@@ -171,7 +171,9 @@ deploy:
 
 domains:
   - neuroimaging
+  - preclinical
 categories:
+  - preclinical imaging
   - rodent imaging
   - functional imaging
   - workflows

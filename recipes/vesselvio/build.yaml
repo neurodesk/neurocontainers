@@ -1,5 +1,9 @@
 name: vesselvio
 version: "1.1.2"
+
+copyright:
+  - license: GPL-3.0-only
+    url: https://github.com/JacobBumgarner/VesselVio/blob/main/LICENSE
 architectures:
   - x86_64
   - aarch64
@@ -128,6 +132,10 @@ files:
 
 domains:
   - neuroimaging
+  - microscopy
+  - preclinical
+  - molecular-imaging
+  - dermatology
 categories:
   - quantitative imaging
   - visualization

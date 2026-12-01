@@ -51,6 +51,11 @@ deploy:
 
 domains:
   - neuroimaging
+  - microscopy
+  - preclinical
+  - molecular-imaging
+  - datascience
+  - dermatology
 categories:
   - statistics
 

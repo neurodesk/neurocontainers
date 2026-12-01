@@ -122,7 +122,10 @@ readme: |-
 
 domains:
   - neuroimaging
+  - preclinical
+  - molecular-imaging
 categories:
+  - "molecular imaging"
   - "functional imaging"
   - "image segmentation"
   - "image registration"

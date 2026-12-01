@@ -132,6 +132,8 @@ files:
 
 domains:
   - neuroimaging
+  - microscopy
+  - dermatology
 categories:
   - data organisation
 

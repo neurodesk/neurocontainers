@@ -1,12 +1,10 @@
 name: qsmxt
-version: "10.0.0"
-upstream_version: "10.0.0"
-qsmxt_source_sha256: 6a839d0c617426c48f48f4e4a2c67a4283e3e814912a1aa21a1537170a8d6a00
-rust_version: "1.98.0"
-native_patch_sha256: 5a01558691a210d8b3a472f96a3dcde932bedf3cb20c7b451dc60972dd9ba652
-native_build_script_sha256: 30f4ea2bad991cc00e067f47efe16bcd71e4509e25f0bc5ff0f152de42367b99
-qsm_core_patch_sha256: a714c9e2c6b7f730cd5337c77da1d5657c9dee302e61f8df3b05f2048b169053
-qsm_core_commit: "42ab620190ad315c9dcf7aa8ec4a036402002b7e"
+version: "12.2.0"
+upstream_version: "12.2.0"
+qsmxt_source_sha256: "a79c00ef114fa72204f37b94bc3a40703cc6f388b925033eec90181fc9b449b0"
+rust_version: "1.100.0"
+native_build_script_sha256: dfe543ccff870a5bdf8b71ae269d8e40d57791bfef10832fa053bb903f712eed
+qsm_core_commit: "dff62e20144fb9c79a31b88ae7b1617010b49282"
 niimath_version: "1.0.20261016"
 
 test_data:
@@ -102,11 +100,9 @@ tests:
       assert info['rustc'].startswith('rustc ${rust_version} ')
       with Path('/opt/qsmxt/qsmxt').open('rb') as stream:
           assert info['binary_sha256'] == hashlib.file_digest(stream, 'sha256').hexdigest()
-      assert info['patch_sha256'] == '${native_patch_sha256}'
       assert info['build_script_sha256'] == '${native_build_script_sha256}'
       assert info['qsm_core_source'].endswith('#${qsm_core_commit}')
-      assert info['qsm_core_patched'] is True
-      assert info['qsm_core_patch_sha256'] == '${qsm_core_patch_sha256}'
+      assert info['qsm_core_patched'] is False
       assert len(info['cargo_lock_sha256']) == 64
       PY
       ! command -v rustc
@@ -945,8 +941,13 @@ tests:
 
   - name: offline SynthSeg anatomy and ventricular labels
     description: Run packaged SynthSeg v1 with a 128-voxel crop on MNI anatomy, independently of custom segmentation reference tests
-    command: python /opt/qsmxt/verify_v10_runtime.py --segmentation
-    expected_output_contains: Packaged offline SynthSeg v1 produced all 32 labels including ventricles on MNI anatomy
+    command: python /opt/qsmxt/verify_v10_runtime.py --segmentation v1
+    expected_output_contains: Packaged offline SynthSeg v1 delineated ventricles on MNI anatomy
+
+  - name: offline SynthSeg 2.0 anatomy and label table
+    description: Run packaged SynthSeg 2.0 without network access and verify its distinct label table.
+    command: python /opt/qsmxt/verify_v10_runtime.py --segmentation v2
+    expected_output_contains: Packaged offline SynthSeg v2 delineated ventricles on MNI anatomy
 
   - name: All outputs follow effective echo count
     description: Run the real MRD adapter and native engine for one, two, and three echoes and verify returned maps

@@ -1,5 +1,5 @@
 name: qsiprep
-version: 26.1.1
+version: 26.2.0
 
 copyright:
   - license: BSD-3-Clause
@@ -95,6 +95,11 @@ readme: |-
   More documentation can be found here: https://qsiprep.readthedocs.io/en/latest/usage.html
 
   To run applications outside of this container: ml qsiprep/{{ context.version }}
+
+  Citation:
+  ```
+  Cieslak M, Cook PA, He X, et al. QSIPrep: an integrative platform for preprocessing and reconstructing diffusion MRI data. Nat Methods. 2021;18(7):775-778. doi:10.1038/s41592-021-01185-5
+  ```
 
   ----------------------------------
 

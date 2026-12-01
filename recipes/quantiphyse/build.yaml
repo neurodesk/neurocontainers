@@ -626,6 +626,8 @@ gui_apps:
   exec: quantiphyse
 domains:
   - neuroimaging
+  - preclinical
+  - molecular-imaging
 categories:
 - arterial spin labelling
 - quantitative imaging

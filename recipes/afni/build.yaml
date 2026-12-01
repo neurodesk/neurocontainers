@@ -1,9 +1,9 @@
 variables:
-  afni_version: "26.3.07"
-  afni_sha256: "a65d5dd466830de2e222bc305020e23b29de45dc677b26a1e6ce2a0f0c44ea6d"
+  afni_version: "26.3.13"
+  afni_sha256: "361de11276dd43578c18e863b78fb7db33c9987ad1cfd7e8f74eadf4376a951f"
 
 name: afni
-version: "26.3.07"
+version: "26.3.13"
 # https://hub.docker.com/r/afni/afni_make_build/tags
 # https://afni.nimh.nih.gov/about_afni
 
@@ -154,14 +154,17 @@ build:
     - copy: test.tgz /opt/test.tgz
     - copy: license.txt /opt/freesurfer-7.4.1/license.txt
     - copy: afni_wrapper.sh /usr/local/sbin/afni
+    - copy: python2_shim.sh /usr/local/sbin/python2
 
     - run:
-        - chmod +x /usr/local/sbin/afni
+        - chmod +x /usr/local/sbin/afni /usr/local/sbin/python2
         - Rscript /opt/dependencies.R
 
     - workdir: /opt
 
 deploy:
+  bins:
+    - python2
   path:
     - /usr/local/abin/
 

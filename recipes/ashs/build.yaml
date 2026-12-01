@@ -1,6 +1,10 @@
 name: ashs
 version: 2.0.0
 
+copyright:
+  - name: GNU General Public License (version unspecified)
+    url: https://www.nitrc.org/projects/ashs/
+
 architectures:
   - x86_64
 
@@ -81,6 +85,11 @@ readme: |
   More documentation can be found here: https://sites.google.com/view/ashs-dox/quick-start
 
   To run container outside of this environment: ml ashs/{{ context.version }}
+
+  Citation:
+  ```
+  Yushkevich PA, Pluta JB, Wang H, et al. Automated volumetry and regional thickness analysis of hippocampal subfields and medial temporal cortical structures in mild cognitive impairment. Hum Brain Mapp. 2015;36(1):258-287. doi:10.1002/hbm.22627
+  ```
 
   License: GNU General Public License (GPL)
   ----------------------------------

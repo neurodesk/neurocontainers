@@ -1,7 +1,7 @@
 variables:
-  vscode_version: "1.144.1"
-  julia_version: "1.13.3"
-  go_version: "1.27.3"
+  vscode_version: "1.148.0"
+  julia_version: "1.13.4"
+  go_version: "1.27.4"
   singularity_version: "4.6.0"
   vscode_platform:
     try:

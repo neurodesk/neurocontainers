@@ -30,6 +30,7 @@ from topofit_geometry import (
     siemens_plane_orientation,
     _outward_vertex_normals,
 )
+from topofit_regions import REGIONS, read_region_atlas
 
 RESEARCH_WARNING = "RESEARCH ONLY - NOT MOTION-CLEARED - NOT FOR PRESCRIPTION"
 SURFACE_NAMES = (
@@ -142,6 +143,7 @@ class TopoFitResult:
     sulcal_middepth_mask: str | None
     sulci: dict[str, dict[str, float | int | str]]
     elapsed_seconds: float
+    region_qc_image: str | None = None
     warning: str = RESEARCH_WARNING
 
 
@@ -180,10 +182,15 @@ def validate_options(options: TopoFitOptions) -> tuple[str, str]:
             raise ValueError(f"{name} must be between {minimum} and {maximum}")
     if options.patch_hemisphere not in {"both", "lh", "rh"}:
         raise ValueError("patch hemisphere must be both, lh, or rh")
-    if options.patch_search_region not in {"cortex", "roi"}:
-        raise ValueError("patch search region must be cortex or roi")
+    if options.patch_search_region not in {"cortex", "roi", *REGIONS}:
+        raise ValueError("patch search region must be cortex, roi, or a named cortical region")
     if options.patch_search_region == "roi" and not options.patch_roi:
         raise ValueError("ROI search requires a native-grid patch ROI file")
+    if options.patch_search_region in REGIONS:
+        if not options.find_flat_patches:
+            raise ValueError("a named cortical region requires flat-patch analysis")
+        if options.patch_roi:
+            raise ValueError("choose a named cortical region or a patch ROI, not both")
     try:
         return MODEL_PRESETS[options.preset]
     except KeyError:
@@ -422,11 +429,6 @@ def _face_geometry(
     )
     twice_area = np.linalg.norm(cross_products, axis=1)
     valid = twice_area > 1e-8
-    if int(valid.sum()) < 3:
-        raise ValueError(
-            "flat-patch analysis requires at least three non-degenerate faces"
-        )
-
     valid_faces = faces[valid]
     centers = triangles[valid].mean(axis=1)
     areas = twice_area[valid] * 0.5
@@ -575,8 +577,13 @@ def find_ranked_patches(
     count: int = 3,
     max_rms_mm: float = 0.5,
     min_area_fraction: float = 0.25,
+    sparse_is_empty: bool = False,
 ) -> list[_DetectedFlatPatch]:
-    """Rank acceptable cortical neighborhoods and suppress shared mesh vertices."""
+    """Rank acceptable cortical neighborhoods and suppress shared mesh vertices.
+
+    sparse_is_empty: a named region may leave fewer than three non-degenerate
+    faces, which is a search with no patch rather than an error.
+    """
 
     vertices = np.asarray(vertices, dtype=float)
     faces = np.asarray(faces, dtype=np.int64)
@@ -595,6 +602,10 @@ def find_ranked_patches(
     if not len(faces):
         raise ValueError(f"{surface}: no eligible cortical faces")
     valid_faces, centers, normals, areas = _face_geometry(vertices, faces)
+    if len(valid_faces) < 3:
+        if sparse_is_empty:
+            return []
+        raise ValueError("flat-patch analysis requires at least three non-degenerate faces")
     candidate_indices = _candidate_face_indices(
         vertices,
         valid_faces,
@@ -668,21 +679,16 @@ def cortical_ribbon_mask(
     )
 
 
-def mapped_cortex_mask(
+def nearest_fsaverage_vertices(
     registration: np.ndarray,
     hemisphere: str,
     atlas_dir: Path = CORTEX_ATLAS_DIR,
-) -> np.ndarray:
-    """Transfer fsaverage cortex membership through the registration sphere."""
+) -> tuple[np.ndarray, int]:
+    """Return each registration-sphere vertex's nearest fsaverage vertex and fsaverage's vertex count."""
 
     reference, _ = nib.freesurfer.read_geometry(
         str(atlas_dir / f"{hemisphere}.sphere.reg")
     )
-    indices = nib.freesurfer.read_label(str(atlas_dir / f"{hemisphere}.cortex.label"))
-    if not len(indices) or indices.min() < 0 or indices.max() >= len(reference):
-        raise ValueError("invalid fsaverage cortex label")
-    masks = np.zeros(len(reference), dtype=bool)
-    masks[indices] = True
     for sphere in (reference, registration):
         if not np.all(np.isfinite(sphere)) or np.any(
             np.linalg.norm(sphere, axis=1) < 1e-6
@@ -691,7 +697,27 @@ def mapped_cortex_mask(
     reference = reference / np.linalg.norm(reference, axis=1)[:, None]
     target = registration / np.linalg.norm(registration, axis=1)[:, None]
     _, nearest = cKDTree(reference).query(target)
-    return masks[nearest]
+    return nearest, len(reference)
+
+
+def _fsaverage_cortex(hemisphere: str, vertex_count: int, atlas_dir: Path) -> np.ndarray:
+    indices = nib.freesurfer.read_label(str(atlas_dir / f"{hemisphere}.cortex.label"))
+    if not len(indices) or indices.min() < 0 or indices.max() >= vertex_count:
+        raise ValueError("invalid fsaverage cortex label")
+    masks = np.zeros(vertex_count, dtype=bool)
+    masks[indices] = True
+    return masks
+
+
+def mapped_cortex_mask(
+    registration: np.ndarray,
+    hemisphere: str,
+    atlas_dir: Path = CORTEX_ATLAS_DIR,
+) -> np.ndarray:
+    """Transfer fsaverage cortex membership through the registration sphere."""
+
+    nearest, vertex_count = nearest_fsaverage_vertices(registration, hemisphere, atlas_dir)
+    return _fsaverage_cortex(hemisphere, vertex_count, atlas_dir)[nearest]
 
 
 def _roi_membership(
@@ -714,10 +740,17 @@ def find_flat_patches(
     roi: nib.spatialimages.SpatialImage | None = None,
     mock: bool = False,
 ) -> dict[str, _DetectedFlatPatch]:
-    """Select mid-ribbon cortex, excluding the atlas medial-wall closure."""
+    """Select mid-ribbon cortex, excluding the atlas medial-wall closure.
+
+    A named region keeps only vertices whose nearest fsaverage vertex carries one
+    of its labels, and writes that atlas's mapped parcellation as a FreeSurfer
+    annotation next to the surfaces, for example surf/lh.wang2015.annot.
+    """
 
     detected = {}
     eligible_face_count = 0
+    region = REGIONS.get(options.patch_search_region)
+    region_atlas = region_values = None
     for hemisphere in ("lh", "rh"):
         if options.patch_hemisphere not in {"both", hemisphere}:
             continue
@@ -732,14 +765,31 @@ def find_flat_patches(
             np.array_equal(faces, white_faces) and np.array_equal(faces, reg_faces)
         ):
             raise ValueError("patch analysis requires corresponding surface topology")
-        cortex = np.ones(len(pial), dtype=bool) if mock else mapped_cortex_mask(
-            registration, hemisphere, atlas_dir
-        )
+        if mock and region is None:
+            cortex = np.ones(len(pial), dtype=bool)
+        else:
+            nearest, vertex_count = nearest_fsaverage_vertices(registration, hemisphere, atlas_dir)
+            cortex = (np.ones(len(pial), dtype=bool) if mock
+                      else _fsaverage_cortex(hemisphere, vertex_count, atlas_dir)[nearest])
         middle = white + MIDDLE_DEPTH_FRACTION * (pial - white)
         cortex = erode_cortex_mask(middle, faces, cortex)
         eligible = cortical_ribbon_mask(white, pial, cortex)
         if roi is not None:
             eligible &= _roi_membership(middle, roi)
+        if region is not None:
+            if region_atlas is None:
+                region_atlas = read_region_atlas(atlas_dir, region.atlas, vertex_count)
+                region_values = region_atlas.values(region)
+            parcellation = region_atlas.labels[hemisphere][nearest]
+            eligible &= np.isin(parcellation, region_values)
+            table = region_atlas.table
+            nib.freesurfer.write_annot(
+                str(surfaces[f"{hemisphere}.pial"].parent / f"{hemisphere}.{region.atlas}.annot"),
+                # -1 writes annotation 0, which Freeview leaves uncoloured, for unlabelled vertices.
+                np.where(parcellation == 0, -1, parcellation.astype(np.int32)),
+                np.asarray([[*entry["rgb"], 0] for entry in table], dtype=np.int32),
+                [entry["name"] for entry in table],
+            )
         count = int(np.count_nonzero(np.all(eligible[faces], axis=1)))
         eligible_face_count += count
         if not count:
@@ -749,6 +799,7 @@ def find_flat_patches(
             radius_mm=options.patch_radius_mm, count=options.patch_count,
             max_rms_mm=options.patch_max_rms_mm,
             min_area_fraction=options.patch_min_area_fraction,
+            sparse_is_empty=region is not None,
         )
         for rank, detection in enumerate(candidates, 1):
             indices = detection.vertex_indices
@@ -762,7 +813,7 @@ def find_flat_patches(
                     np.linalg.norm(pial[indices] - white[indices], axis=1)
                 )),
             ))
-    if not eligible_face_count:
+    if not eligible_face_count and region is None:
         raise ValueError("ROI contains no eligible cortical patch" if roi is not None
                          else "No eligible cortical faces in the requested hemisphere")
     return detected
@@ -1012,6 +1063,45 @@ def write_patch_qc(
     return output_path
 
 
+def write_region_qc(
+    image: nib.spatialimages.SpatialImage,
+    surfaces: dict[str, Path],
+    options: TopoFitOptions,
+    output_path: Path,
+) -> Path:
+    """Draw the searched named region at mid-cortical depth on the source grid.
+
+    Reads the mapped parcellation that find_flat_patches wrote for each searched
+    hemisphere, so the drawing shows exactly the atlas region that was searched.
+    """
+
+    region = REGIONS[options.patch_search_region]
+    output = _scaled_anatomy(image, PATCH_QC_ANATOMY_MAX)
+    mask = np.zeros(image.shape, dtype=bool)
+    for hemisphere in ("lh", "rh"):
+        if options.patch_hemisphere not in {"both", hemisphere}:
+            continue
+        labels, _, names = nib.freesurfer.read_annot(
+            str(surfaces[f"{hemisphere}.pial"].parent / f"{hemisphere}.{region.atlas}.annot")
+        )
+        inside = np.isin(labels, [names.index(name.encode()) for name in region.label_names])
+        white, faces = nib.freesurfer.read_geometry(str(surfaces[f"{hemisphere}.white"]))
+        pial, _ = nib.freesurfer.read_geometry(str(surfaces[f"{hemisphere}.pial"]))
+        mask |= triangle_voxel_mask(
+            tuple(int(value) for value in image.shape), image.affine,
+            white + MIDDLE_DEPTH_FRACTION * (pial - white), faces[np.all(inside[faces], axis=1)],
+        )
+    output[mask] = PATCH_QC_PATCH_INTENSITY
+    header = image.header.copy()
+    header.set_data_dtype(np.int16)
+    header["descrip"] = b"TopoFit searched cortical region illustration"
+    region_qc = nib.Nifti1Image(output, image.affine, header=header)
+    region_qc.set_qform(image.affine, code=1)
+    region_qc.set_sform(image.affine, code=1)
+    nib.save(region_qc, str(output_path))
+    return output_path
+
+
 def write_patch_geometry(
     surfaces: dict[str, Path],
     detections: dict[str, _DetectedFlatPatch],
@@ -1211,6 +1301,10 @@ def run_topofit_workflow(
         find_flat_patches(surfaces, options, roi=roi, mock=options.mock)
         if options.find_flat_patches else {}
     )
+    region_qc_path = (
+        write_region_qc(image, surfaces, options, run_dir / "topofit_region_qc.nii.gz")
+        if options.patch_search_region in REGIONS else None
+    )
     sulcal_detections, sulcal_masks = (
         _find_sulcal_middepth(
             image, surfaces, options.sulcal_curvature_threshold_mm_inv, mock=options.mock
@@ -1282,6 +1376,7 @@ def run_topofit_workflow(
         ),
         sulci=sulci,
         elapsed_seconds=round(elapsed, 3),
+        region_qc_image=str(region_qc_path.resolve()) if region_qc_path else None,
     )
     manifest = asdict(result)
     for patch_id, patch in flat_patches.items():
@@ -1316,6 +1411,9 @@ def run_topofit_workflow(
         "minimum_ribbon_separation_mm": MIN_RIBBON_SEPARATION_MM,
         "neighborhood": "mesh_edge_geodesic_radius",
         "roi": options.patch_roi,
+        "region": options.patch_search_region,
+        **({"region_atlas": REGIONS[options.patch_search_region].atlas}
+           if options.patch_search_region in REGIONS else {}),
         "medial_wall_margin_mm": MEDIAL_WALL_MARGIN_MM,
         "selection": "independent_candidates_not_homologous_controls",
         "overlap": "no_shared_vertices_within_hemisphere",

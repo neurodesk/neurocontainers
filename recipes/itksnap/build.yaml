@@ -42,6 +42,10 @@ gui_apps:
     exec: "itksnap"
 domains:
   - neuroimaging
+  - microscopy
+  - preclinical
+  - molecular-imaging
+  - dermatology
 categories:
   - visualization
 readme: |-

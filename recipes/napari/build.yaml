@@ -188,6 +188,10 @@ gui_apps:
 
 domains:
   - neuroimaging
+  - microscopy
+  - preclinical
+  - molecular-imaging
+  - dermatology
 categories:
   - visualization
   - image segmentation

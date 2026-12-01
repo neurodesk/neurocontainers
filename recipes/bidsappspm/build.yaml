@@ -1,5 +1,11 @@
 name: bidsappspm
 version: 0.0.20
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/bids-apps/SPM/blob/master/LICENSE
+  - license: GPL-2.0-or-later
+    url: https://github.com/spm/spm/blob/main/LICENCE
 # https://hub.docker.com/r/bids/spm/tags
 
 architectures:
@@ -45,4 +51,10 @@ readme: |
   More documentation can be found here: https://github.com/bids-apps/SPM
 
   To run container outside of this environment: ml bidsappspm/{{ context.version }}
+
+  Citation:
+  ```
+  Friston KJ, Ashburner J, Kiebel SJ, Nichols TE, Penny WD, eds. Statistical Parametric Mapping: The Analysis of Functional Brain Images. Academic Press. 2007. doi:10.1016/B978-0-12-372560-8.X5000-1
+  ```
+
   ----------------------------------

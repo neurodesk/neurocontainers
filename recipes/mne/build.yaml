@@ -10,8 +10,8 @@ architectures:
 
 variables:
   mne_version: "1.13.2"
-  vscode_version: "1.144.1"
-  pipeline_commit: "1b86a975f4b8bd3d3dda4df98da5a1600a3d433f"
+  vscode_version: "1.148.0"
+  pipeline_commit: "6ee0a960e2fc21eef755a5d15909eaa24111785d"
   miniconda_version: py311_25.5.1-0
   vscode_arch:
     try:
@@ -152,6 +152,14 @@ readme: |-
 
   To run applications outside of this container: ml mne/{{ context.version }}
   Note the use of the module system does not currently interface with MNE and conda environments in this container
+
+  Citation:
+  ```
+  Gramfort A, Luessi M, Larson E, et al. MEG and EEG data analysis with MNE-Python. Front Neurosci. 2013;7:267. doi:10.3389/fnins.2013.00267
+
+  Larson E, Gramfort A, Engemann D, et al. MNE-Python (Zenodo). 2026. doi:10.5281/zenodo.592483
+  ```
+
   ----------------------------------
 
 files:

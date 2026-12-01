@@ -37,10 +37,19 @@ VALID_SVG_ICON = (
         {"license": "custom"},
         {"license": "Not-A-Real-License"},
         {"license": "MIT OR"},
+        {"license": "MIT OR Apache-2.0"},
+        {"license": "MIT WITH LLVM-exception"},
         {"license": 42},
         {"license": "other-open"},
+        {"license": "other-open", "url": "https://example.com/LICENSE"},
         {"license": "other-closed", "url": ""},
         {"license": "LicenseRef-Example"},
+        {"license": "LicenseRef-Example", "url": "https://example.com/LICENSE"},
+        {
+            "license": "LicenseRef-Example",
+            "name": "Example",
+            "url": "https://example.com/LICENSE",
+        },
         {"license": "NOASSERTION"},
         {"license": "NONE"},
         {"name": "Custom license"},
@@ -55,23 +64,108 @@ def test_invalid_copyright_metadata_is_rejected(entry):
     "entry",
     [
         {"license": "MIT"},
-        {"license": "MIT OR Apache-2.0"},
         {"license": "{{ context.license_id }}"},
-        {"license": "LicenseRef-Example", "url": "https://example.com/LICENSE"},
         {"license": "NOASSERTION", "url": "https://example.com"},
+        {"license": "NONE", "url": "https://example.com"},
+        # No-license forms apps.json publishes as a DOI without rights.
+        {
+            "license": "NOASSERTION",
+            "name": "Tool source (no license declared)",
+            "url": "https://example.com",
+        },
+        {"name": "Unknown", "url": "https://example.com"},
         {"name": "Custom license", "url": "https://example.com/LICENSE"},
         {
             "license": "other-closed",
             "name": "Custom research license",
             "url": "https://example.com/LICENSE",
         },
-        {"license": "other-open", "url": "https://example.com/LICENSE"},
+        {
+            "license": "other-open",
+            "name": "Custom open license",
+            "url": "https://example.com/LICENSE",
+        },
     ],
 )
 def test_valid_copyright_metadata_is_preserved(entry):
     result = parse_copyright_from_dict(entry)
     for field, value in entry.items():
         assert getattr(result, field) == value
+
+
+def _recipe_with_copyright(url, variables=None):
+    recipe = {
+        "name": "test-app",
+        "version": "1.1.0",
+        "architectures": ["x86_64"],
+        "categories": ["fetal imaging"],
+        "domains": ["neuroimaging"],
+        "icon": VALID_ICON,
+        "build": {
+            "kind": "neurodocker",
+            "base-image": "ubuntu:22.04",
+            "pkg-manager": "apt",
+            "directives": [],
+        },
+        "copyright": [{"name": "Upstream terms", "url": url}],
+    }
+    if variables is not None:
+        recipe["variables"] = variables
+    return recipe
+
+
+@pytest.mark.parametrize(
+    "url, variables",
+    [
+        # prequal / mipview / stir shapes: rendered by apps.json for DOIs.
+        ("https://example.com/blob/v{{ context.version }}/LICENSE.md", None),
+        ("https://example.com/blob/v{{context.version}}/LICENSE", None),
+        ("https://example.com/{{ context.name }}/LICENSE", None),
+        (
+            "https://example.com/blob/v{{ context.tool_version }}/LICENSE",
+            {"tool_version": "{{ context.version }}"},
+        ),
+        (
+            "https://example.com/blob/rel_{{ upstream_version }}/LICENSE",
+            {"upstream_version": "6.4.0"},
+        ),
+    ],
+)
+def test_copyright_templates_apps_json_can_render_are_accepted(url, variables):
+    validate_recipe_dict(_recipe_with_copyright(url, variables))
+
+
+def test_templated_license_must_resolve_to_a_publishable_id():
+    recipe = _recipe_with_copyright(
+        "https://example.com/LICENSE", {"license_id": "MIT"}
+    )
+    recipe["copyright"] = [{"license": "{{ context.license_id }}"}]
+    validate_recipe_dict(recipe)
+
+    recipe["variables"]["license_id"] = "LicenseRef-Example"
+    with pytest.raises(ValueError, match="LicenseRef identifiers cannot be published"):
+        validate_recipe_dict(recipe)
+
+    recipe["variables"]["license_id"] = "other-open"
+    with pytest.raises(ValueError, match="name cannot be empty"):
+        validate_recipe_dict(recipe)
+
+
+@pytest.mark.parametrize(
+    "url, variables",
+    [
+        ("https://example.com/{{ context.version | replace('.', '') }}/LICENSE", None),
+        ("https://example.com/{{ context.missing }}/LICENSE", None),
+        (
+            "https://example.com/{{ context.arch_url }}/LICENSE",
+            {"arch_url": {"x86_64": "a", "aarch64": "b"}},
+        ),
+        ("https://example.com/{% if true %}a{% endif %}/LICENSE", None),
+    ],
+)
+def test_copyright_templates_apps_json_cannot_render_are_rejected(url, variables):
+    with pytest.raises(ValueError, match="copyright templates may only be"):
+        validate_recipe_dict(_recipe_with_copyright(url, variables))
 
 
 def test_valid_minimal_recipe():
@@ -622,6 +716,32 @@ def test_structured_readme_allows_missing_optional_fields():
     assert result.structured_readme.citation == ""
 
 
+def test_structured_readme_accepts_citation_only():
+    """A recipe can carry a catalogue citation without a structured README body."""
+    recipe = {
+        "name": "structured-readme-test",
+        "version": "1.0.0",
+        "architectures": ["x86_64"],
+        "categories": ["programming"],
+        "domains": ["neuroimaging"],
+        "icon": VALID_ICON,
+        "readme": "Existing readme.",
+        "structured_readme": {"citation": "Example citation."},
+        "build": {
+            "kind": "neurodocker",
+            "base-image": "ubuntu:22.04",
+            "pkg-manager": "apt",
+            "directives": [{"install": ["curl"]}],
+        },
+    }
+
+    result = validate_recipe_dict(recipe)
+
+    assert result.structured_readme.citation == "Example citation."
+    assert result.structured_readme.description == ""
+    assert result.structured_readme.example == ""
+
+
 def test_file_info_accepts_refresh_flag():
     """Test validation accepts URL-backed files that force refresh."""
     file_info = FileInfo(
@@ -767,3 +887,43 @@ def test_flatten_base_image_requires_boolean(value):
     else:
         with pytest.raises((TypeError, ValueError)):
             validate_recipe_dict(recipe)
+
+
+@pytest.mark.parametrize("category", ["preclinical imaging", "molecular imaging"])
+def test_pet_and_preclinical_categories_are_accepted(category):
+    recipe = {
+        "name": "demo-pet",
+        "version": "1.0.0",
+        "architectures": ["x86_64"],
+        "categories": [category],
+        "domains": ["neuroimaging"],
+        "icon": VALID_ICON,
+        "build": {
+            "kind": "neurodocker",
+            "base-image": "ubuntu:24.04",
+            "pkg-manager": "apt",
+            "directives": [],
+        },
+    }
+    validated = validate_recipe_dict(recipe)
+    assert validated.categories == [category]
+
+
+@pytest.mark.parametrize("category", ["digital pathology", "optical imaging"])
+def test_dermatology_and_optical_categories_are_accepted(category):
+    recipe = {
+        "name": "demo-derm",
+        "version": "1.0.0",
+        "architectures": ["x86_64"],
+        "categories": [category],
+        "domains": ["microscopy"],
+        "icon": VALID_ICON,
+        "build": {
+            "kind": "neurodocker",
+            "base-image": "ubuntu:24.04",
+            "pkg-manager": "apt",
+            "directives": [],
+        },
+    }
+    validated = validate_recipe_dict(recipe)
+    assert validated.categories == [category]

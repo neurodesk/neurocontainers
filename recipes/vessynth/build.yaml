@@ -168,6 +168,8 @@ deploy:
     - openrecon-vessynth
 domains:
   - neuroimaging
+  - microscopy
+  - dermatology
 categories:
   - image segmentation
   - machine learning
