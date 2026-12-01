@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "topofit 0.9.0": {
+      "version": "20261201",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "structural imaging",
+    "shape analysis",
+    "machine learning"
+  ]
+}
