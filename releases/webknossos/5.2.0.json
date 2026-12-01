@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "webknossos 5.2.0": {
+      "version": "20261201",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "visualization",
+    "data organisation"
+  ]
+}
