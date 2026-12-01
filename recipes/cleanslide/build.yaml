@@ -1,0 +1,193 @@
+name: cleanslide
+version: 0.2.0
+
+copyright:
+  - license: MIT
+    url: https://github.com/spittayapong/cleanslide/blob/v{{ context.version }}/LICENSE
+
+architectures:
+  - x86_64
+  - aarch64
+
+structured_readme:
+  description: >-
+    Artifact removal and tissue masking for histology sections, producing
+    registration-ready images. One pipeline for any dataset and any stain:
+    the processing stages are fixed and every parameter is a physical size
+    in micrometres. Input is a BIDS microscopy dataset; output is a BIDS
+    derivative of cleaned TIFFs with JSON sidecars.
+  example: |
+    # Clean every subject in a BIDS microscopy dataset
+    cleanslide /data/bids /data/derivatives/cleanslide participant
+
+    # One subject, with stage-by-stage QC panels
+    cleanslide /data/bids /data/derivatives/cleanslide participant \
+      --participant-label 01 --qc
+  documentation: https://github.com/spittayapong/cleanslide
+  citation: |-
+    Pittayapong S. cleanslide: artifact removal and tissue masking for
+    histology sections. https://github.com/spittayapong/cleanslide
+
+auto_update:
+  method: github_release
+  repo: spittayapong/cleanslide
+  version_regex: 'v(?P<version>\d+\.\d+\.\d+)'
+
+files:
+  - name: cleanslide-wrapper
+    executable: true
+    contents: |-
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      _usable_dir() {
+        local dir="$1"
+        [ -n "${dir}" ] && mkdir -p "${dir}" 2>/dev/null && [ -d "${dir}" ] && [ -w "${dir}" ]
+      }
+
+      _is_private_dir() {
+        local dir="$1"
+        [ ! -L "${dir}" ] && [ -d "${dir}" ] && [ -O "${dir}" ] && [ -w "${dir}" ] && [ "$(stat -c '%a' "${dir}" 2>/dev/null)" = "700" ]
+      }
+
+      _safe_scratch_base() {
+        local dir="$1"
+        case "${dir}" in
+          ""|*$'\n'*) return 1 ;;
+        esac
+        [ -d "${dir}" ] && [ -w "${dir}" ] || return 1
+        local uid overflow_uid="" uid_map_data cur owner mode
+        uid="$(id -u)"
+        if uid_map_data="$(cat /proc/self/uid_map 2>/dev/null)" && [ -n "${uid_map_data}" ]; then
+          if ! awk '$2 == 0 { found = 1 } END { exit !found }' <<< "${uid_map_data}"; then
+            overflow_uid="$(cat /proc/sys/kernel/overflowuid 2>/dev/null)" || overflow_uid=""
+          fi
+        fi
+        cur="${dir}"
+        while true; do
+          owner="$(stat -c '%u' -- "${cur}" 2>/dev/null)" || return 1
+          mode="$(stat -c '%a' -- "${cur}" 2>/dev/null)" || return 1
+          if [ $(( 8#${mode} & 0022 )) -ne 0 ] && [ ! -k "${cur}" ]; then
+            return 1
+          fi
+          if [ "${owner}" -ne 0 ] && [ "${owner}" -ne "${uid}" ]; then
+            if [ -z "${overflow_uid}" ] || [ "${owner}" -ne "${overflow_uid}" ]; then
+              return 1
+            fi
+            if [ "${cur}" != "/tmp" ] && [ "${cur}" != "/" ]; then
+              return 1
+            fi
+          fi
+          [ "${cur}" = "/" ] && break
+          cur="${cur%/*}"
+          [ -n "${cur}" ] || cur="/"
+        done
+      }
+
+      _select_private_dir() {
+        local prefix="$1"
+        local subdir="$2"
+        local uid
+        uid="$(id -u)"
+        local base resolved candidate target
+        for base in "${TMPDIR:-}" /tmp; do
+          case "${base}" in
+            ""|*$'\n'*) continue ;;
+          esac
+          resolved="$(realpath -e -- "${base}" 2>/dev/null && printf x)" || continue
+          resolved="${resolved%$'\nx'}"
+          _safe_scratch_base "${resolved}" || continue
+          candidate="${resolved%/}/${prefix}-${uid}"
+          if ! [ -e "${candidate}" ] && ! [ -L "${candidate}" ]; then
+            mkdir -m 0700 -- "${candidate}" 2>/dev/null || true
+          fi
+          if _is_private_dir "${candidate}"; then
+            target="${candidate}/${subdir}"
+            if ! [ -e "${target}" ] && ! [ -L "${target}" ]; then
+              mkdir -m 0700 -- "${target}" 2>/dev/null || true
+            fi
+            if _is_private_dir "${target}"; then
+              printf '%s\n' "${target}"
+              return 0
+            fi
+          fi
+          if target="$(mktemp -d "${resolved%/}/${prefix}-${subdir}.XXXXXX" 2>/dev/null)"; then
+            printf '%s\n' "${target}"
+            return 0
+          fi
+        done
+        return 1
+      }
+
+      if [ -n "${MPLCONFIGDIR:-}" ]; then
+        if ! _usable_dir "${MPLCONFIGDIR}"; then
+          if _mpl_dir="$(_select_private_dir cleanslide matplotlib)"; then
+            export MPLCONFIGDIR="${_mpl_dir}"
+          else
+            unset MPLCONFIGDIR
+          fi
+        fi
+      else
+        _cfg_target="${XDG_CONFIG_HOME:+${XDG_CONFIG_HOME}/matplotlib}"
+        if [ -z "${_cfg_target}" ] && [ -n "${HOME:-}" ]; then
+          _cfg_target="${HOME}/.config/matplotlib"
+        fi
+        _cache_target="${XDG_CACHE_HOME:+${XDG_CACHE_HOME}/matplotlib}"
+        if [ -z "${_cache_target}" ] && [ -n "${HOME:-}" ]; then
+          _cache_target="${HOME}/.cache/matplotlib"
+        fi
+
+        if ! _usable_dir "${_cfg_target}"; then
+          if _mpl_dir="$(_select_private_dir cleanslide matplotlib)"; then
+            export MPLCONFIGDIR="${_mpl_dir}"
+          fi
+        elif ! _usable_dir "${_cache_target}"; then
+          if _cache_root="$(_select_private_dir cleanslide cache)"; then
+            export XDG_CACHE_HOME="${_cache_root}"
+          fi
+        fi
+      fi
+
+      exec /opt/cleanslide/venv/bin/cleanslide "$@"
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        PYTHONNOUSERSITE: "1"
+        MPLBACKEND: Agg
+        PATH: /usr/local/bin:/opt/cleanslide/venv/bin:$PATH
+
+    - install:
+        - git
+        - libglib2.0-0t64
+        - python3
+        - python3-venv
+
+    # The tag and the repository travel together: validation rejects a
+    # separate checkout, because it cannot tell which repo receives the tag.
+    - run:
+        - python3 -m venv /opt/cleanslide/venv
+        - git clone --branch v{{ context.version }} --depth 1 https://github.com/spittayapong/cleanslide.git /opt/cleanslide-src
+        - /opt/cleanslide/venv/bin/pip install --no-cache-dir "/opt/cleanslide-src[qc]"
+        - /opt/cleanslide/venv/bin/pip check
+        - install -m 0755 {{ get_file("cleanslide-wrapper") }} /usr/local/bin/cleanslide
+        - rm -rf /opt/cleanslide-src /root/.cache/pip
+
+deploy:
+  bins:
+    - cleanslide
+
+domains:
+  - neuroimaging
+  - microscopy
+
+categories:
+  - digital pathology
+  - image segmentation
+  - bids apps
+
+icon: "data:image/png;base64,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"

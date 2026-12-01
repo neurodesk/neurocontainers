@@ -1,0 +1,61 @@
+name: cleanslide
+version: 0.2.0
+
+tests:
+  - name: cleanslide launcher available
+    description: Verify the CLI entry point is installed and on PATH.
+    command: command -v cleanslide
+    expected_output_contains: "cleanslide"
+
+  - name: reports its version
+    command: env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME HOME=/nonexistent TMPDIR=/proc/nonexistent-tmpdir cleanslide --version
+    expected_output_contains: "${version}"
+
+  - name: headless opencv and qc imports
+    description: The pipeline runs on nodes with no display, so cv2 and the
+      [qc] matplotlib extra must import without X11 libraries present.
+    command: python -c "import cv2, numpy, scipy, matplotlib, cleanslide; print('imports ok')"
+    expected_output_contains: "imports ok"
+
+  - name: synthetic BIDS run with QC and unwritable home or TMPDIR
+    description: Clean a tiny synthetic BIDS microscopy section with --qc when
+      HOME and TMPDIR are unwritable, verifying outputs, QC panels, and clean
+      wrapper MPLCONFIGDIR fallback without Matplotlib temp-cache warnings.
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      python - "$tmpdir" <<'PY'
+      import json, os, sys
+      import cv2
+      import numpy as np
+
+      root = sys.argv[1]
+      micr = os.path.join(root, "bids", "sub-01", "micr")
+      os.makedirs(micr, exist_ok=True)
+      rgb = np.full((120, 120, 3), 250, np.uint8)
+      cv2.circle(rgb, (60, 60), 40, (120, 100, 140), -1)
+      cv2.imwrite(os.path.join(micr, "sub-01_sample-A1_stain-LFB_BF.tif"), rgb)
+      with open(os.path.join(micr, "sub-01_sample-A1_stain-LFB_BF.json"), "w") as handle:
+          json.dump(
+              {"PixelSize": [31.75, 31.75], "PixelSizeUnits": "um", "SampleStaining": "LFB"},
+              handle,
+          )
+      PY
+      stderr_file="$tmpdir/stderr.log"
+      env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME HOME=/nonexistent TMPDIR=/proc/nonexistent-tmpdir \
+        cleanslide "$tmpdir/bids" "$tmpdir/out" participant --qc 2>"$stderr_file" || {
+          cat "$stderr_file" >&2
+          exit 1
+        }
+      if grep -q "Matplotlib created a temporary cache directory" "$stderr_file"; then
+        cat "$stderr_file" >&2
+        exit 1
+      fi
+      test -f "$tmpdir/out/dataset_description.json"
+      test -f "$tmpdir/out/sub-01/micr/sub-01_sample-A1_stain-LFB_desc-clean_BF.tif"
+      test -f "$tmpdir/out/sub-01/micr/sub-01_sample-A1_stain-LFB_desc-tissue_mask.tif"
+      test -f "$tmpdir/out/qc/sub-01_sample-A1_stain-LFB_qc.png"
+      test -f "$tmpdir/out/qc/sub-01_sample-A1_stain-LFB_outputs.png"
+      echo "synthetic cleanslide ok"
+    expected_output_contains: "synthetic cleanslide ok"
