@@ -56,15 +56,25 @@ files:
           ""|*$'\n'*) return 1 ;;
         esac
         [ -d "${dir}" ] && [ -w "${dir}" ] || return 1
-        local uid cur owner mode
+        local uid overflow_uid="" cur owner mode
         uid="$(id -u)"
+        if [ -r /proc/self/uid_map ] && ! grep -Eq '^[[:space:]]*0[[:space:]]' /proc/self/uid_map 2>/dev/null; then
+          overflow_uid="$(cat /proc/sys/kernel/overflowuid 2>/dev/null || echo 65534)"
+        fi
         cur="${dir}"
         while true; do
           owner="$(stat -c '%u' -- "${cur}" 2>/dev/null)" || return 1
           mode="$(stat -c '%a' -- "${cur}" 2>/dev/null)" || return 1
-          [ "${owner}" -eq 0 ] || [ "${owner}" -eq "${uid}" ] || return 1
           if [ $(( 8#${mode} & 0022 )) -ne 0 ] && [ ! -k "${cur}" ]; then
             return 1
+          fi
+          if [ "${owner}" -ne 0 ] && [ "${owner}" -ne "${uid}" ]; then
+            if [ -z "${overflow_uid}" ] || [ "${owner}" -ne "${overflow_uid}" ]; then
+              return 1
+            fi
+            if [ $(( 8#${mode} & 0022 )) -ne 0 ] && [ "${cur}" != "/tmp" ]; then
+              return 1
+            fi
           fi
           [ "${cur}" = "/" ] && break
           cur="${cur%/*}"
