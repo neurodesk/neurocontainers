@@ -171,7 +171,12 @@ def verify_segmentation(binary, template, root, version):
 
 
 def deny_internet_sockets():
-    assert platform.system() == "Linux" and platform.machine() == "x86_64"
+    assert platform.system() == "Linux"
+    # seccomp's audit architecture and the socket syscall number differ by ISA.
+    audit_arch, socket_syscall = {
+        "x86_64": (0xc000003e, 41),
+        "aarch64": (0xc00000b7, 198),
+    }[platform.machine()]
 
     class Filter(ctypes.Structure):
         _fields_ = [("code", ctypes.c_ushort), ("jt", ctypes.c_ubyte),
@@ -181,9 +186,9 @@ def deny_internet_sockets():
         _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(Filter))]
 
     instructions = (Filter * 10)(
-        Filter(0x20, 0, 0, 4), Filter(0x15, 1, 0, 0xc000003e),
+        Filter(0x20, 0, 0, 4), Filter(0x15, 1, 0, audit_arch),
         Filter(0x06, 0, 0, 0x80000000), Filter(0x20, 0, 0, 0),
-        Filter(0x15, 0, 4, 41), Filter(0x20, 0, 0, 16),
+        Filter(0x15, 0, 4, socket_syscall), Filter(0x20, 0, 0, 16),
         Filter(0x15, 1, 0, socket.AF_INET), Filter(0x15, 0, 1, socket.AF_INET6),
         Filter(0x06, 0, 0, 0x00050000 | errno.ENETUNREACH),
         Filter(0x06, 0, 0, 0x7fff0000),
