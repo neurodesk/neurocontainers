@@ -971,7 +971,9 @@ exec "$@"
     assert len(checked) == 3
 
 
-def test_tests_for_other_architectures_are_skipped(tmp_path, host_health, monkeypatch) -> None:
+def test_tests_for_other_architectures_are_skipped(
+    tmp_path, host_health, monkeypatch
+) -> None:
     monkeypatch.setattr(run_tests, "host_architecture", lambda: "aarch64")
     yaml_path = _write_host_suite(tmp_path / "arch.yaml")
     suite = yaml.safe_load(yaml_path.read_text())
@@ -984,8 +986,10 @@ def test_tests_for_other_architectures_are_skipped(tmp_path, host_health, monkey
     monkeypatch.setattr(
         run_tests,
         "run_single_test",
-        lambda test, **_: ran.append(test["name"])
-        or run_tests.TestResult(name=test["name"], passed=True, duration=0),
+        lambda test, **_: (
+            ran.append(test["name"])
+            or run_tests.TestResult(name=test["name"], passed=True, duration=0)
+        ),
     )
 
     result = run_tests.run_test_suite(

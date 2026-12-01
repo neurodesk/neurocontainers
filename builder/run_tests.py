@@ -918,7 +918,9 @@ def run_test_suite(
     if verbose:
         for test in tests:
             if test not in applicable:
-                console.print(f"  [yellow]SKIP[/] {test.get('name', 'Unnamed test')} ({', '.join(test['architectures'])} only)")
+                console.print(
+                    f"  [yellow]SKIP[/] {test.get('name', 'Unnamed test')} ({', '.join(test['architectures'])} only)"
+                )
     tests = applicable
 
     # Run tests

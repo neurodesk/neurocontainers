@@ -61,7 +61,9 @@ def openrecon_includes(recipe: dict) -> list[bool]:
         for directive in directives:
             if not isinstance(directive, dict):
                 continue
-            limited = x86_64_only or bool(X86_64_ONLY.fullmatch(str(directive.get("condition", ""))))
+            limited = x86_64_only or bool(
+                X86_64_ONLY.fullmatch(str(directive.get("condition", "")))
+            )
             walk(directive.get("group", []), limited)
             include = directive.get("include")
             if not isinstance(include, str):
@@ -92,9 +94,11 @@ def validate_openrecon_policy(recipe: dict) -> None:
     # OpenRecon runs on x86_64 scanner hosts. A recipe that also builds for
     # aarch64 must leave OpenRecon out of that image.
     architectures = recipe.get("architectures") or []
-    if architectures != ["x86_64"] and ("x86_64" not in architectures or not all(includes)):
+    if architectures != ["x86_64"] and (
+        "x86_64" not in architectures or not all(includes)
+    ):
         raise ValueError(
-            'OpenRecon containers support x86_64 only; other architectures need '
+            "OpenRecon containers support x86_64 only; other architectures need "
             'condition: arch == "x86_64" on the OpenRecon include'
         )
     policy = recipe.get("auto_update") or {}
