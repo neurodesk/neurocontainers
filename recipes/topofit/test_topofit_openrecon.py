@@ -739,7 +739,7 @@ class TopoFitOpenReconTests(unittest.TestCase):
             connection = RecordingConnection(sources)
             config = {"parameters": {
                 "sendoriginal": True, "tfdevice": "cpu", "tfflatpatches": True,
-                "tfpatchregion": "wang2015:V1",
+                "tfpatchregion": "wang2015:visual",
             }}
             with mock.patch.object(topofit, "run_topofit_workflow", side_effect=_run_mock_workflow):
                 topofit.process(connection, config, metadata=None)
@@ -770,7 +770,7 @@ class TopoFitOpenReconTests(unittest.TestCase):
         expected = (
             (surf_meta, "_topofit_surf", "TopoFit_surf", "TOPOFIT_SURF"),
             (patch_meta, "_topofit_patches", "TopoFit_patches", "TOPOFIT_PATCHES"),
-            (roi_meta, "_topofit_ROI_V1", "TopoFit_ROI_V1", "TOPOFIT_ROI"),
+            (roi_meta, "_topofit_ROI_visual", "TopoFit_ROI_visual", "TOPOFIT_ROI"),
         )
         slice0_sop_uids = {orig_meta["SOPInstanceUID"]}
         for meta, suffix, additional, token in expected:
@@ -808,6 +808,7 @@ class TopoFitOpenReconTests(unittest.TestCase):
             len({meta["SeriesNumberRangeNameUID"] for meta in ordered_metas}),
             5,
         )
+        self.assertEqual(topofit._region_series_label("wang2015:V1"), "ROI_V1")
         self.assertEqual(topofit._region_series_label("aparc:caudalanteriorcingulate"), "ROI")
         self.assertEqual(topofit._region_series_label("aparc:lobe-occipital"), "ROI_occipital")
 
