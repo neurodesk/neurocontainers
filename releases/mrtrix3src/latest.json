@@ -1,7 +1,7 @@
 {
   "apps": {
     "mrtrix3src latest": {
-      "version": "20261127",
+      "version": "20261201",
       "exec": "",
       "apptainer_args": []
     }
