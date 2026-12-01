@@ -108,10 +108,12 @@ files:
           ""|*$'\n'*) return 1 ;;
         esac
         [ -d "${dir}" ] && [ -w "${dir}" ] || return 1
-        local uid overflow_uid="" cur owner mode
+        local uid overflow_uid="" uid_map_data cur owner mode
         uid="$(id -u)"
-        if [ -r /proc/self/uid_map ] && ! grep -Eq '^[[:space:]]*0[[:space:]]' /proc/self/uid_map 2>/dev/null; then
-          overflow_uid="$(cat /proc/sys/kernel/overflowuid 2>/dev/null || echo 65534)"
+        if uid_map_data="$(cat /proc/self/uid_map 2>/dev/null)" && [ -n "${uid_map_data}" ]; then
+          if ! awk '$2 == 0 { found = 1 } END { exit !found }' <<< "${uid_map_data}"; then
+            overflow_uid="$(cat /proc/sys/kernel/overflowuid 2>/dev/null)" || overflow_uid=""
+          fi
         fi
         cur="${dir}"
         while true; do
@@ -124,7 +126,7 @@ files:
             if [ -z "${overflow_uid}" ] || [ "${owner}" -ne "${overflow_uid}" ]; then
               return 1
             fi
-            if [ $(( 8#${mode} & 0022 )) -ne 0 ] && [ "${cur}" != "/tmp" ]; then
+            if [ "${cur}" != "/tmp" ] && [ "${cur}" != "/" ]; then
               return 1
             fi
           fi
