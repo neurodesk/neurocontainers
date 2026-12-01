@@ -1,5 +1,5 @@
 name: itksnap
-version: 4.4.0
+version: 4.6.0
 # make sure to update the download link below: https://www.itksnap.org/pmwiki/pmwiki.php?n=Downloads.SNAP4
 # they started including the build date: e.g. 20241202
 architectures:
