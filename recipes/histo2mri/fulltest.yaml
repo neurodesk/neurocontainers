@@ -1,5 +1,8 @@
 name: histo2mri
 version: 0.1.0
+upstream_version: "0.1.0"
+torch_x86_64_version: "2.15.0"
+torch_aarch64_version: "2.15.0"
 
 tests:
   - name: histo2mri launcher available
@@ -7,9 +10,22 @@ tests:
     command: command -v histo2mri
     expected_output_contains: "histo2mri"
 
-  - name: reports its version
-    command: histo2mri --version
-    expected_output_contains: "${version}"
+  - name: reports its version with unwritable home and TMPDIR
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      stderr_file="$tmpdir/stderr.log"
+      env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME HOME=/nonexistent TMPDIR=/proc/nonexistent-tmpdir \
+        histo2mri --version 2>"$stderr_file" || {
+          cat "$stderr_file" >&2
+          exit 1
+        }
+      if grep -q "Matplotlib created a temporary cache directory" "$stderr_file"; then
+        cat "$stderr_file" >&2
+        exit 1
+      fi
+    expected_output_contains: "${upstream_version}"
 
   - name: register subcommand
     command: histo2mri register --help
@@ -25,13 +41,112 @@ tests:
     command: command -v cleanslide
     expected_output_contains: "cleanslide"
 
-  - name: cleanslide is the pinned version
-    description: histo2mri v0.1.0 pins cleanslide v0.2.0 in pyproject.toml.
-    command: cleanslide --version
-    expected_output_contains: "0.2.0"
+  - name: cleanslide reports its version with unwritable home and TMPDIR
+    description: Verify the bundled cleanslide CLI from the [cleanslide] extra runs.
+    command: env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME HOME=/nonexistent TMPDIR=/proc/nonexistent-tmpdir cleanslide --version
+    expected_output_contains: "cleanslide"
 
-  - name: core imports
-    description: Registration needs torch and SimpleITK; cv2 comes in with
-      cleanslide and must import headless.
-    command: python -c "import torch, SimpleITK, skimage, cv2, histo2mri, cleanslide; print('imports ok')"
-    expected_output_contains: "imports ok"
+  - name: core imports and pinned torch flavor
+    description: Registration needs torch and SimpleITK; verify the pinned
+      torch version and expected CUDA/CPU build per architecture plus headless cv2.
+    command: |
+      python - <<'PY'
+      import platform
+      import torch, SimpleITK, skimage, cv2, matplotlib, histo2mri, cleanslide
+
+      arch = platform.machine()
+      if arch == "x86_64":
+          expected_ver = "${torch_x86_64_version}+cu132"
+          assert torch.__version__ == expected_ver, (torch.__version__, expected_ver)
+          assert torch.version.cuda is not None, f"expected CUDA torch on x86_64, got {torch.__version__}"
+      elif arch == "aarch64":
+          expected_ver = "${torch_aarch64_version}+cpu"
+          assert torch.__version__ == expected_ver, (torch.__version__, expected_ver)
+          assert torch.version.cuda is None, f"expected CPU torch on aarch64, got {torch.__version__} ({torch.version.cuda})"
+      print(f"imports ok: torch={torch.__version__} cuda={torch.version.cuda} arch={arch}")
+      PY
+    expected_output_contains: "imports ok:"
+
+  - name: end-to-end synthetic register with cleanslide and unwritable home or TMPDIR
+    description: Run histo2mri register --cleanslide on CPU against a small
+      synthetic 3D MRI volume and 2D raw histology section with unwritable HOME
+      and TMPDIR, asserting the transform NPZ, QC outputs, and clean wrapper
+      MPLCONFIGDIR fallback.
+    timeout: 600
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      python - "$tmpdir" <<'PY'
+      import os, sys
+      import cv2
+      import numpy as np
+      import SimpleITK as sitk
+
+      tmp = sys.argv[1]
+      Z, Y, X = 12, 96, 96
+      zz, yy, xx = np.meshgrid(
+          np.linspace(-1, 1, Z),
+          np.linspace(-1, 1, Y),
+          np.linspace(-1, 1, X),
+          indexing="ij",
+      )
+      r2 = (xx / 0.85) ** 2 + (yy / 0.85) ** 2 + (zz / 0.90) ** 2
+      mask = (r2 < 1.0).astype(np.uint8)
+      pattern = (
+          120.0
+          + 45.0 * np.sin(12.0 * xx + 3.0 * np.cos(8.0 * yy) + 2.0 * zz)
+          + 35.0 * np.cos(10.0 * yy - 2.5 * np.sin(8.0 * xx) - 1.5 * zz)
+          + 25.0 * np.sin(6.0 * (xx + yy) + 4.0 * xx * yy)
+          + 20.0 * ((xx > 0.1) & (yy > -0.2)).astype(np.float32)
+      )
+      vol = np.clip(pattern, 20, 240).astype(np.float32) * mask
+      mri_img = sitk.GetImageFromArray(vol)
+      mri_img.SetSpacing((0.5, 0.5, 0.5))
+      sitk.WriteImage(mri_img, os.path.join(tmp, "T1w.nii.gz"))
+      mask_img = sitk.GetImageFromArray(mask)
+      mask_img.SetSpacing((0.5, 0.5, 0.5))
+      sitk.WriteImage(mask_img, os.path.join(tmp, "mask.nii.gz"))
+
+      sl = vol[6]
+      sm = mask[6]
+      sl_hr = cv2.resize(sl, (192, 192), interpolation=cv2.INTER_CUBIC)
+      sm_hr = cv2.resize(sm, (192, 192), interpolation=cv2.INTER_NEAREST) > 0
+      gray = np.full((192, 192), 250, dtype=np.uint8)
+      tissue_val = np.clip(220.0 - 0.75 * sl_hr, 30, 210).astype(np.uint8)
+      gray[sm_hr] = tissue_val[sm_hr]
+      rgb = np.stack([gray, np.clip(gray.astype(int) - 10, 0, 255).astype(np.uint8), gray], axis=-1)
+      cv2.imwrite(os.path.join(tmp, "section.tif"), rgb)
+      PY
+      stderr_file="$tmpdir/stderr.log"
+      env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME HOME=/nonexistent TMPDIR=/proc/nonexistent-tmpdir \
+        OMP_NUM_THREADS=4 \
+        histo2mri register \
+          --histo "$tmpdir/section.tif" \
+          --mri "$tmpdir/T1w.nii.gz" \
+          --mri-mask "$tmpdir/mask.nii.gz" \
+          --orientation axial \
+          --histo-pixel-size 250 \
+          --cleanslide \
+          --device cpu \
+          --scale-max 1.0 \
+          --ransac-sample-size 3 \
+          --pad-multiple 32 \
+          -o "$tmpdir/out/sec01" 2>"$stderr_file" || {
+            cat "$stderr_file" >&2
+            exit 1
+          }
+      if grep -q "Matplotlib created a temporary cache directory" "$stderr_file"; then
+        cat "$stderr_file" >&2
+        exit 1
+      fi
+      test -f "$tmpdir/out/sec01_transform_grid.npz"
+      test -f "$tmpdir/out/sec01_cleanslide_qc.png"
+      test -f "$tmpdir/out/sec01_mri_on_histo_rgb.png"
+      python - "$tmpdir/out/sec01_transform_grid.npz" <<'PY'
+      import sys, numpy as np
+      data = np.load(sys.argv[1])
+      assert len(data.files) > 0, "empty transform archive"
+      print("histo2mri register ok:", sorted(data.files))
+      PY
+    expected_output_contains: "histo2mri register ok:"

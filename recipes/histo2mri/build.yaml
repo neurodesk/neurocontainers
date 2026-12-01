@@ -3,11 +3,28 @@ version: 0.1.0
 
 copyright:
   - license: MIT
-    url: https://github.com/spittayapong/histo2mri/blob/main/LICENSE
+    url: https://github.com/spittayapong/histo2mri/blob/v{{ context.upstream_version }}/LICENSE
 
 architectures:
   - x86_64
   - aarch64
+
+variables:
+  upstream_version: "0.1.0"
+  torch_x86_64_version: "2.15.0"
+  torch_aarch64_version: "2.15.0"
+  torch_version:
+    try:
+      - value: "{{ context.torch_x86_64_version }}"
+        condition: arch == "x86_64"
+      - value: "{{ context.torch_aarch64_version }}"
+        condition: arch == "aarch64"
+  pytorch_wheel_channel:
+    try:
+      - value: cu132
+        condition: arch == "x86_64"
+      - value: cpu
+        condition: arch == "aarch64"
 
 structured_readme:
   description: >-
@@ -16,8 +33,10 @@ structured_readme:
     space and resamples both images onto it, giving bidirectional coordinate
     mapping. Works on single images or a BIDS dataset. The container also
     includes cleanslide, so raw histology can be cleaned before registration
-    with --cleanslide. Runs on CPU; GPU is used when the container is started
-    with NVIDIA support.
+    with --cleanslide. Runs on CPU; on x86_64, CUDA 13.2 PyTorch is included
+    so GPU acceleration is used when started with NVIDIA support and a
+    compatible CUDA 13 driver (falling back to CPU otherwise; aarch64 uses CPU
+    PyTorch).
   example: |
     # Register one section
     histo2mri register \
@@ -39,9 +58,140 @@ structured_readme:
     https://github.com/spittayapong/histo2mri
 
 auto_update:
-  method: github_release
-  repo: spittayapong/histo2mri
-  version_regex: 'v(?P<version>\d+\.\d+\.\d+)'
+  method: sources
+  container_version: histo2mri
+  sources:
+    - id: histo2mri
+      method: github_release
+      repo: spittayapong/histo2mri
+      version_regex: 'v(?P<version>\d+\.\d+\.\d+)'
+      target:
+        variable: upstream_version
+        fulltest_variable: upstream_version
+    - id: torch_x86_64
+      dependency: true
+      method: webpage
+      url: https://download.pytorch.org/whl/cu132/torch/
+      version_regex: 'torch-(?P<version>\d+\.\d+\.\d+)(?:\+|%2B)cu132-cp312-cp312-manylinux_2_28_x86_64\.whl'
+      target:
+        variable: torch_x86_64_version
+        fulltest_variable: torch_x86_64_version
+    - id: torch_aarch64
+      dependency: true
+      method: webpage
+      url: https://download.pytorch.org/whl/cpu/torch/
+      version_regex: 'torch-(?P<version>\d+\.\d+\.\d+)(?:\+|%2B)cpu-cp312-cp312-manylinux_2_28_aarch64\.whl'
+      target:
+        variable: torch_aarch64_version
+        fulltest_variable: torch_aarch64_version
+
+files:
+  - name: histo2mri-wrapper
+    executable: true
+    contents: |-
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      _usable_dir() {
+        local dir="$1"
+        [ -n "${dir}" ] && mkdir -p "${dir}" 2>/dev/null && [ -d "${dir}" ] && [ -w "${dir}" ]
+      }
+
+      _is_private_dir() {
+        local dir="$1"
+        [ ! -L "${dir}" ] && [ -d "${dir}" ] && [ -O "${dir}" ] && [ -w "${dir}" ] && [ "$(stat -c '%a' "${dir}" 2>/dev/null)" = "700" ]
+      }
+
+      _safe_scratch_base() {
+        local dir="$1"
+        case "${dir}" in
+          ""|*$'\n'*) return 1 ;;
+        esac
+        [ -d "${dir}" ] && [ -w "${dir}" ] || return 1
+        local uid cur owner mode
+        uid="$(id -u)"
+        cur="${dir}"
+        while true; do
+          owner="$(stat -c '%u' -- "${cur}" 2>/dev/null)" || return 1
+          mode="$(stat -c '%a' -- "${cur}" 2>/dev/null)" || return 1
+          [ "${owner}" -eq 0 ] || [ "${owner}" -eq "${uid}" ] || return 1
+          if [ $(( 8#${mode} & 0022 )) -ne 0 ] && [ ! -k "${cur}" ]; then
+            return 1
+          fi
+          [ "${cur}" = "/" ] && break
+          cur="${cur%/*}"
+          [ -n "${cur}" ] || cur="/"
+        done
+      }
+
+      _select_private_dir() {
+        local prefix="$1"
+        local subdir="$2"
+        local uid
+        uid="$(id -u)"
+        local base resolved candidate target
+        for base in "${TMPDIR:-}" /tmp; do
+          case "${base}" in
+            ""|*$'\n'*) continue ;;
+          esac
+          resolved="$(realpath -e -- "${base}" 2>/dev/null && printf x)" || continue
+          resolved="${resolved%$'\nx'}"
+          _safe_scratch_base "${resolved}" || continue
+          candidate="${resolved%/}/${prefix}-${uid}"
+          if ! [ -e "${candidate}" ] && ! [ -L "${candidate}" ]; then
+            mkdir -m 0700 -- "${candidate}" 2>/dev/null || true
+          fi
+          if _is_private_dir "${candidate}"; then
+            target="${candidate}/${subdir}"
+            if ! [ -e "${target}" ] && ! [ -L "${target}" ]; then
+              mkdir -m 0700 -- "${target}" 2>/dev/null || true
+            fi
+            if _is_private_dir "${target}"; then
+              printf '%s\n' "${target}"
+              return 0
+            fi
+          fi
+          if target="$(mktemp -d "${resolved%/}/${prefix}-${subdir}.XXXXXX" 2>/dev/null)"; then
+            printf '%s\n' "${target}"
+            return 0
+          fi
+        done
+        return 1
+      }
+
+      if [ -n "${MPLCONFIGDIR:-}" ]; then
+        if ! _usable_dir "${MPLCONFIGDIR}"; then
+          if _mpl_dir="$(_select_private_dir histo2mri matplotlib)"; then
+            export MPLCONFIGDIR="${_mpl_dir}"
+          else
+            unset MPLCONFIGDIR
+          fi
+        fi
+      else
+        _cfg_target="${XDG_CONFIG_HOME:+${XDG_CONFIG_HOME}/matplotlib}"
+        if [ -z "${_cfg_target}" ] && [ -n "${HOME:-}" ]; then
+          _cfg_target="${HOME}/.config/matplotlib"
+        fi
+        _cache_target="${XDG_CACHE_HOME:+${XDG_CACHE_HOME}/matplotlib}"
+        if [ -z "${_cache_target}" ] && [ -n "${HOME:-}" ]; then
+          _cache_target="${HOME}/.cache/matplotlib"
+        fi
+
+        if ! _usable_dir "${_cfg_target}"; then
+          if _mpl_dir="$(_select_private_dir histo2mri matplotlib)"; then
+            export MPLCONFIGDIR="${_mpl_dir}"
+          fi
+        elif ! _usable_dir "${_cache_target}"; then
+          if _cache_root="$(_select_private_dir histo2mri cache)"; then
+            export XDG_CACHE_HOME="${_cache_root}"
+          fi
+        fi
+      fi
+
+      case "$(basename "$0")" in
+        cleanslide) exec /opt/histo2mri/venv/bin/cleanslide "$@" ;;
+        *) exec /opt/histo2mri/venv/bin/histo2mri "$@" ;;
+      esac
 
 build:
   kind: neurodocker
@@ -49,37 +199,46 @@ build:
   pkg-manager: apt
 
   directives:
+    - environment:
+        PYTHONNOUSERSITE: "1"
+        MPLBACKEND: Agg
+        PATH: /usr/local/bin:/opt/histo2mri/venv/bin:$PATH
+
     - install:
         - git
-        - libglib2.0-0
+        - libglib2.0-0t64
+        - python3
+        - python3-venv
 
-    - template:
-        name: miniconda
-        version: py312_25.5.1-0
-        install_path: /opt/miniconda
-        conda_install: python=3.12
-
+    # Pin torch explicitly per architecture and constrain the app install to
+    # the same build suffix: x86_64 uses CUDA 13.2 (matching upstream's tested
+    # PyTorch 2.15.0 + GPU coverage, with automatic CPU fallback) and aarch64
+    # uses CPU wheels instead of pulling CUDA libraries from PyPI.
     # The [cleanslide] extra pulls the cleanslide tag histo2mri pins in its
     # pyproject.toml, so both CLIs come from one tested pair of versions.
-    # torch comes from PyPI: on x86_64 that wheel bundles CUDA (large image,
-    # GPU works with --nv); on aarch64 it is the CPU build.
     - run:
-        - git clone --branch v{{ context.version }} --depth 1 https://github.com/spittayapong/histo2mri.git /opt/histo2mri-src
-        - /opt/miniconda/bin/pip install --no-cache-dir "/opt/histo2mri-src[cleanslide]"
-        - rm -rf /opt/histo2mri-src /root/.cache/pip
+        - python3 -m venv /opt/histo2mri/venv
+        - /opt/histo2mri/venv/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/{{ context.pytorch_wheel_channel }} "torch=={{ context.torch_version }}+{{ context.pytorch_wheel_channel }}"
+        - printf 'torch==%s+%s\n' "{{ context.torch_version }}" "{{ context.pytorch_wheel_channel }}" > /tmp/torch-constraints.txt
+        - git clone --branch v{{ context.upstream_version }} --depth 1 https://github.com/spittayapong/histo2mri.git /opt/histo2mri-src
+        - /opt/histo2mri/venv/bin/pip install --no-cache-dir -c /tmp/torch-constraints.txt "/opt/histo2mri-src[cleanslide]"
+        - /opt/histo2mri/venv/bin/pip check
+        - install -m 0755 {{ get_file("histo2mri-wrapper") }} /usr/local/bin/histo2mri
+        - ln -sf histo2mri /usr/local/bin/cleanslide
+        - rm -rf /opt/histo2mri-src /tmp/torch-constraints.txt /root/.cache/pip
 
-    - environment:
-        PATH: /opt/miniconda/bin:$PATH
-
-    - deploy:
-        bins:
-          - histo2mri
-          - cleanslide
+deploy:
+  bins:
+    - histo2mri
+    - cleanslide
 
 domains:
   - neuroimaging
+  - microscopy
 
 categories:
   - image registration
+  - digital pathology
+  - bids apps
 
 icon: "data:image/png;base64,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"
