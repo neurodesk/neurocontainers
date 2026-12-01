@@ -13,10 +13,63 @@ not run `recon-all`, cortical parcellation, or longitudinal processing.
 The input must be one reconstructed three-dimensional magnitude image series.
 MP2RAGE is not required. MPRAGE and other non-MP2RAGE 3D anatomical GRE series
 pass through the input selector unchanged. For an MP2RAGE scan, only the
-denoised uniform (`UNI-DEN`) contrast is processed; INV1, INV2, UNI, and other
-contrasts in the same stream are ignored. An MP2RAGE stream without a
-`UNI-DEN` contrast is rejected rather than processed as a different anatomical
-contrast.
+denoised uniform (`UNI-DEN`) contrast is processed by TopoFit; `INV1`, `INV2`,
+`UNI`, and other contrasts in the same stream are not sent to the neural
+network. When **Keep original images** (`sendoriginal`) is enabled, all
+received original series — including `INV1`, `INV2`, `UNI`, and `UNI-DEN` for
+MP2RAGE — are returned as restamped original series first, before TopoFit runs,
+so the scanner keeps the full conventional outputs even if reconstruction
+fails. An MP2RAGE stream without a `UNI-DEN` contrast is rejected rather than
+processed as a different anatomical contrast.
+
+### Returned DICOM series
+
+Depending on the enabled options, OpenRecon returns up to five output types in
+order. Derived outputs receive distinct `SeriesDescription`,
+`SequenceDescription`, `ProtocolName`, `SequenceDescriptionAdditional`,
+`SeriesNumberRangeNameUID`, and `ImageType`/`ImageTypeValue4` values (kept in
+sync with `IceMiniHead` on source-grid series) so the scanner labels each
+output intuitively instead of numbering generic `TopoFit` collisions. Returned
+originals keep their native `SequenceDescription`/`ProtocolName` (with
+`SeriesDescription` suffixed `_original` and fresh series/instance UIDs) so
+conventional contrasts remain recognizable:
+
+1. **Original input series** (`<source>_original`, when **Keep original images**
+   is enabled): restamped copies of all received input series — for MP2RAGE,
+   this returns all received contrasts (such as `INV1`, `INV2`, `UNI`, and
+   `UNI-DEN`, so a full MP2RAGE run can return four original series before the
+   derived TopoFit series).
+2. **Cortical surfaces** (`<source>_topofit_surf`,
+   `SequenceDescriptionAdditional = TopoFit_surf`): source anatomy with white
+   (4095) and pial (3500) surfaces overlaid.
+3. **Cortical patches** (`<source>_topofit_patches`,
+   `SequenceDescriptionAdditional = TopoFit_patches`, when **Find cortical
+   patches** is enabled): source anatomy with selected mid-cortical patches
+   (3000), white/pial patch boundaries (2400/2700), normal glyphs, and patch
+   IDs (`LH01`, `RH01`, …).
+4. **Search region / ROI** (`<source>_topofit_ROI_<region>` or
+   `<source>_topofit_ROI` for long region names,
+   `SequenceDescriptionAdditional = TopoFit_ROI_<region>` or `TopoFit_ROI`,
+   when a named **Patch search region** such as `wang2015:V1` is selected):
+   source anatomy with the mapped fsaverage atlas region drawn at 50% cortical
+   depth (3000).
+5. **Spatial coordinate and orientation table** (`TopoFit_table`,
+   `SequenceDescriptionAdditional = TopoFit_table`, when **Find cortical
+   patches** is enabled): paginated table with patient LPH patch centers (mm),
+   primary Siemens plane tilts, area/RMS/score, and all six Siemens plane tilt
+   orderings in degrees.
+
+### Retro recon and offline re-runs
+
+The TopoFit OpenRecon container is stateless and will run with any updated
+parameters sent by the scanner. However, whether Siemens Retro Recon allows
+modifying OpenRecon parameters and re-invoking an OpenRecon app depends on the
+scanner's syngo MR software version and may not be supported on all systems;
+check your scanner software version. To test different TopoFit parameters on an
+existing acquisition without re-scanning, export the anatomical volume (for
+MP2RAGE, export the `UNI-DEN` volume, since the CLI bypasses scanner contrast
+filtering) to NIfTI and run the identical workflow offline with
+`topofit-openrecon` (see [Standalone test](#standalone-test) below).
 
 The adapter sorts slices by physical position, converts center-based MRD/LPS
 geometry and reconstructed pixel directions to NIfTI RAS, and writes one
@@ -39,9 +92,10 @@ source anatomy with pial vertices at intensity 3500 and white vertices at
 intensity 4095. The surface thickness control sets the in-plane dilation
 radius. A value of zero keeps only the projected vertices. A value of one
 retains the previous width. OpenRecon sends that volume back as
-`<source>_topofit_qc`. When **Keep original images** is enabled, a restamped
-`<source>_original` series is sent first, before TopoFit runs, so the scanner keeps
-it even when reconstruction fails.
+`<source>_topofit_surf` (`SequenceDescriptionAdditional = TopoFit_surf`). When
+**Keep original images** is enabled, restamped `<source>_original` copies of
+all received input series are sent first, before TopoFit runs, so the scanner
+keeps them even when reconstruction fails.
 
 When **Find cortical patches** is enabled, the workflow searches the middle
 of the cortical ribbon: `white + 0.5 * (pial - white)`.
@@ -65,7 +119,8 @@ quality search produces `NO_PATCH_MEETS_CRITERIA`, not a relaxed fallback.
 An orientation filter retains a connected part of one cortical bank. The
 reported center is an actual mid-surface vertex, not a centroid in CSF.
 The workflow returns a separate
-`<source>_topofit_patch_qc` series with each selected patch filled on the source
+`<source>_topofit_patches` (`SequenceDescriptionAdditional = TopoFit_patches`)
+series with each selected patch filled on the source
 grid (intensity 3000), its white boundary (2400), and its pial boundary (2700).
 A center ring shows the true in-plane normal component at physical scale (4095).
 A dot means that the normal points toward increasing slice positions. A cross
@@ -73,7 +128,7 @@ means that it points toward decreasing slice positions. This convention keeps
 a through-plane normal visible without drawing a false in-plane arrow. The
 result manifest stores the centers and normals in both NIfTI world RAS and
 patient LPH. QC image comments include LPH centers and Siemens signed plane
-angles up to the comment length limit. The separate `TopoFit_patch_table` series contains all
+angles up to the comment length limit. The separate `TopoFit_table` series contains all
 accepted patches.
 
 Patch IDs such as `LH01` and `RH03` appear beside their normal glyphs. They are
@@ -114,7 +169,9 @@ instead of failing; try a smaller radius. The manifest records `region` and
 mapped parcellation as `surf/lh.wang2015.annot` or `surf/lh.aparc.annot`. These
 are atlas estimates, not an individual's retinotopy or parcellation.
 
-With a named region, the scanner also receives a `_topofit_region_qc` series:
+With a named region, the scanner also receives a `_topofit_ROI_<region>` (or
+`_topofit_ROI` for long region names; `SequenceDescriptionAdditional = TopoFit_ROI_<region>`
+or `TopoFit_ROI`) series:
 the anatomy with the searched region drawn at 50% cortical depth (intensity
 3000) on the source grid, for each searched hemisphere. It is returned even when
 no patch is accepted, so the region can be checked against the anatomy. The run
@@ -155,7 +212,7 @@ hemispheres; 3 marks overlap. The mask keeps the source shape and affine.
 
 | GUI label | Parameter | Default | Meaning |
 | --- | --- | --- | --- |
-| Keep original images | `sendoriginal` | `true` | Return a restamped input series before TopoFit runs. |
+| Keep original images | `sendoriginal` | `true` | Return restamped copies of all received original series (including `INV1`, `INV2`, `UNI`, and `UNI-DEN` for MP2RAGE) before TopoFit runs. |
 | Inference device | `tfdevice` | `cuda` | Run on the scanner GPU or use CPU for compatibility testing. |
 | TopoFit model | `tfmodel` | `t1w_1mm` | Select the T1w or synthetic pretrained model. |
 | Conform input | `tfconform` | `true` | Resample internally to the model grid. |
@@ -231,18 +288,33 @@ https://github.com/simnibs/brainnet.
 
 ### Patch numbering and coordinate table
 
-The patch count accepts 1 to 100 per hemisphere. The mesh-edge radius accepts
-2 to 20 mm. A 2 mm radius is approximately a 4 mm diameter on a flat surface.
-The quality and overlap criteria can result in fewer patches than requested.
+The patch count accepts 1 to 100 per hemisphere and acts as an **upper limit**,
+not a guaranteed output count. The mesh-edge radius accepts 2 to 20 mm (a 10 mm
+radius is roughly a 20 mm diameter on a flat surface; a 2 mm radius is
+approximately a 4 mm diameter). Fewer patches than requested — including a
+single patch or none — are expected whenever candidates overlap (any candidate
+sharing a mesh vertex with a higher-ranked accepted patch is skipped), fail the
+RMS/area/coherence/ribbon-separation criteria, or are constrained to a small
+search region such as `wang2015:V1` at the default 10 mm radius. Phantoms
+lacking real cortical anatomy and folding commonly yield zero or very few
+acceptable patches. Reducing **Cortical patch radius** (for example to `5 mm`)
+typically allows more non-overlapping patches to fit inside small cortical
+regions such as V1.
 
 IDs start at `LH01` and `RH01` independently. Candidates are sorted by increasing
 `RMS plane-fit error + radius * (1 - normal coherence)`, then by seed face index
 for ties. Candidates that share vertices with an accepted patch are skipped.
 The score favors flat patches with consistent normals; it is not RMS alone.
 
-When patch search is enabled, `TopoFit_patch_table` returns all accepted patches
-as a paginated DICOM image series using the OpenMSK and MuscleMap report layout
-convention. Columns contain the patch ID, center coordinates in millimeters,
+When patch search is enabled, `TopoFit_table` returns all accepted patches
+as a paginated DICOM image series using the OpenMSK, MuscleMap, SynthSeg,
+QSMxT, and WhiteMatterLesions explicit-volume report convention (`DataRole =
+Segmentation`, `Keep_image_geometry = 0`, canonical LPS identity axes, stale
+source header/metadata stripped, and each page stored pre-rotated 180° for
+Siemens scanner display). A viewer that displays stored pixels without the
+scanner's display transform will show the table upside down; behavior under
+non-HFS patient or phantom registrations is not independently verified. Columns
+contain the patch ID, center coordinates in millimeters,
 the primary Siemens plane orientation, area, RMS error, and ranking score.
 Each nonempty batch has an additional page with all six equivalent ordered
 angle pairs. These descriptions refer to the same unoriented plane.

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 import json
 import logging
@@ -53,6 +54,17 @@ MP2RAGE_IDENTITY_META_KEYS = (
     "DicomImageType",
     "ImageTypeValue4",
 )
+# Per-image contrast keys use only structured contrast identifiers (excluding
+# scan-level ProtocolName/SequenceName and free-text ImageComments) so an
+# MP2RAGE protocol or comment mentioning UNI-DEN cannot misclassify INV1/INV2/UNI.
+MP2RAGE_CONTRAST_META_KEYS = (
+    "SeriesDescription",
+    "SequenceDescription",
+    "ImageType",
+    "DicomImageType",
+    "ImageTypeValue4",
+)
+MP2RAGE_NON_UNIDEN_TOKENS = ("inv1", "inv2", "t1map", "t1images")
 
 
 def _config_value(config, key: str, default, value_type: str):
@@ -136,10 +148,63 @@ def _normalized_identity_text(value) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
 
 
-def _image_identity_values(image) -> list[str]:
+def _decode_ice_minihead(raw: str) -> tuple[str, str] | None:
+    if not raw:
+        return None
+    try:
+        payload = base64.b64decode(raw, validate=True)
+    except Exception:
+        return None
+    try:
+        return payload.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        return payload.decode("latin-1"), "latin-1"
+
+
+def _minihead_string_value(minihead: str, key: str) -> str:
+    match = re.search(
+        rf'<ParamString\."{re.escape(key)}">\s*\{{\s*"((?:""|[^"])*)"\s*\}}',
+        minihead,
+    )
+    return match.group(1).replace('""', '"').strip() if match else ""
+
+
+def _minihead_array_values(minihead: str, key: str) -> list[str]:
+    match = re.search(
+        rf'^[ \t]*<ParamArray\."{re.escape(key)}">\s*\{{(.*?)^[ \t]*\}}[ \t\r]*$',
+        minihead,
+        flags=re.DOTALL | re.MULTILINE,
+    )
+    if not match:
+        return []
+    return [
+        token.replace('""', '"').strip()
+        for token in re.findall(
+            r'^[ \t]*\{\s*"((?:""|[^"])*)"\s*\}[ \t\r]*$',
+            match.group(1),
+            flags=re.MULTILINE,
+        )
+        if token.strip()
+    ]
+
+
+def _source_series_uid(image) -> str:
+    meta = _meta_from_image(image)
+    uid = _meta_text(meta, "SeriesInstanceUID")
+    if uid:
+        return uid
+    decoded = _decode_ice_minihead(_meta_text(meta, "IceMiniHead"))
+    if decoded:
+        return _minihead_string_value(decoded[0], "SeriesInstanceUID")
+    return ""
+
+
+def _image_identity_values(
+    image, keys: tuple[str, ...] = MP2RAGE_IDENTITY_META_KEYS
+) -> list[str]:
     meta = _meta_from_image(image)
     values = []
-    for key in MP2RAGE_IDENTITY_META_KEYS:
+    for key in keys:
         try:
             value = meta.get(key)
         except Exception:
@@ -148,24 +213,56 @@ def _image_identity_values(image) -> list[str]:
             values.extend(str(item) for item in value if item is not None)
         elif value is not None:
             values.append(str(value))
+    decoded = _decode_ice_minihead(_meta_text(meta, "IceMiniHead"))
+    if decoded:
+        minihead = decoded[0]
+        for key in keys:
+            embedded = _minihead_string_value(minihead, key)
+            if embedded:
+                values.append(embedded)
+            values.extend(_minihead_array_values(minihead, key))
     return values
+
+
+def _is_mp2rage_uni_den(contrast_values: list[str]) -> bool:
+    has_uniden = any("uniden" in value for value in contrast_values)
+    if not has_uniden:
+        return False
+    has_conflict = any(
+        token in value
+        for value in contrast_values
+        for token in MP2RAGE_NON_UNIDEN_TOKENS
+    )
+    return not has_conflict
 
 
 def _select_anatomical_input_images(images):
     """For an MP2RAGE stream, retain only its denoised uniform contrast."""
 
     images = list(images)
-    identities = [
-        [_normalized_identity_text(value) for value in _image_identity_values(image)]
+    detection_identities = [
+        [
+            _normalized_identity_text(value)
+            for value in _image_identity_values(image, MP2RAGE_IDENTITY_META_KEYS)
+        ]
         for image in images
     ]
-    if not any("mp2rage" in value for values in identities for value in values):
+    if not any(
+        "mp2rage" in value for values in detection_identities for value in values
+    ):
         return images
 
+    contrast_identities = [
+        [
+            _normalized_identity_text(value)
+            for value in _image_identity_values(image, MP2RAGE_CONTRAST_META_KEYS)
+        ]
+        for image in images
+    ]
     selected = [
         image
-        for image, values in zip(images, identities)
-        if any("uniden" in value for value in values)
+        for image, values in zip(images, contrast_identities)
+        if _is_mp2rage_uni_den(values)
     ]
     if not selected:
         raise ValueError(
@@ -358,6 +455,225 @@ def _series_description(image, fallback: str) -> str:
     )
 
 
+def _derived_series_description(
+    source_image, suffix: str, fallback: str = "mprage"
+) -> str:
+    base = _series_description(source_image, fallback)
+    max_base = max(0, 64 - len(suffix))
+    return f"{base[:max_base]}{suffix}"[:64]
+
+
+def _region_series_label(region_id: str) -> str:
+    """Return a concise scanner-friendly ROI label such as ROI_V1 or ROI."""
+    token = region_id.split(":", 1)[-1]
+    if token.startswith("lobe-"):
+        token = token[len("lobe-"):]
+    token = re.sub(r"[^A-Za-z0-9_]+", "_", token).strip("_")
+    if 1 <= len(token) <= 12:
+        return f"ROI_{token}"
+    return "ROI"
+
+
+def _sanitize_minihead_text(value: str) -> str:
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", str(value)).replace('"', "'").strip()
+
+
+def _matching_brace_offset(text: str, open_index: int) -> int | None:
+    in_string = False
+    depth = 0
+    index = open_index
+    length = len(text)
+    while index < length:
+        ch = text[index]
+        if ch == '"':
+            if in_string and index + 1 < length and text[index + 1] == '"':
+                index += 2
+                continue
+            in_string = not in_string
+        elif not in_string:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return index
+        index += 1
+    return None
+
+
+def _minihead_insertion_offset(minihead: str) -> int | None:
+    """Return the index inside the root XProtocol / ParamMap block for appends.
+
+    Handles both `<XProtocol> { <ParamMap.""> { ... } }` and
+    `<XProtocol> <ParamMap."DICOM"> { ... } </XProtocol>` layouts.
+    """
+    # Prefer the first top-level <ParamMap."..."> { ... } block (e.g. "" or "DICOM").
+    param_map_match = re.search(r'<ParamMap\."[^"]*">\s*\{', minihead)
+    if param_map_match:
+        close_index = _matching_brace_offset(minihead, param_map_match.end() - 1)
+        if close_index is not None:
+            return close_index
+    root_brace_match = re.search(r"<XProtocol>\s*\{", minihead)
+    if root_brace_match:
+        return _matching_brace_offset(minihead, root_brace_match.end() - 1)
+    close_tag = minihead.rfind("</XProtocol>")
+    if close_tag != -1:
+        return close_tag
+    return None
+
+
+def _insert_minihead_param(minihead: str, entry: str) -> str:
+    line_ending = "\r\n" if "\r\n" in minihead else "\n"
+    offset = _minihead_insertion_offset(minihead)
+    if offset is None:
+        return minihead.rstrip() + f"{line_ending}{entry}{line_ending}"
+    prefix = minihead[:offset].rstrip(" \t")
+    if not prefix.endswith(("\n", "\r")):
+        prefix += line_ending
+    return f"{prefix}  {entry}{line_ending}{minihead[offset:]}"
+
+
+def _encode_safe_for(value: str, encoding: str) -> str:
+    try:
+        value.encode(encoding)
+        return value
+    except UnicodeEncodeError:
+        return value.encode(encoding, errors="replace").decode(encoding)
+
+
+def _replace_or_insert_minihead_string(
+    minihead: str, name: str, value: str, encoding: str = "utf-8"
+) -> tuple[str, bool]:
+    clean = _encode_safe_for(_sanitize_minihead_text(value), encoding)
+    if not clean:
+        return minihead, False
+    pattern = re.compile(
+        rf'(<ParamString\."{re.escape(name)}">\s*\{{\s*)(?:"(?:""|[^"])*"|[^"\}}]*)(\s*\}})'
+    )
+    matches = list(pattern.finditer(minihead))
+    replacement_literal = f'"{clean}"'
+    if matches:
+        updated = pattern.sub(
+            lambda m: f"{m.group(1)}{replacement_literal}{m.group(2)}",
+            minihead,
+        )
+        return updated, updated != minihead
+    return (
+        _insert_minihead_param(minihead, f'<ParamString."{name}">\t{{ "{clean}" }}'),
+        True,
+    )
+
+
+def _replace_or_insert_minihead_long(
+    minihead: str, name: str, value: int
+) -> tuple[str, bool]:
+    value_text = str(int(value))
+    pattern = re.compile(
+        rf'(<ParamLong\."{re.escape(name)}">\s*\{{\s*)(-?\d*)(\s*\}})'
+    )
+    matches = list(pattern.finditer(minihead))
+    if matches:
+        updated = pattern.sub(
+            lambda m: f"{m.group(1)}{value_text}{m.group(3)}",
+            minihead,
+        )
+        return updated, updated != minihead
+    return (
+        _insert_minihead_param(minihead, f'<ParamLong."{name}">\t{{ {value_text} }}'),
+        True,
+    )
+
+
+def _replace_minihead_array_or_string(
+    minihead: str,
+    name: str,
+    tokens: list[str],
+    string_value: str,
+    encoding: str = "utf-8",
+) -> tuple[str, bool]:
+    clean_tokens = [
+        _encode_safe_for(_sanitize_minihead_text(t), encoding)
+        for t in tokens
+        if _sanitize_minihead_text(t)
+    ]
+    array_pattern = re.compile(
+        rf'^[ \t]*<ParamArray\."{re.escape(name)}">\s*\{{.*?^[ \t]*\}}[ \t\r]*$',
+        flags=re.DOTALL | re.MULTILINE,
+    )
+    if array_pattern.search(minihead) and clean_tokens:
+        line_ending = "\r\n" if "\r\n" in minihead else "\n"
+        token_lines = line_ending.join(f'    {{ "{t}" }}' for t in clean_tokens)
+
+        def replace_block(match):
+            block = match.group(0)
+            block = re.sub(
+                r"(<DefaultSize>\s*)\d+",
+                rf"\g<1>{len(clean_tokens)}",
+                block,
+            )
+            token_pattern = re.compile(
+                r'^[ \t]*\{\s*"(?:""|[^"])*"\s*\}[ \t]*(?:\r?\n|$)',
+                flags=re.MULTILINE,
+            )
+            if token_pattern.search(block):
+                first = True
+
+                def _sub_token(m):
+                    nonlocal first
+                    if first:
+                        first = False
+                        suffix = line_ending if m.group(0).endswith("\n") else ""
+                        return token_lines + suffix
+                    return ""
+
+                return token_pattern.sub(_sub_token, block)
+            return re.sub(
+                r"(^[ \t]*\}[ \t\r]*$)",
+                f"{token_lines}{line_ending}\\1",
+                block,
+                count=1,
+                flags=re.MULTILINE,
+            )
+
+        updated = array_pattern.sub(replace_block, minihead)
+        return updated, updated != minihead
+    return _replace_or_insert_minihead_string(minihead, name, string_value, encoding)
+
+
+def _patch_ice_minihead(
+    meta: ismrmrd.Meta,
+    string_fields: dict[str, str],
+    *,
+    long_fields: dict[str, int] | None = None,
+    array_or_string_fields: dict[str, tuple[list[str], str]] | None = None,
+) -> None:
+    """Keep embedded Siemens IceMiniHead aligned with Meta without corrupting bytes."""
+    decoded = _decode_ice_minihead(_meta_text(meta, "IceMiniHead"))
+    if decoded is None:
+        return
+    minihead, encoding = decoded
+    if "<Param" not in minihead:
+        return
+    changed = False
+    for name, value in string_fields.items():
+        if not value:
+            continue
+        minihead, did_change = _replace_or_insert_minihead_string(
+            minihead, name, value, encoding
+        )
+        changed = changed or did_change
+    for name, (tokens, string_value) in (array_or_string_fields or {}).items():
+        minihead, did_change = _replace_minihead_array_or_string(
+            minihead, name, tokens, string_value, encoding
+        )
+        changed = changed or did_change
+    for name, value in (long_fields or {}).items():
+        minihead, did_change = _replace_or_insert_minihead_long(minihead, name, value)
+        changed = changed or did_change
+    if changed:
+        meta["IceMiniHead"] = base64.b64encode(minihead.encode(encoding)).decode("ascii")
+
+
 def _strip_instance_identity(meta: ismrmrd.Meta) -> None:
     keys = {
         "SOPInstanceUID",
@@ -385,22 +701,93 @@ def _stamp_output(
     details: str = "",
     *,
     header=None,
+    sequence_description_additional: str | None = None,
+    product_token: str | None = None,
+    update_sequence_identity: bool = False,
 ) -> None:
+    explicit_header = header is not None
     header = copy.copy(source.getHead() if header is None else header)
     header.data_type = output.data_type
-    header.image_type = ismrmrd.IMTYPE_MAGNITUDE
+    if update_sequence_identity or header.image_type == 0:
+        header.image_type = ismrmrd.IMTYPE_MAGNITUDE
     header.image_series_index = series_index
     header.image_index = image_index + 1
+    if not explicit_header:
+        header.slice = image_index
     output.setHead(header)
 
     meta = _copy_meta(source)
     _strip_instance_identity(meta)
+    series_description = _sanitize_minihead_text(series_description)[:64]
+    uid_tail = series_uid.rsplit(".", 1)[-1][-8:]
+    series_grouping = f"{series_description[:38]}_{series_index}_{uid_tail}"
+    sop_uid = _new_series_uid()
+    storage_counters = {
+        "NumberInSeries": image_index + 1,
+        "ChronSliceNo": image_index,
+        "SliceNo": image_index,
+        "IsmrmrdSliceNo": image_index,
+        "AnatomicalSliceNo": image_index,
+        "ProtocolSliceNumber": image_index,
+    }
     meta["DataRole"] = "Image"
     meta["ImageProcessingHistory"] = processing_history
     meta["Keep_image_geometry"] = 1
     meta["SeriesInstanceUID"] = series_uid
-    meta["SeriesDescription"] = series_description[:64]
-    meta["SequenceDescriptionAdditional"] = "TopoFit"
+    meta["SOPInstanceUID"] = sop_uid
+    meta["SeriesDescription"] = series_description
+    meta["SeriesNumberRangeNameUID"] = series_grouping
+    for key, value in storage_counters.items():
+        meta[key] = str(value)
+    if update_sequence_identity:
+        meta["SequenceDescription"] = series_description
+        meta["ProtocolName"] = series_description
+        if sequence_description_additional:
+            meta["SequenceDescriptionAdditional"] = sequence_description_additional
+        array_or_string_fields: dict[str, tuple[list[str], str]] = {}
+        minihead_strings = {
+            "SeriesDescription": series_description,
+            "SequenceDescription": series_description,
+            "ProtocolName": series_description,
+            "SequenceDescriptionAdditional": sequence_description_additional or "",
+            "SeriesNumberRangeNameUID": series_grouping,
+            "SeriesInstanceUID": series_uid,
+            "SOPInstanceUID": sop_uid,
+        }
+        if product_token:
+            image_type = f"DERIVED\\PRIMARY\\M\\{product_token}"
+            meta["ImageType"] = image_type
+            meta["DicomImageType"] = image_type
+            meta["ImageTypeValue3"] = "M"
+            meta["ImageTypeValue4"] = product_token
+            meta["ComplexImageComponent"] = "MAGNITUDE"
+            minihead_strings["ComplexImageComponent"] = "MAGNITUDE"
+            array_or_string_fields["ImageType"] = (
+                ["DERIVED", "PRIMARY", "M", product_token],
+                image_type,
+            )
+            array_or_string_fields["ImageTypeValue3"] = (["M"], "M")
+            array_or_string_fields["ImageTypeValue4"] = (
+                [product_token],
+                product_token,
+            )
+        _patch_ice_minihead(
+            meta,
+            minihead_strings,
+            long_fields=storage_counters,
+            array_or_string_fields=array_or_string_fields,
+        )
+    else:
+        _patch_ice_minihead(
+            meta,
+            {
+                "SeriesDescription": series_description,
+                "SeriesNumberRangeNameUID": series_grouping,
+                "SeriesInstanceUID": series_uid,
+                "SOPInstanceUID": sop_uid,
+            },
+            long_fields=storage_counters,
+        )
     if warning:
         comment = f"{warning}; {details}" if details else warning
         meta["ImageComment"] = comment
@@ -419,7 +806,7 @@ def _new_series_uid() -> str:
 
 def _clone_original_series(images, series_index: int) -> list:
     series_uid = _new_series_uid()
-    description = f"{_series_description(images[0], 'mprage')}_original"
+    description = _derived_series_description(images[0], "_original")
     output = []
     for index, source in enumerate(images):
         clone = ismrmrd.Image.from_array(
@@ -450,7 +837,7 @@ def _format_flat_patch_comment(flat_patches) -> str:
         )
         if sum(len(part) + 2 for part in parts) > 8000:
             parts.pop()
-            parts.append("See TopoFit_patch_table for all patch coordinates and plane angles.")
+            parts.append("See TopoFit_table for all patch coordinates and plane angles.")
             break
     return "; ".join(parts)
 
@@ -513,7 +900,8 @@ def _render_patch_report_pages(flat_patches) -> list[np.ndarray]:
             if not rows:
                 draw.text((margin, y + line_height), "No patch met the quality criteria.", font=font, fill=240)
             draw.text((margin, height - 2 * line_height), RESEARCH_WARNING, font=font, fill=255)
-            # OpenMSK and MuscleMap use this orientation for scanner table images.
+            # OpenMSK, MuscleMap, SynthSeg, QSMxT, and WhiteMatterLesions use
+            # this 180-degree pre-rotation for scanner-displayed report tables.
             pages.append(np.rot90(np.asarray(canvas, dtype=np.uint16) * 16, 2).copy())
     return pages
 
@@ -524,33 +912,74 @@ def _patch_report_mrd_images(flat_patches, source_images, series_index: int) -> 
     page_count, height, width = volume.shape
     output = ismrmrd.Image.from_array(np.ascontiguousarray(volume), transpose=False)
     header = copy.copy(source_images[0].getHead())
+    header.channels = 1
     header.matrix_size[:] = (width, height, page_count)
     header.field_of_view[:] = (float(width), float(height), float(page_count))
     header.position[:] = (0.0, 0.0, 0.0)
     header.read_dir[:] = (1.0, 0.0, 0.0)
     header.phase_dir[:] = (0.0, 1.0, 0.0)
     header.slice_dir[:] = (0.0, 0.0, 1.0)
-    header.slice = 0
-    header.contrast = 0
+    if hasattr(header, "patient_table_position"):
+        header.patient_table_position[:] = (0.0, 0.0, 0.0)
+    for field in ("slice", "contrast", "phase", "repetition", "set", "average", "flags"):
+        setattr(header, field, 0)
     _stamp_output(
         output, source_images[0], series_index, 0, _new_series_uid(),
-        "TopoFit_patch_table", ["PYTHON", "TOPOFIT", "PATCH_TABLE"],
+        "TopoFit_table", ["PYTHON", "TOPOFIT", "PATCH_TABLE"],
         RESEARCH_WARNING,
         "Patch centers in patient LPH mm; Siemens signed plane angles in degrees. "
         "In-plane rotation unknown. "
         "LPH = left, posterior, head, equivalent to DICOM LPS.",
         header=header,
+        sequence_description_additional="TopoFit_table",
+        product_token="TOPOFIT_TABLE",
+        update_sequence_identity=True,
     )
     meta = _meta_from_image(output)
-    meta.pop("IceMiniHead", None)
+    stale_report_keys = {
+        "IceMiniHead",
+        "SOPInstanceUID",
+        "DicomJson",
+        "DicomEngineDimString",
+        "MFInstanceNumber",
+        "ImageTypeValue3",
+        "SegmentSourceGeometry",
+        "SegmentOutputGeometry",
+        "SegmentPostProcessing",
+        "SegmentPostProcessingChildRole",
+        "ExamDataRole",
+        "RescaleSlope",
+        "RescaleIntercept",
+        "RescaleType",
+        "PixelPaddingValue",
+        "PixelPaddingRangeLimit",
+        "ImageOrientationPatient",
+        "ImagePositionPatient",
+        "PatientPosition",
+    }
+    for key in list(meta.keys()):
+        if key in stale_report_keys or key.startswith("ReferencedGSPS"):
+            try:
+                del meta[key]
+            except Exception:
+                pass
+    meta["DataRole"] = "Segmentation"
     meta["Keep_image_geometry"] = "0"
     meta["partition_count"] = "1"
-    meta["ImageType"] = "DERIVED\\PRIMARY\\M\\TOPOFIT_PATCH_TABLE"
-    meta["DicomImageType"] = meta["ImageType"]
-    meta["ImageTypeValue3"] = "M"
-    meta["ImageTypeValue4"] = "TOPOFIT_PATCH_TABLE"
+    meta["NumberInSeries"] = "1"
     for key in ("slice_count", "NumberOfSlices", "ImagesInAcquisition"):
         meta[key] = str(page_count)
+    for key in (
+        "Actual3DImagePartNumber",
+        "Actual3DImaPartNumber",
+        "AnatomicalPartitionNo",
+        "AnatomicalSliceNo",
+        "ChronSliceNo",
+        "SliceNo",
+        "IsmrmrdSliceNo",
+        "ProtocolSliceNumber",
+    ):
+        meta[key] = "0"
     for key, values in (
         ("ImageRowDir", header.read_dir), ("ImageColumnDir", header.phase_dir),
         ("ImageSliceNormDir", header.slice_dir), ("SlicePosLightMarker", header.position),
@@ -579,6 +1008,9 @@ def _source_grid_mrd_images(
     description_suffix: str,
     processing_role: str,
     details: str,
+    *,
+    sequence_description_additional: str,
+    product_token: str,
 ) -> list:
     image = nib.load(str(image_path))
     volume_xyz = np.asarray(image.get_fdata(dtype=np.float32))
@@ -594,9 +1026,7 @@ def _source_grid_mrd_images(
         )
     volume_yxz = np.rint(volume_xyz.transpose((1, 0, 2))).astype(np.int16)
     series_uid = _new_series_uid()
-    description = (
-        f"{_series_description(source_images[0], 'mprage')}{description_suffix}"
-    )
+    description = _derived_series_description(source_images[0], description_suffix)
     output = []
     for index, source in enumerate(source_images):
         plane = np.ascontiguousarray(volume_yxz[:, :, index])
@@ -613,6 +1043,9 @@ def _source_grid_mrd_images(
             ["PYTHON", "BRAINNET", "TOPOFIT", processing_role],
             RESEARCH_WARNING,
             details,
+            sequence_description_additional=sequence_description_additional,
+            product_token=product_token,
+            update_sequence_identity=True,
         )
         output.append(derived)
     return output
@@ -636,9 +1069,11 @@ def _qc_mrd_images(
         qc_path,
         source_images,
         series_index,
-        "_topofit_qc",
+        "_topofit_surf",
         "SURFACE_QC",
         "; ".join(part for part in (patch_comment, sulcal_comment) if part),
+        sequence_description_additional="TopoFit_surf",
+        product_token="TOPOFIT_SURF",
     )
 
 
@@ -661,9 +1096,11 @@ def _patch_qc_mrd_images(
         patch_qc_path,
         source_images,
         series_index,
-        "_topofit_patch_qc",
+        "_topofit_patches",
         "PATCH_QC",
         details,
+        sequence_description_additional="TopoFit_patches",
+        product_token="TOPOFIT_PATCHES",
     )
 
 
@@ -675,15 +1112,18 @@ def _region_qc_mrd_images(
     flat_patches,
 ) -> list:
     region = REGIONS[region_id]
+    label = _region_series_label(region_id)
     return _source_grid_mrd_images(
         region_qc_path,
         source_images,
         series_index,
-        "_topofit_region_qc",
+        f"_topofit_{label}",
         "REGION_QC",
         f"TopoFit search region {region.id} ({region.name}) at 50% cortical depth; "
         f"fsaverage atlas estimate, not individual anatomy; "
         f"accepted cortical patches: {len(flat_patches)}",
+        sequence_description_additional=f"TopoFit_{label}",
+        product_token="TOPOFIT_ROI",
     )
 
 
@@ -737,13 +1177,86 @@ def _options_from_config(config) -> TopoFitOptions:
     return options
 
 
+def _ordered_original_images(images):
+    if len(images) < 2:
+        return list(images)
+    try:
+        ordered, _ = _ordered_images(images)
+        return ordered
+    except ValueError:
+        return sorted(
+            images,
+            key=lambda image: int(getattr(image.getHead(), "image_index", 0)),
+        )
+
+
+def _allocate_series_index(used: set[int]) -> int:
+    """Allocate the next unused unsigned 16-bit MRD image_series_index."""
+    candidate = (max(used) + 1) if used else 1
+    if candidate > 65535:
+        candidate = 1
+    for _ in range(65535):
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+        candidate = 1 if candidate >= 65535 else candidate + 1
+    raise ValueError("no free 16-bit MRD image_series_index values remain")
+
+
+def _group_images_by_series(
+    images, *, include_image_type: bool
+) -> dict[tuple, list]:
+    """Group MRD images into logical series, reconciling missing optional tags.
+
+    Images sharing a non-empty SeriesInstanceUID (such as Siemens concatenations)
+    merge into one series unless they carry explicitly conflicting non-empty
+    descriptions or ImageTypeValue4 contrast tokens.
+    """
+    uid_non_empty_desc: dict[tuple, set[str]] = {}
+    uid_non_empty_token: dict[tuple, set[str]] = {}
+    entries = []
+    for image in images:
+        header = image.getHead()
+        meta = _meta_from_image(image)
+        source_uid = _source_series_uid(image)
+        image_type = int(header.image_type) if include_image_type else 0
+        # Use explicit SeriesDescription (without SequenceDescription fallback)
+        # when reconciling within a shared SeriesInstanceUID so a missing
+        # SeriesDescription on some slices does not conflict with SequenceDescription.
+        raw_series_desc = _meta_text(meta, "SeriesDescription")
+        desc = raw_series_desc if source_uid else _series_description(image, "")
+        token = _meta_text(meta, "ImageTypeValue4")
+        entries.append((image, source_uid, int(header.image_series_index), image_type, desc, token))
+        if source_uid:
+            base_key = (source_uid, image_type)
+            if desc:
+                uid_non_empty_desc.setdefault(base_key, set()).add(desc)
+            if token:
+                uid_non_empty_token.setdefault(base_key, set()).add(token)
+
+    groups: dict[tuple, list] = {}
+    for image, source_uid, series_index, image_type, desc, token in entries:
+        if source_uid:
+            base_key = (source_uid, image_type)
+            descs = uid_non_empty_desc.get(base_key, set())
+            tokens = uid_non_empty_token.get(base_key, set())
+            resolved_desc = desc if len(descs) > 1 else (next(iter(descs)) if descs else "")
+            resolved_token = token if len(tokens) > 1 else (next(iter(tokens)) if tokens else "")
+            key = ("uid", source_uid, image_type, resolved_desc, resolved_token)
+        else:
+            key = ("index", series_index, image_type, desc, token)
+        groups.setdefault(key, []).append(image)
+    return groups
+
+
 def process(connection, config, metadata):
-    """Buffer reconstructed magnitude images, run TopoFit, and return QC series."""
+    """Buffer reconstructed MRD images, run TopoFit, and return QC series."""
 
     del metadata
     try:
         options = _options_from_config(config)
         send_original = _config_bool(config, "sendoriginal", DEFAULTS["sendoriginal"])
+        received_images = []
         magnitude_images = []
         skipped = 0
         for item in connection:
@@ -752,6 +1265,7 @@ def process(connection, config, metadata):
             if not isinstance(item, ismrmrd.Image):
                 skipped += 1
                 continue
+            received_images.append(item)
             if item.image_type not in (ismrmrd.IMTYPE_MAGNITUDE, 0):
                 skipped += 1
                 continue
@@ -759,34 +1273,43 @@ def process(connection, config, metadata):
 
         if not magnitude_images:
             raise ValueError("no magnitude MRD image series was received")
-        next_series_index = (
-            max(int(image.image_series_index) for image in magnitude_images) + 1
-        )
+        used_series_indices = {int(image.image_series_index) for image in received_images}
         selected_images = _select_anatomical_input_images(magnitude_images)
-        image_groups: dict[int, list] = {}
-        for image in selected_images:
-            image_groups.setdefault(int(image.image_series_index), []).append(image)
+        image_groups = _group_images_by_series(selected_images, include_image_type=False)
+        all_original_groups = _group_images_by_series(received_images, include_image_type=True)
+
         logging.info(
-            "TopoFit received %d series and skipped %d "
-            "non-magnitude/non-image messages",
+            "TopoFit received %d total image series (%d selected for surface "
+            "reconstruction) and skipped %d non-magnitude/non-image messages",
+            len(all_original_groups),
             len(image_groups),
             skipped,
         )
 
-        # The originals go back before TopoFit runs, as OpenMSK does, so the scanner
-        # keeps them when reconstruction fails.
+        # Validate selected inputs before sending anything so invalid streams
+        # fail closed. Then return all received original series (including all
+        # MP2RAGE contrasts such as INV1, INV2, UNI, and UNI-DEN) before
+        # TopoFit runs, so the scanner keeps them even if reconstruction fails.
         volumes = []
-        for source_series_index, images in sorted(image_groups.items()):
+        for group_index, images in enumerate(image_groups.values(), start=1):
             ordered, volume_xyz, affine = _mrd_series_to_nifti(images)
-            volumes.append((source_series_index, ordered, volume_xyz, affine))
-            if send_original:
-                originals = _clone_original_series(ordered, next_series_index)
-                _send_images(connection, originals, "restamped original")
-                next_series_index += 1
+            source_series_index = int(ordered[0].getHead().image_series_index)
+            volumes.append((group_index, source_series_index, ordered, volume_xyz, affine))
 
-        for source_series_index, ordered, volume_xyz, affine in volumes:
+        if send_original:
+            for images in all_original_groups.values():
+                ordered_originals = _ordered_original_images(images)
+                series_index = _allocate_series_index(used_series_indices)
+                originals = _clone_original_series(ordered_originals, series_index)
+                _send_images(
+                    connection,
+                    originals,
+                    f"restamped original ({_series_description(ordered_originals[0], str(series_index))})",
+                )
+
+        for group_index, source_series_index, ordered, volume_xyz, affine in volumes:
             pending_output: list[tuple[str, list]] = []
-            run_id = f"series-{source_series_index}-{uuid.uuid4().hex}"
+            run_id = f"series-{source_series_index}-{group_index}-{uuid.uuid4().hex}"
             run_dir = WORKSPACE / run_id
             run_dir.mkdir(parents=True, exist_ok=False)
             input_path = run_dir / "input_mprage.nii.gz"
@@ -800,38 +1323,36 @@ def process(connection, config, metadata):
             qc_images = _qc_mrd_images(
                 Path(result.qc_image),
                 ordered,
-                next_series_index,
+                _allocate_series_index(used_series_indices),
                 result.flat_patches,
                 result.sulci,
                 patch_search_enabled=options.find_flat_patches,
             )
             pending_output.append(("TopoFit QC", qc_images))
-            next_series_index += 1
             if result.patch_qc_image:
                 patch_qc_images = _patch_qc_mrd_images(
                     Path(result.patch_qc_image),
                     ordered,
-                    next_series_index,
+                    _allocate_series_index(used_series_indices),
                     result.flat_patches,
                 )
                 pending_output.append(("TopoFit patch QC", patch_qc_images))
-                next_series_index += 1
             if result.region_qc_image:
                 region_qc_images = _region_qc_mrd_images(
                     Path(result.region_qc_image),
                     ordered,
-                    next_series_index,
+                    _allocate_series_index(used_series_indices),
                     options.patch_search_region,
                     result.flat_patches,
                 )
                 pending_output.append(("TopoFit region QC", region_qc_images))
-                next_series_index += 1
             if options.find_flat_patches:
                 report_images = _patch_report_mrd_images(
-                    result.flat_patches, ordered, next_series_index,
+                    result.flat_patches,
+                    ordered,
+                    _allocate_series_index(used_series_indices),
                 )
                 pending_output.append(("TopoFit patch table", report_images))
-                next_series_index += 1
             # Sent per series, so a later series' failure cannot discard these.
             for label, images in pending_output:
                 _send_images(connection, images, label)

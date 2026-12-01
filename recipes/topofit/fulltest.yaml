@@ -5,7 +5,7 @@
 # on CPU and can take several minutes on a CPU-only release runner.
 
 name: topofit
-version: "0.8.0"
+version: "0.9.0"
 
 required_files:
   - dataset: ds000001
@@ -151,6 +151,7 @@ tests:
 
   - name: Real TopoFit CPU workflow
     description: Run the pinned BrainNet model from T1w input through validated surfaces and source-grid QC.
+    timeout: 600
     command: |
       topofit-openrecon "${t1w}" "${output_dir}/real" --device cpu --find-flat-patches --find-sulcal-middepth --overlay-thickness 0
     validate:
@@ -218,6 +219,7 @@ tests:
 
   - name: Real TopoFit V1 patch search
     description: Search only the Wang 2015 V1 estimate and prove every patch lies in mapped V1 at the posterior, medial occipital pole.
+    timeout: 600
     command: |
       topofit-openrecon "${t1w}" "${output_dir}/v1" --device cpu --find-flat-patches --patch-region wang2015:V1
       PYTHONPATH=/opt/code/python-ismrmrd-server python3 -c "
