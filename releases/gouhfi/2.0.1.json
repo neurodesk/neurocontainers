@@ -1,0 +1,12 @@
+{
+  "apps": {
+    "gouhfi 2.0.1": {
+      "version": "20261201",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation"
+  ]
+}
