@@ -1,12 +1,13 @@
 variables:
-  upstream_commit: 1eb71b642bcd3b6c92dbf65e4b69c8cf52847205
+  upstream_tag: "2.0.1"
+  upstream_version: "2.0.1"
   torch_version: "2.7.1"
   antspyx_version: "0.6.3"
   antspynet_version: "0.3.2"
   model_commit: f960cce2857f67f682b7382f67be3efd17182029
 
 name: gouhfi
-version: "0.1.0"
+version: "2.0.1"
 architectures:
   - x86_64
   - aarch64
@@ -28,16 +29,18 @@ structured_readme:
       doi={10.48550/arXiv.2505.11445}
     }
 auto_update:
-  container_version: false
+  container_version: upstream
   method: sources
   sources:
   - id: upstream
-    method: github_commit
+    method: github_release
     repo: mafortin/GOUHFI
-    ref: HEAD
     target:
-      variable: upstream_commit
-      fulltest_variable: upstream_commit
+      variable: upstream_tag
+      value: tag
+      fulltest_variable: upstream_tag
+      variables:
+        upstream_version: version
   - id: torch
     dependency: true
     method: pypi
@@ -94,7 +97,7 @@ build:
         - bash -c "source activate base && python -m pip install --no-cache-dir torch=={{ context.torch_version }} torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128"
     - run:
         - cd /opt
-        - git clone https://github.com/mafortin/GOUHFI.git && git -C /opt/GOUHFI checkout {{ context.upstream_commit }}
+        - git clone --depth 1 --branch {{ context.upstream_tag }} https://github.com/mafortin/GOUHFI.git
         - cd GOUHFI
         - CMAKE_BUILD_PARALLEL_LEVEL=2 j=2 python -m pip install --no-cache-dir 'antspyx=={{ context.antspyx_version }}' 'antspynet=={{ context.antspynet_version }}' -e .
         - python -m pip check
@@ -137,6 +140,18 @@ build:
         - printf '%s  %s\n' "$model_sha256" '{{ get_file("gouhfi_2p0_parc.zip") }}' | sha256sum --check --status
         - unzip {{ get_file("gouhfi_2p0_parc.zip") }}
         - echo '{{ context.model_commit }}' > .neurocontainers-model-commit
+
+deploy:
+  bins:
+    - run_gouhfi
+    - run_brain_extraction
+    - run_conforming
+    - run_preprocessing
+    - run_labels_reordering
+    - run_renaming
+    - run_add_label
+    - run_vol_extraction
+    - run_label_modif
 
 domains:
   - neuroimaging
