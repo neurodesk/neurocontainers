@@ -32,7 +32,7 @@ tests:
     command: "python --version"
     expected_exit_code: 0
   - name: GOUHFI distribution metadata is installed
-    command: "python -c \"import importlib.metadata as m; print(m.version('gouhfi'))\""
+    command: "python -c \"import importlib.metadata as m; v = m.version('gouhfi'); assert v == '${upstream_version}', v; print(v)\""
     expected_output_contains: "${upstream_version}"
   - name: GOUHFI imports from the installed source tree
     command: "python -c \"import data_utils; assert data_utils.__file__.startswith('/opt/GOUHFI/'); print(data_utils.__file__)\""
@@ -53,7 +53,7 @@ tests:
     command: "python -m pip check"
     expected_output_contains: "No broken requirements found"
   - name: GOUHFI source tag matches the recipe
-    command: "git -c safe.directory=/opt/GOUHFI -C /opt/GOUHFI describe --tags --exact-match"
+    command: "git -c safe.directory=/opt/GOUHFI -C /opt/GOUHFI tag --points-at HEAD | grep -Fx '${upstream_tag}'"
     expected_output_contains: "${upstream_tag}"
   - name: ANTsPy version matches the tracked dependency
     command: "python -c \"from importlib.metadata import version; print(version('antspyx'))\""
