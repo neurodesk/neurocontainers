@@ -30,6 +30,7 @@ unless --container names one explicitly; see workflows/TESTING.md.
 import argparse
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -124,6 +125,12 @@ class TestSuiteResult:
     skipped: int = 0
     duration: float = 0.0
     results: list[TestResult] = field(default_factory=list)
+
+
+def host_architecture() -> str:
+    """The host CPU as recipes name it: x86_64 or aarch64."""
+    machine = platform.machine().lower()
+    return {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
 
 
 def default_releases_dir() -> Path | None:
@@ -903,6 +910,18 @@ def run_test_suite(
         tests = [t for t in tests if pattern.search(t.get("name", ""))]
     if test_names is not None:
         tests = [t for t in tests if t.get("name", "") in test_names]
+    # A test may name the architectures it applies to, e.g. a feature only
+    # built for x86_64. Containers run natively, so the host is the target.
+    machine = host_architecture()
+    applicable = [t for t in tests if machine in t.get("architectures", [machine])]
+    skipped = len(tests) - len(applicable)
+    if verbose:
+        for test in tests:
+            if test not in applicable:
+                console.print(
+                    f"  [yellow]SKIP[/] {test.get('name', 'Unnamed test')} ({', '.join(test['architectures'])} only)"
+                )
+    tests = applicable
 
     # Run tests
     results = []
@@ -995,6 +1014,7 @@ def run_test_suite(
         total=len(results),
         passed=passed,
         failed=failed,
+        skipped=skipped,
         duration=duration,
         results=results,
     )

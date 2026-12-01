@@ -969,3 +969,32 @@ exec "$@"
     assert result.passed, result.stderr or result.message
     assert (tmp_path / "output").read_text() == "fixture"
     assert len(checked) == 3
+
+
+def test_tests_for_other_architectures_are_skipped(
+    tmp_path, host_health, monkeypatch
+) -> None:
+    monkeypatch.setattr(run_tests, "host_architecture", lambda: "aarch64")
+    yaml_path = _write_host_suite(tmp_path / "arch.yaml")
+    suite = yaml.safe_load(yaml_path.read_text())
+    suite["tests"] = [
+        {"name": "x86 only", "architectures": ["x86_64"], "command": "false"},
+        {"name": "everywhere", "command": "true"},
+    ]
+    yaml_path.write_text(yaml.safe_dump(suite))
+    ran = []
+    monkeypatch.setattr(
+        run_tests,
+        "run_single_test",
+        lambda test, **_: (
+            ran.append(test["name"])
+            or run_tests.TestResult(name=test["name"], passed=True, duration=0)
+        ),
+    )
+
+    result = run_tests.run_test_suite(
+        yaml_path, tmp_path, tmp_path, container_override="/bin/true"
+    )
+
+    assert ran == ["everywhere"]
+    assert (result.passed, result.failed, result.skipped) == (1, 0, 1)

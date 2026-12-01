@@ -1,5 +1,6 @@
 """Require update ownership for dependencies installed by the OpenRecon macro."""
 
+import re
 from pathlib import Path
 
 import yaml
@@ -43,16 +44,27 @@ OPENRECON_SOURCES = (
 )
 
 
-def uses_openrecon(recipe: dict) -> bool:
+X86_64_ONLY = re.compile(r"""\s*arch\s*==\s*(["'])x86_64\1\s*""")
+
+
+def openrecon_includes(recipe: dict) -> list[bool]:
+    """Each OpenRecon macro include, and whether a condition limits it to x86_64.
+
+    The condition may sit on the include itself or on an enclosing group or
+    macro include.
+    """
     root = Path(__file__).resolve().parents[1] / "macros"
     visited = set()
+    found = []
 
-    def walk(directives: list) -> bool:
+    def walk(directives: list, x86_64_only: bool) -> None:
         for directive in directives:
             if not isinstance(directive, dict):
                 continue
-            if walk(directive.get("group", [])):
-                return True
+            limited = x86_64_only or bool(
+                X86_64_ONLY.fullmatch(str(directive.get("condition", "")))
+            )
+            walk(directive.get("group", []), limited)
             include = directive.get("include")
             if not isinstance(include, str):
                 continue
@@ -60,22 +72,35 @@ def uses_openrecon(recipe: dict) -> bool:
             if not path.is_relative_to(root) or path in visited:
                 continue
             if path == root / "openrecon/neurodocker.yaml":
-                return True
+                found.append(limited)
+                continue
             visited.add(path)
             if path.is_file():
                 macro = yaml.safe_load(path.read_text())
-                if walk(macro.get("directives", [])):
-                    return True
-        return False
+                walk(macro.get("directives", []), limited)
 
-    return walk(recipe.get("build", {}).get("directives", []))
+    walk(recipe.get("build", {}).get("directives", []), False)
+    return found
+
+
+def uses_openrecon(recipe: dict) -> bool:
+    return bool(openrecon_includes(recipe))
 
 
 def validate_openrecon_policy(recipe: dict) -> None:
-    if not uses_openrecon(recipe):
+    includes = openrecon_includes(recipe)
+    if not includes:
         return
-    if recipe.get("architectures") != ["x86_64"]:
-        raise ValueError("OpenRecon containers support x86_64 only")
+    # OpenRecon runs on x86_64 scanner hosts. A recipe that also builds for
+    # aarch64 must leave OpenRecon out of that image.
+    architectures = recipe.get("architectures") or []
+    if architectures != ["x86_64"] and (
+        "x86_64" not in architectures or not all(includes)
+    ):
+        raise ValueError(
+            "OpenRecon containers support x86_64 only; other architectures need "
+            'condition: arch == "x86_64" on the OpenRecon include'
+        )
     policy = recipe.get("auto_update") or {}
     if policy.get("method") != "sources":
         raise ValueError("OpenRecon requires explicit shared dependency sources")

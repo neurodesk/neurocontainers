@@ -210,6 +210,11 @@ container: toolname_1.0.0_20250101.simg
 pin_container: true
 ```
 
+A test for a feature built on only some architectures lists them, e.g.
+`architectures: [x86_64]`; other hosts skip it. OpenRecon is x86_64-only:
+a multi-architecture recipe puts `condition: arch == "x86_64"` on the
+OpenRecon include and on its tests.
+
 ### Testing Guidance
 
 - Prefer tests that exercise shared builder behavior, workflow contracts, schema validation, or real container/runtime behavior.
