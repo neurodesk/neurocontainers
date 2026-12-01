@@ -1,6 +1,7 @@
 name: gouhfi
-version: "0.1.0"
-upstream_commit: 1eb71b642bcd3b6c92dbf65e4b69c8cf52847205
+version: "2.0.1"
+upstream_tag: "2.0.1"
+upstream_version: "2.0.1"
 torch_version: "2.7.1"
 antspyx_version: "0.6.3"
 antspynet_version: "0.3.2"
@@ -31,8 +32,8 @@ tests:
     command: "python --version"
     expected_exit_code: 0
   - name: GOUHFI distribution metadata is installed
-    command: "python -c \"import importlib.metadata as m; assert m.version('gouhfi'); print(m.version('gouhfi'))\""
-    expected_exit_code: 0
+    command: "python -c \"import importlib.metadata as m; print(m.version('gouhfi'))\""
+    expected_output_contains: "${upstream_version}"
   - name: GOUHFI imports from the installed source tree
     command: "python -c \"import data_utils; assert data_utils.__file__.startswith('/opt/GOUHFI/'); print(data_utils.__file__)\""
     expected_exit_code: 0
@@ -51,9 +52,9 @@ tests:
   - name: Installed dependency compatibility
     command: "python -m pip check"
     expected_output_contains: "No broken requirements found"
-  - name: GOUHFI source commit matches the recipe
-    command: "git -c safe.directory=/opt/GOUHFI -C /opt/GOUHFI rev-parse HEAD"
-    expected_output_contains: "${upstream_commit}"
+  - name: GOUHFI source tag matches the recipe
+    command: "git -c safe.directory=/opt/GOUHFI -C /opt/GOUHFI describe --tags --exact-match"
+    expected_output_contains: "${upstream_tag}"
   - name: ANTsPy version matches the tracked dependency
     command: "python -c \"from importlib.metadata import version; print(version('antspyx'))\""
     expected_output_contains: "${antspyx_version}"
