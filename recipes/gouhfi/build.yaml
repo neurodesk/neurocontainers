@@ -141,6 +141,18 @@ build:
         - unzip {{ get_file("gouhfi_2p0_parc.zip") }}
         - echo '{{ context.model_commit }}' > .neurocontainers-model-commit
 
+deploy:
+  bins:
+    - run_gouhfi
+    - run_brain_extraction
+    - run_conforming
+    - run_preprocessing
+    - run_labels_reordering
+    - run_renaming
+    - run_add_label
+    - run_vol_extraction
+    - run_label_modif
+
 domains:
   - neuroimaging
 categories:
