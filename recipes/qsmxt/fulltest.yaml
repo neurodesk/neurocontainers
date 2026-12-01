@@ -3,7 +3,7 @@ version: "12.2.0"
 upstream_version: "12.2.0"
 qsmxt_source_sha256: "a79c00ef114fa72204f37b94bc3a40703cc6f388b925033eec90181fc9b449b0"
 rust_version: "1.100.0"
-native_build_script_sha256: dfe543ccff870a5bdf8b71ae269d8e40d57791bfef10832fa053bb903f712eed
+native_build_script_sha256: afb1d6bd8bd223a6798fc4c0fc70a088ca00710d571bd51adbf0afc18f2ddd82
 qsm_core_commit: "dff62e20144fb9c79a31b88ae7b1617010b49282"
 niimath_version: "1.0.20261016"
 
@@ -82,6 +82,7 @@ tests:
       grep -i dcm2niix "${output_dir}/dcm2niix-version.txt"
 
   - name: niimath release version
+    architectures: [x86_64]
     command: niimath --version
     expected_output_contains: "${niimath_version}"
 
@@ -110,6 +111,7 @@ tests:
     expected_output_contains: "${upstream_version}"
 
   - name: T2 star fitting and scanner display
+    architectures: [x86_64]
     description: Fit synthetic echoes and verify millisecond scaling and a shared robust window
     script: |
       set -euo pipefail
@@ -167,6 +169,7 @@ tests:
       PYCODE
 
   - name: GRE source separation and scanner maps
+    architectures: [x86_64]
     description: Run both GRE-only methods on synthetic echoes and verify source maps and scanner units
     script: |
       set -euo pipefail
@@ -245,6 +248,7 @@ tests:
       PYCODE
 
   - name: SMWI scanner maps
+    architectures: [x86_64]
     description: Select SMWI in OpenRecon and verify both QSMxT contrasts reach the scanner window
     script: |
       set -euo pipefail
@@ -322,6 +326,7 @@ tests:
       PYCODE
 
   - name: SWI scanner window
+    architectures: [x86_64]
     description: Verify integer windows shared by tissue and empty slices
     script: |
       set -euo pipefail
@@ -368,6 +373,7 @@ tests:
       PYCODE
 
   - name: OpenRecon algorithm coverage
+    architectures: [x86_64]
     description: Compare GUI algorithm choices with the installed QSMxT CLI
     script: |
       set -euo pipefail
@@ -461,7 +467,9 @@ tests:
       import socket
       import sys
 
-      assert platform.system() == "Linux" and platform.machine() == "x86_64"
+      assert platform.system() == "Linux"
+      # seccomp's audit architecture and the socket syscall number differ by ISA.
+      audit_arch, socket_syscall = {"x86_64": (0xc000003e, 41), "aarch64": (0xc00000b7, 198)}[platform.machine()]
       class Filter(ctypes.Structure):
           _fields_ = [("code", ctypes.c_ushort), ("jt", ctypes.c_ubyte),
                       ("jf", ctypes.c_ubyte), ("k", ctypes.c_uint)]
@@ -469,10 +477,10 @@ tests:
           _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(Filter))]
       instructions = (Filter * 10)(
           Filter(0x20, 0, 0, 4),
-          Filter(0x15, 1, 0, 0xc000003e),
+          Filter(0x15, 1, 0, audit_arch),
           Filter(0x06, 0, 0, 0x80000000),
           Filter(0x20, 0, 0, 0),
-          Filter(0x15, 0, 4, 41),
+          Filter(0x15, 0, 4, socket_syscall),
           Filter(0x20, 0, 0, 16),
           Filter(0x15, 1, 0, socket.AF_INET),
           Filter(0x15, 0, 1, socket.AF_INET6),
@@ -518,6 +526,7 @@ tests:
       PYCODE
 
   - name: OpenRecon server entrypoints
+    architectures: [x86_64]
     description: Verify the OpenRecon server and deployed qsmxt module are present
     script: |
       set -euo pipefail
@@ -528,6 +537,7 @@ tests:
       test -f /opt/code/python-ismrmrd-server/OpenReconREADME.md
 
   - name: OpenRecon label contract
+    architectures: [x86_64]
     description: Verify the installed OpenRecon metadata exposes the expected qsmxt controls
     script: |
       set -euo pipefail
@@ -637,6 +647,7 @@ tests:
       PY
 
   - name: regional QSM table report
+    architectures: [x86_64]
     description: Render native-shaped regional TSV values and validate the installed explicit-volume MRD report
     script: |
       set -euo pipefail
@@ -679,6 +690,7 @@ tests:
 
 
   - name: GRE echo alignment configuration
+    architectures: [x86_64]
     description: Verify the installed GRE motion configuration forces alignment and preserves advanced settings
     script: |
       set -euo pipefail
@@ -721,6 +733,7 @@ tests:
       PY
 
   - name: OpenRecon bridge imports and display scaling
+    architectures: [x86_64]
     description: Verify the Python bridge imports with runtime dependencies and preserves scanner display scaling
     script: |
       set -euo pipefail
@@ -751,6 +764,7 @@ tests:
       PY
 
   - name: OpenRecon bridge sends derived QSM images
+    architectures: [x86_64]
     description: Select GRE sources among processed products and return originals and QSM images
     timeout: 180
     script: |
@@ -931,6 +945,7 @@ tests:
       PY
 
   - name: 3D EPI dual polarity preprocessing
+    architectures: [x86_64]
     description: Verify niimath motion correction, phase matching, complex averaging, oblique geometry, optional NLM and QSM reconstruction without FSL or Nipype
     command: python /opt/qsmxt/verify_ep3d_runtime.py
 
@@ -950,11 +965,13 @@ tests:
     expected_output_contains: Packaged offline SynthSeg v2 delineated ventricles on MNI anatomy
 
   - name: All outputs follow effective echo count
+    architectures: [x86_64]
     description: Run the real MRD adapter and native engine for one, two, and three echoes and verify returned maps
     command: PYTHONPATH=/opt/code/python-ismrmrd-server python /opt/qsmxt/verify_output_echoes.py
     expected_output_contains: All returns compatible maps at one and two echoes and retains T2*/R2* at three echoes
 
   - name: Preferred input falls back to ND
+    architectures: [x86_64]
     description: Verify native MRD fallback, preferred and unmarked inputs, selection errors, and original returns
     command: PYTHONPATH=/opt/code/python-ismrmrd-server python /opt/qsmxt/verify_output_echoes.py --nd-fallback
     expected_output_contains: ND fallback returns finite nonzero maps with actual input labels and preserves originals

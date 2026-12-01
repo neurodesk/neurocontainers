@@ -16,6 +16,20 @@ This document describes how container tests are defined, executed locally, and a
 - **`workflows/reporting.py`** turns JSON summaries into PR-friendly Markdown — `build_comment` for inline issue comments, `build_report` for the full report, and `build_aggregate_summary` for the matrix roll-up. It is the single source of report formatting; `test_runner.py`, `release_test_runner.py`, and `full_container_test.py` all call into it. GitHub Actions uploads both the JSON and Markdown outputs as artifacts.
 - **`workflows/summarize_deploy_results.py`** parses the builtin `test_deploy.sh` output into a bins/path tree used by the same reports.
 
+## Architecture-specific tests
+
+A test can list the architectures it applies to. Containers run natively, so
+the runner compares this list with the host and counts other tests as skipped:
+
+```yaml
+- name: OpenRecon server entrypoints
+  architectures: [x86_64]
+  command: python /opt/code/python-ismrmrd-server/main.py -h
+```
+
+Use it for features a recipe builds on only some architectures, such as
+OpenRecon, which must be limited to x86_64 with `condition: arch == "x86_64"`.
+
 ## File assertions
 
 A fulltest entry may declare `validate` as a list of non-empty assertion mappings.

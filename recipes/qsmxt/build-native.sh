@@ -15,7 +15,7 @@ mkdir "$build_root/source" "$build_root/toolchain"
 tar -xzf "$source_archive" --strip-components=1 -C "$build_root/source"
 tar -xJf "$rust_archive" --strip-components=1 -C "$build_root/toolchain"
 "$build_root/toolchain/install.sh" --prefix="$build_root/rust" --disable-ldconfig \
-    --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu
+    --components=rustc,cargo,rust-std-"$(uname -m)"-unknown-linux-gnu
 export PATH="$build_root/rust/bin:$PATH"
 export CARGO_HOME="$build_root/cargo"
 export CARGO_TARGET_DIR="$build_root/target"

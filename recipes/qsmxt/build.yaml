@@ -14,6 +14,7 @@ copyright:
     url: https://github.com/ANTsX/ANTsPy/blob/master/LICENSE
 architectures:
   - x86_64
+  - aarch64
 
 variables:
   openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
@@ -23,9 +24,10 @@ variables:
   upstream_version: "12.2.0"
   qsmxt_source_sha256: "a79c00ef114fa72204f37b94bc3a40703cc6f388b925033eec90181fc9b449b0"
   qsm_core_commit: "dff62e20144fb9c79a31b88ae7b1617010b49282"
-  native_build_script_sha256: dfe543ccff870a5bdf8b71ae269d8e40d57791bfef10832fa053bb903f712eed
+  native_build_script_sha256: afb1d6bd8bd223a6798fc4c0fc70a088ca00710d571bd51adbf0afc18f2ddd82
   rust_version: "1.100.0"
   rust_x86_64_sha256: "98ee6bec240e1cfe944f17e7092412dc5ef6e008484bb668c6936d35a7d15acd"
+  rust_aarch64_sha256: "a21f6a21818df07c1e2e7addb570af5444b3fa9dd61e3a207f4fb1c5a5e665c9"
   qsmxt_x86_64_sha256: "aa8b4789503e077cac02463d340ee28bc821340431ff7e845a3a9e21cbab9b56"
   qsmxt_aarch64_url: "https://github.com/QSMxT/QSMxT/releases/download/v12.2.0/qsmxt-v12.2.0-aarch64-unknown-linux-gnu.tar.gz"
   qsmxt_aarch64_sha256: "df76a6a5b6aa326b7b36ca4cdca66fdf8f178f626738f07ceaf0a39eb7108c6b"
@@ -34,12 +36,22 @@ variables:
   model_revision: 317cae43d809ba8d3a474d56692e6d0190b65cb0
   niimath_version: "1.0.20261016"
   niimath_sha256: 0e5c48c7c301490d259c3e83ea213bfac8f3b0a28acc6a2e842ce25b474cfdc0
+  # The aarch64 release has no dcm2niix, and dcm2niix publishes no Linux ARM
+  # binary, so aarch64 builds the version the x86_64 QSMxT release bundles.
+  dcm2niix_version: "1.0.20260724"
+  dcm2niix_source_sha256: be6478b15aaf1e0c396df242e272a6a695966dc916672f519844ad1682b59e59
   antspyx_version: "0.6.3"
   qsmxt_tarball:
     try:
       - value: qsmxt_x86_64_tar_gz
         condition: arch == "x86_64"
       - value: qsmxt_aarch64_tar_gz
+        condition: arch == "aarch64"
+  rust_toolchain_file:
+    try:
+      - value: rust_toolchain
+        condition: arch == "x86_64"
+      - value: rust_toolchain_aarch64
         condition: arch == "aarch64"
 
 auto_update:
@@ -88,6 +100,12 @@ auto_update:
     url: https://static.rust-lang.org/dist/rust-{{ context.rust_version }}-x86_64-unknown-linux-gnu.tar.xz
     target:
       variable: rust_x86_64_sha256
+  - id: rust_toolchain_aarch64
+    dependency: true
+    method: http_digest
+    url: https://static.rust-lang.org/dist/rust-{{ context.rust_version }}-aarch64-unknown-linux-gnu.tar.xz
+    target:
+      variable: rust_aarch64_sha256
   - id: openrecon_ismrmrd
     dependency: true
     method: github_release
@@ -128,6 +146,20 @@ auto_update:
       fulltest_variable: niimath_version
       variables:
         niimath_sha256: sha256
+  - id: dcm2niix
+    dependency: true
+    method: github_release
+    repo: rordenlab/dcm2niix
+    version_regex: v?(?P<version>\d+\.\d+\.\d+)
+    target:
+      variable: dcm2niix_version
+      value: version
+  - id: dcm2niix_source
+    dependency: true
+    method: http_digest
+    url: https://github.com/rordenlab/dcm2niix/archive/refs/tags/v{{ context.dcm2niix_version }}.tar.gz
+    target:
+      variable: dcm2niix_source_sha256
   - id: antspyx
     dependency: true
     method: pypi
@@ -156,17 +188,54 @@ build:
         - python-is-python3
         - python3-pip
 
+    # OpenRecon runs on x86_64 scanner hosts, so the aarch64 image packages
+    # QSMxT itself without the OpenRecon server or its 3D EPI preprocessing.
     - variables:
         openrecon_ubuntu_version: "24.04"
 
-    - include: macros/openrecon/neurodocker.yaml
-    - include: macros/ep3d/helpers.yaml
+    - condition: arch == "x86_64"
+      include: macros/openrecon/neurodocker.yaml
+    - condition: arch == "x86_64"
+      include: macros/ep3d/helpers.yaml
+
+    # The runtime checks use these; on x86_64 the OpenRecon macro installs them.
+    - condition: arch == "aarch64"
+      install:
+        - python3-nibabel
+        - python3-numpy
+        - python3-scipy
 
     - workdir: /opt/qsmxt
 
     - run:
         - tar -xzf {{ get_file(context.qsmxt_tarball) }} -C /opt/qsmxt
-        - chmod +x /opt/qsmxt/qsmxt /opt/qsmxt/dcm2niix
+        - chmod +x /opt/qsmxt/qsmxt
+
+    - condition: arch == "x86_64"
+      run:
+        - chmod +x /opt/qsmxt/dcm2niix
+
+    # The aarch64 release archive has no dcm2niix. Build the same version with
+    # the JPEG 2000 and JPEG-LS support the bundled x86_64 binary reports.
+    # On x86_64 the OpenRecon macro already provides the compilers, CMake and
+    # git that this build and the native QSMxT build need.
+    - condition: arch == "aarch64"
+      install:
+        - build-essential
+        - cmake
+        - git
+        - libopenjp2-7-dev
+        - pkg-config
+
+    - condition: arch == "aarch64"
+      run:
+        - mkdir -p /tmp/dcm2niix
+        - tar -xzf {{ get_file("dcm2niix_source") }} --strip-components=1 -C /tmp/dcm2niix
+        - cmake -S /tmp/dcm2niix -B /tmp/dcm2niix/build -DCMAKE_BUILD_TYPE=Release -DUSE_OPENJPEG=System -DUSE_JPEGLS=ON
+        - cmake --build /tmp/dcm2niix/build --parallel {{ parallel_jobs }}
+        - install -m 755 /tmp/dcm2niix/build/bin/dcm2niix /opt/qsmxt/dcm2niix
+        - install -m 644 /tmp/dcm2niix/license.txt /opt/qsmxt/dcm2niix.LICENSE
+        - rm -rf /tmp/dcm2niix
 
     - run:
         - mkdir -p /opt/qsmxt/models
@@ -205,16 +274,22 @@ build:
         QSM_MODEL_DIR: /opt/qsmxt/models
         QSM_MODEL_CACHE: /tmp/share/qsmxt_models
 
-    - run:
+    - condition: arch == "x86_64"
+      run:
         - python3 -m zipfile -e {{ get_file("niimath_zip") }} /tmp/niimath
         - install -m 755 /tmp/niimath/niimath /opt/qsmxt/niimath
         - rm -rf /tmp/niimath
+
+    # niimath and antspyx serve the OpenRecon 3D EPI preprocessing.
+    - condition: arch == "x86_64"
+      run:
         - python3 -m pip install --break-system-packages --no-cache-dir antspyx=={{ context.antspyx_version }}
 
     - run:
-        - bash {{ get_file("build-native.sh") }} {{ get_file("qsmxt_source") }} {{ get_file("rust_toolchain") }} {{ context.upstream_version }} {{ context.rust_version }} {{ context.qsm_core_commit }} {{ context.native_build_script_sha256 }}
+        - bash {{ get_file("build-native.sh") }} {{ get_file("qsmxt_source") }} {{ get_file(context.rust_toolchain_file) }} {{ context.upstream_version }} {{ context.rust_version }} {{ context.qsm_core_commit }} {{ context.native_build_script_sha256 }}
 
-    - run:
+    - condition: arch == "x86_64"
+      run:
         - cp {{ get_file("qsmxt.py") }} /opt/code/python-ismrmrd-server/qsmxt.py
         - cp {{ get_file("qsmxt_regional_report.py") }} /opt/code/python-ismrmrd-server/qsmxt_regional_report.py
         - cp {{ get_file("qsmxt_gre_motion.py") }} /opt/code/python-ismrmrd-server/qsmxt_gre_motion.py
@@ -223,6 +298,8 @@ build:
         - cp {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
         - cp {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
         - chmod 644 /opt/code/python-ismrmrd-server/qsmxt.py /opt/code/python-ismrmrd-server/qsmxt_regional_report.py /opt/code/python-ismrmrd-server/qsmxt_gre_motion.py /opt/code/python-ismrmrd-server/qsmxt_ep3d.py /opt/code/python-ismrmrd-server/qsmxt_ep3d_denoise.py /opt/code/python-ismrmrd-server/OpenReconLabel.json /opt/code/python-ismrmrd-server/OpenReconREADME.md
+
+    - run:
         - mkdir -p /tmp/share/qsmxt_openrecon /tmp/share/qsmxt_models
         - chmod 1777 /tmp/share /tmp/share/qsmxt_openrecon /tmp/share/qsmxt_models
 
@@ -270,6 +347,9 @@ build:
           - qsmxt
           - dcm2niix
           - python
+    - condition: arch == "x86_64"
+      deploy:
+        bins:
           - siemens_to_ismrmrd
 
 tests:
@@ -359,6 +439,12 @@ files:
   - name: rust_toolchain
     url: https://static.rust-lang.org/dist/rust-{{ context.rust_version }}-x86_64-unknown-linux-gnu.tar.xz
     sha256: "{{ context.rust_x86_64_sha256 }}"
+  - name: rust_toolchain_aarch64
+    url: https://static.rust-lang.org/dist/rust-{{ context.rust_version }}-aarch64-unknown-linux-gnu.tar.xz
+    sha256: "{{ context.rust_aarch64_sha256 }}"
+  - name: dcm2niix_source
+    url: https://github.com/rordenlab/dcm2niix/archive/refs/tags/v{{ context.dcm2niix_version }}.tar.gz
+    sha256: "{{ context.dcm2niix_source_sha256 }}"
   - name: verify_ep3d_runtime.py
     filename: verify_ep3d_runtime.py
   - name: verify_output_echoes.py
