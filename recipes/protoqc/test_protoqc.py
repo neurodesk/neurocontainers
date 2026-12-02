@@ -1626,7 +1626,7 @@ def test_calibration_and_baseline_hardening(tmp_path: Path) -> None:
         (lambda b: b.update({"tool": "other"}), "tool"),
         (lambda b: b.update({"n_reference_scans": 1}), "n_reference_scans"),
         (lambda b: b.update({"metrics": {"fake_metric": {"global": {"count": 5, "median": 0.0, "sigma": 0.1}}}}), "recognized"),
-        (lambda b: b.update({"tool_version": "0.2.0"}), "tool_version"),
+        (lambda b: b.update({"tool_version": "99.0.0"}), "tool_version"),
         (lambda b: b.update({"algorithm_sha256": "0" * 64}), "algorithm_sha256"),
     ):
         bad_b = json.loads(json.dumps(base))
@@ -3469,10 +3469,297 @@ def test_round9_sol_opus_fixes(tmp_path: Path) -> None:
     assert any("Ambiguous temporal volume ordering" in w for w in s_cvm.warnings)
 
 
+# =============================================================================
+# 23. ProtoQC 0.2.0 Ergonomics (BIDS inheritance, init-profile, show, mosaic)
+# =============================================================================
+def test_bids_sidecar_inheritance_and_symlinks(tmp_path: Path) -> None:
+    import os
+
+    bids_root = tmp_path / "ds_bids"
+    (bids_root / "sub-01" / "anat").mkdir(parents=True)
+    (bids_root / "sub-01" / "func").mkdir(parents=True)
+    (bids_root / ".git" / "annex" / "objects").mkdir(parents=True)
+
+    (bids_root / "dataset_description.json").write_text(
+        json.dumps({"Name": "Demo", "BIDSVersion": "1.9.0"}), encoding="utf-8"
+    )
+    (bids_root / "T1w.json").write_text(
+        json.dumps({"RepetitionTime": 2.5, "EchoTime": 0.00393, "FlipAngle": 8.0, "MagneticFieldStrength": 3.0}),
+        encoding="utf-8",
+    )
+    (bids_root / "task-flanker_bold.json").write_text(
+        json.dumps({"RepetitionTime": 2.0, "TaskName": "flanker"}), encoding="utf-8"
+    )
+    # Unrelated subject sidecar at root must never match sub-01
+    (bids_root / "sub-02_T1w.json").write_text(json.dumps({"RepetitionTime": 9.9}), encoding="utf-8")
+
+    # 1. Root inheritance + subject override on sub-01_T1w.nii.gz
+    vol, aff, _ = generate_phantom(shape=(32, 32, 24), voxel_sizes_mm=(2.0, 2.0, 2.0), seed=5101)
+    t1_path = bids_root / "sub-01" / "anat" / "sub-01_T1w.nii.gz"
+    nib.save(nib.Nifti1Image(vol.astype(np.float32), aff), str(t1_path))
+    s_root = load_series(t1_path)
+    assert abs(s_root.metadata["RepetitionTimeMs"] - 2500.0) < 1e-6
+    assert abs(s_root.metadata["EchoTimeMs"] - 3.93) < 1e-6
+    assert s_root.sidecar_sources == ["T1w.json"]
+
+    # Subject-level sidecar overrides TR while preserving root TE (BIDS-root-relative provenance)
+    (bids_root / "sub-01" / "anat" / "sub-01_T1w.json").write_text(
+        json.dumps({"RepetitionTime": 2.3}), encoding="utf-8"
+    )
+    s_ov = load_series(t1_path)
+    assert abs(s_ov.metadata["RepetitionTimeMs"] - 2300.0) < 1e-6
+    assert abs(s_ov.metadata["EchoTimeMs"] - 3.93) < 1e-6
+    assert s_ov.sidecar_sources == ["T1w.json", "sub-01/anat/sub-01_T1w.json"]
+
+    # Explicit sidecar replaces auto-discovery
+    override_sc = tmp_path / "explicit.json"
+    override_sc.write_text(json.dumps({"RepetitionTime": 1.8}), encoding="utf-8")
+    s_exp = load_series(t1_path, sidecar_path=override_sc)
+    assert abs(s_exp.metadata["RepetitionTimeMs"] - 1800.0) < 1e-6
+    assert "EchoTimeMs" not in s_exp.metadata
+    assert s_exp.sidecar_sources == ["explicit.json"]
+
+    # Non-object JSON sidecar must fail explicitly rather than being silently ignored
+    bad_list_sc = tmp_path / "bad_list.json"
+    bad_list_sc.write_text("[]", encoding="utf-8")
+    with pytest.raises(InputLoadError, match="must decode to a JSON object"):
+        load_series(t1_path, sidecar_path=bad_list_sc)
+
+    # 2. DataLad-style symlink preserves logical BIDS path for task-flanker_bold.json
+    vol_b, aff_b, _ = generate_phantom(shape=(32, 32, 20), voxel_sizes_mm=(2.0, 2.0, 2.0), contrast="epi", n_volumes=8, seed=5102)
+    annex_blob = bids_root / ".git" / "annex" / "objects" / "MD5E-bold-blob.nii.gz"
+    nib.save(nib.Nifti1Image(vol_b.astype(np.float32), aff_b), str(annex_blob))
+    bold_link = bids_root / "sub-01" / "func" / "sub-01_task-flanker_run-1_bold.nii.gz"
+    os.symlink(os.path.relpath(annex_blob, bold_link.parent), bold_link)
+    s_bold = load_series(bold_link)
+    assert abs(s_bold.metadata["RepetitionTimeMs"] - 2000.0) < 1e-6
+    assert s_bold.metadata["TaskName"] == "flanker"
+    assert s_bold.sidecar_sources == ["task-flanker_bold.json"]
+
+    # Ambiguous same-level sidecars emit a warning
+    (bids_root / "run-1_bold.json").write_text(json.dumps({"EchoTime": 0.03}), encoding="utf-8")
+    s_ambig = load_series(bold_link)
+    assert any("Ambiguous BIDS sidecars" in w for w in s_ambig.warnings)
+    (bids_root / "run-1_bold.json").unlink()
+
+    # 3. Derivative / sourcedata boundary blocks inheriting raw root sidecars when derivative lacks dataset_description.json
+    deriv_dir = bids_root / "derivatives" / "custom" / "sub-01" / "anat"
+    deriv_dir.mkdir(parents=True)
+    deriv_t1 = deriv_dir / "sub-01_desc-preproc_T1w.nii.gz"
+    nib.save(nib.Nifti1Image(vol.astype(np.float32), aff), str(deriv_t1))
+    s_deriv = load_series(deriv_t1)
+    assert "RepetitionTimeMs" not in s_deriv.metadata
+    assert s_deriv.sidecar_sources == []
+
+    # When derivative has its OWN dataset_description.json, it inherits only within that derivative root
+    (bids_root / "derivatives" / "custom" / "dataset_description.json").write_text(
+        json.dumps({"Name": "CustomDeriv", "BIDSVersion": "1.9.0", "DatasetType": "derivative"}),
+        encoding="utf-8",
+    )
+    (bids_root / "derivatives" / "custom" / "T1w.json").write_text(
+        json.dumps({"RepetitionTime": 1.5}), encoding="utf-8"
+    )
+    s_deriv_own = load_series(deriv_t1)
+    assert abs(s_deriv_own.metadata["RepetitionTimeMs"] - 1500.0) < 1e-6
+    assert "EchoTimeMs" not in s_deriv_own.metadata
+    assert s_deriv_own.sidecar_sources == ["T1w.json"]
+
+    # 4. Non-BIDS directory (no dataset_description.json) never inherits parent JSON
+    non_bids = tmp_path / "plain" / "sub"
+    non_bids.mkdir(parents=True)
+    (tmp_path / "plain" / "T1w.json").write_text(json.dumps({"RepetitionTime": 7.7}), encoding="utf-8")
+    plain_t1 = non_bids / "sub-01_T1w.nii.gz"
+    nib.save(nib.Nifti1Image(vol.astype(np.float32), aff), str(plain_t1))
+    s_plain = load_series(plain_t1)
+    assert "RepetitionTimeMs" not in s_plain.metadata
 
 
+def test_calibrate_sidecar_and_cli_stdout(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # 1. Shared --sidecar on non-BIDS reference scans
+    shared_sc = tmp_path / "shared_t1w.json"
+    shared_sc.write_text(
+        json.dumps({"RepetitionTime": 2.3, "EchoTime": 0.003, "SliceEncodingDirection": "k"}),
+        encoding="utf-8",
+    )
+    refs = []
+    for seed in (5201, 5202, 5203):
+        vol, aff, _ = generate_phantom(shape=(64, 64, 32), voxel_sizes_mm=(2.0, 2.0, 2.0), seed=seed)
+        p = tmp_path / f"ref_{seed}.nii.gz"
+        nib.save(nib.Nifti1Image(vol.astype(np.float32), aff), str(p))
+        refs.append(str(p))
+
+    prof_path = tmp_path / "prof.yaml"
+    prof_path.write_text(
+        yaml.safe_dump(
+            {
+                "profile_version": 1,
+                "name": "cal-sidecar-test",
+                "extends": "t1w-3d",
+                "acquisition": {"tr_ms": {"value": 2300.0, "rel_tol": 0.02}},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    out_base = tmp_path / "baseline.json"
+    rc = cli_main(["calibrate", *refs, "--profile", str(prof_path), "--sidecar", str(shared_sc), "--out", str(out_base)])
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "leave_one_out_fpr=" in captured.out
+    assert "leave_one_out_warn_or_fail_rate=" in captured.out
+    assert "profile_sha256=" in captured.out
+    assert out_base.is_file()
+
+    # 2. BIDS root inheritance works automatically in calibrate without --sidecar
+    bids = tmp_path / "bids_cal"
+    bids.mkdir()
+    (bids / "dataset_description.json").write_text(json.dumps({"Name": "Cal", "BIDSVersion": "1.9.0"}), encoding="utf-8")
+    (bids / "T1w.json").write_text(
+        json.dumps({"RepetitionTime": 2.3, "SliceEncodingDirection": "k"}), encoding="utf-8"
+    )
+    bids_refs = []
+    for idx, seed in enumerate((5211, 5212, 5213), start=1):
+        sub_dir = bids / f"sub-0{idx}" / "anat"
+        sub_dir.mkdir(parents=True)
+        vol, aff, _ = generate_phantom(shape=(64, 64, 32), voxel_sizes_mm=(2.0, 2.0, 2.0), seed=seed)
+        p = sub_dir / f"sub-0{idx}_T1w.nii.gz"
+        nib.save(nib.Nifti1Image(vol.astype(np.float32), aff), str(p))
+        bids_refs.append(str(p))
+    out_bids_base = tmp_path / "bids_baseline.json"
+    rc_b = cli_main(["calibrate", *bids_refs, "--profile", str(prof_path), "--out", str(out_bids_base)])
+    assert rc_b == 0
+    assert out_bids_base.is_file()
 
 
+def test_init_profile_compact_flags_and_unknown_axis(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # Under-specified sagittal NIfTI (shape 32x64x64, no dim_info, no SliceEncodingDirection)
+    vol, aff, _ = generate_phantom(shape=(32, 64, 64), voxel_sizes_mm=(2.0, 2.0, 2.0), seed=5301)
+    raw_nii = tmp_path / "sag_noslice.nii.gz"
+    nib.save(nib.Nifti1Image(vol.astype(np.float32), aff), str(raw_nii))
+
+    # 1. Without --slice-axis: warns on stderr, omits guessed slice_axis and num_slices, emits compact extends
+    draft_unknown = tmp_path / "draft_unknown.yaml"
+    rc1 = cli_main(["init-profile", str(raw_nii), "--preset", "t1w-3d", "--name", "unknown-axis", "--out", str(draft_unknown)])
+    assert rc1 == 0
+    cap1 = capsys.readouterr()
+    assert "--slice-axis" in cap1.err
+    d1 = yaml.safe_load(draft_unknown.read_text(encoding="utf-8"))
+    assert d1["extends"] == "t1w-3d"
+    assert "checks" not in d1
+    assert "slice_axis" not in d1.get("geometry", {})
+    assert "num_slices" not in d1["acquisition"]
+    assert cli_main(["validate-profile", str(draft_unknown)]) == 0
+    capsys.readouterr()
+
+    # 2. With --slice-axis 0 --defaced: no unknown-axis warning, locks axis 0 & num_slices=32 & defaced=True
+    draft_sag = tmp_path / "draft_sag.yaml"
+    rc2 = cli_main(
+        [
+            "init-profile",
+            str(raw_nii),
+            "--preset",
+            "t1w-3d",
+            "--slice-axis",
+            "0",
+            "--defaced",
+            "--name",
+            "sag-custom",
+            "--out",
+            str(draft_sag),
+        ]
+    )
+    assert rc2 == 0
+    cap2 = capsys.readouterr()
+    assert "--slice-axis" not in cap2.err
+    d2 = yaml.safe_load(draft_sag.read_text(encoding="utf-8"))
+    assert d2["extends"] == "t1w-3d"
+    assert "checks" not in d2
+    assert d2["geometry"]["slice_axis"] == "0"
+    assert d2["geometry"]["defaced"] is True
+    assert d2["acquisition"]["num_slices"] == {"value": 32, "tol": 0}
+    assert cli_main(["validate-profile", str(draft_sag)]) == 0
+    capsys.readouterr()
+
+    # 3. With --full: emits expanded profile including checks
+    draft_full = tmp_path / "draft_full.yaml"
+    rc3 = cli_main(["init-profile", str(raw_nii), "--preset", "t1w-3d", "--slice-axis", "0", "--full", "--out", str(draft_full)])
+    assert rc3 == 0
+    d3 = yaml.safe_load(draft_full.read_text(encoding="utf-8"))
+    assert "extends" not in d3
+    assert "checks" in d3
+    assert cli_main(["validate-profile", str(draft_full)]) == 0
 
 
+def test_cli_summary_show_mosaic_and_default_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    vol, aff, meta = generate_phantom(shape=(64, 64, 36), voxel_sizes_mm=(2.0, 2.0, 2.0), seed=5401)
+    vol_z, aff_z, meta_z, _ = apply_injections(vol, aff, meta, ["zero-slice:18"])
+    z_nii, _ = write_phantom_nifti(vol_z, aff_z, meta_z, tmp_path / "blank_demo.nii.gz")
 
+    # 1. Default --out directory under ./protoqc_out/<stem>
+    monkeypatch.chdir(tmp_path)
+    rc_def = cli_main(["run", str(z_nii), "--preset", "t1w-3d", "--html"])
+    assert rc_def == 1
+    cap_def = capsys.readouterr()
+    first_line = cap_def.out.splitlines()[0]
+    assert first_line.startswith("verdict=FAIL ")
+    assert "[FAIL] blank_slice:" in cap_def.out
+    assert "slice=18" in cap_def.out
+    default_out = tmp_path / "protoqc_out" / "blank_demo"
+    assert (default_out / "report.json").is_file()
+    assert (default_out / "report.html").is_file()
+    assert (default_out / "mosaic.png").is_file()
+    assert (default_out / "mosaic.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+
+    # 2. Default --out allows idempotent re-run of the SAME input, but refuses to overwrite a DIFFERENT input
+    assert cli_main(["run", str(z_nii), "--preset", "t1w-3d", "--quiet"]) == 1
+    capsys.readouterr()
+
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    vol2, aff2, meta2 = generate_phantom(shape=(64, 64, 36), voxel_sizes_mm=(2.0, 2.0, 2.0), seed=5402)
+    other_same_stem, _ = write_phantom_nifti(vol2, aff2, meta2, other_dir / "blank_demo.nii.gz")
+    rc_coll = cli_main(["run", str(other_same_stem), "--preset", "t1w-3d"])
+    assert rc_coll == 3
+    cap_coll = capsys.readouterr()
+    assert "different input" in cap_coll.err
+
+    # 3. Byte-identical mosaic.png across repeated runs, and --write-mosaic without --html
+    out_m1 = tmp_path / "out_m1"
+    out_m2 = tmp_path / "out_m2"
+    assert cli_main(["run", str(z_nii), "--preset", "t1w-3d", "--out", str(out_m1), "--write-mosaic", "--quiet"]) == 1
+    cap_q = capsys.readouterr()
+    assert len(cap_q.out.strip().splitlines()) == 1
+    assert (out_m1 / "mosaic.png").is_file()
+    assert not (out_m1 / "report.html").exists()
+
+    assert cli_main(["run", str(z_nii), "--preset", "t1w-3d", "--out", str(out_m2), "--write-mosaic", "--quiet"]) == 1
+    capsys.readouterr()
+    assert (out_m1 / "mosaic.png").read_bytes() == (out_m2 / "mosaic.png").read_bytes()
+
+    # Stale mosaic.png removed when re-run without --html / --write-mosaic
+    assert cli_main(["run", str(z_nii), "--preset", "t1w-3d", "--out", str(out_m1), "--quiet"]) == 1
+    capsys.readouterr()
+    assert not (out_m1 / "mosaic.png").exists()
+
+    # 4. protoqc show displays slice_axis_source and sidecar_sources persisted in report.json
+    assert cli_main(["show", str(default_out)]) == 0
+    cap_show = capsys.readouterr()
+    assert "blank_demo.nii.gz" in cap_show.out
+    assert "slice_axis: 2 (bids_sidecar)" in cap_show.out
+    assert "sidecars: blank_demo.json" in cap_show.out
+    assert "blank_slice" in cap_show.out
+    assert "slice=18" in cap_show.out
+
+    assert cli_main(["show", str(default_out / "report.json")]) == 0
+    capsys.readouterr()
+    assert cli_main(["show", str(tmp_path / "does_not_exist")]) == 3
+    capsys.readouterr()
+
+    # Malformed saved report.json exits 3 cleanly without traceback
+    for bad_payload in ({"verdict": "PASS", "checks": None}, {"verdict": "PASS", "checks": [], "input": []}):
+        bad_rep = tmp_path / "bad_report.json"
+        bad_rep.write_text(json.dumps(bad_payload), encoding="utf-8")
+        assert cli_main(["show", str(bad_rep)]) == 3
+        assert "error:" in capsys.readouterr().err

@@ -22,7 +22,21 @@ from .profile import (
     init_profile_from_series,
     load_profile,
 )
-from .report import write_outputs
+from .report import format_report_summary, write_outputs
+
+
+def _default_out_dir(input_path: str | Path) -> Path:
+    """Return a clean default output directory under ./protoqc_out/<input-stem>."""
+    p = Path(input_path)
+    name = p.name
+    if name.endswith(".nii.gz"):
+        stem = name[:-7]
+    elif name.endswith(".nii"):
+        stem = name[:-4]
+    else:
+        stem = p.stem if p.is_file() else name
+    stem = stem.strip().strip(".") or "scan"
+    return Path("protoqc_out") / stem
 
 
 class _ProtoQCArgumentParser(argparse.ArgumentParser):
@@ -33,9 +47,31 @@ class _ProtoQCArgumentParser(argparse.ArgumentParser):
         self.exit(3, f"{self.prog}: error: {message}\n")
 
 
+def _guard_default_out_dir(out_dir: Path, input_sha256: str) -> None:
+    """Prevent an implicit default --out directory from silently overwriting another scan's report."""
+    existing_report = out_dir / "report.json"
+    if not (existing_report.exists() or existing_report.is_symlink()):
+        return
+    existing_sha: str | None = None
+    try:
+        prev = json.loads(existing_report.read_text(encoding="utf-8"))
+        if isinstance(prev, dict) and isinstance(prev.get("input"), dict):
+            val = prev["input"].get("input_sha256")
+            if isinstance(val, str):
+                existing_sha = val
+    except Exception:
+        existing_sha = None
+    if existing_sha != input_sha256:
+        raise ValueError(
+            f"Default output directory '{out_dir}' already contains a report for a different input; "
+            "pass --out <dir> to choose an explicit output directory."
+        )
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     try:
         baseline = load_baseline(args.baseline) if args.baseline else None
+        out_dir = Path(args.out) if args.out else _default_out_dir(args.input)
         report = assess_path(
             args.input,
             profile_path=args.profile,
@@ -47,11 +83,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
             series_uid=args.series_uid,
             echo_index=args.echo,
         )
+        if args.out is None:
+            _guard_default_out_dir(out_dir, report.series.input_sha256)
         written = write_outputs(
             report,
-            args.out,
+            out_dir,
             write_maps=args.write_maps,
             write_html=args.html,
+            write_mosaic=bool(args.write_mosaic or args.html),
         )
     except (ProfileValidationError, InputLoadError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -70,11 +109,35 @@ def _cmd_run(args: argparse.Namespace) -> int:
         f"fail={summ['fail']} unavailable={summ['unavailable']} "
         f"report={written['report_json']}"
     )
+    if not args.quiet:
+        if "report_html" in written:
+            print(f"  html: {written['report_html']}")
+        if "mosaic_png" in written:
+            print(f"  mosaic: {written['mosaic_png']}")
+        details = format_report_summary(report.payload, verbose=False)
+        if details:
+            print(details)
     return exit_code_for_report(
         report,
         fail_on_warn=args.fail_on_warn,
         strict_evidence=args.strict_evidence,
     )
+
+
+def _cmd_show(args: argparse.Namespace) -> int:
+    try:
+        target = Path(args.path)
+        if target.is_dir():
+            target = target / "report.json"
+        if not target.is_file():
+            raise FileNotFoundError(f"Report not found: {target}")
+        payload = json.loads(target.read_text(encoding="utf-8"))
+        summary = format_report_summary(payload, verbose=True)
+    except (ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 3
+    print(summary)
+    return 0
 
 
 def _cmd_calibrate(args: argparse.Namespace) -> int:
@@ -85,6 +148,7 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
             profile,
             min_scans=args.min_scans,
             mask_path=args.mask,
+            sidecar_path=args.sidecar,
             allow_failing_references=args.allow_failing_references,
             series_uid=args.series_uid,
             echo_index=args.echo,
@@ -97,7 +161,9 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
         return 3
     print(
         f"Calibrated baseline from {baseline['n_reference_scans']} scans "
-        f"(leave_one_out_fpr={baseline['leave_one_out_fpr']}) -> {out}"
+        f"(leave_one_out_fpr={baseline['leave_one_out_fpr']}, "
+        f"leave_one_out_warn_or_fail_rate={baseline['leave_one_out_warn_or_fail_rate']}, "
+        f"profile_sha256={baseline['profile_sha256'][:12]}) -> {out}"
     )
     for w in baseline.get("warnings", []):
         print(f"warning: {w}", file=sys.stderr)
@@ -118,11 +184,18 @@ def _cmd_init_profile(args: argparse.Namespace) -> int:
     try:
         series = load_series(
             args.input,
+            slice_axis_spec=args.slice_axis or "auto",
             sidecar_path=args.sidecar,
             series_uid=args.series_uid,
             echo_index=args.echo,
         )
-        prof = init_profile_from_series(series, name=args.name, preset=args.preset)
+        prof = init_profile_from_series(
+            series,
+            name=args.name,
+            preset=args.preset,
+            compact=not args.full,
+            defaced=args.defaced,
+        )
         text = yaml.safe_dump(prof, sort_keys=False)
         if args.out:
             out = Path(args.out)
@@ -134,6 +207,13 @@ def _cmd_init_profile(args: argparse.Namespace) -> int:
     except (ProfileValidationError, InputLoadError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 3
+    if series.metadata.get("SliceAxisSource") == "default":
+        print(
+            "warning: slice axis could not be inferred from NIfTI header or BIDS sidecar; "
+            "omitted geometry.slice_axis and acquisition.num_slices from the draft. "
+            "Re-run with --slice-axis <0|1|2> to lock them.",
+            file=sys.stderr,
+        )
     return 0
 
 
@@ -259,7 +339,7 @@ def _cmd_selftest(_args: argparse.Namespace) -> int:
         out2 = tmp / "out2"
         write_outputs(r_v, out1, write_maps=True, write_html=True)
         write_outputs(r_v, out2, write_maps=True, write_html=True)
-        for rel in ("report.json", "slices.tsv", "tiles.tsv", "report.html", "maps/local_relative_field.nii.gz"):
+        for rel in ("report.json", "slices.tsv", "tiles.tsv", "report.html", "mosaic.png", "maps/local_relative_field.nii.gz"):
             if (out1 / rel).read_bytes() != (out2 / rel).read_bytes():
                 print(f"selftest failed: non-deterministic output in {rel}", file=sys.stderr)
                 return 1
@@ -287,18 +367,26 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--mask", help="Optional external foreground mask NIfTI.")
     pr.add_argument("--series-uid", help="Explicit DICOM SeriesInstanceUID when directory has multiple series.")
     pr.add_argument("--echo", type=int, help="1-based echo index to select from a multi-echo DICOM series.")
-    pr.add_argument("--out", required=True, help="Output directory for report artifacts.")
+    pr.add_argument("--out", default=None, help="Output directory for report artifacts (default: ./protoqc_out/<input-stem>).")
     pr.add_argument("--write-maps", action="store_true", help="Write native-space 3D NIfTI QC heatmaps.")
-    pr.add_argument("--html", action="store_true", help="Write self-contained offline report.html.")
+    pr.add_argument("--write-mosaic", action="store_true", help="Write standalone deterministic slice mosaic PNG (mosaic.png).")
+    pr.add_argument("--html", action="store_true", help="Write self-contained offline report.html (and mosaic.png).")
+    pr.add_argument("-q", "--quiet", action="store_true", help="Emit only the single-line machine-parseable verdict summary.")
     pr.add_argument("--fail-on-warn", action="store_true", help="Exit 1 on WARN verdicts as well as FAIL.")
     pr.add_argument("--strict-evidence", action="store_true", help="Exit 2 when required evidence is unavailable.")
     pr.set_defaults(func=_cmd_run)
+
+    # show
+    psh = sub.add_parser("show", help="Print a human-readable summary table from an existing protoqc report.")
+    psh.add_argument("path", help="Path to a protoqc output directory or report.json file.")
+    psh.set_defaults(func=_cmd_show)
 
     # calibrate
     pc = sub.add_parser("calibrate", help="Fit a deterministic baseline from verified good reference scans.")
     pc.add_argument("inputs", nargs="+", help="Reference NIfTI files or DICOM directories.")
     pc.add_argument("--profile", help="Path to YAML/JSON protocol profile.")
     pc.add_argument("--preset", choices=PRESET_NAMES, help="Built-in protocol preset name.")
+    pc.add_argument("--sidecar", help="Optional shared BIDS JSON sidecar for non-BIDS NIfTI reference inputs.")
     pc.add_argument("--mask", help="Optional external foreground mask NIfTI.")
     pc.add_argument("--series-uid", help="Explicit DICOM SeriesInstanceUID when inputs contain multiple series.")
     pc.add_argument("--echo", type=int, help="1-based echo index to select from multi-echo DICOM reference series.")
@@ -317,12 +405,15 @@ def build_parser() -> argparse.ArgumentParser:
     pv.set_defaults(func=_cmd_validate_profile)
 
     # init-profile
-    pi = sub.add_parser("init-profile", help="Draft a protocol profile from a reference DICOM or NIfTI scan.")
+    pi = sub.add_parser("init-profile", help="Draft a compact extends-based protocol profile from a reference DICOM or NIfTI scan.")
     pi.add_argument("input", help="Reference NIfTI file or DICOM directory.")
     pi.add_argument("--sidecar", help="Optional BIDS JSON sidecar.")
     pi.add_argument("--series-uid", help="Optional DICOM SeriesInstanceUID.")
     pi.add_argument("--echo", type=int, help="1-based echo index to select from a multi-echo DICOM series.")
-    pi.add_argument("--preset", default="generic-3d", choices=PRESET_NAMES, help="Base preset to start from.")
+    pi.add_argument("--preset", default="generic-3d", choices=PRESET_NAMES, help="Base preset to inherit from.")
+    pi.add_argument("--slice-axis", choices=("0", "1", "2"), help="Explicit acquisition slice axis when header/sidecar omits it.")
+    pi.add_argument("--defaced", action="store_true", help="Mark the study protocol as defaced (geometry.defaced: true).")
+    pi.add_argument("--full", action="store_true", help="Emit the full expanded preset instead of a compact extends-based profile.")
     pi.add_argument("--name", help="Protocol name for the drafted profile.")
     pi.add_argument("--out", help="Output YAML file (stdout if omitted).")
     pi.set_defaults(func=_cmd_init_profile)
