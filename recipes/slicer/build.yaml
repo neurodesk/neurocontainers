@@ -17,12 +17,12 @@ variables:
   monaiauto3dseg_extension_item: "6aa1d769ce9de556d3010f7b"
   monaiauto3dseg_extension_sha256: "d77be3f28e33f300f37610922bd7bbc3f26f5d49fe5ffec9374ed6c9ed0b206e"
   pytorch_extension_item: "6aa1ce4ace9de556d301093f"
-  pytorch_extension_sha256: "cf9e72b3b2ce6f5ad5554fae1c56166b8b069c065f138831ee0999bf5ce5608e"
+  pytorch_extension_sha256: "aa0c01003233b75b9c56e37657c870631e9e60fe4ae4b887cece879cb095a978"
   slicer_revision: "34645"
   monailabel_extension_item: "6aa1d768ce9de556d3010f6e"
   upstream_version: "5.12.4"
   slicer_abi: "5.12"
-  monailabel_extension_sha256: "c9f0f7883be0319f3c20999b0842d8d05056be143f3ccaab3389f44a436778cc"
+  monailabel_extension_sha256: "a395d530037c9c6b49db7fe68bf79d2622db880b921bb2d9f4d08088c4e4430c"
 auto_update:
   container_version: "slicer"
   method: sources
@@ -115,6 +115,7 @@ build:
         - libqt5opengl5
         - libqt5gui5
         - libqt5core5a
+        - strace
 
     - template:
         name: miniconda
@@ -184,6 +185,16 @@ icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAACXBI
 gui_apps:
   - name: slicerGUI
     exec: Slicer
+
+prefetch:
+  profiles:
+    - command: Slicer
+      mode: gui
+      window_title: Slicer
+      settle_seconds: 5
+      triggers:
+        - command
+        - module
 
 files:
   - name: repair_itk_metadata.py

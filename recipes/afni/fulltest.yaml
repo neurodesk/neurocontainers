@@ -1,6 +1,6 @@
 name: afni
-version: "26.3.13"
-afni_version: "26.3.13"
+version: "26.3.14"
+afni_version: "26.3.14"
 required_files:
 - dataset: ds000001
   files:
