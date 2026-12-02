@@ -31,7 +31,13 @@ from .staging import CopySource, DeclaredFile, StagingPlan, declared_file_from_m
 from .template import RenderContext, TemplateError, TemplateRenderer
 from .template_backend import expand_builtin_template
 from .fragments import load_fragment, resolve_macro
-from .validation import NESTED_TEST_DIRECTIVE_ERROR, validate_recipe_dict
+from .validation import (
+    NESTED_TEST_DIRECTIVE_ERROR,
+    PREFETCH_CONTEXT_FILENAME,
+    PREFETCH_IMAGE_PATH,
+    parse_prefetch_config,
+    validate_recipe_dict,
+)
 from .cache import DEFAULT_TIMEOUT_SECONDS, DEFAULT_USER_AGENT
 from .config import canonical_architecture
 from .variants import select_concrete_variant
@@ -209,6 +215,7 @@ class CompiledRecipe:
     definition: Definition
     staging_plan: StagingPlan
     metadata: dict[str, Any] = field(default_factory=dict)
+    prefetch: dict[str, Any] | None = None
 
     @property
     def tag(self) -> str:
@@ -681,6 +688,24 @@ def compile_recipe(
     definition.add(Env({"DEPLOY_BINS": ":".join(str(item) for item in deploy_bins)}))
     definition.add(Copy(("README.md",), "/README.md"))
     definition.add(Copy(("build.yaml",), "/build.yaml"))
+    prefetch_manifest: dict[str, Any] | None = None
+    if recipe.get("prefetch") is not None:
+        rendered_prefetch = renderer.render_value(recipe["prefetch"], context)
+        parsed_prefetch = parse_prefetch_config(rendered_prefetch)
+        if parsed_prefetch.enabled and deploy_bins and not deploy_path:
+            deployed_bins = {str(item) for item in deploy_bins}
+            missing_bins = [
+                profile.command
+                for profile in parsed_prefetch.profiles
+                if profile.command not in deployed_bins
+            ]
+            if missing_bins:
+                raise ValueError(
+                    "prefetch profile commands must be exposed by deploy.bins "
+                    f"(missing: {', '.join(missing_bins)})"
+                )
+        prefetch_manifest = parsed_prefetch.to_manifest_dict()
+        definition.add(Copy((PREFETCH_CONTEXT_FILENAME,), PREFETCH_IMAGE_PATH))
     has_entrypoint = any(isinstance(item, Entrypoint) for item in definition.directives)
     if bool(build.get("add-default-template", True)) and not has_entrypoint:
         definition.add(Entrypoint("/neurodocker/startup.sh"))
@@ -711,4 +736,5 @@ def compile_recipe(
             context,
         )
         | {"citation": _render_citation(recipe, renderer, context)},
+        prefetch=prefetch_manifest,
     )

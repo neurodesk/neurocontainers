@@ -32,6 +32,7 @@ TOP_LEVEL_FIELD_TIERS: dict[str, frozenset[str]] = {
     "show_in_menu": frozenset({"metadata"}),
     "show_in_applist": frozenset({"metadata"}),
     "gui_apps": frozenset({"metadata"}),
+    "prefetch": frozenset({"candidate"}),
     "apptainer_args": frozenset({"metadata"}),
     "draft": frozenset({"source_only"}),
     "description": frozenset({"source_only"}),

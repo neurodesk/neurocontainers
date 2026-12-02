@@ -8,6 +8,7 @@ The schema matches the Zod schema from https://github.com/neurodesk/neurocontain
 
 import base64
 import binascii
+import math
 import re
 import sys
 from pathlib import Path
@@ -88,6 +89,37 @@ LEGACY_CATEGORIES = CATEGORIES + [
 
 _jinja_env = jinja2.Environment()
 _ICON_DATA_URI_RE = re.compile(r"^data:image/[a-zA-Z0-9.+-]+;base64,(?P<data>.+)$")
+
+PREFETCH_SCHEMA_VERSION = 1
+PREFETCH_MODES = ("gui", "cli")
+PREFETCH_TRIGGERS = ("command", "module")
+PREFETCH_DEFAULT_TIMEOUT_SECONDS = 45
+PREFETCH_DEFAULT_GUI_SETTLE_SECONDS = 2.0
+PREFETCH_DEFAULT_CLI_SETTLE_SECONDS = 0.0
+PREFETCH_MAX_BUNDLE_BYTES = 1024 * 1024 * 1024
+PREFETCH_MIN_QUEUE_BYTES = 1024
+# Keep headroom below Linux's 64 KiB pipe capacity used by CVMFS 2.14.2's
+# non-blocking bundle queue (12-byte header + path bytes per dependency).
+PREFETCH_MAX_QUEUE_BYTES = 60 * 1024
+PREFETCH_MAX_FILES = 4096
+PREFETCH_IMAGE_PATH = "/.neurodesk/prefetch.json"
+PREFETCH_CONTEXT_FILENAME = ".neurodesk-prefetch.json"
+_PREFETCH_COMMAND_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")
+_PREFETCH_TOP_KEYS = frozenset({"enabled", "profiles"})
+_PREFETCH_PROFILE_KEYS = frozenset(
+    {
+        "command",
+        "mode",
+        "window_title",
+        "args",
+        "triggers",
+        "timeout_seconds",
+        "settle_seconds",
+        "max_files",
+        "max_bytes",
+        "max_queue_bytes",
+    }
+)
 
 
 # ============================================================================
@@ -873,6 +905,225 @@ class VariantConfig:
             raise ValueError("Variant must use architecture or architectures, not both")
 
 
+@attrs.define
+class PrefetchProfile:
+    command: str = attrs.field()
+    mode: Literal["gui", "cli"] = attrs.field(default="gui")
+    window_title: Optional[str] = attrs.field(default=None)
+    args: List[str] = attrs.field(factory=list)
+    triggers: List[str] = attrs.field(factory=lambda: ["command"])
+    timeout_seconds: int = attrs.field(default=PREFETCH_DEFAULT_TIMEOUT_SECONDS)
+    settle_seconds: Optional[Union[int, float]] = attrs.field(default=None)
+    max_files: Optional[int] = attrs.field(default=None)
+    max_bytes: Optional[int] = attrs.field(default=None)
+    max_queue_bytes: Optional[int] = attrs.field(default=None)
+
+    def __attrs_post_init__(self):
+        if (
+            not isinstance(self.command, str)
+            or not _PREFETCH_COMMAND_RE.fullmatch(self.command)
+            or self.command.endswith(".cvmfsbundle")
+        ):
+            raise ValueError(
+                "prefetch profile command must be a safe command name "
+                f"matching {_PREFETCH_COMMAND_RE.pattern!r} and must not end with "
+                f"'.cvmfsbundle' (got {self.command!r})"
+            )
+        if self.mode not in PREFETCH_MODES:
+            raise ValueError(
+                f"prefetch profile '{self.command}' mode must be one of "
+                f"{PREFETCH_MODES} (got {self.mode!r})"
+            )
+        if self.mode == "gui":
+            if (
+                not isinstance(self.window_title, str)
+                or not self.window_title.strip()
+                or any(ch in self.window_title for ch in ("\x00", "\n", "\r"))
+            ):
+                raise ValueError(
+                    f"prefetch GUI profile '{self.command}' requires a non-empty "
+                    "single-line window_title"
+                )
+        elif self.window_title is not None:
+            raise ValueError(
+                f"prefetch CLI profile '{self.command}' must not set window_title"
+            )
+        if not isinstance(self.args, list) or any(
+            not isinstance(arg, str) or "\x00" in arg for arg in self.args
+        ):
+            raise ValueError(
+                f"prefetch profile '{self.command}' args must be a list of strings"
+            )
+        if (
+            not isinstance(self.triggers, list)
+            or not self.triggers
+            or any(
+                not isinstance(trigger, str) or trigger not in PREFETCH_TRIGGERS
+                for trigger in self.triggers
+            )
+        ):
+            raise ValueError(
+                f"prefetch profile '{self.command}' triggers must be a non-empty list "
+                f"containing values from {PREFETCH_TRIGGERS}"
+            )
+        if len(set(self.triggers)) != len(self.triggers):
+            raise ValueError(
+                f"prefetch profile '{self.command}' triggers must not contain duplicates"
+            )
+        if (
+            isinstance(self.timeout_seconds, bool)
+            or not isinstance(self.timeout_seconds, int)
+            or not (1 <= self.timeout_seconds <= 300)
+        ):
+            raise ValueError(
+                f"prefetch profile '{self.command}' timeout_seconds must be an integer "
+                "between 1 and 300"
+            )
+        if self.settle_seconds is None:
+            self.settle_seconds = (
+                PREFETCH_DEFAULT_GUI_SETTLE_SECONDS
+                if self.mode == "gui"
+                else PREFETCH_DEFAULT_CLI_SETTLE_SECONDS
+            )
+        elif (
+            isinstance(self.settle_seconds, bool)
+            or not isinstance(self.settle_seconds, (int, float))
+            or not math.isfinite(self.settle_seconds)
+            or not (0 <= self.settle_seconds <= 30)
+        ):
+            raise ValueError(
+                f"prefetch profile '{self.command}' settle_seconds must be a finite "
+                "number between 0 and 30"
+            )
+        else:
+            self.settle_seconds = float(self.settle_seconds)
+        if self.mode == "cli" and self.settle_seconds != 0.0:
+            raise ValueError(
+                f"prefetch CLI profile '{self.command}' must not set nonzero "
+                "settle_seconds"
+            )
+        if self.max_files is not None and (
+            isinstance(self.max_files, bool)
+            or not isinstance(self.max_files, int)
+            or not (1 <= self.max_files <= PREFETCH_MAX_FILES)
+        ):
+            raise ValueError(
+                f"prefetch profile '{self.command}' max_files must be an integer "
+                f"between 1 and {PREFETCH_MAX_FILES}"
+            )
+        if self.max_bytes is not None and (
+            isinstance(self.max_bytes, bool)
+            or not isinstance(self.max_bytes, int)
+            or not (1 <= self.max_bytes <= PREFETCH_MAX_BUNDLE_BYTES)
+        ):
+            raise ValueError(
+                f"prefetch profile '{self.command}' max_bytes must be an integer "
+                f"between 1 and {PREFETCH_MAX_BUNDLE_BYTES}"
+            )
+        if self.max_queue_bytes is not None and (
+            isinstance(self.max_queue_bytes, bool)
+            or not isinstance(self.max_queue_bytes, int)
+            or not (
+                PREFETCH_MIN_QUEUE_BYTES
+                <= self.max_queue_bytes
+                <= PREFETCH_MAX_QUEUE_BYTES
+            )
+        ):
+            raise ValueError(
+                f"prefetch profile '{self.command}' max_queue_bytes must be an integer "
+                f"between {PREFETCH_MIN_QUEUE_BYTES} and {PREFETCH_MAX_QUEUE_BYTES}"
+            )
+
+    def to_manifest_dict(self) -> Dict[str, Any]:
+        settle_seconds = (
+            float(self.settle_seconds)
+            if self.settle_seconds is not None
+            else (
+                PREFETCH_DEFAULT_GUI_SETTLE_SECONDS
+                if self.mode == "gui"
+                else PREFETCH_DEFAULT_CLI_SETTLE_SECONDS
+            )
+        )
+        payload: Dict[str, Any] = {
+            "command": self.command,
+            "mode": self.mode,
+            "args": list(self.args),
+            "triggers": list(self.triggers),
+            "timeout_seconds": self.timeout_seconds,
+            "settle_seconds": settle_seconds,
+        }
+        if self.window_title is not None:
+            payload["window_title"] = self.window_title
+        if self.max_files is not None:
+            payload["max_files"] = self.max_files
+        if self.max_bytes is not None:
+            payload["max_bytes"] = self.max_bytes
+        if self.max_queue_bytes is not None:
+            payload["max_queue_bytes"] = self.max_queue_bytes
+        return payload
+
+
+@attrs.define
+class PrefetchConfig:
+    enabled: bool = attrs.field(
+        default=True, validator=attrs.validators.instance_of(bool)
+    )
+    profiles: List[PrefetchProfile] = attrs.field(factory=list)
+
+    def __attrs_post_init__(self):
+        if not isinstance(self.profiles, list):
+            raise ValueError("prefetch profiles must be a list")
+        if self.enabled and not self.profiles:
+            raise ValueError(
+                "prefetch requires at least one profile when enabled is true"
+            )
+        seen: set[str] = set()
+        for profile in self.profiles:
+            if profile.command in seen:
+                raise ValueError(
+                    f"prefetch profiles must not declare duplicate command '{profile.command}'"
+                )
+            seen.add(profile.command)
+
+    def to_manifest_dict(self) -> Dict[str, Any]:
+        return {
+            "schema_version": PREFETCH_SCHEMA_VERSION,
+            "enabled": self.enabled,
+            "profiles": [profile.to_manifest_dict() for profile in self.profiles],
+        }
+
+
+def parse_prefetch_config(raw: Any) -> PrefetchConfig:
+    if not isinstance(raw, dict):
+        raise ValueError("prefetch must be a mapping")
+    unknown_top = set(raw) - _PREFETCH_TOP_KEYS
+    if unknown_top:
+        raise ValueError(
+            f"Unknown keys in prefetch: {', '.join(sorted(map(str, unknown_top)))}"
+        )
+    prefetch_dict = raw.copy()
+    if "profiles" in prefetch_dict:
+        raw_profiles = prefetch_dict["profiles"]
+        if raw_profiles is None:
+            prefetch_dict["profiles"] = []
+        elif not isinstance(raw_profiles, list):
+            raise ValueError("prefetch.profiles must be a list")
+        else:
+            parsed_profiles = []
+            for profile_dict in raw_profiles:
+                if not isinstance(profile_dict, dict):
+                    raise ValueError("Each prefetch profile must be a mapping")
+                unknown_profile = set(profile_dict) - _PREFETCH_PROFILE_KEYS
+                if unknown_profile:
+                    raise ValueError(
+                        "Unknown keys in prefetch profile: "
+                        f"{', '.join(sorted(map(str, unknown_profile)))}"
+                    )
+                parsed_profiles.append(PrefetchProfile(**profile_dict))
+            prefetch_dict["profiles"] = parsed_profiles
+    return PrefetchConfig(**prefetch_dict)
+
+
 # ============================================================================
 # Main Container Recipe Schema
 # ============================================================================
@@ -906,6 +1157,7 @@ class ContainerRecipe:
     show_in_menu: Optional[bool] = attrs.field(default=None)
     show_in_applist: Optional[bool] = attrs.field(default=None)
     gui_apps: Optional[List[GUIApp]] = attrs.field(default=None)
+    prefetch: Optional[PrefetchConfig] = attrs.field(default=None)
     apptainer_args: Optional[List[str]] = attrs.field(default=None)
     draft: Optional[bool] = attrs.field(default=None)
     description: Optional[str] = attrs.field(default=None)
@@ -1218,6 +1470,10 @@ def validate_recipe_dict(
                 gui_app_obj = GUIApp(**gui_app_dict)
                 gui_apps_list.append(gui_app_obj)
             recipe_copy["gui_apps"] = gui_apps_list
+
+        # Parse prefetch if present
+        if "prefetch" in recipe_copy and recipe_copy["prefetch"] is not None:
+            recipe_copy["prefetch"] = parse_prefetch_config(recipe_copy["prefetch"])
 
         # Create and return the container recipe
         recipe = ContainerRecipe(**recipe_copy)
