@@ -27,6 +27,7 @@ from .release import (
 )
 from .staging import materialize_plan
 from .tester import ContainerTesterAdapter, TestRequest
+from .validation import PREFETCH_CONTEXT_FILENAME
 
 
 def dockerfile_name(name: str, version: str) -> str:
@@ -55,11 +56,17 @@ def write_build_files(
     dockerfile_path.write_text(render_dockerfile(compiled.definition))
     (build_dir / "README.md").write_text(readme + "\n")
     shutil.copy2(compiled.recipe_dir / "build.yaml", build_dir / "build.yaml")
-    for artifact in (
+    artifacts = [
         dockerfile_path,
         build_dir / "README.md",
         build_dir / "build.yaml",
-    ):
+    ]
+    prefetch = getattr(compiled, "prefetch", None)
+    if prefetch is not None:
+        prefetch_path = build_dir / PREFETCH_CONTEXT_FILENAME
+        prefetch_path.write_text(json.dumps(prefetch, indent=2) + "\n")
+        artifacts.append(prefetch_path)
+    for artifact in artifacts:
         artifact.chmod(0o644)
 
     if stage:

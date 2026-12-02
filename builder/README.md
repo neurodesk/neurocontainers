@@ -300,6 +300,44 @@ deploy:
 
 `bins` adds single binaries in the `PATH` of the container.
 
+### Prefetch
+
+Optional `prefetch` declarations describe CVMFS file-bundle startup profiles for
+published container builds. When present, the builder renders Jinja expressions,
+validates the configuration, and copies a normalized JSON manifest into the
+container at `/.neurodesk/prefetch.json`.
+
+```yaml
+prefetch:
+  profiles:
+    - command: fsl
+      mode: gui
+      window_title: FSL
+      triggers:
+        - command
+        - module
+    - command: fsleyes
+      mode: gui
+      window_title: FSLeyes
+      triggers:
+        - command
+        - module
+```
+
+Each profile declares a `command` exposed by the container, a capture `mode`
+(`gui` or `cli`), optional `args`, and one or more `triggers`:
+
+- `command` (default): publishes `.cvmfsbundle-<command>` next to the command
+  wrapper so CVMFS prefetches only when that command is invoked.
+- `module`: publishes `.neurodesk-startup` and `.cvmfsbundle-.neurodesk-startup`
+  and enables the modulefile load trigger.
+
+GUI profiles require `window_title` and wait up to `timeout_seconds` (default
+`45`) plus `settle_seconds` (default `2.0`). CLI profiles disallow
+`window_title`, default `settle_seconds` to `0.0`, and expect the command to
+exit `0`. Optional `max_files`, `max_bytes`, and `max_queue_bytes` override
+publisher caps. Set `prefetch: {enabled: false}` to explicitly opt out.
+
 ### Files
 
 Additional files need to be declared to be added to the build.
