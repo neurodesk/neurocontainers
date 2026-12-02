@@ -1,9 +1,9 @@
 variables:
-  afni_version: "26.3.13"
-  afni_sha256: "361de11276dd43578c18e863b78fb7db33c9987ad1cfd7e8f74eadf4376a951f"
+  afni_version: "26.3.14"
+  afni_sha256: "13b5108960b83fe32e99e24d6bdeec31a5823e2fcff4b01f99a204a7f8b6d1c0"
 
 name: afni
-version: "26.3.13"
+version: "26.3.14"
 # https://hub.docker.com/r/afni/afni_make_build/tags
 # https://afni.nimh.nih.gov/about_afni
 
@@ -115,6 +115,7 @@ build:
         - libglut-dev
         - libxi-dev
         - libglib2.0-dev
+        - strace
 
     - run:
         - cd /usr/include/GL
@@ -177,6 +178,18 @@ icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABBCAYAAABhNaJ7AAAACXBI
 gui_apps:
   - name: "sumaGUI"
     exec: "suma"
+prefetch:
+  profiles:
+    - command: afni
+      mode: gui
+      window_title: AFNI
+      triggers:
+        - command
+    - command: suma
+      mode: gui
+      window_title: "[A] SUMA"
+      triggers:
+        - command
 files:
 - name: update_afni_binaries
   url: https://afni.nimh.nih.gov/pub/dist/bin/misc/@update.afni.binaries
