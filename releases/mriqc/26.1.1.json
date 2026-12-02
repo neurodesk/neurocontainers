@@ -1,7 +1,7 @@
 {
   "apps": {
     "mriqc 26.1.1": {
-      "version": "20261115",
+      "version": "20261202",
       "exec": "",
       "apptainer_args": []
     }

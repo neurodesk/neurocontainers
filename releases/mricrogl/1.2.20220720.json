@@ -1,12 +1,12 @@
 {
   "apps": {
     "mricrogl 1.2.20220720": {
-      "version": "20261003",
+      "version": "20261202",
       "exec": "",
       "apptainer_args": []
     },
     "mricroglGUI-mricrogl 1.2.20220720": {
-      "version": "20261003",
+      "version": "20261202",
       "exec": "MRIcroGL",
       "apptainer_args": []
     }
