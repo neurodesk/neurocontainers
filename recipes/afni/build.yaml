@@ -115,6 +115,7 @@ build:
         - libglut-dev
         - libxi-dev
         - libglib2.0-dev
+        - strace
 
     - run:
         - cd /usr/include/GL
@@ -177,6 +178,18 @@ icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABBCAYAAABhNaJ7AAAACXBI
 gui_apps:
   - name: "sumaGUI"
     exec: "suma"
+prefetch:
+  profiles:
+    - command: afni
+      mode: gui
+      window_title: AFNI
+      triggers:
+        - command
+    - command: suma
+      mode: gui
+      window_title: "[A] SUMA"
+      triggers:
+        - command
 files:
 - name: update_afni_binaries
   url: https://afni.nimh.nih.gov/pub/dist/bin/misc/@update.afni.binaries

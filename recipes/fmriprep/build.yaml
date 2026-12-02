@@ -17,12 +17,23 @@ build:
   directives:
     - install:
         - dc
+        - strace
     - deploy:
         bins:
           - fmriprep
           - bids-validator
   add-default-template: false
   add-tzdata: false
+prefetch:
+  profiles:
+    - command: fmriprep
+      mode: cli
+      args:
+        - --version
+      timeout_seconds: 90
+      triggers:
+        - command
+        - module
 readme: |-
   ----------------------------------
   ## fmriprep/{{ context.version }} ##

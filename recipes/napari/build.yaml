@@ -146,6 +146,7 @@ build:
         - libgl1-mesa-dri
         - xvfb
         - xauth
+        - strace
 
     - run:
         - python3 -m venv "{{ context.venv_path }}"
@@ -185,6 +186,16 @@ gui_apps:
     exec: napari-voxtell
   - name: nnInteractive
     exec: napari-nninteractive
+
+prefetch:
+  profiles:
+    - command: napari
+      mode: gui
+      window_title: napari
+      timeout_seconds: 60
+      triggers:
+        - command
+        - module
 
 domains:
   - neuroimaging

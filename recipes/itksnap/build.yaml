@@ -32,7 +32,7 @@ build:
   base-image: ubuntu:24.04
   pkg-manager: apt
   directives:
-    - install: curl ca-certificates unzip binutils libqt5gui5 libopengl0 libxcb-cursor0 libxcb-cursor-dev
+    - install: curl ca-certificates unzip binutils strace libqt5gui5 libopengl0 libxcb-cursor0 libxcb-cursor-dev
     - workdir: /opt/itksnap-{{ context.version }}
     - run:
         - cp {{ get_file("MRI_crop_zip") }} /example_data.zip
@@ -52,6 +52,14 @@ icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAAAXNS
 gui_apps:
   - name: "itksnapGUI"
     exec: "itksnap"
+prefetch:
+  profiles:
+    - command: itksnap
+      mode: gui
+      window_title: ITK-SNAP
+      triggers:
+        - command
+        - module
 domains:
   - neuroimaging
   - microscopy

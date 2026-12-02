@@ -18,6 +18,8 @@ build:
   base-image: nipreps/mriqc:{{ context.version }}
   pkg-manager: apt
   directives:
+    - install:
+        - strace
     - run:
         - mv /home/mriqc/.cache/templateflow /opt/templateflow
     - environment:
@@ -26,6 +28,17 @@ build:
 deploy:
   bins:
     - mriqc
+
+prefetch:
+  profiles:
+    - command: mriqc
+      mode: cli
+      args:
+        - --version
+      timeout_seconds: 90
+      triggers:
+        - command
+        - module
 
 readme: |-
   ----------------------------------

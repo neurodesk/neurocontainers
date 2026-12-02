@@ -115,6 +115,7 @@ build:
         - libqt5opengl5
         - libqt5gui5
         - libqt5core5a
+        - strace
 
     - template:
         name: miniconda
@@ -184,6 +185,16 @@ icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAACXBI
 gui_apps:
   - name: slicerGUI
     exec: Slicer
+
+prefetch:
+  profiles:
+    - command: Slicer
+      mode: gui
+      window_title: Slicer
+      settle_seconds: 5
+      triggers:
+        - command
+        - module
 
 files:
   - name: repair_itk_metadata.py
