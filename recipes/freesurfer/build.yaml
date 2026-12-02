@@ -58,6 +58,7 @@ build:
         - tcl
         - file
         - bc
+        - strace
         - python-is-python3
         - xorg
         - xorg-dev
@@ -516,3 +517,11 @@ icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAqCAYAAAADBl3iAAAACXBI
 gui_apps:
   - name: "freeviewGUI"
     exec: "freeview"
+
+prefetch:
+  profiles:
+    - command: freeview
+      mode: gui
+      window_title: FreeView
+      triggers:
+        - command
