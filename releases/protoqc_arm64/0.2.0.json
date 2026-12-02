@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "protoqc_arm64 0.2.0": {
+      "version": "20261202",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "quality control"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "protoqc"
+}
