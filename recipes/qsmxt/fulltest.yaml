@@ -1,10 +1,10 @@
 name: qsmxt
-version: "12.2.0"
-upstream_version: "12.2.0"
-qsmxt_source_sha256: "a79c00ef114fa72204f37b94bc3a40703cc6f388b925033eec90181fc9b449b0"
-rust_version: "1.100.0"
-native_build_script_sha256: a75e4b8914d0ecf718a721255b5ba2596daa4b7bd97380877660a8df93d64791
-qsm_core_commit: "dff62e20144fb9c79a31b88ae7b1617010b49282"
+version: "12.3.1"
+upstream_version: "12.3.1"
+qsmxt_source_sha256: "6135647dd248910a177c55e5c0acbdfc8657b9c875015872ed96044177cf3ba6"
+rust_version: "1.100.1"
+native_build_script_sha256: afb1d6bd8bd223a6798fc4c0fc70a088ca00710d571bd51adbf0afc18f2ddd82
+qsm_core_commit: "e508455b98c727adaf740300d5be036e68a4000d"
 niimath_version: "1.0.20261016"
 
 test_data:

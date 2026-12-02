@@ -1,6 +1,5 @@
 name: qsmxt
-version: "12.2.0"
-epoch: 1
+version: "12.3.1"
 copyright:
   - license: GPL-3.0-only
     url: https://github.com/QSMxT/QSMxT/blob/main/LICENSE
@@ -22,16 +21,16 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  upstream_version: "12.2.0"
-  qsmxt_source_sha256: "a79c00ef114fa72204f37b94bc3a40703cc6f388b925033eec90181fc9b449b0"
-  qsm_core_commit: "dff62e20144fb9c79a31b88ae7b1617010b49282"
-  native_build_script_sha256: a75e4b8914d0ecf718a721255b5ba2596daa4b7bd97380877660a8df93d64791
-  rust_version: "1.100.0"
-  rust_x86_64_sha256: "98ee6bec240e1cfe944f17e7092412dc5ef6e008484bb668c6936d35a7d15acd"
-  rust_aarch64_sha256: "a21f6a21818df07c1e2e7addb570af5444b3fa9dd61e3a207f4fb1c5a5e665c9"
-  qsmxt_x86_64_sha256: "aa8b4789503e077cac02463d340ee28bc821340431ff7e845a3a9e21cbab9b56"
-  qsmxt_aarch64_url: "https://github.com/QSMxT/QSMxT/releases/download/v12.2.0/qsmxt-v12.2.0-aarch64-unknown-linux-gnu.tar.gz"
-  qsmxt_aarch64_sha256: "df76a6a5b6aa326b7b36ca4cdca66fdf8f178f626738f07ceaf0a39eb7108c6b"
+  upstream_version: "12.3.1"
+  qsmxt_source_sha256: "6135647dd248910a177c55e5c0acbdfc8657b9c875015872ed96044177cf3ba6"
+  qsm_core_commit: "e508455b98c727adaf740300d5be036e68a4000d"
+  native_build_script_sha256: afb1d6bd8bd223a6798fc4c0fc70a088ca00710d571bd51adbf0afc18f2ddd82
+  rust_version: "1.100.1"
+  rust_x86_64_sha256: "cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea"
+  rust_aarch64_sha256: "480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153"
+  qsmxt_x86_64_sha256: "63dfb75131b2ca4b1530f59975d5f333d20a357813f4c4a076827fb92d43b79b"
+  qsmxt_aarch64_url: "https://github.com/QSMxT/QSMxT/releases/download/v12.3.1/qsmxt-v12.3.1-aarch64-unknown-linux-gnu.tar.gz"
+  qsmxt_aarch64_sha256: "4f3eddbe6ed28750be7b6026c44b4f01315ce934ecaabedc227b502319cd2c98"
   mni_template_revision: "1ce9602a5cde67af4dbb8566180b3ce906c5a376"
   mni_template_sha256: 0585cd056bf5ccfb8bf97a5f6a66082d4e7caad525718fc11e40d80a827fcb92
   model_revision: 317cae43d809ba8d3a474d56692e6d0190b65cb0
