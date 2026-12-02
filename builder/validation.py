@@ -98,11 +98,28 @@ PREFETCH_DEFAULT_GUI_SETTLE_SECONDS = 2.0
 PREFETCH_DEFAULT_CLI_SETTLE_SECONDS = 0.0
 PREFETCH_MAX_BUNDLE_BYTES = 1024 * 1024 * 1024
 PREFETCH_MIN_QUEUE_BYTES = 1024
-PREFETCH_MAX_QUEUE_BYTES = 65536
+# Keep headroom below Linux's 64 KiB pipe capacity used by CVMFS 2.14.2's
+# non-blocking bundle queue (12-byte header + path bytes per dependency).
+PREFETCH_MAX_QUEUE_BYTES = 60 * 1024
 PREFETCH_MAX_FILES = 4096
 PREFETCH_IMAGE_PATH = "/.neurodesk/prefetch.json"
 PREFETCH_CONTEXT_FILENAME = ".neurodesk-prefetch.json"
 _PREFETCH_COMMAND_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")
+_PREFETCH_TOP_KEYS = frozenset({"enabled", "profiles"})
+_PREFETCH_PROFILE_KEYS = frozenset(
+    {
+        "command",
+        "mode",
+        "window_title",
+        "args",
+        "triggers",
+        "timeout_seconds",
+        "settle_seconds",
+        "max_files",
+        "max_bytes",
+        "max_queue_bytes",
+    }
+)
 
 
 # ============================================================================
@@ -902,12 +919,15 @@ class PrefetchProfile:
     max_queue_bytes: Optional[int] = attrs.field(default=None)
 
     def __attrs_post_init__(self):
-        if not isinstance(self.command, str) or not _PREFETCH_COMMAND_RE.fullmatch(
-            self.command
+        if (
+            not isinstance(self.command, str)
+            or not _PREFETCH_COMMAND_RE.fullmatch(self.command)
+            or self.command.endswith(".cvmfsbundle")
         ):
             raise ValueError(
                 "prefetch profile command must be a safe command name "
-                f"matching {_PREFETCH_COMMAND_RE.pattern!r} (got {self.command!r})"
+                f"matching {_PREFETCH_COMMAND_RE.pattern!r} and must not end with "
+                f"'.cvmfsbundle' (got {self.command!r})"
             )
         if self.mode not in PREFETCH_MODES:
             raise ValueError(
@@ -977,6 +997,11 @@ class PrefetchProfile:
             )
         else:
             self.settle_seconds = float(self.settle_seconds)
+        if self.mode == "cli" and self.settle_seconds != 0.0:
+            raise ValueError(
+                f"prefetch CLI profile '{self.command}' must not set nonzero "
+                "settle_seconds"
+            )
         if self.max_files is not None and (
             isinstance(self.max_files, bool)
             or not isinstance(self.max_files, int)
@@ -1071,6 +1096,11 @@ class PrefetchConfig:
 def parse_prefetch_config(raw: Any) -> PrefetchConfig:
     if not isinstance(raw, dict):
         raise ValueError("prefetch must be a mapping")
+    unknown_top = set(raw) - _PREFETCH_TOP_KEYS
+    if unknown_top:
+        raise ValueError(
+            f"Unknown keys in prefetch: {', '.join(sorted(map(str, unknown_top)))}"
+        )
     prefetch_dict = raw.copy()
     if "profiles" in prefetch_dict:
         raw_profiles = prefetch_dict["profiles"]
@@ -1083,6 +1113,12 @@ def parse_prefetch_config(raw: Any) -> PrefetchConfig:
             for profile_dict in raw_profiles:
                 if not isinstance(profile_dict, dict):
                     raise ValueError("Each prefetch profile must be a mapping")
+                unknown_profile = set(profile_dict) - _PREFETCH_PROFILE_KEYS
+                if unknown_profile:
+                    raise ValueError(
+                        "Unknown keys in prefetch profile: "
+                        f"{', '.join(sorted(map(str, unknown_profile)))}"
+                    )
                 parsed_profiles.append(PrefetchProfile(**profile_dict))
             prefetch_dict["profiles"] = parsed_profiles
     return PrefetchConfig(**prefetch_dict)

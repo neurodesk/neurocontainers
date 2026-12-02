@@ -691,7 +691,20 @@ def compile_recipe(
     prefetch_manifest: dict[str, Any] | None = None
     if recipe.get("prefetch") is not None:
         rendered_prefetch = renderer.render_value(recipe["prefetch"], context)
-        prefetch_manifest = parse_prefetch_config(rendered_prefetch).to_manifest_dict()
+        parsed_prefetch = parse_prefetch_config(rendered_prefetch)
+        if parsed_prefetch.enabled and deploy_bins and not deploy_path:
+            deployed_bins = {str(item) for item in deploy_bins}
+            missing_bins = [
+                profile.command
+                for profile in parsed_prefetch.profiles
+                if profile.command not in deployed_bins
+            ]
+            if missing_bins:
+                raise ValueError(
+                    "prefetch profile commands must be exposed by deploy.bins "
+                    f"(missing: {', '.join(missing_bins)})"
+                )
+        prefetch_manifest = parsed_prefetch.to_manifest_dict()
         definition.add(Copy((PREFETCH_CONTEXT_FILENAME,), PREFETCH_IMAGE_PATH))
     has_entrypoint = any(isinstance(item, Entrypoint) for item in definition.directives)
     if bool(build.get("add-default-template", True)) and not has_entrypoint:

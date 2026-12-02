@@ -303,9 +303,12 @@ deploy:
 ### Prefetch
 
 Optional `prefetch` declarations describe CVMFS file-bundle startup profiles for
-published container builds. When present, the builder renders Jinja expressions,
-validates the configuration, and copies a normalized JSON manifest into the
-container at `/.neurodesk/prefetch.json`.
+published container builds. When present, the builder validates the schema,
+renders Jinja expressions in string fields (`window_title` and `args`), and
+copies a normalized JSON manifest into the container at
+`/.neurodesk/prefetch.json`. Static schema fields (`command`, `mode`,
+`triggers`, and numeric limits) are validated before template rendering and
+must be literal values.
 
 ```yaml
 prefetch:
@@ -324,19 +327,22 @@ prefetch:
         - module
 ```
 
-Each profile declares a `command` exposed by the container, a capture `mode`
-(`gui` or `cli`), optional `args`, and one or more `triggers`:
+Each profile declares a `command` exposed by `deploy.bins` or `deploy.path`, a
+capture `mode` (`gui` or `cli`), optional `args`, and one or more `triggers`:
 
 - `command` (default): publishes `.cvmfsbundle-<command>` next to the command
   wrapper so CVMFS prefetches only when that command is invoked.
 - `module`: publishes `.neurodesk-startup` and `.cvmfsbundle-.neurodesk-startup`
   and enables the modulefile load trigger.
 
-GUI profiles require `window_title` and wait up to `timeout_seconds` (default
-`45`) plus `settle_seconds` (default `2.0`). CLI profiles disallow
-`window_title`, default `settle_seconds` to `0.0`, and expect the command to
-exit `0`. Optional `max_files`, `max_bytes`, and `max_queue_bytes` override
-publisher caps. Set `prefetch: {enabled: false}` to explicitly opt out.
+Container images that enable `prefetch` must also install `strace` so the
+CVMFS publisher can record startup opens. GUI profiles require `window_title`
+and wait up to `timeout_seconds` (default `45`) plus `settle_seconds` (default
+`2.0`). CLI profiles disallow `window_title` and nonzero `settle_seconds`, and
+expect the command to exit `0`. Optional `max_files`, `max_bytes`, and
+`max_queue_bytes` (up to `61440`, keeping headroom below CVMFS 2.14.2's 64 KiB
+pipe queue) override publisher caps. Set `prefetch: {enabled: false}` to
+explicitly opt out.
 
 ### Files
 

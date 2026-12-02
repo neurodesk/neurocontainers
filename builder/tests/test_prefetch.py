@@ -16,6 +16,7 @@ from builder.validation import (
     PREFETCH_IMAGE_PATH,
     PREFETCH_SCHEMA_VERSION,
     PrefetchConfig,
+    parse_prefetch_config,
     validate_recipe_dict,
 )
 
@@ -122,6 +123,22 @@ def test_validate_prefetch_explicit_opt_out() -> None:
             "safe command name",
         ),
         (
+            {"profiles": [{"command": "tool.cvmfsbundle", "mode": "cli"}]},
+            "cvmfsbundle",
+        ),
+        (
+            {"profiles": [{"command": "cli", "mode": "cli", "settle_seconds": 1}]},
+            "nonzero settle_seconds",
+        ),
+        (
+            {"unknown_field": True, "profiles": [{"command": "cli", "mode": "cli"}]},
+            "Unknown keys in prefetch",
+        ),
+        (
+            {"profiles": [{"command": "cli", "mode": "cli", "bogus": 1}]},
+            "Unknown keys in prefetch profile",
+        ),
+        (
             {"profiles": [{"command": "gui", "mode": "gui"}]},
             "window_title",
         ),
@@ -183,11 +200,7 @@ def test_validate_prefetch_explicit_opt_out() -> None:
             "max_queue_bytes",
         ),
         (
-            {
-                "profiles": [
-                    {"command": "cli", "mode": "cli", "max_queue_bytes": 131072}
-                ]
-            },
+            {"profiles": [{"command": "cli", "mode": "cli", "max_queue_bytes": 61441}]},
             "max_queue_bytes",
         ),
         (
@@ -280,3 +293,39 @@ def test_prefetch_change_requires_candidate_build() -> None:
     )
     assert plan.candidate_recipes == ["demo"]
     assert plan.source_only_recipes == []
+
+
+def test_parse_prefetch_config_raises_value_error_for_unknown_keys() -> None:
+    with pytest.raises(ValueError, match="Unknown keys in prefetch profile"):
+        parse_prefetch_config(
+            {"profiles": [{"command": "demo-cli", "mode": "cli", "extra": 1}]}
+        )
+
+
+def test_compile_rejects_prefetch_command_missing_from_static_deploy_bins(
+    tmp_path: Path,
+) -> None:
+    recipe_dir = tmp_path / "recipes" / "demo"
+    recipe_dir.mkdir(parents=True)
+    data = _base_recipe(
+        deploy={"bins": ["demo-cli"]},
+        prefetch={"profiles": [{"command": "notdeployed", "mode": "cli"}]},
+    )
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="exposed by deploy.bins"):
+        compile_recipe(recipe_dir, architecture="x86_64")
+
+
+def test_compile_allows_prefetch_command_when_deploy_path_is_set(
+    tmp_path: Path,
+) -> None:
+    recipe_dir = tmp_path / "recipes" / "demo"
+    recipe_dir.mkdir(parents=True)
+    data = _base_recipe(
+        deploy={"path": ["/opt/demo/bin"]},
+        prefetch={"profiles": [{"command": "demo-cli", "mode": "cli"}]},
+    )
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    compiled = compile_recipe(recipe_dir, architecture="x86_64")
+    assert compiled.prefetch is not None
+    assert compiled.prefetch["profiles"][0]["command"] == "demo-cli"
