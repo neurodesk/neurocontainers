@@ -29,21 +29,6 @@ gui_apps:
   - name: "fsleyesGUI"
     exec: "fsleyes"
 
-prefetch:
-  profiles:
-    - command: fsl
-      mode: gui
-      window_title: FSL
-      triggers:
-        - command
-        - module
-    - command: fsleyes
-      mode: gui
-      window_title: FSLeyes
-      triggers:
-        - command
-        - module
-
 options:
   workshop:
     description: "Include FSL course data"
