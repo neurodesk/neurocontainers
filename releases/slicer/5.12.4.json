@@ -1,12 +1,12 @@
 {
   "apps": {
     "slicer 5.12.4": {
-      "version": "20261010",
+      "version": "20261202",
       "exec": "",
       "apptainer_args": []
     },
     "slicerGUI-slicer 5.12.4": {
-      "version": "20261010",
+      "version": "20261202",
       "exec": "Slicer",
       "apptainer_args": []
     }
