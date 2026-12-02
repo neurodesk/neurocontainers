@@ -1,5 +1,5 @@
 name: protoqc
-version: "0.1.0"
+version: "0.2.0"
 
 tests:
   - name: protoqc version
@@ -29,7 +29,9 @@ tests:
       test -f "$TD/out_clean/slices.tsv"
       test -f "$TD/out_clean/tiles.tsv"
       test -f "$TD/out_clean/report.html"
+      test -f "$TD/out_clean/mosaic.png"
       test -f "$TD/out_clean/maps/local_noise_log_ratio.nii.gz"
+      protoqc show "$TD/out_clean" | grep -q "verdict=PASS"
       protoqc phantom --dicom --oblique --shape 64,64,32 --voxel 2,2,2 --seed 42 --inject drop-file:15 --out "$TD/dcm_gap"
       set +e
       protoqc run "$TD/dcm_gap" --preset t1w-3d --out "$TD/out_gap"

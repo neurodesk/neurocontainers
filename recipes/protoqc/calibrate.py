@@ -179,6 +179,7 @@ def calibrate_protocol(
     *,
     min_scans: int = 3,
     mask_path: str | Path | None = None,
+    sidecar_path: str | Path | None = None,
     allow_failing_references: bool = False,
     series_uid: str | None = None,
     echo_index: int | None = None,
@@ -218,6 +219,7 @@ def calibrate_protocol(
             p,
             slice_axis_spec=str(profile["geometry"]["slice_axis"]),
             pe_axis_spec=str(profile["geometry"]["phase_encode_axis"]),
+            sidecar_path=sidecar_path,
             series_uid=series_uid,
             echo_index=echo_index,
         )
@@ -285,6 +287,7 @@ def calibrate_protocol(
             p,
             slice_axis_spec=str(profile["geometry"]["slice_axis"]),
             pe_axis_spec=str(profile["geometry"]["phase_encode_axis"]),
+            sidecar_path=sidecar_path,
             series_uid=series_uid,
             echo_index=echo_index,
         )

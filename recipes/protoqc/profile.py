@@ -806,29 +806,53 @@ def profile_sha256(profile: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def init_profile_from_series(series: Any, name: str | None = None, preset: str = "generic-3d") -> dict[str, Any]:
-    """Draft a protocol profile from a reference LoadedSeries."""
-    prof = get_preset(preset)
-    prof["name"] = name or series.metadata.get("SeriesDescription") or "custom-protocol"
-    prof["description"] = f"Protocol profile drafted from {series.source_label}."
-    prof["geometry"]["slice_axis"] = str(series.slice_axis)
+def init_profile_from_series(
+    series: Any,
+    name: str | None = None,
+    preset: str = "generic-3d",
+    *,
+    compact: bool = True,
+    defaced: bool = False,
+) -> dict[str, Any]:
+    """Draft a protocol profile from a reference LoadedSeries.
+
+    By default (`compact=True`), emits a concise `extends: <preset>` profile containing
+    only geometry overrides and measured acquisition constraints. Pass `compact=False`
+    to emit the full expanded preset dictionary.
+
+    When the input's slice axis could not be inferred from header/sidecar or explicit
+    override (`SliceAxisSource == "default"`), `geometry.slice_axis` and slice-axis-dependent
+    constraints (`num_slices`, `slice_thickness_mm`, `slice_spacing_mm`, `coverage_mm`) are
+    omitted rather than silently locking a guessed axis into a hard rule.
+    """
+    base = get_preset(preset)
+    prof_name = name or series.metadata.get("SeriesDescription") or "custom-protocol"
+    prof_desc = f"Protocol profile drafted from {series.source_label}."
+    slice_axis_known = series.metadata.get("SliceAxisSource") != "default"
+
+    geom_overrides: dict[str, Any] = {}
+    if slice_axis_known:
+        geom_overrides["slice_axis"] = str(series.slice_axis)
     # Serialize native axis index (not in-plane index) so reloading round-trips cleanly
     if series.pe_axis_native is not None:
-        prof["geometry"]["phase_encode_axis"] = str(series.pe_axis_native)
+        geom_overrides["phase_encode_axis"] = str(series.pe_axis_native)
+    if defaced:
+        geom_overrides["defaced"] = True
 
-    acq = prof["acquisition"]
-    acq["missing_policy"] = "warn"
-    acq["num_slices"] = {"value": int(series.data.shape[series.slice_axis]), "tol": 0}
+    acq: dict[str, Any] = {"missing_policy": "warn"}
+    if slice_axis_known:
+        acq["num_slices"] = {"value": int(series.data.shape[series.slice_axis]), "tol": 0}
     if series.data.ndim == 4:
         acq["num_volumes"] = {"value": int(series.data.shape[3]), "tol": 0}
     acq["matrix_shape"] = {"value": [int(x) for x in series.data.shape[:3]], "tol": 0}
     acq["voxel_size_mm"] = {"value": [round(float(v), 4) for v in series.voxel_sizes_mm], "rel_tol": 0.02}
-    if series.slice_thickness_mm is not None:
-        acq["slice_thickness_mm"] = {"value": round(float(series.slice_thickness_mm), 4), "rel_tol": 0.02}
-    if series.slice_spacing_mm is not None:
-        acq["slice_spacing_mm"] = {"value": round(float(series.slice_spacing_mm), 4), "rel_tol": 0.02}
-    if series.coverage_mm is not None:
-        acq["coverage_mm"] = {"min": round(float(series.coverage_mm) * 0.98, 3)}
+    if slice_axis_known:
+        if series.slice_thickness_mm is not None:
+            acq["slice_thickness_mm"] = {"value": round(float(series.slice_thickness_mm), 4), "rel_tol": 0.02}
+        if series.slice_spacing_mm is not None:
+            acq["slice_spacing_mm"] = {"value": round(float(series.slice_spacing_mm), 4), "rel_tol": 0.02}
+        if series.coverage_mm is not None:
+            acq["coverage_mm"] = {"min": round(float(series.coverage_mm) * 0.98, 3)}
     for field, key in (
         ("tr_ms", "RepetitionTimeMs"),
         ("te_ms", "EchoTimeMs"),
@@ -839,5 +863,24 @@ def init_profile_from_series(series: Any, name: str | None = None, preset: str =
         val = series.metadata.get(key)
         if val is not None and _is_finite_number(val):
             acq[field] = {"value": round(float(val), 4), "rel_tol": 0.02}
+
+    if compact:
+        draft: dict[str, Any] = {
+            "profile_version": 1,
+            "name": prof_name,
+            "extends": preset,
+            "description": prof_desc,
+        }
+        if geom_overrides:
+            draft["geometry"] = geom_overrides
+        draft["acquisition"] = acq
+        validate_profile_dict(_resolve_extends(draft, None, set()))
+        return draft
+
+    prof = base
+    prof["name"] = prof_name
+    prof["description"] = prof_desc
+    prof["geometry"].update(geom_overrides)
+    prof["acquisition"].update(acq)
     validate_profile_dict(prof)
     return prof

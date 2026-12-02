@@ -1,5 +1,5 @@
 name: protoqc
-version: "0.1.0"
+version: "0.2.0"
 
 copyright:
   - license: MIT
@@ -165,7 +165,7 @@ readme: |-
   `protoqc` is a deterministic, protocol-customisable MRI quality control (QC) CLI supporting both NIfTI (+ BIDS JSON/`.bval`) and DICOM (classic single-frame and Enhanced MR multi-frame) inputs across `x86_64` and `aarch64`. Reports, TSV tables, HTML, and `.nii.gz` maps are byte-identical across repeated runs within the same container image and CPU architecture (cross-architecture `x86_64` vs `aarch64` floating-point rounding may differ at machine epsilon).
 
   ### Key Capabilities
-  - **Fully customisable MRI scan protocols**: Declarative YAML/JSON profiles with strict schema validation, `extends` inheritance from built-in presets (`t1w-3d`, `t2w-2d`, `flair`, `epi-bold`, `dwi-4d`, `gre-swi`, `generic-3d`), acquisition/metadata conformance rules, ROI exclusions, and deterministic reference-scan baseline calibration (`protoqc calibrate`).
+  - **Fully customisable MRI scan protocols**: Declarative YAML/JSON profiles with strict schema validation, `extends` inheritance from built-in presets (`t1w-3d`, `t2w-2d`, `flair`, `epi-bold`, `dwi-4d`, `gre-swi`, `generic-3d`), compact profile drafting (`protoqc init-profile --slice-axis --defaced`), BIDS sidecar inheritance (root-to-leaf, symlink-safe for DataLad datasets), acquisition/metadata conformance rules, ROI exclusions, and deterministic reference-scan baseline calibration (`protoqc calibrate`).
   - **Missing slices & slice integrity (header + image)**:
     - DICOM normal-projected slice position gaps (with estimated missing count, including 2x/interleaved drops relative to `SpacingBetweenSlices`), duplicate positions + pixel hashing, irregular spacing, full 3D orientation/origin/pixel-spacing consistency, multi-echo isolation (`--echo`), explicit component separation (`ComplexImageComponent`/`FrameType`/`ImageType`/`RescaleType`; untagged unsigned phase without component metadata cannot be inferred purely from pixel sign), and multi-volume completeness. Note: terminal first/last slice drops are caught via `acquisition.num_slices` (automatically populated by `protoqc init-profile`).
     - Image-level non-finite/blank/constant slice detection (across all 4D volumes), local sliding-median detrended adjacent correlation and neighbour-prediction error with 2-hop skip-correlation disambiguation (separating single corrupted slices from omitted-slice gaps), interior two-sided slice intensity jumps, duplicated slices, odd/even interleave modulation, 4D/b-shell temporal intensity dropout & non-finite detection (intensity-preserving single-volume corruption is outside intensity-based temporal dropout), and opt-in slab truncation.
@@ -182,10 +182,11 @@ readme: |-
   ```bash
   protoqc list-presets
   protoqc list-metrics
-  protoqc init-profile /data/ref_dicom/ --preset t1w-3d --out my_protocol.yaml
+  protoqc init-profile /data/ref_scan.nii.gz --preset t1w-3d --slice-axis 0 --defaced --out my_protocol.yaml
   protoqc validate-profile my_protocol.yaml
   protoqc calibrate /data/good_*.nii.gz --profile my_protocol.yaml --out baseline.json
   protoqc run /data/scan_dicom/ --profile my_protocol.yaml --baseline baseline.json --out /tmp/qc_out --write-maps --html
+  protoqc show /tmp/qc_out
   ```
 
   To run applications outside of this container: `ml protoqc/{{ context.version }}`

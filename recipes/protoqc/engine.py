@@ -19,7 +19,7 @@ from .profile import load_profile, profile_sha256
 
 REPORT_SCHEMA_VERSION = 1
 BASELINE_SCHEMA_VERSION = 1
-TOOL_VERSION = "0.1.0"
+TOOL_VERSION = "0.2.0"
 
 RECOGNIZED_BASELINE_METRICS: frozenset[str] = frozenset(
     {

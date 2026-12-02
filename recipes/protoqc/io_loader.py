@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from collections.abc import Sequence as AbcSequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -314,19 +315,146 @@ def _resolve_pe_axis_inplane(
     return (0 if native == in0 else 1), native
 
 
-def _discover_nifti_sidecar(nifti_path: Path, explicit_sidecar: Path | None) -> Path | None:
+_BIDS_NON_SIDECAR_JSONS = frozenset(
+    {
+        "dataset_description.json",
+        "participants.json",
+        "scans.json",
+        "sessions.json",
+        "samples.json",
+        "phenotype.json",
+    }
+)
+
+
+def _nifti_stem(name: str) -> str | None:
+    if name.endswith(".nii.gz"):
+        return name[:-7]
+    if name.endswith(".nii"):
+        return name[:-4]
+    return None
+
+
+def _parse_bids_stem(stem: str) -> tuple[dict[str, str], str] | None:
+    """Parse a BIDS filename stem into (entities, suffix), or None if non-BIDS.
+
+    Examples:
+    - 'T1w' -> ({}, 'T1w')
+    - 'task-flanker_bold' -> ({'task': 'flanker'}, 'bold')
+    - 'sub-01_task-flanker_run-1_bold' -> ({'sub': '01', 'task': 'flanker', 'run': '1'}, 'bold')
+    """
+    if not stem:
+        return None
+    parts = stem.split("_")
+    suffix = parts[-1]
+    if not suffix or "-" in suffix:
+        return None
+    entities: dict[str, str] = {}
+    for tok in parts[:-1]:
+        if "-" not in tok:
+            return None
+        key, val = tok.split("-", 1)
+        if not key or not val or key in entities:
+            return None
+        entities[key] = val
+    return entities, suffix
+
+
+def _find_bids_root(start_dir: Path, max_levels: int = 8) -> Path | None:
+    """Walk upward along the logical directory chain (without resolving symlinks) for dataset_description.json."""
+    cur = Path(os.path.abspath(str(start_dir)))
+    for _ in range(max_levels + 1):
+        if (cur / "dataset_description.json").is_file():
+            return cur
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+    return None
+
+
+def _discover_nifti_sidecars(nifti_path: Path, explicit_sidecar: Path | None) -> list[Path]:
+    """Discover applicable BIDS JSON sidecar(s) ordered from least to most specific.
+
+    When `explicit_sidecar` is provided, it is used directly (replacing auto-discovery).
+    Otherwise, if the logical path of `nifti_path` lies inside a BIDS dataset (an ancestor
+    directory containing `dataset_description.json`), all matching inherited sidecars from the
+    BIDS root down to `nifti_path.parent` are returned in BIDS inheritance order (root -> leaf),
+    preserving DataLad/symlink logical directory structure. Outside a BIDS dataset, only the
+    same-stem sibling `<stem>.json` is returned.
+    """
     if explicit_sidecar is not None:
         if not explicit_sidecar.is_file():
             raise InputLoadError(f"Sidecar JSON not found: {explicit_sidecar}")
-        return explicit_sidecar
-    name = nifti_path.name
-    if name.endswith(".nii.gz"):
-        cand = nifti_path.with_name(name[:-7] + ".json")
-    elif name.endswith(".nii"):
-        cand = nifti_path.with_suffix(".json")
-    else:
-        return None
-    return cand if cand.is_file() else None
+        return [explicit_sidecar]
+
+    stem = _nifti_stem(nifti_path.name)
+    if stem is None:
+        return []
+
+    logical_path = Path(os.path.abspath(str(nifti_path)))
+    logical_dir = logical_path.parent
+    same_stem = logical_dir / f"{stem}.json"
+
+    bids_root = _find_bids_root(logical_dir)
+    if bids_root is None:
+        return [same_stem] if same_stem.is_file() else []
+
+    parsed = _parse_bids_stem(stem)
+    if parsed is None:
+        return [same_stem] if same_stem.is_file() else []
+    nifti_entities, nifti_suffix = parsed
+
+    # Build directory chain from BIDS root down to logical_dir (least -> most specific)
+    chain: list[Path] = []
+    cur = logical_dir
+    while True:
+        chain.append(cur)
+        if cur == bids_root:
+            break
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+    chain.reverse()
+
+    discovered: list[Path] = []
+    seen: set[str] = set()
+    for d in chain:
+        try:
+            entries = sorted(d.iterdir(), key=lambda p: p.name)
+        except OSError:
+            continue
+        level_matches: list[tuple[int, str, Path]] = []
+        for cand in entries:
+            if not cand.name.endswith(".json") or cand.name in _BIDS_NON_SIDECAR_JSONS:
+                continue
+            if not cand.is_file():
+                continue
+            cand_parsed = _parse_bids_stem(cand.name[:-5])
+            if cand_parsed is None:
+                continue
+            cand_entities, cand_suffix = cand_parsed
+            if cand_suffix != nifti_suffix:
+                continue
+            if all(nifti_entities.get(k) == v for k, v in cand_entities.items()):
+                level_matches.append((len(cand_entities), cand.name, cand))
+        level_matches.sort(key=lambda item: (item[0], item[1]))
+        for _, _, cand in level_matches:
+            key = str(cand)
+            if key not in seen:
+                seen.add(key)
+                discovered.append(cand)
+
+    if same_stem.is_file() and str(same_stem) not in seen:
+        discovered.append(same_stem)
+    return discovered
+
+
+def _discover_nifti_sidecar(nifti_path: Path, explicit_sidecar: Path | None) -> Path | None:
+    """Return the most-specific discovered BIDS JSON sidecar, or None."""
+    sidecars = _discover_nifti_sidecars(nifti_path, explicit_sidecar)
+    return sidecars[-1] if sidecars else None
 
 
 def _discover_bval_path(nifti_path: Path, explicit_bval: Path | None) -> Path | None:
@@ -449,16 +577,26 @@ def load_nifti(
             "NIfTI spatial affine is singular, non-finite, or has non-positive voxel sizes; native map export disabled."
         )
 
-    # Load BIDS JSON sidecar if available
-    sidecar = _discover_nifti_sidecar(path, sidecar_path)
-    sc_data: Any = None
-    if sidecar is not None:
-        try:
-            sc_data = json.loads(sidecar.read_text(encoding="utf-8"))
-        except Exception as exc:
-            raise InputLoadError(f"Failed to parse BIDS sidecar {sidecar}: {exc}") from exc
-        if isinstance(sc_data, dict):
+    # Load BIDS JSON sidecar(s) if available (root -> leaf BIDS inheritance order)
+    sidecars = _discover_nifti_sidecars(path, sidecar_path)
+    sc_data: dict[str, Any] | None = None
+    sc_raw_paths: list[Path] = []
+    if sidecars:
+        merged_sc: dict[str, Any] = {}
+        any_dict = False
+        for sc_file in sidecars:
+            try:
+                parsed_sc = json.loads(sc_file.read_text(encoding="utf-8"))
+            except Exception as exc:
+                raise InputLoadError(f"Failed to parse BIDS sidecar {sc_file}: {exc}") from exc
+            sc_raw_paths.append(sc_file)
+            if isinstance(parsed_sc, dict):
+                merged_sc.update(parsed_sc)
+                any_dict = True
+        if any_dict:
+            sc_data = merged_sc
             metadata.update(sc_data)
+            metadata["SidecarSources"] = [p.name for p in sc_raw_paths]
             for bids_key, ms_key in (
                 ("RepetitionTime", "RepetitionTimeMs"),
                 ("EchoTime", "EchoTimeMs"),
@@ -620,13 +758,16 @@ def load_nifti(
     h = hashlib.sha256()
     h.update(b"nifti:")
     h.update(nifti_sha.encode("ascii"))
-    if sidecar is not None:
+    if sidecars:
         h.update(b"|json:")
         if sc_data is not None:
             canon_json = json.dumps(sc_data, sort_keys=True, separators=(",", ":")).encode("utf-8")
             h.update(hashlib.sha256(canon_json).hexdigest().encode("ascii"))
         else:
-            h.update(_sha256_file(sidecar).encode("ascii"))
+            raw_h = hashlib.sha256()
+            for sc_file in sidecars:
+                raw_h.update(_sha256_file(sc_file).encode("ascii"))
+            h.update(raw_h.hexdigest().encode("ascii"))
     if bval_file is not None:
         h.update(b"|bval:")
         h.update(_sha256_file(bval_file).encode("ascii"))
