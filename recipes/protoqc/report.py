@@ -281,6 +281,15 @@ KNOWN_MAP_FILENAMES: frozenset[str] = frozenset(
 )
 
 
+def _safe_float_str(val: Any, fmt: str) -> str | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    if not np.isfinite(f):
+        return None
+    return format(f, fmt)
+
+
 def _format_finding_brief(finding: dict[str, Any]) -> str:
     """Render a compact one-line summary of a finding's location and key details."""
     parts: list[str] = []
@@ -294,14 +303,18 @@ def _format_finding_brief(finding: dict[str, Any]) -> str:
         s0, s1 = finding["between_slices"]
         parts.append(f"between_slices={s0}->{s1}")
     if "centroid_vox" in finding and isinstance(finding["centroid_vox"], (list, tuple)):
-        coords = ",".join(f"{float(v):.1f}" for v in finding["centroid_vox"])
-        parts.append(f"centroid_vox=({coords})")
+        coord_strs = [_safe_float_str(v, ".1f") for v in finding["centroid_vox"]]
+        if coord_strs and all(c is not None for c in coord_strs):
+            parts.append(f"centroid_vox=({','.join(c for c in coord_strs if c is not None)})")
     if "kind" in finding and finding["kind"]:
         parts.append(f"kind={finding['kind']}")
-    if "z_score" in finding and finding["z_score"] is not None:
-        parts.append(f"z={float(finding['z_score']):.2f}")
-    elif "delta_mm" in finding and finding["delta_mm"] is not None:
-        parts.append(f"delta_mm={float(finding['delta_mm']):.2f}")
+    zs = _safe_float_str(finding.get("z_score"), ".2f")
+    if zs is not None:
+        parts.append(f"z={zs}")
+    else:
+        dm = _safe_float_str(finding.get("delta_mm"), ".2f")
+        if dm is not None:
+            parts.append(f"delta_mm={dm}")
     if not parts and finding.get("message"):
         parts.append(str(finding["message"]))
     return ", ".join(parts) if parts else json.dumps(finding, sort_keys=True)
@@ -315,33 +328,49 @@ def format_report_summary(payload: dict[str, Any], *, verbose: bool = False, max
     When `verbose=True` (used by `protoqc show`), emits a full header, all checks in a
     readable table, input warnings, and finding details.
     """
+    if not isinstance(payload, dict):
+        raise ValueError("Report payload must be a JSON object.")
+    inp = payload.get("input")
+    prof = payload.get("profile")
+    summ = payload.get("summary")
+    checks = payload.get("checks")
+    verdict = payload.get("verdict")
+    if not isinstance(verdict, str) or not isinstance(checks, list):
+        raise ValueError("Report payload must contain string 'verdict' and list 'checks'.")
+    if inp is None:
+        inp = {}
+    if prof is None:
+        prof = {}
+    if summ is None:
+        summ = {}
+    if not isinstance(inp, dict) or not isinstance(prof, dict) or not isinstance(summ, dict):
+        raise ValueError("Report payload fields 'input', 'profile', and 'summary' must be JSON objects.")
+
     lines: list[str] = []
-    inp = payload.get("input", {})
-    prof = payload.get("profile", {})
-    summ = payload.get("summary", {})
-    checks = payload.get("checks", [])
 
     if verbose:
         src = inp.get("source_label", "unknown")
-        verdict = payload.get("verdict", "UNKNOWN")
         pname = prof.get("name", "unknown")
         psha = str(prof.get("profile_sha256", ""))[:12]
         shape = inp.get("shape")
         vox = inp.get("voxel_sizes_mm")
         sa = inp.get("slice_axis")
-        sa_src = (inp.get("metadata") or {}).get("SliceAxisSource")
+        sa_src = inp.get("slice_axis_source")
         sa_str = f"{sa} ({sa_src})" if sa_src else str(sa)
         lines.append(
-            f"{src} — verdict={verdict} "
+            f"{src} - verdict={verdict} "
             f"(pass={summ.get('pass', 0)} warn={summ.get('warn', 0)} "
             f"fail={summ.get('fail', 0)} unavailable={summ.get('unavailable', 0)})"
         )
         lines.append(f"  profile: {pname} ({psha}) | shape: {shape} | voxel_mm: {vox} | slice_axis: {sa_str}")
-        sc_sources = (inp.get("metadata") or {}).get("SidecarSources")
-        if sc_sources:
+        sc_sources = inp.get("sidecar_sources")
+        if isinstance(sc_sources, list) and sc_sources:
             lines.append(f"  sidecars: {', '.join(str(s) for s in sc_sources)}")
 
-    for w in inp.get("warnings", []):
+    inp_warnings = inp.get("warnings") or []
+    if not isinstance(inp_warnings, list):
+        raise ValueError("Report payload field 'input.warnings' must be a list.")
+    for w in inp_warnings:
         lines.append(f"  input warning: {w}")
 
     if verbose:
@@ -349,19 +378,24 @@ def format_report_summary(payload: dict[str, Any], *, verbose: bool = False, max
         lines.append(f"{'CHECK':26s} {'STATUS':11s} MESSAGE")
         lines.append("-" * 78)
         for chk in checks:
+            if not isinstance(chk, dict):
+                raise ValueError("Each entry in report 'checks' must be a JSON object.")
             cid = str(chk.get("id", ""))
             st = str(chk.get("status", "")).upper()
             msg = str(chk.get("message", ""))
             lines.append(f"{cid:26s} {st:11s} {msg}")
             if st in ("FAIL", "WARN", "UNAVAILABLE"):
                 findings = chk.get("findings") or []
-                for f in findings[:max_findings]:
-                    if isinstance(f, dict):
-                        lines.append(f"    - {_format_finding_brief(f)}")
-                if len(findings) > max_findings:
-                    lines.append(f"    - ... (+{len(findings) - max_findings} more findings)")
+                if isinstance(findings, list):
+                    for f in findings[:max_findings]:
+                        if isinstance(f, dict):
+                            lines.append(f"    - {_format_finding_brief(f)}")
+                    if len(findings) > max_findings:
+                        lines.append(f"    - ... (+{len(findings) - max_findings} more findings)")
     else:
         for chk in checks:
+            if not isinstance(chk, dict):
+                raise ValueError("Each entry in report 'checks' must be a JSON object.")
             st = str(chk.get("status", "")).lower()
             if st not in ("fail", "warn", "unavailable"):
                 continue
@@ -369,11 +403,12 @@ def format_report_summary(payload: dict[str, Any], *, verbose: bool = False, max
             msg = str(chk.get("message", ""))
             lines.append(f"  [{st.upper()}] {cid}: {msg}")
             findings = chk.get("findings") or []
-            for f in findings[:max_findings]:
-                if isinstance(f, dict):
-                    lines.append(f"    - {_format_finding_brief(f)}")
-            if len(findings) > max_findings:
-                lines.append(f"    - ... (+{len(findings) - max_findings} more findings)")
+            if isinstance(findings, list):
+                for f in findings[:max_findings]:
+                    if isinstance(f, dict):
+                        lines.append(f"    - {_format_finding_brief(f)}")
+                if len(findings) > max_findings:
+                    lines.append(f"    - ... (+{len(findings) - max_findings} more findings)")
 
     return "\n".join(lines)
 
@@ -460,7 +495,7 @@ def write_outputs(
     if do_mosaic and mosaic_bytes:
         mosaic_path.write_bytes(mosaic_bytes)
         written["mosaic_png"] = mosaic_path
-    elif mosaic_path.exists():
+    elif mosaic_path.exists() or mosaic_path.is_symlink():
         mosaic_path.unlink()
 
     html_path = out / "report.html"

@@ -3500,16 +3500,16 @@ def test_bids_sidecar_inheritance_and_symlinks(tmp_path: Path) -> None:
     s_root = load_series(t1_path)
     assert abs(s_root.metadata["RepetitionTimeMs"] - 2500.0) < 1e-6
     assert abs(s_root.metadata["EchoTimeMs"] - 3.93) < 1e-6
-    assert s_root.metadata["SidecarSources"] == ["T1w.json"]
+    assert s_root.sidecar_sources == ["T1w.json"]
 
-    # Subject-level sidecar overrides TR while preserving root TE
+    # Subject-level sidecar overrides TR while preserving root TE (BIDS-root-relative provenance)
     (bids_root / "sub-01" / "anat" / "sub-01_T1w.json").write_text(
         json.dumps({"RepetitionTime": 2.3}), encoding="utf-8"
     )
     s_ov = load_series(t1_path)
     assert abs(s_ov.metadata["RepetitionTimeMs"] - 2300.0) < 1e-6
     assert abs(s_ov.metadata["EchoTimeMs"] - 3.93) < 1e-6
-    assert s_ov.metadata["SidecarSources"] == ["T1w.json", "sub-01_T1w.json"]
+    assert s_ov.sidecar_sources == ["T1w.json", "sub-01/anat/sub-01_T1w.json"]
 
     # Explicit sidecar replaces auto-discovery
     override_sc = tmp_path / "explicit.json"
@@ -3517,6 +3517,13 @@ def test_bids_sidecar_inheritance_and_symlinks(tmp_path: Path) -> None:
     s_exp = load_series(t1_path, sidecar_path=override_sc)
     assert abs(s_exp.metadata["RepetitionTimeMs"] - 1800.0) < 1e-6
     assert "EchoTimeMs" not in s_exp.metadata
+    assert s_exp.sidecar_sources == ["explicit.json"]
+
+    # Non-object JSON sidecar must fail explicitly rather than being silently ignored
+    bad_list_sc = tmp_path / "bad_list.json"
+    bad_list_sc.write_text("[]", encoding="utf-8")
+    with pytest.raises(InputLoadError, match="must decode to a JSON object"):
+        load_series(t1_path, sidecar_path=bad_list_sc)
 
     # 2. DataLad-style symlink preserves logical BIDS path for task-flanker_bold.json
     vol_b, aff_b, _ = generate_phantom(shape=(32, 32, 20), voxel_sizes_mm=(2.0, 2.0, 2.0), contrast="epi", n_volumes=8, seed=5102)
@@ -3527,9 +3534,37 @@ def test_bids_sidecar_inheritance_and_symlinks(tmp_path: Path) -> None:
     s_bold = load_series(bold_link)
     assert abs(s_bold.metadata["RepetitionTimeMs"] - 2000.0) < 1e-6
     assert s_bold.metadata["TaskName"] == "flanker"
-    assert s_bold.metadata["SidecarSources"] == ["task-flanker_bold.json"]
+    assert s_bold.sidecar_sources == ["task-flanker_bold.json"]
 
-    # 3. Non-BIDS directory (no dataset_description.json) never inherits parent JSON
+    # Ambiguous same-level sidecars emit a warning
+    (bids_root / "run-1_bold.json").write_text(json.dumps({"EchoTime": 0.03}), encoding="utf-8")
+    s_ambig = load_series(bold_link)
+    assert any("Ambiguous BIDS sidecars" in w for w in s_ambig.warnings)
+    (bids_root / "run-1_bold.json").unlink()
+
+    # 3. Derivative / sourcedata boundary blocks inheriting raw root sidecars when derivative lacks dataset_description.json
+    deriv_dir = bids_root / "derivatives" / "custom" / "sub-01" / "anat"
+    deriv_dir.mkdir(parents=True)
+    deriv_t1 = deriv_dir / "sub-01_desc-preproc_T1w.nii.gz"
+    nib.save(nib.Nifti1Image(vol.astype(np.float32), aff), str(deriv_t1))
+    s_deriv = load_series(deriv_t1)
+    assert "RepetitionTimeMs" not in s_deriv.metadata
+    assert s_deriv.sidecar_sources == []
+
+    # When derivative has its OWN dataset_description.json, it inherits only within that derivative root
+    (bids_root / "derivatives" / "custom" / "dataset_description.json").write_text(
+        json.dumps({"Name": "CustomDeriv", "BIDSVersion": "1.9.0", "DatasetType": "derivative"}),
+        encoding="utf-8",
+    )
+    (bids_root / "derivatives" / "custom" / "T1w.json").write_text(
+        json.dumps({"RepetitionTime": 1.5}), encoding="utf-8"
+    )
+    s_deriv_own = load_series(deriv_t1)
+    assert abs(s_deriv_own.metadata["RepetitionTimeMs"] - 1500.0) < 1e-6
+    assert "EchoTimeMs" not in s_deriv_own.metadata
+    assert s_deriv_own.sidecar_sources == ["T1w.json"]
+
+    # 4. Non-BIDS directory (no dataset_description.json) never inherits parent JSON
     non_bids = tmp_path / "plain" / "sub"
     non_bids.mkdir(parents=True)
     (tmp_path / "plain" / "T1w.json").write_text(json.dumps({"RepetitionTime": 7.7}), encoding="utf-8")
@@ -3677,7 +3712,20 @@ def test_cli_summary_show_mosaic_and_default_out(
     assert (default_out / "mosaic.png").is_file()
     assert (default_out / "mosaic.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 
-    # 2. Byte-identical mosaic.png across repeated runs, and --write-mosaic without --html
+    # 2. Default --out allows idempotent re-run of the SAME input, but refuses to overwrite a DIFFERENT input
+    assert cli_main(["run", str(z_nii), "--preset", "t1w-3d", "--quiet"]) == 1
+    capsys.readouterr()
+
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    vol2, aff2, meta2 = generate_phantom(shape=(64, 64, 36), voxel_sizes_mm=(2.0, 2.0, 2.0), seed=5402)
+    other_same_stem, _ = write_phantom_nifti(vol2, aff2, meta2, other_dir / "blank_demo.nii.gz")
+    rc_coll = cli_main(["run", str(other_same_stem), "--preset", "t1w-3d"])
+    assert rc_coll == 3
+    cap_coll = capsys.readouterr()
+    assert "different input" in cap_coll.err
+
+    # 3. Byte-identical mosaic.png across repeated runs, and --write-mosaic without --html
     out_m1 = tmp_path / "out_m1"
     out_m2 = tmp_path / "out_m2"
     assert cli_main(["run", str(z_nii), "--preset", "t1w-3d", "--out", str(out_m1), "--write-mosaic", "--quiet"]) == 1
@@ -3695,23 +3743,23 @@ def test_cli_summary_show_mosaic_and_default_out(
     capsys.readouterr()
     assert not (out_m1 / "mosaic.png").exists()
 
-    # 3. protoqc show works on both directory and report.json, and fails exit 3 on missing path
+    # 4. protoqc show displays slice_axis_source and sidecar_sources persisted in report.json
     assert cli_main(["show", str(default_out)]) == 0
     cap_show = capsys.readouterr()
     assert "blank_demo.nii.gz" in cap_show.out
+    assert "slice_axis: 2 (bids_sidecar)" in cap_show.out
+    assert "sidecars: blank_demo.json" in cap_show.out
     assert "blank_slice" in cap_show.out
     assert "slice=18" in cap_show.out
 
     assert cli_main(["show", str(default_out / "report.json")]) == 0
     capsys.readouterr()
     assert cli_main(["show", str(tmp_path / "does_not_exist")]) == 3
+    capsys.readouterr()
 
-
-
-
-
-
-
-
-
-
+    # Malformed saved report.json exits 3 cleanly without traceback
+    for bad_payload in ({"verdict": "PASS", "checks": None}, {"verdict": "PASS", "checks": [], "input": []}):
+        bad_rep = tmp_path / "bad_report.json"
+        bad_rep.write_text(json.dumps(bad_payload), encoding="utf-8")
+        assert cli_main(["show", str(bad_rep)]) == 3
+        assert "error:" in capsys.readouterr().err

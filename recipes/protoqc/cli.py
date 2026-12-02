@@ -47,6 +47,27 @@ class _ProtoQCArgumentParser(argparse.ArgumentParser):
         self.exit(3, f"{self.prog}: error: {message}\n")
 
 
+def _guard_default_out_dir(out_dir: Path, input_sha256: str) -> None:
+    """Prevent an implicit default --out directory from silently overwriting another scan's report."""
+    existing_report = out_dir / "report.json"
+    if not (existing_report.exists() or existing_report.is_symlink()):
+        return
+    existing_sha: str | None = None
+    try:
+        prev = json.loads(existing_report.read_text(encoding="utf-8"))
+        if isinstance(prev, dict) and isinstance(prev.get("input"), dict):
+            val = prev["input"].get("input_sha256")
+            if isinstance(val, str):
+                existing_sha = val
+    except Exception:
+        existing_sha = None
+    if existing_sha != input_sha256:
+        raise ValueError(
+            f"Default output directory '{out_dir}' already contains a report for a different input; "
+            "pass --out <dir> to choose an explicit output directory."
+        )
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     try:
         baseline = load_baseline(args.baseline) if args.baseline else None
@@ -62,12 +83,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
             series_uid=args.series_uid,
             echo_index=args.echo,
         )
+        if args.out is None:
+            _guard_default_out_dir(out_dir, report.series.input_sha256)
         written = write_outputs(
             report,
             out_dir,
             write_maps=args.write_maps,
             write_html=args.html,
-            write_mosaic=True if (args.write_mosaic or args.html) else False,
+            write_mosaic=bool(args.write_mosaic or args.html),
         )
     except (ProfileValidationError, InputLoadError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -109,12 +132,11 @@ def _cmd_show(args: argparse.Namespace) -> int:
         if not target.is_file():
             raise FileNotFoundError(f"Report not found: {target}")
         payload = json.loads(target.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict) or "verdict" not in payload or "checks" not in payload:
-            raise ValueError(f"Not a valid protoqc report.json: {target}")
+        summary = format_report_summary(payload, verbose=True)
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 3
-    print(format_report_summary(payload, verbose=True))
+    print(summary)
     return 0
 
 

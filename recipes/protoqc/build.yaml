@@ -177,6 +177,7 @@ readme: |-
     - Phase-encode Nyquist ghosting with readout-axis null control and readout-strip localisation across all 4D volumes.
     - Axis-aligned strong-edge Gibbs ringing oscillation maps.
   - **External masks (`--mask` / `mask.file`)**: Supplying an external mask scopes slice-integrity and tissue-domain local checks to the masked ROI (while background-air checks such as `zipper_line` and `pe_ghosting` continue to inspect the full background air region). Masks should tightly match imaged tissue: masks extending into zeroed background air, or broad EPI masks covering normal orbitofrontal/temporal susceptibility-dropout pockets, are evaluated as requested and can trigger `blank_slice` or `local_signal_void` findings, while very small ROIs under ~8 voxels per slice are more sensitive to head motion in 4D `temporal_slice_dropout`.
+  - **Notes for 0.2.0**: Baselines calibrated with `protoqc/0.1.0` must be recalibrated (`protoqc calibrate`) due to version/algorithm provenance binding. Pass `-q` / `--quiet` to `protoqc run` if downstream scripts expect single-line stdout.
 
   ### Example Usage
   ```bash

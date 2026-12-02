@@ -727,6 +727,8 @@ def assess(
             "shape": [int(x) for x in series.data.shape],
             "voxel_sizes_mm": [round(float(v), 5) if math.isfinite(float(v)) else None for v in series.voxel_sizes_mm],
             "slice_axis": int(series.slice_axis),
+            "slice_axis_source": series.metadata.get("SliceAxisSource") or ("dicom" if series.source_format == "dicom" else None),
+            "sidecar_sources": list(series.sidecar_sources),
             "pe_axis_inplane": series.pe_axis,
             "pe_axis_native": series.pe_axis_native,
             "grid_regular": bool(series.grid_regular),

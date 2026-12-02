@@ -88,6 +88,7 @@ class LoadedSeries:
     spatial_affine_singular: bool = False
     spatial_affine_scale_mismatch: bool = False
     non_magnitude_component: str | None = None
+    sidecar_sources: list[str] = field(default_factory=list)
 
 
 def get_reference_volume_3d(series: LoadedSeries) -> tuple[np.ndarray, str]:
@@ -360,12 +361,21 @@ def _parse_bids_stem(stem: str) -> tuple[dict[str, str], str] | None:
     return entities, suffix
 
 
-def _find_bids_root(start_dir: Path, max_levels: int = 8) -> Path | None:
-    """Walk upward along the logical directory chain (without resolving symlinks) for dataset_description.json."""
+_BIDS_BOUNDARY_DIRS = frozenset({"derivatives", "sourcedata", "code"})
+
+
+def _find_bids_root(start_dir: Path) -> Path | None:
+    """Walk upward along the logical directory chain (without resolving symlinks) for dataset_description.json.
+
+    Stops without crossing a BIDS `derivatives`, `sourcedata`, or `code` boundary so derived
+    datasets lacking their own `dataset_description.json` never inherit raw acquisition sidecars.
+    """
     cur = Path(os.path.abspath(str(start_dir)))
-    for _ in range(max_levels + 1):
+    while True:
         if (cur / "dataset_description.json").is_file():
             return cur
+        if cur.name in _BIDS_BOUNDARY_DIRS:
+            return None
         parent = cur.parent
         if parent == cur:
             break
@@ -373,24 +383,27 @@ def _find_bids_root(start_dir: Path, max_levels: int = 8) -> Path | None:
     return None
 
 
-def _discover_nifti_sidecars(nifti_path: Path, explicit_sidecar: Path | None) -> list[Path]:
-    """Discover applicable BIDS JSON sidecar(s) ordered from least to most specific.
+def _resolve_nifti_sidecars(
+    nifti_path: Path, explicit_sidecar: Path | None
+) -> tuple[list[Path], Path | None, list[str]]:
+    """Discover applicable BIDS JSON sidecar(s), BIDS root (if any), and discovery warnings.
 
     When `explicit_sidecar` is provided, it is used directly (replacing auto-discovery).
     Otherwise, if the logical path of `nifti_path` lies inside a BIDS dataset (an ancestor
-    directory containing `dataset_description.json`), all matching inherited sidecars from the
-    BIDS root down to `nifti_path.parent` are returned in BIDS inheritance order (root -> leaf),
-    preserving DataLad/symlink logical directory structure. Outside a BIDS dataset, only the
-    same-stem sibling `<stem>.json` is returned.
+    directory containing `dataset_description.json`, without crossing a `derivatives`/
+    `sourcedata`/`code` boundary), all matching inherited sidecars from the BIDS root down
+    to `nifti_path.parent` are returned in BIDS inheritance order (root -> leaf), preserving
+    DataLad/symlink logical directory structure. Outside a BIDS dataset, only the same-stem
+    sibling `<stem>.json` is returned.
     """
     if explicit_sidecar is not None:
         if not explicit_sidecar.is_file():
             raise InputLoadError(f"Sidecar JSON not found: {explicit_sidecar}")
-        return [explicit_sidecar]
+        return [explicit_sidecar], None, []
 
     stem = _nifti_stem(nifti_path.name)
     if stem is None:
-        return []
+        return [], None, []
 
     logical_path = Path(os.path.abspath(str(nifti_path)))
     logical_dir = logical_path.parent
@@ -398,11 +411,11 @@ def _discover_nifti_sidecars(nifti_path: Path, explicit_sidecar: Path | None) ->
 
     bids_root = _find_bids_root(logical_dir)
     if bids_root is None:
-        return [same_stem] if same_stem.is_file() else []
+        return ([same_stem] if same_stem.is_file() else []), None, []
 
     parsed = _parse_bids_stem(stem)
     if parsed is None:
-        return [same_stem] if same_stem.is_file() else []
+        return ([same_stem] if same_stem.is_file() else []), bids_root, []
     nifti_entities, nifti_suffix = parsed
 
     # Build directory chain from BIDS root down to logical_dir (least -> most specific)
@@ -419,6 +432,7 @@ def _discover_nifti_sidecars(nifti_path: Path, explicit_sidecar: Path | None) ->
     chain.reverse()
 
     discovered: list[Path] = []
+    warnings_out: list[str] = []
     seen: set[str] = set()
     for d in chain:
         try:
@@ -440,6 +454,13 @@ def _discover_nifti_sidecars(nifti_path: Path, explicit_sidecar: Path | None) ->
             if all(nifti_entities.get(k) == v for k, v in cand_entities.items()):
                 level_matches.append((len(cand_entities), cand.name, cand))
         level_matches.sort(key=lambda item: (item[0], item[1]))
+        if len(level_matches) > 1:
+            rel_dir = d.relative_to(bids_root).as_posix() if d != bids_root else "."
+            names = [m[1] for m in level_matches]
+            warnings_out.append(
+                f"Ambiguous BIDS sidecars in '{rel_dir}' matching {nifti_path.name}: {names}; "
+                "BIDS allows at most one applicable sidecar per directory level (merging in deterministic order)."
+            )
         for _, _, cand in level_matches:
             key = str(cand)
             if key not in seen:
@@ -448,7 +469,13 @@ def _discover_nifti_sidecars(nifti_path: Path, explicit_sidecar: Path | None) ->
 
     if same_stem.is_file() and str(same_stem) not in seen:
         discovered.append(same_stem)
-    return discovered
+    return discovered, bids_root, warnings_out
+
+
+def _discover_nifti_sidecars(nifti_path: Path, explicit_sidecar: Path | None) -> list[Path]:
+    """Discover applicable BIDS JSON sidecar(s) ordered from least to most specific."""
+    sidecars, _, _ = _resolve_nifti_sidecars(nifti_path, explicit_sidecar)
+    return sidecars
 
 
 def _discover_nifti_sidecar(nifti_path: Path, explicit_sidecar: Path | None) -> Path | None:
@@ -578,33 +605,40 @@ def load_nifti(
         )
 
     # Load BIDS JSON sidecar(s) if available (root -> leaf BIDS inheritance order)
-    sidecars = _discover_nifti_sidecars(path, sidecar_path)
+    sidecars, bids_root, sc_warnings = _resolve_nifti_sidecars(path, sidecar_path)
+    warnings_list.extend(sc_warnings)
     sc_data: dict[str, Any] | None = None
-    sc_raw_paths: list[Path] = []
+    sidecar_sources: list[str] = []
     if sidecars:
         merged_sc: dict[str, Any] = {}
-        any_dict = False
         for sc_file in sidecars:
             try:
                 parsed_sc = json.loads(sc_file.read_text(encoding="utf-8"))
             except Exception as exc:
                 raise InputLoadError(f"Failed to parse BIDS sidecar {sc_file}: {exc}") from exc
-            sc_raw_paths.append(sc_file)
-            if isinstance(parsed_sc, dict):
-                merged_sc.update(parsed_sc)
-                any_dict = True
-        if any_dict:
-            sc_data = merged_sc
-            metadata.update(sc_data)
-            metadata["SidecarSources"] = [p.name for p in sc_raw_paths]
-            for bids_key, ms_key in (
-                ("RepetitionTime", "RepetitionTimeMs"),
-                ("EchoTime", "EchoTimeMs"),
-                ("InversionTime", "InversionTimeMs"),
-            ):
-                fv = _safe_float(sc_data.get(bids_key))
-                if fv is not None:
-                    metadata[ms_key] = fv * 1000.0
+            if not isinstance(parsed_sc, dict):
+                raise InputLoadError(
+                    f"BIDS sidecar {sc_file} must decode to a JSON object, got {type(parsed_sc).__name__}"
+                )
+            merged_sc.update(parsed_sc)
+            if bids_root is not None:
+                try:
+                    rel = Path(os.path.abspath(str(sc_file))).relative_to(bids_root).as_posix()
+                except ValueError:
+                    rel = sc_file.name
+            else:
+                rel = sc_file.name
+            sidecar_sources.append(rel)
+        sc_data = merged_sc
+        metadata.update(sc_data)
+        for bids_key, ms_key in (
+            ("RepetitionTime", "RepetitionTimeMs"),
+            ("EchoTime", "EchoTimeMs"),
+            ("InversionTime", "InversionTimeMs"),
+        ):
+            fv = _safe_float(sc_data.get(bids_key))
+            if fv is not None:
+                metadata[ms_key] = fv * 1000.0
 
     # Project DICOM orientation vectors through the NIfTI affine when present in BIDS sidecar.
     # dcm2niix reorients sagittal/coronal 3D NIfTIs into RAS while sometimes leaving stale dim_info
@@ -793,6 +827,7 @@ def load_nifti(
         image_sha256=image_sha,
         spatial_affine_singular=spatial_affine_singular,
         spatial_affine_scale_mismatch=spatial_affine_scale_mismatch,
+        sidecar_sources=sidecar_sources,
     )
 
 
