@@ -1,0 +1,17 @@
+{
+  "apps": {
+    "histo2mri_arm64 0.1.0": {
+      "version": "20261201",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image registration",
+    "digital pathology",
+    "bids apps"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "histo2mri"
+}

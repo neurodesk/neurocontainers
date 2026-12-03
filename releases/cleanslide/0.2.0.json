@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "cleanslide 0.2.0": {
+      "version": "20261201",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "digital pathology",
+    "image segmentation",
+    "bids apps"
+  ]
+}
