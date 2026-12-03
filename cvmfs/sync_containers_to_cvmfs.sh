@@ -692,6 +692,7 @@ else
 fi
 
 # Reconcile startup bundles even for images installed by an earlier sync.
+PREFETCH_FAILED=0
 prefetch_args=(--repo-root /cvmfs/neurodesk.ardc.edu.au
     --log "$LOG_TEMP")
 if python3 "$SCRIPT_DIR/prefetch_filebundles.py" "${prefetch_args[@]}" --check; then
@@ -702,14 +703,24 @@ fi
 if [[ $PREFETCH_STATUS -eq 1 ]]; then
     open_cvmfs_transaction neurodesk.ardc.edu.au
     if python3 "$SCRIPT_DIR/prefetch_filebundles.py" "${prefetch_args[@]}"; then
-        publish_cvmfs_transaction neurodesk.ardc.edu.au "published FSL startup file bundle"
+        PREFETCH_WRITE_STATUS=0
     else
-        echo "[ERROR] Startup bundle publication failed. Aborting CVMFS transaction."
+        PREFETCH_WRITE_STATUS=$?
+    fi
+    if [[ $PREFETCH_WRITE_STATUS -eq 0 ]]; then
+        publish_cvmfs_transaction neurodesk.ardc.edu.au "published CVMFS startup file bundles"
+    elif [[ $PREFETCH_WRITE_STATUS -eq 3 ]]; then
+        echo "[WARNING] Some startup bundles failed and were skipped; publishing healthy bundles."
+        publish_cvmfs_transaction neurodesk.ardc.edu.au "published healthy CVMFS startup file bundles (some skipped)"
+        PREFETCH_FAILED=1
+    else
+        echo "[WARNING] Startup bundle publication failed (exit $PREFETCH_WRITE_STATUS). Aborting CVMFS transaction and continuing."
         abort_cvmfs_transaction neurodesk.ardc.edu.au
-        exit 2
+        PREFETCH_FAILED=1
     fi
 elif [[ $PREFETCH_STATUS -ne 0 ]]; then
-    exit 2
+    echo "[WARNING] Startup bundle preflight check failed (exit $PREFETCH_STATUS); continuing with remaining sync steps."
+    PREFETCH_FAILED=1
 fi
 
 # Preserve signed-release evidence for both new and previously installed images.
@@ -752,8 +763,13 @@ if ! cleanup_lockfile; then
 fi
 trap - EXIT
 # Runs that only skip backed-off installs keep the failed attempt's log.
-if [[ $INSTALL_FAILED -ne 0 ]]; then
-    echo "[ERROR] At least one container failed to install; see the errors above."
+if [[ $INSTALL_FAILED -ne 0 || $PREFETCH_FAILED -ne 0 ]]; then
+    if [[ $INSTALL_FAILED -ne 0 ]]; then
+        echo "[ERROR] At least one container failed to install; see the errors above."
+    fi
+    if [[ $PREFETCH_FAILED -ne 0 ]]; then
+        echo "[ERROR] Startup file bundle reconciliation had errors; see the warnings above."
+    fi
     mv ~/cronjob.log ~/cronjob_failed_run.log
     exit 2
 fi
