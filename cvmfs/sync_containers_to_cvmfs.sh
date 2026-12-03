@@ -235,6 +235,9 @@ git_pull_rebase_non_interactive() {
 # transparent-singularity scripts change, instead of on every cron run.
 INSTALL_FAILURE_DIR="$HOME/.cache/neurodesk-sync/failed-installs"
 INSTALL_RETRY_MINUTES=360
+# Host-local backoff state for startup file-bundle profiling (outside /cvmfs).
+PREFETCH_FAILURE_DIR="${PREFETCH_FAILURE_DIR:-$HOME/.cache/neurodesk-sync/failed-prefetch}"
+PREFETCH_FAILED=0
 
 installer_revision() {
     git -C "$NEUROCOMMAND_LOCAL_REPO" rev-parse HEAD:neurodesk/transparent-singularity
@@ -263,6 +266,76 @@ mark_install_failed() {
 record_install_failure() {
     mark_install_failed "$1"
     mkdir -p "$INSTALL_FAILURE_DIR" && installer_revision > "$INSTALL_FAILURE_DIR/$1"
+}
+
+reconcile_prefetch_bundles() {
+    local neurocommand_repo="$1"
+    local repo_root="$2"
+    local log_path="$3"
+    local failure_state_dir="$4"
+    local prefetch_script="$neurocommand_repo/cvmfs/prefetch_filebundles.py"
+    local prefetch_help=""
+    local prefetch_status=0
+    local prefetch_write_status=0
+    local -a prefetch_args=(
+        --repo-root "$repo_root"
+        --log "$log_path"
+    )
+
+    if [[ ! -f "$prefetch_script" ]]; then
+        echo "[ERROR] Startup bundle publisher not found at $prefetch_script; continuing to LXDE menu step before failing run."
+        PREFETCH_FAILED=1
+        return 0
+    fi
+
+    if prefetch_help="$(python3 "$prefetch_script" --help 2>&1)" && \
+       grep -Fq -- '--failure-state-dir' <<< "$prefetch_help"; then
+        if mkdir -p "$failure_state_dir"; then
+            prefetch_args+=(--failure-state-dir "$failure_state_dir")
+        else
+            echo "[WARNING] Unable to create prefetch failure state directory $failure_state_dir; continuing without --failure-state-dir."
+        fi
+    fi
+
+    if python3 "$prefetch_script" "${prefetch_args[@]}" --check; then
+        prefetch_status=0
+    else
+        prefetch_status=$?
+    fi
+
+    if [[ $prefetch_status -eq 0 ]]; then
+        echo "[INFO] CVMFS startup file bundles are up to date."
+        return 0
+    elif [[ $prefetch_status -eq 4 ]]; then
+        echo "[WARNING] Startup bundle check encountered isolated container errors and no healthy updates; continuing sync."
+        return 0
+    elif [[ $prefetch_status -ne 1 ]]; then
+        echo "[ERROR] Startup bundle check failed with status $prefetch_status; continuing to LXDE menu step before failing run."
+        PREFETCH_FAILED=1
+        return 0
+    fi
+
+    open_cvmfs_transaction neurodesk.ardc.edu.au
+    if python3 "$prefetch_script" "${prefetch_args[@]}"; then
+        prefetch_write_status=0
+    else
+        prefetch_write_status=$?
+    fi
+
+    if [[ $prefetch_write_status -eq 0 ]]; then
+        publish_cvmfs_transaction neurodesk.ardc.edu.au "published CVMFS startup file bundles"
+    elif [[ $prefetch_write_status -eq 3 ]]; then
+        echo "[WARNING] Some startup bundles failed and were skipped; publishing healthy bundles."
+        publish_cvmfs_transaction neurodesk.ardc.edu.au "published healthy CVMFS startup file bundles (some skipped)"
+    elif [[ $prefetch_write_status -eq 4 ]]; then
+        echo "[WARNING] All attempted startup bundles failed and were recorded in backoff; aborting CVMFS transaction and continuing sync."
+        abort_cvmfs_transaction neurodesk.ardc.edu.au
+    else
+        echo "[ERROR] Startup bundle publication failed with status $prefetch_write_status; aborting CVMFS transaction and continuing to LXDE menu step before failing run."
+        abort_cvmfs_transaction neurodesk.ardc.edu.au
+        PREFETCH_FAILED=1
+    fi
+    return 0
 }
 
 LOCKFILE=~/ISRUNNING.lock
@@ -344,7 +417,7 @@ python3 "$SCRIPT_DIR/fetch_catalog.py" \
     exit 2
 }
 
-# Leave the neurocommand checkout; nothing below depends on its cvmfs/ folder.
+# Leave the neurocommand checkout; helpers below reference $NEUROCOMMAND_LOCAL_REPO explicitly.
 cd "$SCRIPT_DIR" || exit
 
 # check if there is enough free space - otherwise don't do anything:
@@ -692,36 +765,13 @@ else
 fi
 
 # Reconcile startup bundles even for images installed by an earlier sync.
-PREFETCH_FAILED=0
-prefetch_args=(--repo-root /cvmfs/neurodesk.ardc.edu.au
-    --log "$LOG_TEMP")
-if python3 "$SCRIPT_DIR/prefetch_filebundles.py" "${prefetch_args[@]}" --check; then
-    PREFETCH_STATUS=0
-else
-    PREFETCH_STATUS=$?
-fi
-if [[ $PREFETCH_STATUS -eq 1 ]]; then
-    open_cvmfs_transaction neurodesk.ardc.edu.au
-    if python3 "$SCRIPT_DIR/prefetch_filebundles.py" "${prefetch_args[@]}"; then
-        PREFETCH_WRITE_STATUS=0
-    else
-        PREFETCH_WRITE_STATUS=$?
-    fi
-    if [[ $PREFETCH_WRITE_STATUS -eq 0 ]]; then
-        publish_cvmfs_transaction neurodesk.ardc.edu.au "published CVMFS startup file bundles"
-    elif [[ $PREFETCH_WRITE_STATUS -eq 3 ]]; then
-        echo "[WARNING] Some startup bundles failed and were skipped; publishing healthy bundles."
-        publish_cvmfs_transaction neurodesk.ardc.edu.au "published healthy CVMFS startup file bundles (some skipped)"
-        PREFETCH_FAILED=1
-    else
-        echo "[WARNING] Startup bundle publication failed (exit $PREFETCH_WRITE_STATUS). Aborting CVMFS transaction and continuing."
-        abort_cvmfs_transaction neurodesk.ardc.edu.au
-        PREFETCH_FAILED=1
-    fi
-elif [[ $PREFETCH_STATUS -ne 0 ]]; then
-    echo "[WARNING] Startup bundle preflight check failed (exit $PREFETCH_STATUS); continuing with remaining sync steps."
-    PREFETCH_FAILED=1
-fi
+# Use neurocommand's authoritative data-driven publisher so recipe-declared
+# prefetch profiles are reconciled across all containers.
+reconcile_prefetch_bundles \
+    "$NEUROCOMMAND_LOCAL_REPO" \
+    /cvmfs/neurodesk.ardc.edu.au \
+    "$LOG_TEMP" \
+    "$PREFETCH_FAILURE_DIR"
 
 # Preserve signed-release evidence for both new and previously installed images.
 # Enable only after the artifact-signing staging acceptance has succeeded.
@@ -768,7 +818,7 @@ if [[ $INSTALL_FAILED -ne 0 || $PREFETCH_FAILED -ne 0 ]]; then
         echo "[ERROR] At least one container failed to install; see the errors above."
     fi
     if [[ $PREFETCH_FAILED -ne 0 ]]; then
-        echo "[ERROR] Startup file bundle reconciliation had errors; see the warnings above."
+        echo "[ERROR] Fatal CVMFS startup bundle publisher error occurred; see the errors above."
     fi
     mv ~/cronjob.log ~/cronjob_failed_run.log
     exit 2
