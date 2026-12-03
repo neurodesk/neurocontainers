@@ -1,0 +1,16 @@
+{
+  "apps": {
+    "qsmxt 12.3.1": {
+      "version": "20261203",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image reconstruction",
+    "phase processing",
+    "quantitative imaging",
+    "structural imaging",
+    "workflows"
+  ]
+}
