@@ -247,6 +247,8 @@ files:
           Options(phase_scaling_type=:positive),
           Options(phase_scaling_type=:negative),
           Options(phase_scaling_type=:triangular),
+          Options(phase_scaling_type=:symmetrictanh),
+          Options(phase_mask=:robustmask),
           Options(phase_scaling_strength=2),
           Options(writesteps=joinpath(out, "steps")),
       )
@@ -304,6 +306,8 @@ structured_readme:
     Published as CLEAR-SWI. It provides magnetic resonance images with improved vein and iron contrast by weighting a combined magnitude image with a preprocessed phase image.
 
     The container exposes both the `clearswi` command line program and the `julia` interpreter with the CLEARSWI package preinstalled.
+
+    Note: CLEARSWI 1.8.0 changed the default SWI output (`phase_mask=:voxelquality` with quality-weighted phase scaling). Use the same version across a study; pass `phase_mask=:robustmask` in Julia to keep the magnitude-based mask.
   example: |-
     Command line:
 
@@ -315,7 +319,7 @@ structured_readme:
     using CLEARSWI
 
     TEs = [4,8,12]
-    nifti_folder = CLEARSWI.dir("test","testData","small")
+    nifti_folder = CLEARSWI.dir("test","data","small")
     magfile = joinpath(nifti_folder, "Mag.nii")
     phasefile = joinpath(nifti_folder, "Phase.nii")
 
