@@ -5,7 +5,10 @@ architectures:
 
 copyright:
   - license: Apache-2.0
-    url: https://github.com/garciaml/BrainQCNet_CPU/blob/master/LICENSE
+    url: https://github.com/garciaml/BrainQCNet_CPU/blob/{{ context.upstream_commit }}/LICENSE
+  - license: CC-BY-NC-SA-4.0
+    name: BrainQCNet trained weights
+    url: https://github.com/garciaml/BrainQCNet_CPU/blob/{{ context.upstream_commit }}/README.md#licenses
 
 variables:
   upstream_commit: "a1c01c004cfb02384cad43067fd2c80891500bae"
@@ -184,8 +187,9 @@ readme: |
   probabilities in the image comments, and a one-page report image named with the
   verdict, probability and method. See OpenReconREADME.md for parameters.
 
-  The trained weights are distributed by the authors without a license statement;
-  the code is Apache-2.0. Research use only.
+  The source code is Apache-2.0 and the bundled trained weights are licensed
+  under CC-BY-NC-SA-4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/;
+  non-commercial use with attribution and share-alike). Research use only.
 
   Citation: Garcia M, Dosenbach N, Kelly C. BrainQCNet: A Deep Learning
   attention-based model for the automated detection of artifacts in brain
