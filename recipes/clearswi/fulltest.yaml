@@ -1,5 +1,5 @@
 # CLEARSWI container test suite
-# Tests for CLEARSWI 1.6.1 - Susceptibility Weighted Imaging (CLEAR-SWI)
+# Tests for CLEARSWI - Susceptibility Weighted Imaging (CLEAR-SWI)
 #
 # CLEARSWI is a Julia package for generating Susceptibility Weighted Images (SWI)
 # with improved vein and iron contrast. It provides multi-echo SWI, intensity
@@ -18,7 +18,7 @@
 #   - Phase.nii: 40x40x20x3 multi-echo phase (3 echoes)
 
 name: clearswi
-version: 1.7.1
+version: 1.8.0
 
 test_data:
   output_dir: test_output
@@ -82,6 +82,12 @@ tests:
     description: Verify CLEARSWI package can be loaded
     command: julia -e 'using CLEARSWI; println("CLEARSWI loaded successfully")'
     expected_output_contains: "CLEARSWI loaded successfully"
+
+  - name: CLEARSWI package version
+    description: Verify the installed CLEARSWI package version matches the container version
+    command: >-
+      julia --startup-file=no -e 'using CLEARSWI; v = string(CLEARSWI.PKG_VERSION); @assert v == "${version}" "expected ${version}, got $v"; println("CLEARSWI version verified: ", v)'
+    expected_output_contains: "CLEARSWI version verified: ${version}"
 
   - name: CLEARSWI exports available
     description: Verify all expected exports are available
@@ -871,6 +877,7 @@ tests:
       println("mag_sens: ", opt.mag_sens)
       println("mag_softplus: ", opt.mag_softplus)
       println("phase_unwrap: ", opt.phase_unwrap)
+      println("phase_mask: ", opt.phase_mask)
       println("phase_hp_sigma: ", opt.phase_hp_sigma)
       println("phase_scaling_type: ", opt.phase_scaling_type)
       println("phase_scaling_strength: ", opt.phase_scaling_strength)
@@ -881,6 +888,7 @@ tests:
       - "mag_sens: nothing"
       - "mag_softplus: true"
       - "phase_unwrap: laplacian"
+      - "phase_mask: voxelquality"
       - "phase_hp_sigma: [4, 4, 0]"
       - "phase_scaling_type: tanh"
       - "phase_scaling_strength: 4"
@@ -1061,16 +1069,17 @@ tests:
       - output_exists: ${output_dir}/cli/filter3d.nii
 
   - name: CLI phase scaling types
-    description: All five values of --phase-scaling-type, including negativetanh
+    description: All six values of --phase-scaling-type, including negativetanh and symmetrictanh
     timeout: 300
     command: |
       D=$(cat ${output_dir}/datadir)
-      for s in tanh negativetanh positive negative triangular; do
+      for s in tanh negativetanh symmetrictanh positive negative triangular; do
         clearswi -m "$D/Mag.nii" -p "$D/Phase.nii" -t "[4,8,12]" --phase-scaling-type $s -o ${output_dir}/cli/scale_$s.nii
       done
     validate:
       - output_exists: ${output_dir}/cli/scale_tanh.nii
       - output_exists: ${output_dir}/cli/scale_negativetanh.nii
+      - output_exists: ${output_dir}/cli/scale_symmetrictanh.nii
       - output_exists: ${output_dir}/cli/scale_positive.nii
       - output_exists: ${output_dir}/cli/scale_negative.nii
       - output_exists: ${output_dir}/cli/scale_triangular.nii
