@@ -5,24 +5,27 @@ architectures:
 
 copyright:
   - license: Apache-2.0
-    url: https://github.com/garciaml/BrainQCNet_CPU/blob/master/LICENSE
+    url: https://github.com/garciaml/BrainQCNet_CPU/blob/{{ context.upstream_commit }}/LICENSE
+  - license: CC-BY-NC-SA-4.0
+    name: BrainQCNet trained weights
+    url: https://github.com/garciaml/BrainQCNet_CPU/blob/{{ context.upstream_commit }}/README.md#licenses
 
 variables:
-  upstream_commit: 1bfb80a9d9ec9ac196ba87c8d9c22650b806f310
+  upstream_commit: "a1c01c004cfb02384cad43067fd2c80891500bae"
   upstream_version: "1.0.1"
   torch_version: 1.9.0+cpu
   torchvision_version: 0.10.0+cpu
   python_build: 3.9.25+20251031
-  base_image_digest: sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11
+  base_image_digest: "sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb"
   openrecon_server_commit: 33362f2139701fbf5ea855808a325eb59b7db2ae
   openrecon_python_tools_commit: 17fe6fbf1bb645112e2ad0023eb4f42afb36421e
   openrecon_siemens_commit: 055eefc09dfa77fbf11fff85979dea9ef2879ba5
-  openrecon_ismrmrd_version: 1.14.2
+  openrecon_ismrmrd_version: "1.15.0"
 
 files:
   - name: brainqcnet_source
     url: https://github.com/garciaml/BrainQCNet_CPU/archive/{{ context.upstream_commit }}.tar.gz
-    sha256: b7e2732d67c8e65b6a1513ddcf5f49503c63abae09aa590f936d180cae156be0
+    sha256: "30f9757c82afb20b6ccea7896cd43e73255e3095940c8c4f60ac2c4ada9adbac"
   # saved_models.zip linked from the upstream README: the ResNet152 ProtoPNet
   # checkpoint 10push0.8167.pth and its prototype images.
   - name: saved_models
@@ -184,8 +187,9 @@ readme: |
   probabilities in the image comments, and a one-page report image named with the
   verdict, probability and method. See OpenReconREADME.md for parameters.
 
-  The trained weights are distributed by the authors without a license statement;
-  the code is Apache-2.0. Research use only.
+  The source code is Apache-2.0 and the bundled trained weights are licensed
+  under CC-BY-NC-SA-4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/;
+  non-commercial use with attribution and share-alike). Research use only.
 
   Citation: Garcia M, Dosenbach N, Kelly C. BrainQCNet: A Deep Learning
   attention-based model for the automated detection of artifacts in brain
