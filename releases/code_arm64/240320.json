@@ -1,7 +1,7 @@
 {
   "apps": {
     "code_arm64 240320": {
-      "version": "20261126",
+      "version": "20261203",
       "exec": "",
       "apptainer_args": []
     }
