@@ -1,5 +1,5 @@
 name: cellprofiler
-version: 4.2.8.1
+version: 4.2.9
 
 tests:
   - name: cellprofiler CLI available
