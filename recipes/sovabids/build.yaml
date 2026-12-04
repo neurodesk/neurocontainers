@@ -32,6 +32,9 @@ version: "0.4.7"
 copyright:
   - license: BSD-3-Clause
     url: https://github.com/yjmantilla/sovabids/blob/main/LICENSE
+  - license: other-closed
+    name: Microsoft Visual Studio Code product license
+    url: https://code.visualstudio.com/license
 
 architectures:
   - x86_64

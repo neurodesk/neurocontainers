@@ -11,6 +11,9 @@ version: "1.11.0"
 copyright:
   - license: Apache-2.0
     url: https://github.com/nipy/nipype/blob/master/LICENSE
+  - license: other-closed
+    name: Microsoft Visual Studio Code product license
+    url: https://code.visualstudio.com/license
 
 architectures:
   - x86_64

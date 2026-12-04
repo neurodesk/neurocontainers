@@ -100,6 +100,9 @@ auto_update:
 copyright:
   - license: BSD-3-Clause
     url: https://github.com/Neuronal-Oscillations/FLUX/blob/{{ context.flux_commit }}/LICENSE
+  - license: other-closed
+    name: Microsoft Visual Studio Code product license
+    url: https://code.visualstudio.com/license
 
 build:
   kind: neurodocker

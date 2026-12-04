@@ -4,6 +4,9 @@ version: 1.13.2
 copyright:
   - license: BSD-3-Clause
     url: https://github.com/mne-tools/mne-bids-pipeline/blob/main/LICENSE.txt
+  - license: other-closed
+    name: Microsoft Visual Studio Code product license
+    url: https://code.visualstudio.com/license
 architectures:
   - x86_64
   - aarch64
