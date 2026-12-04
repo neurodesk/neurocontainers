@@ -1,7 +1,7 @@
 name: histoqc
 version: 2.0.0
 upstream_version: "2.0"
-source_commit: "376f49a53a8d3891b3f2cf2bd16aa62f6c71f5f5"
+source_commit: "37c3afa3cdffda1e182e99a234e740016034897c"
 
 tests:
   - name: histoqc wrappers available on PATH and all subcommand CLIs launch cleanly
