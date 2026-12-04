@@ -1,0 +1,19 @@
+{
+  "apps": {
+    "cellprofiler 4.2.9": {
+      "version": "20261203",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "CellProfiler-cellprofiler 4.2.9": {
+      "version": "20261203",
+      "exec": "cellprofiler",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "visualization",
+    "image segmentation",
+    "workflows"
+  ]
+}
