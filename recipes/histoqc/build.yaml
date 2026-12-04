@@ -20,8 +20,8 @@ architectures:
 
 variables:
   upstream_version: "2.0"
-  source_commit: "376f49a53a8d3891b3f2cf2bd16aa62f6c71f5f5"
-  source_sha256: "140edc2421f051db6470a7f98acb0279c00519fdfabee8ec493c4e3bdee1466f"
+  source_commit: "37c3afa3cdffda1e182e99a234e740016034897c"
+  source_sha256: "584dcd1fbd38353aae6abb76211125e3b714cae2081ef8221b896f009840898d"
   cohortfinder_version: "1.0.1"
   geojson_version: "3.3.0"
   lazy_property_version: "0.0.1"
