@@ -1,7 +1,7 @@
 {
   "apps": {
     "brainqcnet 1.0.1": {
-      "version": "20261031",
+      "version": "20261204",
       "exec": "",
       "apptainer_args": []
     }
