@@ -12,6 +12,9 @@ version: "0.1.0"
 copyright:
   - license: BSD-3-Clause
     url: https://github.com/mne-tools/mne-python/blob/main/LICENSE.txt
+  - license: other-closed
+    name: Microsoft Visual Studio Code product license
+    url: https://code.visualstudio.com/license
 
 architectures:
   - x86_64

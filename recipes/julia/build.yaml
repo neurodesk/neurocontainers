@@ -5,6 +5,9 @@ epoch: 1
 copyright:
   - license: MIT
     url: https://github.com/JuliaLang/julia/blob/master/LICENSE.md
+  - license: other-closed
+    name: Microsoft Visual Studio Code product license
+    url: https://code.visualstudio.com/license
 
 architectures:
   - x86_64
