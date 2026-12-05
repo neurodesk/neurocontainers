@@ -1,10 +1,10 @@
 name: mritools
-version: "4.10.0"
+version: "4.11.0"
 
 variables:
-  upstream_version: "4.10.0"
-  mritools_x64_sha256: "d10c932519f0fe2ab8b1b1c5d76d566ba5d8d0f650bf98673f8708380c79a3a1"
-  compilemri_source_sha256: "d83363641e3067a3206364d0c770d36052b2b79c74aa30db328c5614d0cea3b3"
+  upstream_version: "4.11.0"
+  mritools_x64_sha256: "18d033f3dd315d9e088a1d11dda9421a60faefc9d8e88011f4461e31dfa5da12"
+  compilemri_source_sha256: "98cf7c6f3a128ba1a28d1cc400d5f93d3c5b271e7ed577c46d8d5e1ebc83f817"
   julia_version: "1.10.14"
   julia_sha256: "7bdd277c5c4a6069a35f303b0944e374908ccc9ff4cfb5df1478a047120264a8"
 
