@@ -91,7 +91,8 @@ files:
       mkdir -p "${user_root}/omero" "${prefs_root}"
 
       export JAVA_TOOL_OPTIONS="\"-Duser.home=${user_root}\" \"-Djava.util.prefs.userRoot=${prefs_root}\" ${JAVA_TOOL_OPTIONS:-}"
-      exec /opt/omero-insight/bin/omero-insight "$@"
+      export JAVA_OPTS="-Xms256m -Xmx4096m -Duser.dir=/opt/omero-insight/ ${JAVA_OPTS:-}"
+      exec /opt/omero-insight/bin/OMERO.insight "$@"
 
 build:
   kind: neurodocker
@@ -121,7 +122,7 @@ build:
         - install -m 0644 {{ get_file("omero_license") }} /opt/omero-insight/LICENSE.txt
         - install -m 0644 {{ get_file("gpl-source-notice") }} /opt/omero-insight/GPL-SOURCE-NOTICE.txt
         - chmod -R a+rX /opt/omero-insight
-        - chmod 0755 /opt/omero-insight/bin/omero-insight
+        - chmod 0755 /opt/omero-insight/bin/OMERO.insight
         - install -m 0755 {{ get_file("omero-insight-wrapper") }} /usr/local/bin/omero-insight
 
 deploy:
