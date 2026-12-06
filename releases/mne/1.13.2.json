@@ -1,7 +1,7 @@
 {
   "apps": {
     "mne 1.13.2": {
-      "version": "20261202",
+      "version": "20261205",
       "exec": "",
       "apptainer_args": []
     }
