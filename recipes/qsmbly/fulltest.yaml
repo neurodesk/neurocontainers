@@ -31,8 +31,9 @@ tests:
       assert.equal(bytes.subarray(0,4).toString('hex'),'0061736d');
       const module=await import(pathToFileURL(`${root}/${bundle}.js`));
       module.initSync({module:bytes});
-      for(const method of ['tkd_wasm','tsvd_wasm']) {
-        const actual=module[method](field,mask,n,n,n,1,1,1,0,0,1,.1,0);
+      for(const method of ['tkd','tsvd']) {
+        const toml=`[inversion]\nalgorithm = "${method}"\n[inversion.${method}]\nthreshold = 0.1\npad = [0, 0, 0]\n`;
+        const actual=module.run_dipole_inversion_wasm(field,mask,n,n,n,1,1,1,3.0,new Float64Array([0.005]),0,0,1,new Float64Array(0),toml,()=>{});
         assert.equal(actual.length,total);
         let maxError=0;
         for(let i=0;i<total;i++) { assert.ok(Number.isFinite(actual[i]));maxError=Math.max(maxError,Math.abs(actual[i]-expected[i])); }
