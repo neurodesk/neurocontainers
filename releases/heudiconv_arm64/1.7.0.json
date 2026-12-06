@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "heudiconv_arm64 1.7.0": {
+      "version": "20261204",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "data organisation"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "heudiconv"
+}
