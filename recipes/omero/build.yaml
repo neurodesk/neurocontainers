@@ -1,5 +1,5 @@
 name: omero
-version: 5.8.6
+version: "5.9.0"
 
 copyright:
   - license: GPL-2.0-or-later
@@ -9,7 +9,7 @@ architectures:
   - x86_64
 
 variables:
-  upstream_version: "5.8.6"
+  upstream_version: "5.9.0"
 
 auto_update:
   method: sources
@@ -44,8 +44,8 @@ structured_readme:
 
 files:
   - name: omero_insight_archive
-    url: https://github.com/ome/omero-insight/releases/download/v5.8.6/OMERO.insight-5.8.6.zip
-    sha256: a45a1c31711e7fdf3e85bcce41e51cca8a8078429e0a875c3d9d6f59f6d67b9d
+    url: "https://github.com/ome/omero-insight/releases/download/v5.9.0/OMERO.insight-5.9.0.zip"
+    sha256: "656d288793c89c96bcb534646d360c09bddebdc0e5ca84e06b0e9f0479845a01"
   - name: omero_license
     filename: LICENSE.txt
   - name: gpl-source-notice

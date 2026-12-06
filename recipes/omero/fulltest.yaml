@@ -1,5 +1,5 @@
 name: omero
-version: 5.8.6
+version: "5.9.0"
 
 tests:
   - name: omero-insight launcher available
