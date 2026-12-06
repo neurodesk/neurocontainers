@@ -62,7 +62,7 @@ tests:
      let ready=false;
      for(let i=0;i<100;i++) { if(child.exitCode!==null) throw Error(`Real web launcher exited${child.exitCode}: ${log}`);try { const r=await fetch(`http://127.0.0.1:${port}/`,{signal:AbortSignal.timeout(1000)});if(r.status===200){ready=true;break;} }catch{}await delay(100); }
      assert.ok(ready,`Server not ready: ${log}`);
-     for(const path of ['index.html','js/app/config.js','wasm/qsm_wasm.js','wasm/qsm_wasm_bg.wasm','wasm/qsm_wasm_dl.js','wasm/qsm_wasm_dl_bg.wasm','coi-serviceworker.js','icon.svg']) {
+     for(const path of ['index.html','next.html','js/app/config.js','js/next/main.js','css/next.css','vendor/preact/preact.module.js','vendor/preact/hooks.module.js','vendor/htm/htm.module.js','vendor/signals/signals-core.module.js','vendor/signals/signals.module.js','wasm/qsm_wasm.js','wasm/qsm_wasm_bg.wasm','wasm/qsm_wasm_dl.js','wasm/qsm_wasm_dl_bg.wasm','coi-serviceworker.js','icon.svg']) {
       const expected=await fs.readFile(`/opt/qsmbly/dist/${path}`);assert.ok(expected.length>0);
       const response=await fetch(`http://127.0.0.1:${port}/${path}`);assert.equal(response.status,200,path);
       const actual=Buffer.from(await response.arrayBuffer());assert.ok(actual.equals(expected),`Actual served${path} bytes differ`);
