@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "dicompare 0.15.8": {
+      "version": "20261205",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "quality control",
+    "data organisation"
+  ]
+}
