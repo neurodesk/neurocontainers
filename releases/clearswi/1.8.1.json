@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "clearswi 1.8.1": {
+      "version": "20261205",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "phase processing",
+    "structural imaging"
+  ]
+}
