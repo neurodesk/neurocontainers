@@ -1,6 +1,6 @@
 name: lazyslide
-version: 0.13.0
-upstream_version: "0.13.0"
+version: "0.14.0"
+upstream_version: "0.14.0"
 
 tests:
   - name: lazyslide-info wrapper available on PATH and runs cleanly
