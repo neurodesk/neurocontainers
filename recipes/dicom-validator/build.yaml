@@ -1,5 +1,5 @@
 name: dicom-validator
-version: 0.9.0
+version: "0.9.1"
 
 description: Validate DICOM IOD conformance (including Supplement 221 Dermoscopic Photography and Supplement 145 WSI) against PS3.3 definitions, paired with highdicom for DICOM segmentation, SR, and annotation workflows.
 
@@ -22,8 +22,8 @@ architectures:
   - aarch64
 
 variables:
-  upstream_version: "0.9.0"
-  highdicom_version: "0.29.0"
+  upstream_version: "0.9.1"
+  highdicom_version: "0.29.1"
   # Keep pyjpegls_version and charls_commit aligned; inspect pydicom/pyjpegls
   # submodule ref when updating pyjpegls.
   pyjpegls_version: "1.5.1"
