@@ -1,5 +1,5 @@
 name: omero
-version: 5.8.6
+version: "5.9.0"
 
 tests:
   - name: omero-insight launcher available
@@ -11,7 +11,7 @@ tests:
     description: Verify the packaged OMERO.insight version JAR, MANIFEST Implementation-Version, GPL license notice, and configuration XML files exist.
     command: |
       set -euo pipefail
-      test -x /opt/omero-insight/bin/omero-insight
+      test -x /opt/omero-insight/bin/OMERO.insight
       test -f "/opt/omero-insight/lib/omero-insight-${version}.jar"
       test -f /opt/omero-insight/config/container.xml
       test -f /opt/omero-insight/LICENSE.txt
