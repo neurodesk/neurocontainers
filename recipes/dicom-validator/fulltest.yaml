@@ -1,7 +1,7 @@
 name: dicom-validator
-version: 0.9.0
-upstream_version: "0.9.0"
-highdicom_version: "0.29.0"
+version: "0.9.1"
+upstream_version: "0.9.1"
+highdicom_version: "0.29.1"
 
 tests:
   - name: deployed binaries available on PATH
