@@ -1,5 +1,5 @@
 name: metabody
-version: 1.0.5
+version: 1.0.6
 
 tests:
   - name: OpenRecon server help
@@ -16,13 +16,104 @@ tests:
         grep -x '/opt/code/python-ismrmrd-server/metabody.py'
 
   - name: AFNI workflow is executable
-    description: Verify the deployed processing entrypoint is available.
+    description: Verify the deployed processing entrypoint, AFNI binaries, and BodyLocaliser license are available.
     script: |
+      set -euo pipefail
       test -x /opt/code/afni_processing.sh
+      command -v 3dDeconvolve
+      command -v awk
+      test -s /opt/code/python-ismrmrd-server/bodylocaliser/LICENSE
 
-  - name: AFNI stimulus timing files present
-    description: Verify every stimulus timing file the AFNI workflow references is installed.
+  - name: BodyLocaliser onset generation and read-only runtime workspace
+    description: Verify stimulus .1D onset files differ across preset run orders and process_image works from a read-only directory.
     script: |
-      grep -o '/opt/code/stim_times/[^"]*\.1D' /opt/code/afni_processing.sh > /tmp/stim_files
-      test "$(wc -l < /tmp/stim_files)" -eq 7
-      while IFS= read -r f; do test -s "$f" || { echo "missing $f"; exit 1; }; done < /tmp/stim_files
+      set -euo pipefail
+      PYTHONPATH=/opt/code/python-ismrmrd-server python - <<'PY'
+      import os
+      import tempfile
+      from pathlib import Path
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+      import metabody
+
+      expected_labels = ["LE", "RE", "LH", "RH", "LF", "RF", "TO"]
+      timings_by_order = {}
+      for run_order in range(1, 8):
+          with tempfile.TemporaryDirectory(prefix="metabody-test-") as tmpdir:
+              pairs = metabody.get_stimulus_files(
+                  {"parameters": {"runOrder": run_order}},
+                  output_dir=tmpdir,
+              )
+              labels = [label for label, _ in pairs]
+              assert labels == expected_labels, (run_order, labels)
+              timings_by_order[run_order] = {}
+              for label, path in pairs:
+                  assert path.startswith(tmpdir), path
+                  text = Path(path).read_text().strip()
+                  assert text, (run_order, label)
+                  timings_by_order[run_order][label] = text
+      assert timings_by_order[1] != timings_by_order[2]
+
+      # Verify process_image writes no files into a read-only working directory.
+      orig_cwd = os.getcwd()
+      with tempfile.TemporaryDirectory(prefix="metabody-ro-") as ro_dir:
+          os.chmod(ro_dir, 0o555)
+          os.chdir(ro_dir)
+          try:
+              images = []
+              for rep in range(226):
+                  img = ismrmrd.Image.from_array(
+                      np.ones((2, 3), dtype=np.float32), transpose=False
+                  )
+                  img.slice = 0
+                  img.repetition = rep
+                  img.image_series_index = 1
+                  img.field_of_view[:] = [3, 2, 1]
+                  img.position[:] = [0, 0, 0]
+                  img.read_dir[:] = [1, 0, 0]
+                  img.phase_dir[:] = [0, 1, 0]
+                  img.slice_dir[:] = [0, 0, 1]
+                  meta = ismrmrd.Meta()
+                  meta["PixelSpacing"] = ["1", "1"]
+                  meta["SliceThickness"] = "1"
+                  meta["RepetitionTime"] = "1500"
+                  img.attribute_string = meta.serialize()
+                  images.append(img)
+
+              seen_cmd = []
+
+              def fake_run(cmd, check=False):
+                  seen_cmd.extend(cmd)
+                  assert check is True
+                  in_path = cmd[cmd.index("--input") + 1]
+                  assert os.path.isfile(in_path)
+                  assert not in_path.startswith(ro_dir)
+                  stim_pairs = [
+                      cmd[i + 1]
+                      for i in range(len(cmd) - 1)
+                      if cmd[i] == "--stim"
+                  ]
+                  assert [p.split("=", 1)[0] for p in stim_pairs] == expected_labels
+
+              stat_img = nib.Nifti1Image(
+                  np.arange(6, dtype=np.float32).reshape(2, 3, 1, 1) + 1,
+                  np.eye(4),
+              )
+              metabody.subprocess.run = fake_run
+              metabody.show_stats = lambda *_args, **_kwargs: (["LE"], stat_img)
+
+              out = metabody.process_image(
+                  images,
+                  None,
+                  {"parameters": {"sendOriginal": False, "colormap": "scanner_lut", "runOrder": 2}},
+                  None,
+              )
+              assert len(out) == 1
+              assert ismrmrd.Meta.deserialize(out[0].attribute_string)["LUTFileName"] == "Awave.pal"
+              assert "--stim-dur" in seen_cmd
+              assert os.listdir(ro_dir) == []
+          finally:
+              os.chdir(orig_cwd)
+              os.chmod(ro_dir, 0o755)
+      PY

@@ -63,7 +63,7 @@
       "values": [
         {
           "id": "scanner_lut",
-          "name": { "en": "Scanner hot metal (most compatible)" }
+          "name": { "en": "Scanner Awave palette (most compatible)" }
         },
         {
           "id": "seismic",

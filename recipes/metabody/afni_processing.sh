@@ -5,9 +5,7 @@
 set -euo pipefail
 
 # Parse arguments.
-PARSED=$(getopt --options "" --long input:,output:,n-threads:,tr:,stim-dur:,skip-trs:,stim: --name "$0" -- "$@")
-# Terminate script if failed to parse arguments properly.
-if [[ $? -ne 0 ]]; then
+if ! PARSED=$(getopt --options "" --long input:,output:,n-threads:,tr:,stim-dur:,skip-trs:,stim: --name "$0" -- "$@"); then
     echo "Error parsing options" >&2
     exit 1
 fi
@@ -46,22 +44,27 @@ while true; do
             shift 2
             ;;
         --stim-dur)
-			STIM_DUR="$2"
-			shift 2
-			;;
+            STIM_DUR="$2"
+            shift 2
+            ;;
         --skip-trs)
-			SKIP_TRS="$2"
-			shift 2
-			;;
+            SKIP_TRS="$2"
+            shift 2
+            ;;
         --stim)
-            echo "Parsing --stim argument: $2"
             pair="$2"
             if [[ "$pair" != *=* ]]; then
                 echo "Malformed --stim value (expected LABEL=PATH): $pair" >&2
                 exit 1
             fi
-            STIM_LABELS+=("${pair%%=*}")
-            STIM_FILES+=("${pair#*=}")
+            stim_label="${pair%%=*}"
+            stim_file="${pair#*=}"
+            if [[ -z "$stim_label" || -z "$stim_file" ]]; then
+                echo "Malformed --stim value (expected LABEL=PATH): $pair" >&2
+                exit 1
+            fi
+            STIM_LABELS+=("$stim_label")
+            STIM_FILES+=("$stim_file")
             shift 2
             ;;
         --)
@@ -83,6 +86,26 @@ if [[ ${#STIM_LABELS[@]} -ne ${#STIM_FILES[@]} ]]; then
     echo "Internal error: label/file count mismatch" >&2
     exit 1
 fi
+
+declare -A seen_labels=()
+for i in "${!STIM_LABELS[@]}"; do
+    label="${STIM_LABELS[$i]}"
+    if [[ -n "${seen_labels[$label]+x}" ]]; then
+        echo "Duplicate --stim label: $label" >&2
+        exit 1
+    fi
+    seen_labels["$label"]=1
+
+    f="${STIM_FILES[$i]}"
+    if [[ "$f" != /* ]]; then
+        f="$PWD/$f"
+    fi
+    if [[ ! -f "$f" ]]; then
+        echo "Stim file not found: $f" >&2
+        exit 1
+    fi
+    STIM_FILES[$i]="$f"
+done
 
 mkdir -p "$OUTPUT"
 tmp_dir=$(mktemp -d /tmp/metabody-afni.XXXXXX)
@@ -170,40 +193,38 @@ for i in "${!STIM_FILES[@]}"; do
     idx=$((i+1))
     f="${STIM_FILES[$i]}"
     label="${STIM_LABELS[$i]}"
-    if [[ ! -f "$f" ]]; then
-        echo "Stim file not found: $f" >&2
-        exit 1
-    fi
     STIM_ARGS+=(-stim_times "$idx" "$f" "BLOCK(${STIM_DUR},1)" -stim_label "$idx" "$label")
 done
 
 # Build the arguments for contrasts. It is always one condition against
 # the average of all other conditions, e.g.:
-# -gltsym 'SYM: LA -0.16667*LF -0.16667*LH -0.16667*LP -0.16667*RA -0.16667*RF -0.16667*RH' -glt_label 1 LA-others \
+# -gltsym 'SYM: LA -0.166667*LF -0.166667*LH -0.166667*LP -0.166667*RA -0.166667*RF -0.166667*RH' -glt_label 1 LA-others \
 N=${#STIM_LABELS[@]}
 GLT_ARGS=()
-glt_idx=1
-for label in "${STIM_LABELS[@]}"; do
-    others_weight=$(echo "scale=6; -1/($N-1)" | bc)
-    sym="SYM: ${label}"
-    for other in "${STIM_LABELS[@]}"; do
-        if [[ "$other" != "$label" ]]; then
-            sym+=" ${others_weight}*${other}"
-        fi
+if (( N > 1 )); then
+    others_weight=$(awk -v n="$N" 'BEGIN { printf "%.6f", -1 / (n - 1) }')
+    glt_idx=1
+    for label in "${STIM_LABELS[@]}"; do
+        sym="SYM: ${label}"
+        for other in "${STIM_LABELS[@]}"; do
+            if [[ "$other" != "$label" ]]; then
+                sym+=" ${others_weight}*${other}"
+            fi
+        done
+        GLT_ARGS+=(-gltsym "$sym" -glt_label "$glt_idx" "${label}-others")
+        glt_idx=$((glt_idx+1))
     done
-    GLT_ARGS+=(-gltsym "$sym" -glt_label "$glt_idx" "${label}-others")
-    glt_idx=$((glt_idx+1))
-done
+fi
 
 3dDeconvolve \
   -input "pb01.r01.volreg+orig" \
   -polort 4 -num_stimts "${#STIM_FILES[@]}" -local_times \
   "${STIM_ARGS[@]}" \
-  "${GLT_ARGS[@]}" \
+  ${GLT_ARGS[@]+"${GLT_ARGS[@]}"} \
   -x1D design.xmat.1D \
   -bucket stats.nii \
   -tout -fout -bout \
-  -jobs $NTHREADS
+  -jobs "$NTHREADS"
  
 echo "Done."
 

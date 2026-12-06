@@ -6,6 +6,9 @@ copyright:
     url: https://github.com/NeuroDesk/neurocontainers/blob/main/LICENSE
   - name: AFNI license and exceptions
     url: https://github.com/afni/afni/blob/master/LICENSE.txt
+  - license: BSD-3-Clause
+    name: BodyLocaliser
+    url: https://github.com/thomshaw92/BodyLocaliser/blob/main/LICENSE
 architectures:
     - x86_64
 
@@ -23,6 +26,7 @@ files:
 readme_url: https://raw.githubusercontent.com/astewartau/prostate/refs/heads/main/README.md
 
 variables:
+    bodylocaliser_commit: "b234d5f934278ce67518388436c9b7b4b43da6a0"
     openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
     openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
     openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
@@ -36,30 +40,41 @@ variables:
 auto_update:
   frozen: true
   reason: >-
-    Locally maintained OpenRecon app; its ISMRMRD stack pins are held until a
-    maintainer revalidates the reconstruction against newer upstreams.
+    Locally maintained OpenRecon app; its BodyLocaliser and ISMRMRD stack pins
+    are held until a maintainer revalidates the reconstruction against newer
+    upstreams.
   container_version: false
   method: sources
   sources:
+  - id: bodylocaliser
+    method: github_commit
+    repo: thomshaw92/BodyLocaliser
+    ref: HEAD
+    target:
+      variable: bodylocaliser_commit
   - id: openrecon_ismrmrd
+    dependency: true
     method: github_release
     repo: ismrmrd/ismrmrd
     target:
       variable: openrecon_ismrmrd_version
       value: version
   - id: openrecon_siemens
+    dependency: true
     method: github_commit
     repo: ismrmrd/siemens_to_ismrmrd
     ref: HEAD
     target:
       variable: openrecon_siemens_commit
   - id: openrecon_python_tools
+    dependency: true
     method: github_commit
     repo: ismrmrd/ismrmrd-python-tools
     ref: HEAD
     target:
       variable: openrecon_python_tools_commit
   - id: openrecon_server
+    dependency: true
     method: github_commit
     repo: astewartau/python-ismrmrd-server
     ref: fix/ismrmrd-compatibility
@@ -185,8 +200,10 @@ build:
         - copy: afni_processing.sh /opt/code/afni_processing.sh
         - run:
               - mkdir -p /opt/code/python-ismrmrd-server/bodylocaliser
-              - git clone --branch openrecon https://github.com/thomshaw92/BodyLocaliser.git /opt/code/BodyLocaliser
-              - cp /opt/code/BodyLocaliser/src/* /opt/code/python-ismrmrd-server/bodylocaliser/
+              - git clone https://github.com/thomshaw92/BodyLocaliser.git /tmp/BodyLocaliser
+              - git -C /tmp/BodyLocaliser checkout {{ context.bodylocaliser_commit }}
+              - cp /tmp/BodyLocaliser/src/parameters.py /tmp/BodyLocaliser/src/run_orders.py /tmp/BodyLocaliser/src/schedule.py /tmp/BodyLocaliser/LICENSE /opt/code/python-ismrmrd-server/bodylocaliser/
+              - rm -rf /tmp/BodyLocaliser
 
         # install small pip packages
         - run:

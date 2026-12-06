@@ -1,11 +1,14 @@
+from collections import defaultdict
 import copy
+from dataclasses import dataclass
 import logging
+import math
 import os
 import subprocess
-import traceback
-from dataclasses import dataclass
+import sys
+import tempfile
 import time
-from collections import defaultdict
+import traceback
 
 import ismrmrd
 import matplotlib.pyplot as plt
@@ -18,8 +21,9 @@ import mrdhelper
 # These files are pulled from the localiser task's codebase during the
 # container build.
 # https://github.com/thomshaw92/BodyLocaliser
-import sys
-sys.path.append('/opt/code/python-ismrmrd-server/bodylocaliser')
+BODYLOCALISER_DIR = '/opt/code/python-ismrmrd-server/bodylocaliser'
+if BODYLOCALISER_DIR not in sys.path:
+    sys.path.append(BODYLOCALISER_DIR)
 from schedule import generate_trial_schedule, run_order_blocks
 import parameters
 
@@ -31,7 +35,7 @@ RGB_IMAGE_TYPE = 6
 SCANNER_LUT_OUTPUT = "scanner_lut"
 GRAYSCALE_OUTPUT = "none"
 SCANNER_LUT_FILENAME = "Awave.pal"
-DEFAULT_REPETITION_TIME_SECONDS = 1.0
+DEFAULT_REPETITION_TIME_SECONDS = float(parameters.TR)
 
 
 @dataclass(frozen=True)
@@ -108,7 +112,7 @@ def encode_output_data(data, output_spec, max_value):
 
     scalar_data = scalar_data.astype(np.int16)
     if isinstance(output_spec, ScannerPaletteOutput):
-        logging.info("Using the scanner hot-metal palette")
+        logging.info("Using the scanner palette (%s)", SCANNER_LUT_FILENAME)
         return OutputEncoding(
             data=scalar_data,
             image_type=ismrmrd.IMTYPE_MAGNITUDE,
@@ -143,9 +147,9 @@ def get_repetition_time_seconds(image_meta):
         )
         return DEFAULT_REPETITION_TIME_SECONDS
 
-    if repetition_time_seconds <= 0:
+    if not math.isfinite(repetition_time_seconds) or repetition_time_seconds <= 0:
         logging.warning(
-            'RepetitionTime must be positive; using %.3f seconds',
+            'RepetitionTime must be finite and positive; using %.3f seconds',
             DEFAULT_REPETITION_TIME_SECONDS,
         )
         return DEFAULT_REPETITION_TIME_SECONDS
@@ -299,7 +303,7 @@ def process_image(images, connection, config, metadata):
         return []
 
     send_originals = mrdhelper.get_json_config_param(
-        config, 'sendOriginal', default=True
+        config, 'sendOriginal', default=True, type='bool'
     )
     output_spec = resolve_output_spec(config)
 
@@ -389,13 +393,12 @@ def process_image(images, connection, config, metadata):
     zooms[3] = repetition_time_seconds
     new_img.header.set_zooms(zooms)
     new_img.header.set_xyzt_units(xyz='mm', t='sec')
-    nib.save(new_img, 'nifti_from_h5.nii')
-    logging.info('Saved NIfTI image for AFNI processing')
 
-    onset_pairs = get_stimulus_files(config, skip_rest=True)
-    if repetition_time_seconds != parameters.TR:
+    if not math.isclose(
+        repetition_time_seconds, parameters.TR, rel_tol=1e-6, abs_tol=1e-6
+    ):
         logging.warning(
-            'Measured repetition time is %.3f seconds but the task parameters expect %.3f seconds. ' \
+            'Measured repetition time is %.3f seconds but the task parameters expect %.3f seconds. '
             'AFNI will be run with %.3f seconds as the repetition time.',
             repetition_time_seconds,
             parameters.TR,
@@ -403,37 +406,56 @@ def process_image(images, connection, config, metadata):
         )
     # Only need the duration of the conditions, not rest.
     stimulus_duration = parameters.TR * parameters.TRs_per_trial
+    skip_trs = int(parameters.TRs_dummy_scans)
 
     logging.info('Running AFNI processing')
-    try:
-        cmd = [
-            "/opt/code/afni_processing.sh",
-            "--input", "nifti_from_h5.nii",
-            "--output", "output_afni",
-            "--tr", f"{repetition_time_seconds:g}",
-            "--stim-dur", f"{stimulus_duration:g}",
-            "--skip-trs", f"{parameters.TRs_dummy_scans:g}",
-        ]
-        for label, path in onset_pairs:
-            cmd += ["--stim", f"{label}={path}"]
+    with tempfile.TemporaryDirectory(prefix='metabody-run-') as work_dir:
+        input_nifti = os.path.join(work_dir, 'nifti_from_h5.nii')
+        afni_output_dir = os.path.join(work_dir, 'output_afni')
+        stim_dir = os.path.join(work_dir, 'stim_times')
 
-        subprocess.run(cmd, check=True)
+        nib.save(new_img, input_nifti)
+        logging.info('Saved NIfTI image for AFNI processing')
 
-        logging.info('Running image transformation for showing stats')
-        stat_labels, stat_img = show_stats(
-            'output_afni/output_image.nii',
-            'output_afni/stats.nii',
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        logging.error('AFNI processing failed:\n%s', traceback.format_exc())
-        if send_originals:
-            logging.warning(
-                'Returning original images because AFNI produced no output'
+        try:
+            onset_dict = get_stimulus_onsets(config)
+            validate_schedule_fits(
+                onset_dict,
+                n_repetitions=n_repetitions,
+                repetition_time_seconds=repetition_time_seconds,
+                stimulus_duration=stimulus_duration,
+                skip_trs=skip_trs,
             )
-            return copy_original_images(images)
-        raise
+            onset_pairs = write_stimulus_files(onset_dict, stim_dir)
 
-    stat_data = stat_img.get_fdata()
+            cmd = [
+                "/opt/code/afni_processing.sh",
+                "--input", input_nifti,
+                "--output", afni_output_dir,
+                "--tr", f"{repetition_time_seconds:g}",
+                "--stim-dur", f"{stimulus_duration:g}",
+                "--skip-trs", f"{skip_trs}",
+            ]
+            for label, path in onset_pairs:
+                cmd += ["--stim", f"{label}={path}"]
+
+            subprocess.run(cmd, check=True)
+
+            logging.info('Running image transformation for showing stats')
+            stat_labels, stat_img = show_stats(
+                os.path.join(afni_output_dir, 'output_image.nii'),
+                os.path.join(afni_output_dir, 'stats.nii'),
+                output_path=work_dir,
+            )
+            stat_data = stat_img.get_fdata()
+        except (subprocess.CalledProcessError, FileNotFoundError, ValueError):
+            logging.error('AFNI processing failed:\n%s', traceback.format_exc())
+            if send_originals:
+                logging.warning(
+                    'Returning original images because AFNI produced no output'
+                )
+                return copy_original_images(images)
+            raise
 
     logging.info("Config: \n%s", config)
 
@@ -665,25 +687,87 @@ def normalise_data(data):
     return normalized_data
 
 
-def get_stimulus_files(config, skip_rest=True):
-    run_order_number = mrdhelper.get_json_config_param(
+def resolve_run_order(config):
+    raw_value = mrdhelper.get_json_config_param(
         config, 'runOrder', default=1
     )
+    if isinstance(raw_value, bool):
+        raise ValueError(f"Invalid runOrder: {raw_value!r}")
+    try:
+        return int(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid runOrder: {raw_value!r}") from exc
+
+
+def get_stimulus_onsets(config):
+    run_order_number = resolve_run_order(config)
     # Get stimulus onset times for each condition in the run order.
-    schedule = generate_trial_schedule(run_order_blocks(int(run_order_number), None))
+    try:
+        blocks = run_order_blocks(run_order_number, None)
+    except KeyError as exc:
+        raise ValueError(
+            f"Unsupported runOrder: {run_order_number}"
+        ) from exc
+    schedule = generate_trial_schedule(blocks)
     onset_dict = defaultdict(list)
     for entry in schedule:
-        if skip_rest and entry['condition'].lower() == 'rest':
+        if entry['condition'].lower() == 'rest':
             continue
         onset_dict[entry['condition']].append(entry['simulated_onset'])
 
     for cond, times in onset_dict.items():
-        logging.debug(f'Condition {cond} onset times: {times}')
+        logging.debug('Condition %s onset times: %s', cond, times)
 
-    datetag = time.strftime("%Y_%m_%d_%H_%M")
-    onset_files = save_onset_1d_files(onset_dict, '/opt/code/python-ismrmrd-server/bodylocaliser/', 'for_afni', datetag)
+    # Keep a fixed canonical condition order across all runOrder presets so
+    # AFNI sub-bricks and MRD repetition indices stay aligned across runs.
+    ordered_onsets = {}
+    for condition in parameters.COND_NAMES:
+        if onset_dict.get(condition):
+            ordered_onsets[condition] = onset_dict[condition]
+    for condition in sorted(onset_dict):
+        if condition not in ordered_onsets and onset_dict[condition]:
+            ordered_onsets[condition] = onset_dict[condition]
 
-    return onset_files
+    return ordered_onsets
+
+
+def validate_schedule_fits(
+    onset_dict,
+    n_repetitions,
+    repetition_time_seconds,
+    stimulus_duration,
+    skip_trs,
+):
+    available_volumes = n_repetitions - skip_trs
+    if available_volumes <= 0:
+        raise ValueError(
+            f"Acquisition has {n_repetitions} volume(s), which is not enough "
+            f"after skipping {skip_trs} dummy TR(s)."
+        )
+    all_onsets = [
+        onset for onsets in onset_dict.values() for onset in onsets
+    ]
+    if not all_onsets:
+        raise ValueError("Stimulus schedule contains no condition onsets.")
+    required_duration = max(all_onsets) + stimulus_duration
+    available_duration = available_volumes * repetition_time_seconds
+    if available_duration + 1e-6 < required_duration:
+        raise ValueError(
+            f"Acquisition duration ({available_duration:.2f}s across "
+            f"{available_volumes} volumes at TR={repetition_time_seconds:g}s) "
+            f"is shorter than the scheduled stimulus timeline "
+            f"({required_duration:.2f}s)."
+        )
+
+
+def write_stimulus_files(onset_dict, output_dir):
+    datetag = time.strftime("%Y_%m_%d_%H_%M_%S")
+    return save_onset_1d_files(onset_dict, output_dir, 'for_afni', datetag)
+
+
+def get_stimulus_files(config, output_dir):
+    onset_dict = get_stimulus_onsets(config)
+    return write_stimulus_files(onset_dict, output_dir)
 
 
 def save_onset_1d_files(onset_dict, data_dir, prefix, datetag):
@@ -691,21 +775,31 @@ def save_onset_1d_files(onset_dict, data_dir, prefix, datetag):
     def condition_label(condition):
         """
         Create a label by taking the first two letters if the condition
-        is a single word, or the first letter of the firs two words if
+        is a single word, or the first letter of the first two words if
         multiple words.
         """
-        parts = condition.split(' ')
+        parts = condition.split()
+        if not parts:
+            raise ValueError(f"Empty condition name: {condition!r}")
         if len(parts) == 1:
-            return parts[0][:2]
-        else:
-            return parts[0][0] + parts[1][0]
+            return parts[0][:2].upper()
+        return (parts[0][0] + parts[1][0]).upper()
 
+    os.makedirs(data_dir, exist_ok=True)
     pairs = []
+    seen_labels = set()
     for condition, onsets in onset_dict.items():
         if not onsets:
             continue
-        path = os.path.join(data_dir, f"{prefix}_{condition.replace(' ', '_')}_{datetag}.1D")
+        label = condition_label(condition)
+        if label in seen_labels:
+            raise ValueError(
+                f"Duplicate AFNI stimulus label {label!r} for condition {condition!r}"
+            )
+        seen_labels.add(label)
+        safe_condition = "_".join(condition.split())
+        path = os.path.join(data_dir, f"{prefix}_{safe_condition}_{datetag}.1D")
         with open(path, "w") as fh:
             fh.write(" ".join(f"{o:.2f}" for o in onsets) + "\n")
-        pairs.append((condition_label(condition), path))
+        pairs.append((label, path))
     return pairs
