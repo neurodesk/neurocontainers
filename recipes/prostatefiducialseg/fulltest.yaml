@@ -1,6 +1,6 @@
 name: prostatefiducialseg
 version: "8.0.4"
-upstream_commit: "c60b3e4ba1b944815dbfc2cf79a71b3490aad37c"
+upstream_commit: "8d4a6124c59011b199290969911605170d9800a3"
 tests:
 - name: prediction launcher
   command: predict3.py --help
