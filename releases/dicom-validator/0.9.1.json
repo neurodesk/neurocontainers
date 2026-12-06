@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "dicom-validator 0.9.1": {
+      "version": "20261206",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "optical imaging",
+    "quality control",
+    "data organisation"
+  ]
+}
