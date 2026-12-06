@@ -1,12 +1,14 @@
 {
   "apps": {
     "bidstools 1.3.0": {
-      "version": "20261111",
+      "version": "20261204",
       "exec": "",
       "apptainer_args": []
     }
   },
   "categories": [
+    "molecular imaging",
+    "preclinical imaging",
     "data organisation"
   ]
 }
