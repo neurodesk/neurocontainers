@@ -1,5 +1,5 @@
 name: lazyslide
-version: 0.13.0
+version: "0.14.0"
 
 description: Accessible whole-slide image (WSI) analysis toolkit (tissue detection, tiling, SpatialData/WSIData integration; CPU PyTorch, code-only without baked foundation-model weights) for computational dermatopathology.
 
@@ -25,7 +25,7 @@ architectures:
   - aarch64
 
 variables:
-  upstream_version: "0.13.0"
+  upstream_version: "0.14.0"
   torch_version: "2.15.0"
   torchvision_version: "0.29.1"
   openslide_bin_version: "4.0.1.2"
