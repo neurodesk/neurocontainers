@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "md-dmri 1.0.0": {
+      "version": "20261207",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "diffusion imaging",
+    "quantitative imaging"
+  ]
+}

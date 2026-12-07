@@ -1,0 +1,16 @@
+{
+  "apps": {
+    "md-dmri_arm64 1.0.0": {
+      "version": "20261207",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "diffusion imaging",
+    "quantitative imaging"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "md-dmri"
+}
