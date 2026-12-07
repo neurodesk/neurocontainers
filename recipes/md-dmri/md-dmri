@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export OCTAVE_HISTFILE="${OCTAVE_HISTFILE:-/dev/null}"
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  cat <<'EOF'
+md-dmri (Multidimensional Diffusion MRI on GNU Octave)
+
+Usage:
+  md-dmri [octave-options] [script.m]   Launch GNU Octave with md-dmri loaded
+  md-dmri --methods                     List installed md-dmri analysis methods
+  md-dmri --version                     Show container and upstream commit info
+  mdm_fit --help                        Show CLI usage for 4D NIfTI fitting
+
+Examples:
+  mdm_fit --data data.nii.gz --mask mask.nii.gz --xps data_xps.mat --method dtd_covariance --out out/
+  md-dmri --eval "mdm_fit('--help')"
+EOF
+  exit 0
+fi
+
+if [[ "${1:-}" == "--version" ]]; then
+  cat /opt/md-dmri/VERSION
+  exit 0
+fi
+
+if [[ "${1:-}" == "--methods" ]]; then
+  for d in /opt/md-dmri/methods/*/; do
+    [[ -d "$d" ]] || continue
+    name="$(basename "$d")"
+    if [[ -f "${d}${name}_4d_data2fit.m" || -f "${d}${name}_1d_data2fit.m" || -f "${d}${name}_opt.m" ]]; then
+      printf '%s\n' "$name"
+    fi
+  done | sort
+  exit 0
+fi
+
+exec octave --no-gui --quiet "$@"
