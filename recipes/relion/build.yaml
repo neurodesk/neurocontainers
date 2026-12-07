@@ -28,7 +28,7 @@ variables:
   topaz_commit: "c8dd487cbf9d27139d0d430068033fb90dd9a393"
   modelangelo_commit: "994945bdfa6e5368e0d62349a47792f4864eebc3"
   torch_home: /opt/relion-{{ context.version }}/torch
-  relion_commit: "e7823d2650c1ee752f819f27ab173c1839a05b47"
+  relion_commit: "c8a33f568bc47a00408db3f4e602514fde839007"
   ctffind_version: 4.1.14
   ctffind_sha256: "db17b2ebeb3c3b2b3764e42b820cd50d19ccccf6956c64257bfe5d5ba6b40cb5"
   motioncor2_version: 1.6.4
