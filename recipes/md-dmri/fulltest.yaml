@@ -1,0 +1,208 @@
+# md-dmri container test suite
+# Tests for md-dmri - Multidimensional Diffusion MRI (Nilsson, Topgaard et al.) on GNU Octave
+
+name: md-dmri
+version: "1.0.0"
+
+setup:
+  script: |
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p test_output/md-dmri
+
+tests:
+  - name: CLI launchers available
+    description: Verify mdm_fit, md-dmri, and octave are on PATH.
+    command: command -v mdm_fit && command -v md-dmri && command -v octave
+    expected_output_contains: "/usr/local/bin/mdm_fit"
+    expected_exit_code: 0
+
+  - name: Elastix available on x86_64
+    description: Verify elastix is installed for extrapolation-based motion correction on x86_64.
+    architectures: [x86_64]
+    command: command -v elastix
+    expected_output_contains: "/usr/bin/elastix"
+    expected_exit_code: 0
+
+  - name: md-dmri version metadata
+    description: Verify the container version string is reported by md-dmri --version.
+    command: md-dmri --version
+    expected_output_contains: "md-dmri ${version}"
+    expected_exit_code: 0
+
+  - name: mdm_fit help and invalid argument handling
+    description: Verify standalone --help exits 0 while malformed arguments exit non-zero.
+    command: |
+      set -euo pipefail
+      out="$(HOME=/nonexistent mdm_fit --help)"
+      printf '%s\n' "$out" | grep -q "Correct usage: mdm_fit FLAGS"
+      if HOME=/nonexistent mdm_fit --bad --help >/dev/null 2>&1; then
+        echo "ERROR: expected non-zero exit for malformed args" >&2
+        exit 1
+      fi
+      echo "mdm_fit CLI argument handling OK"
+    expected_output_contains: "mdm_fit CLI argument handling OK"
+    expected_exit_code: 0
+
+  - name: Octave packages, methods, setup_paths, and nan shims
+    description: Verify every method listed by md-dmri --methods resolves, setup_paths is safe from /opt/md-dmri, and nan* shims handle empty dims and all-NaN slices.
+    command: |
+      set -euo pipefail
+      methods="$(HOME=/nonexistent md-dmri --methods)"
+      METHODS="$methods" HOME=/nonexistent md-dmri --eval "
+        orig_dir = pwd();
+        cd('/opt/md-dmri');
+        setup_paths();
+        cd(orig_dir);
+
+        assert(~isempty(which('mdm_fit')));
+        assert(~isempty(which('lsqcurvefit')));
+        assert(~isempty(which('optimoptions')));
+        assert(~isempty(which('bwlabel')));
+
+        % Check every method reported by md-dmri --methods resolves
+        ms = strsplit(strtrim(getenv('METHODS')), char(10));
+        assert(numel(ms) >= 20, 'Expected at least 20 methods');
+        for k = 1:numel(ms)
+          m = strtrim(ms{k});
+          if (isempty(m)), continue; end
+          found = ~isempty(which([m '_4d_data2fit'])) || ...
+                  ~isempty(which([m '_1d_data2fit'])) || ...
+                  ~isempty(which([m '_opt']));
+          assert(found, sprintf('Method %s not on Octave path', m));
+        end
+
+        % Verify nan* shims with omitted dim, empty [] dim, explicit dim, and all-NaN column
+        A = [1, NaN, 2; 3, NaN, 4];
+        assert(isequaln(nanmean(A), [2, NaN, 3]));
+        assert(isequaln(nanmean(A, []), [2, NaN, 3]));
+        assert(isequaln(nanmedian(A, []), [2, NaN, 3]));
+        assert(all(isnan(nanstd(A, [], [])) == [0, 1, 0]));
+        assert(all(isnan(nanvar(A, 0, [])) == [0, 1, 0]));
+        assert(isequaln(nanmean(A, 2), [1.5; 3.5]));
+
+        % Verify optimoptions solver-specific mapping
+        o_lsq = optimoptions('lsqcurvefit', 'SpecifyObjectiveGradient', true, 'Display', 'off');
+        assert(strcmp(o_lsq.Jacobian, 'on') && strcmp(o_lsq.Display, 'off'));
+
+        fprintf('Octave environment and shims OK (%d methods)\n', numel(ms));
+      "
+    expected_output_contains: "Octave environment and shims OK"
+    expected_exit_code: 0
+
+  - name: End-to-end free-waveform b-tensor NIfTI analysis and error handling
+    description: Synthesize linear and spherical b-tensor 4D NIfTI data (in a path with spaces), run mdm_fit (dtd_covariance and dtd_gamma), verify recovered MD and uFA maps, and confirm write errors exit non-zero.
+    command: |
+      set -euo pipefail
+      work="$(mktemp -d "$(pwd)/test_output/md-dmri/b tensor.XXXXXX")"
+      WORK_DIR="$work" HOME=/nonexistent md-dmri --eval "
+        w = getenv('WORK_DIR');
+        dirs = [1 0 0; 0 1 0; 0 0 1; 1 1 0; 1 0 1; 0 1 1; -1 1 0; -1 0 1; 0 -1 1];
+        dirs = dirs ./ sqrt(sum(dirs.^2, 2));
+        bt = [0 0 0 0 0 0];
+        for b = [1e9, 2e9]
+          for i = 1:size(dirs, 1)
+            u = dirs(i, :)';
+            bt = [bt; tm_3x3_to_1x6(b * (u * u'))];
+          end
+        end
+        for b = [1e9, 2e9]
+          for i = 1:3
+            bt = [bt; tm_3x3_to_1x6((b / 3) * eye(3))];
+          end
+        end
+        xps = mdm_xps_from_bt(bt);
+        % Two-compartment anisotropic + isotropic tissue (expected MD = 0.8 um^2/ms)
+        d1 = tm_3x3_to_1x6(diag([2.0e-9, 0.2e-9, 0.2e-9]));
+        d2 = tm_3x3_to_1x6(diag([0.8e-9, 0.8e-9, 0.8e-9]));
+        S = 0.6 * exp(-bt * d1') + 0.4 * exp(-bt * d2');
+        I = zeros(2, 2, 2, numel(S));
+        for k = 1:numel(S), I(:, :, :, k) = S(k); end
+        mdm_nii_write(single(I), fullfile(w, 'data.nii.gz'));
+        mdm_nii_write(uint8(ones(2, 2, 2)), fullfile(w, 'mask.nii.gz'));
+        mdm_xps_save(xps, fullfile(w, 'data_xps.mat'));
+      "
+      HOME=/nonexistent mdm_fit \
+        --data "$work/data.nii.gz" \
+        --mask "$work/mask.nii.gz" \
+        --xps "$work/data_xps.mat" \
+        --method dtd_covariance \
+        --out "$work/out/"
+      HOME=/nonexistent mdm_fit \
+        --data "$work/data.nii.gz" \
+        --mask "$work/mask.nii.gz" \
+        --xps "$work/data_xps.mat" \
+        --method dtd_gamma \
+        --out "$work/out_gamma/"
+      # Verify write failures fail with non-zero exit code (not silent zero-byte files)
+      if HOME=/nonexistent mdm_fit \
+        --data "$work/data.nii.gz" \
+        --mask "$work/mask.nii.gz" \
+        --xps "$work/data_xps.mat" \
+        --method dtd_covariance \
+        --out "/proc/nonexistent_md_dmri_out/" >/dev/null 2>&1; then
+        echo "ERROR: expected non-zero exit when output path is unwritable" >&2
+        exit 1
+      fi
+      WORK_DIR="$work" HOME=/nonexistent md-dmri --eval "
+        w = getenv('WORK_DIR');
+        [md_map, ~] = mdm_nii_read(fullfile(w, 'out', 'dtd_covariance_MD.nii.gz'));
+        [ufa_map, ~] = mdm_nii_read(fullfile(w, 'out', 'dtd_covariance_uFA.nii.gz'));
+        [g_md, ~] = mdm_nii_read(fullfile(w, 'out_gamma', 'dtd_gamma_MD.nii.gz'));
+        [g_ufa, ~] = mdm_nii_read(fullfile(w, 'out_gamma', 'dtd_gamma_ufa.nii.gz'));
+        md_val = mean(md_map(:));
+        ufa_val = mean(ufa_map(:));
+        fprintf('Covariance MD=%.4f um^2/ms, uFA=%.4f; Gamma MD=%.4f, uFA=%.4f\n', ...
+          md_val, ufa_val, mean(g_md(:)), mean(g_ufa(:)));
+        assert(isfinite(md_val) && abs(md_val - 0.8) < 0.05, 'Unexpected MD');
+        assert(isfinite(ufa_val) && ufa_val > 0.5 && ufa_val <= 1.0, 'Unexpected uFA');
+        assert(isfinite(mean(g_md(:))) && abs(mean(g_md(:)) - 0.8) < 0.1, 'Unexpected gamma MD');
+        assert(isfinite(mean(g_ufa(:))) && mean(g_ufa(:)) > 0.5, 'Unexpected gamma uFA');
+        fprintf('mdm_fit dtd_covariance and dtd_gamma verified\n');
+      "
+    expected_output_contains: "mdm_fit dtd_covariance and dtd_gamma verified"
+    expected_exit_code: 0
+    timeout: 120
+
+  - name: Seeded Monte Carlo DTD inversion in Octave
+    description: Verify Daniel Topgaard Monte Carlo DTD inversion (dtd) recovers finite isotropic diffusivity and microscopic anisotropy.
+    command: |
+      HOME=/nonexistent md-dmri --eval "
+        rng(42);
+        dirs = [1 0 0; 0 1 0; 0 0 1; 1 1 0; 1 0 1; 0 1 1; -1 1 0; -1 0 1; 0 -1 1];
+        dirs = dirs ./ sqrt(sum(dirs.^2, 2));
+        bt = [0 0 0 0 0 0];
+        for b = [1e9, 2e9]
+          for i = 1:size(dirs, 1)
+            u = dirs(i, :)';
+            bt = [bt; tm_3x3_to_1x6(b * (u * u'))];
+          end
+        end
+        for b = [1e9, 2e9]
+          for i = 1:3
+            bt = [bt; tm_3x3_to_1x6((b / 3) * eye(3))];
+          end
+        end
+        xps = mdm_xps_from_bt(bt);
+        d1 = tm_3x3_to_1x6(diag([2.0e-9, 0.2e-9, 0.2e-9]));
+        d2 = tm_3x3_to_1x6(diag([0.8e-9, 0.8e-9, 0.8e-9]));
+        S = 0.6 * exp(-bt * d1') + 0.4 * exp(-bt * d2');
+
+        opt_dtd = dtd_opt(mdm_opt());
+        opt_dtd.dtd.n_out = 5;
+        opt_dtd.dtd.n_in = 10;
+        opt_dtd.dtd.n_bs = 4;
+        m_dtd = dtd_1d_data2fit(S, xps, opt_dtd);
+        assert(~isempty(m_dtd) && all(isfinite(m_dtd(:))));
+
+        % Verify derived DTD metrics via dtd_4d_fit2param on a 1x1x1 volume
+        m_4d = reshape(m_dtd, [1, 1, 1, numel(m_dtd)]);
+        dps = dtd_4d_fit2param(m_4d, [], opt_dtd);
+        fprintf('MC-DTD E[Diso]=%.3e m^2/s, E[D_delta^2]=%.3f\n', dps.mdiso, dps.msddelta);
+        assert(isfinite(dps.mdiso) && abs(dps.mdiso - 0.8e-9) < 0.2e-9, 'Unexpected MC-DTD mdiso');
+        assert(isfinite(dps.msddelta) && dps.msddelta > 0.1 && dps.msddelta <= 1.0, 'Unexpected MC-DTD msddelta');
+        fprintf('Monte Carlo DTD fit verified\n');
+      "
+    expected_output_contains: "Monte Carlo DTD fit verified"
+    expected_exit_code: 0
+    timeout: 120

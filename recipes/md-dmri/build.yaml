@@ -1,0 +1,197 @@
+name: md-dmri
+version: "1.0.0"
+
+variables:
+  upstream_commit: "78ef0e60cc9765133ae017f39e7d15f29c7e954d"
+
+copyright:
+  - name: Random Walk Imaging Code Non-Commercial License
+    url: https://github.com/markus-nilsson/md-dmri/blob/{{ context.upstream_commit }}/LICENSE.md
+
+architectures:
+  - x86_64
+  - aarch64
+
+auto_update:
+  method: sources
+  container_version: false
+  sources:
+    - id: upstream
+      method: github_commit
+      repo: markus-nilsson/md-dmri
+      ref: HEAD
+      target:
+        variable: upstream_commit
+    - id: upstream_archive_digest
+      method: http_digest
+      url: https://github.com/markus-nilsson/md-dmri/archive/{{ context.upstream_commit }}.tar.gz
+      target:
+        file: md_dmri_archive
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        OCTAVE_HISTFILE: /dev/null
+
+    - install:
+        - octave
+        - octave-optim
+        - octave-statistics
+        - octave-image
+        - octave-signal
+        - octave-io
+        - octave-struct
+        - pigz
+        - ca-certificates
+
+    - condition: arch == "x86_64"
+      install:
+        - elastix
+
+    - run:
+        - mkdir -p /opt/md-dmri/octave_compat
+        - tar -xzf {{ get_file("md_dmri_archive") }} -C /opt/md-dmri --strip-components=1
+        - printf 'md-dmri %s (commit %s)\n' "{{ context.version }}" "{{ context.upstream_commit }}" > /opt/md-dmri/VERSION
+        - sed '1s/^function opt = mdm_opt(/function opt = mdm_opt_upstream(/' /opt/md-dmri/mdm/mdm_opt.m > /opt/md-dmri/mdm/mdm_opt_upstream.m
+        - rm -f /opt/md-dmri/mdm/mdm_opt.m
+        - sed '1s/^function nii_fn = mdm_nii_write(/function nii_fn = mdm_nii_write_upstream(/' /opt/md-dmri/mdm/mdm_nii_write.m > /opt/md-dmri/mdm/mdm_nii_write_upstream.m
+        - rm -f /opt/md-dmri/mdm/mdm_nii_write.m
+
+    - copy:
+        - msf_tmp_path.m
+        - msf_mkdir.m
+        - msf_system.m
+        - mdm_opt.m
+        - mdm_nii_write.m
+        - mdm_nii_gunzip.m
+        - nanmean.m
+        - nanmedian.m
+        - nanstd.m
+        - nanvar.m
+        - optimoptions.m
+        - setup_paths.m
+        - /opt/md-dmri/octave_compat/
+
+    - copy:
+        - md_dmri_octaverc.m
+        - mdm_fit_cli.m
+        - /opt/md-dmri/
+
+    - copy:
+        - mdm_fit
+        - md-dmri
+        - /usr/local/bin/
+
+    - run:
+        - cp /opt/md-dmri/octave_compat/setup_paths.m /opt/md-dmri/setup_paths.m
+        - chmod 0755 /usr/local/bin/mdm_fit /usr/local/bin/md-dmri
+        - printf '\nsource("/opt/md-dmri/md_dmri_octaverc.m");\n' >> /etc/octaverc
+
+deploy:
+  bins:
+    - mdm_fit
+    - md-dmri
+
+domains:
+  - neuroimaging
+
+categories:
+  - diffusion imaging
+  - quantitative imaging
+
+files:
+  - name: md_dmri_archive
+    url: https://github.com/markus-nilsson/md-dmri/archive/{{ context.upstream_commit }}.tar.gz
+    sha256: 76b8b0c69600ca9a64912b72e099964032468b3e377e20415b18aed2f78ae944
+  - name: msf_tmp_path.m
+    filename: octave_compat/msf_tmp_path.m
+  - name: msf_mkdir.m
+    filename: octave_compat/msf_mkdir.m
+  - name: msf_system.m
+    filename: octave_compat/msf_system.m
+  - name: mdm_opt.m
+    filename: octave_compat/mdm_opt.m
+  - name: mdm_nii_write.m
+    filename: octave_compat/mdm_nii_write.m
+  - name: mdm_nii_gunzip.m
+    filename: octave_compat/mdm_nii_gunzip.m
+  - name: nanmean.m
+    filename: octave_compat/nanmean.m
+  - name: nanmedian.m
+    filename: octave_compat/nanmedian.m
+  - name: nanstd.m
+    filename: octave_compat/nanstd.m
+  - name: nanvar.m
+    filename: octave_compat/nanvar.m
+  - name: optimoptions.m
+    filename: octave_compat/optimoptions.m
+  - name: setup_paths.m
+    filename: octave_compat/setup_paths.m
+  - name: md_dmri_octaverc.m
+    filename: md_dmri_octaverc.m
+  - name: mdm_fit_cli.m
+    filename: mdm_fit_cli.m
+  - name: mdm_fit
+    filename: mdm_fit
+  - name: md-dmri
+    filename: md-dmri
+
+icon: "data:image/png;base64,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"
+
+readme: |
+  ----------------------------------
+  ## md-dmri/{{ context.version }} ##
+
+  Multidimensional diffusion MRI (MD-dMRI) is a source-available framework
+  (free for non-commercial research, educational, and clinical medical care use)
+  developed by Markus Nilsson, Daniel Topgaard, Filip Szczepankiewicz, and
+  collaborators for analyzing free-waveform / tensor-valued diffusion MRI data
+  (diffusion tensor distributions, Q-space trajectory imaging, DIVIDE/CODIVIDE,
+  diffusional exchange / FEXI, and flow-compensated IVIM).
+
+  This container runs the MATLAB codebase on open-source GNU Octave (with Octave
+  Forge packages `optim`, `statistics`, `image`, `signal`, `io`, `struct`, plus
+  `elastix` for motion/eddy-current correction on `x86_64`) with no MATLAB
+  license required. All md-dmri paths and Octave packages are preloaded
+  automatically; calling `setup_paths` is not needed.
+
+  Note: `{{ context.version }}` is a NeuroContainers packaging version because
+  upstream does not publish tagged releases. Run `md-dmri --version` to see the
+  exact pinned upstream commit.
+
+  Example:
+  ```bash
+  mdm_fit --help
+  mdm_fit --data data.nii.gz --mask mask.nii.gz --xps data_xps.mat --method dtd_covariance --out out/
+  md-dmri --methods
+  md-dmri --eval "disp(which('dtd_1d_data2fit'))"
+  ```
+
+  Documentation: https://github.com/markus-nilsson/md-dmri
+  Wiki: http://markus-nilsson.github.io/md-dmri/
+
+  To run applications outside of this container: ml md-dmri/{{ context.version }}
+
+  Citation:
+  ```
+  Markus Nilsson, Filip Szczepankiewicz, Björn Lampinen, André Ahlgren,
+  João P. de Almeida Martins, Samo Lasič, Carl-Fredrik Westin, and Daniel Topgaard.
+  An open-source framework for analysis of multidimensional diffusion MRI data
+  implemented in MATLAB. Proc. Intl. Soc. Mag. Reson. Med. (26), Paris, France, 2018.
+
+  D. Topgaard. Multidimensional diffusion MRI. J. Magn. Reson. 275, 98-113 (2017).
+  ```
+
+  License: Random Walk Imaging Code Non-Commercial License — free for
+  non-commercial research, educational, and medical care use only
+  (https://github.com/markus-nilsson/md-dmri/blob/{{ context.upstream_commit }}/LICENSE.md).
+  This container contains and adapts md-dmri with GNU Octave compatibility shims
+  (modified 2026-12-07 by NeuroContainers) and is licensed as a whole at no
+  charge to third parties under the terms of the Random Walk Imaging Code
+  license.
+  ----------------------------------

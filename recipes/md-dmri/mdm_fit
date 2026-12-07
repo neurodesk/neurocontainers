@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export OCTAVE_HISTFILE="${OCTAVE_HISTFILE:-/dev/null}"
+exec octave --no-gui --quiet --no-history /opt/md-dmri/mdm_fit_cli.m "$@"
