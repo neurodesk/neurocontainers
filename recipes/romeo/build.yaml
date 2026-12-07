@@ -1,8 +1,8 @@
 name: romeo
-version: "4.9.2"
+version: "4.11.0"
 
 variables:
-  compilemri_version: "4.9.2"
+  compilemri_version: "4.11.0"
   julia_version: "1.10.14"
 
 copyright:
@@ -131,7 +131,7 @@ files:
   - name: compilemri_source
     condition: arch == "aarch64"
     url: https://github.com/korbinian90/CompileMRI.jl/archive/refs/tags/v{{ context.compilemri_version }}.tar.gz
-    sha256: "bd2da78ce7ca5432c2b39e99cee585dfec6d6528e73536b3616e5408a20274d1"
+    sha256: "98cf7c6f3a128ba1a28d1cc400d5f93d3c5b271e7ed577c46d8d5e1ebc83f817"
   - name: julia
     condition: arch == "aarch64"
     url: https://julialang-s3.julialang.org/bin/linux/aarch64/1.10/julia-{{ context.julia_version }}-linux-aarch64.tar.gz

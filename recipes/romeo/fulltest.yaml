@@ -1,5 +1,5 @@
 name: romeo
-version: "4.9.2"
+version: "4.11.0"
 env:
   JULIA_PROJECT: /opt/romeo-${version}/share/julia
 required_files:
