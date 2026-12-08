@@ -11,7 +11,7 @@ architectures:
   - x86_64
 
 variables:
-  base_image_digest: "sha256:5d3e55b0c1b4eee07f0a6d34fe046dec2c92a727cd06caefef754f6d5ea835f1"
+  base_image_digest: "sha256:a4bbcbdde3209f57752d12e3dca9ec33f929890369683ac913b0e16250aabb69"
 
 auto_update:
   container_version: false
