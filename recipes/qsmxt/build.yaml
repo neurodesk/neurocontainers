@@ -1,5 +1,5 @@
 name: qsmxt
-version: "12.3.1"
+version: "13.1.0"
 copyright:
   - license: GPL-3.0-only
     url: https://github.com/QSMxT/QSMxT/blob/main/LICENSE
@@ -21,16 +21,16 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  upstream_version: "12.3.1"
-  qsmxt_source_sha256: "6135647dd248910a177c55e5c0acbdfc8657b9c875015872ed96044177cf3ba6"
+  upstream_version: "13.1.0"
+  qsmxt_source_sha256: "6ce963834fef55cb48e3b69d7d2e2a7c54c6b2e883ce2f42f523636382c875b0"
   qsm_core_commit: "e508455b98c727adaf740300d5be036e68a4000d"
   native_build_script_sha256: afb1d6bd8bd223a6798fc4c0fc70a088ca00710d571bd51adbf0afc18f2ddd82
   rust_version: "1.100.1"
   rust_x86_64_sha256: "cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea"
   rust_aarch64_sha256: "480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153"
-  qsmxt_x86_64_sha256: "63dfb75131b2ca4b1530f59975d5f333d20a357813f4c4a076827fb92d43b79b"
-  qsmxt_aarch64_url: "https://github.com/QSMxT/QSMxT/releases/download/v12.3.1/qsmxt-v12.3.1-aarch64-unknown-linux-gnu.tar.gz"
-  qsmxt_aarch64_sha256: "4f3eddbe6ed28750be7b6026c44b4f01315ce934ecaabedc227b502319cd2c98"
+  qsmxt_x86_64_sha256: "57515f3d450324534134523c03a47ebc4bdf08f4510516d58142ac740c0d7ca8"
+  qsmxt_aarch64_url: "https://github.com/QSMxT/QSMxT/releases/download/v13.1.0/qsmxt-v13.1.0-aarch64-unknown-linux-gnu.tar.gz"
+  qsmxt_aarch64_sha256: "098214b35856b4fd3d698f6fc0045c155fdeaded38025de9441c01a8065cf55e"
   mni_template_revision: "1ce9602a5cde67af4dbb8566180b3ce906c5a376"
   mni_template_sha256: 0585cd056bf5ccfb8bf97a5f6a66082d4e7caad525718fc11e40d80a827fcb92
   model_revision: 317cae43d809ba8d3a474d56692e6d0190b65cb0
@@ -38,8 +38,8 @@ variables:
   niimath_sha256: 0e5c48c7c301490d259c3e83ea213bfac8f3b0a28acc6a2e842ce25b474cfdc0
   # The aarch64 release has no dcm2niix, and dcm2niix publishes no Linux ARM
   # binary, so aarch64 builds the version the x86_64 QSMxT release bundles.
-  dcm2niix_version: "1.0.20260724"
-  dcm2niix_source_sha256: be6478b15aaf1e0c396df242e272a6a695966dc916672f519844ad1682b59e59
+  dcm2niix_version: "1.0.20261029"
+  dcm2niix_source_sha256: "be5d1a54604672110ec090fdb3a47904f8e742bbf0dbe193ccff85d33af3c5b7"
   antspyx_version: "0.6.3"
   qsmxt_tarball:
     try:
