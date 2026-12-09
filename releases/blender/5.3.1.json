@@ -1,0 +1,17 @@
+{
+  "apps": {
+    "blender 5.3.1": {
+      "version": "20261209",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "blenderGUI-blender 5.3.1": {
+      "version": "20261209",
+      "exec": "blender",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "visualization"
+  ]
+}
