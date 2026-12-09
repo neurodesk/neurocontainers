@@ -1,5 +1,5 @@
 name: qsmbly
-version: 0.30.0
+version: 0.32.0
 tests:
 - name: QSMbly launcher and WebAssembly assets
   command: command -v qsmbly && test -s /opt/qsmbly/dist/index.html && test -s /opt/qsmbly/dist/wasm/qsm_wasm_bg.wasm
@@ -64,7 +64,7 @@ tests:
      for(let i=0;i<100;i++) { if(child.exitCode!==null) throw Error(`Real web launcher exited${child.exitCode}: ${log}`);try { const r=await fetch(`http://127.0.0.1:${port}/`,{redirect:'manual',signal:AbortSignal.timeout(1000)});if(r.status===200){ready=true;break;} }catch{}await delay(100); }
      assert.ok(ready,`Server not ready: ${log}`);
      const rootResp=await fetch(`http://127.0.0.1:${port}/`,{redirect:'manual'});assert.equal(rootResp.status,200,'/');assert.ok(Buffer.from(await rootResp.arrayBuffer()).equals(await fs.readFile('/opt/qsmbly/dist/index.html')),'Root / differs from index.html');
-     for(const path of ['index.html','next.html','js/app/config.js','js/next/main.js','css/next.css','vendor/preact/preact.module.js','vendor/preact/hooks.module.js','vendor/htm/htm.module.js','vendor/signals/signals-core.module.js','vendor/signals/signals.module.js','wasm/qsm_wasm.js','wasm/qsm_wasm_bg.wasm','wasm/qsm_wasm_dl.js','wasm/qsm_wasm_dl_bg.wasm','coi-serviceworker.js','icon.svg']) {
+     for(const path of ['index.html','app/index.html','app/qsmxt/qsmxt.wasm','next.html','js/app/config.js','js/new-app-notice.js','js/next/main.js','css/next.css','vendor/preact/preact.module.js','vendor/preact/hooks.module.js','vendor/htm/htm.module.js','vendor/signals/signals-core.module.js','vendor/signals/signals.module.js','wasm/qsm_wasm.js','wasm/qsm_wasm_bg.wasm','wasm/qsm_wasm_dl.js','wasm/qsm_wasm_dl_bg.wasm','coi-serviceworker.js','icon.svg']) {
       const expected=await fs.readFile(`/opt/qsmbly/dist/${path}`);assert.ok(expected.length>0);
       const response=await fetch(`http://127.0.0.1:${port}/${path}`,{redirect:'manual'});assert.equal(response.status,200,path);
       const actual=Buffer.from(await response.arrayBuffer());assert.ok(actual.equals(expected),`Actual served${path} bytes differ`);
