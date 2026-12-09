@@ -119,8 +119,8 @@ def dice(a, b):
 class FakeFlames:
     """Stands in for the `flames` command: lesions are voxels brighter than 800."""
 
-    def __call__(self, input_path, output_dir, model, skull_stripped):
-        self.call = (model, skull_stripped)
+    def __call__(self, input_path, output_dir, model, skull_stripped, *, use_gpu=False):
+        self.call = (model, skull_stripped, use_gpu)
         source = nib.load(str(input_path))
         volume = np.asarray(source.dataobj)
         output_dir.mkdir()
@@ -129,14 +129,20 @@ class FakeFlames:
         nib.save(nib.Nifti1Image((volume > 800).astype(np.uint8), source.affine), mask_path)
         nib.save(nib.Nifti1Image((volume / 1000).astype(np.float32), source.affine), probability_path)
         return wml.FlamesResult(
-            mask_path, probability_path, output_dir / "flair_lesions.tsv", 4, 1.25, {}
+            mask_path,
+            probability_path,
+            output_dir / "flair_lesions.tsv",
+            4,
+            1.25,
+            {"executionProvider": "cuda" if use_gpu else "cpu"},
         )
 
 
 class CoarseFlames(FakeFlames):
     """Writes its outputs on a grid twice as coarse in-plane, as FLAMeS does for fine FLAIR."""
 
-    def __call__(self, input_path, output_dir, model, skull_stripped):
+    def __call__(self, input_path, output_dir, model, skull_stripped, *, use_gpu=False):
+        self.call = (model, skull_stripped, use_gpu)
         source = nib.load(str(input_path))
         volume = np.asarray(source.dataobj)
         nx, ny, nz = volume.shape
@@ -150,7 +156,12 @@ class CoarseFlames(FakeFlames):
         nib.save(nib.Nifti1Image((coarse > 800).astype(np.uint8), affine), mask_path)
         nib.save(nib.Nifti1Image((coarse / 1000).astype(np.float32), affine), probability_path)
         return wml.FlamesResult(
-            mask_path, probability_path, output_dir / "flair_lesions.tsv", 1, 0.5, {}
+            mask_path,
+            probability_path,
+            output_dir / "flair_lesions.tsv",
+            1,
+            0.5,
+            {"executionProvider": "cuda" if use_gpu else "cpu"},
         )
 
 
@@ -192,7 +203,7 @@ class WhiteMatterLesionsOpenReconTests(unittest.TestCase):
             wml.process(connection, config, None)
 
         self.assertTrue(connection.closed)
-        self.assertEqual(fake.call, ("ensemble", False))
+        self.assertEqual(fake.call, ("ensemble", False, True))
         self.assertEqual(
             [level for level, _ in connection.logs], [constants.MRD_LOGGING_INFO]
         )
@@ -351,7 +362,7 @@ class WhiteMatterLesionsOpenReconTests(unittest.TestCase):
             failing.chmod(0o755)
             connection = RecordingConnection(nifti_to_mrd_images(phantom(), oblique_affine()))
             with mock.patch.object(wml, "FLAMES", str(failing)):
-                wml.process(connection, {}, None)
+                wml.process(connection, {"parameters": {"wmlusegpu": False}}, None)
         self.assertTrue(connection.closed)
         self.assertEqual(connection.logs[-1][0], constants.MRD_LOGGING_ERROR)
         self.assertIn("SynthStrip found no brain", connection.logs[-1][1])
@@ -365,13 +376,195 @@ class WhiteMatterLesionsOpenReconTests(unittest.TestCase):
         connection = RecordingConnection(nifti_to_mrd_images(phantom(), oblique_affine()))
         fake = FakeFlames()
 
-        def flames(*args):
+        def flames(*args, **kwargs):
             self.assertEqual(sorted(connection.series()), [4])
-            return fake(*args)
+            return fake(*args, **kwargs)
 
         with mock.patch.object(wml, "run_flames", flames):
             wml.process(connection, {}, None)
         self.assertEqual(sorted(connection.series()), [4, 5, 6, 7])
+
+    def test_use_gpu_flag_routes_to_gpu_executable_and_records_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args_log = Path(directory) / "gpu_args.txt"
+            fake_gpu = Path(directory) / "flames-gpu"
+            fake_gpu.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "import nibabel as nib\n"
+                "import numpy as np\n"
+                f"Path({str(args_log)!r}).write_text(json.dumps(sys.argv[1:]))\n"
+                "src = nib.load(sys.argv[1])\n"
+                "out = Path(sys.argv[2])\n"
+                "out.mkdir()\n"
+                "vol = np.asarray(src.dataobj)\n"
+                "nib.save(nib.Nifti1Image((vol > 800).astype(np.uint8), src.affine), out / 'flair_lesions.nii')\n"
+                "nib.save(nib.Nifti1Image((vol / 1000).astype(np.float32), src.affine), out / 'flair_lesion_probability.nii')\n"
+                "print(json.dumps({'count': 1, 'totalMl': 0.5, 'provenance': {'executionProvider': 'cuda', 'onnxruntime': '1.18.0'}}))\n"
+            )
+            fake_gpu.chmod(0o755)
+            fake_cpu = Path(directory) / "flames"
+            fake_cpu.write_text("#!/bin/sh\necho 'CPU should not run' >&2\nexit 99\n")
+            fake_cpu.chmod(0o755)
+            connection = RecordingConnection(nifti_to_mrd_images(phantom(), oblique_affine()))
+            with (
+                mock.patch.object(wml, "FLAMES_GPU", str(fake_gpu)),
+                mock.patch.object(wml, "FLAMES", str(fake_cpu)),
+            ):
+                wml.process(connection, {"parameters": {"wmlusegpu": True, "sendoriginal": False}}, None)
+            argv = json.loads(args_log.read_text())
+        self.assertEqual(connection.logs[-1][0], constants.MRD_LOGGING_INFO, connection.logs)
+        self.assertIn("--device", argv)
+        self.assertIn("cuda", argv)
+        mask_meta = ismrmrd.Meta.deserialize(connection.series()[5][0].attribute_string)
+        params = json.loads(mask_meta["OpenReconParameters"])
+        self.assertTrue(params["use_gpu"])
+        self.assertEqual(params["execution_provider"], "cuda")
+
+    def test_disabling_use_gpu_runs_cpu_directly_without_touching_gpu(self):
+        for false_value in (False, "false", "0", "off", "no", 0):
+            with self.subTest(wmlusegpu=false_value), tempfile.TemporaryDirectory() as directory:
+                gpu_marker = Path(directory) / "gpu_was_called"
+                fake_gpu = Path(directory) / "flames-gpu"
+                fake_gpu.write_text(
+                    "#!/usr/bin/env python3\n"
+                    "import sys\n"
+                    "from pathlib import Path\n"
+                    f"Path({str(gpu_marker)!r}).write_text('called')\n"
+                    "sys.exit(75)\n"
+                )
+                fake_gpu.chmod(0o755)
+                fake_cpu = Path(directory) / "flames"
+                fake_cpu.write_text(
+                    "#!/usr/bin/env python3\n"
+                    "import json, sys\n"
+                    "from pathlib import Path\n"
+                    "import nibabel as nib\n"
+                    "import numpy as np\n"
+                    "src = nib.load(sys.argv[1])\n"
+                    "out = Path(sys.argv[2])\n"
+                    "out.mkdir()\n"
+                    "vol = np.asarray(src.dataobj)\n"
+                    "nib.save(nib.Nifti1Image((vol > 800).astype(np.uint8), src.affine), out / 'flair_lesions.nii')\n"
+                    "nib.save(nib.Nifti1Image((vol / 1000).astype(np.float32), src.affine), out / 'flair_lesion_probability.nii')\n"
+                    "print(json.dumps({'count': 1, 'totalMl': 0.5, 'provenance': {'executionProvider': 'cpu', 'onnxruntime': '1.29.0'}}))\n"
+                )
+                fake_cpu.chmod(0o755)
+                connection = RecordingConnection(nifti_to_mrd_images(phantom(), oblique_affine()))
+                with (
+                    mock.patch.object(wml, "FLAMES_GPU", str(fake_gpu)),
+                    mock.patch.object(wml, "FLAMES", str(fake_cpu)),
+                ):
+                    wml.process(
+                        connection,
+                        {"parameters": {"wmlusegpu": false_value, "sendoriginal": False}},
+                        None,
+                    )
+                self.assertFalse(gpu_marker.exists(), f"GPU stub was called for wmlusegpu={false_value!r}")
+                self.assertEqual(connection.logs[-1][0], constants.MRD_LOGGING_INFO, connection.logs)
+                mask_meta = ismrmrd.Meta.deserialize(connection.series()[5][0].attribute_string)
+                params = json.loads(mask_meta["OpenReconParameters"])
+                self.assertFalse(params["use_gpu"])
+                self.assertEqual(params["execution_provider"], "cpu")
+
+    def test_gpu_failure_cleans_partial_outputs_and_retries_on_cpu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake_gpu = Path(directory) / "flames-gpu"
+            fake_gpu.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "from pathlib import Path\n"
+                "out = Path(sys.argv[2])\n"
+                "out.mkdir(parents=True, exist_ok=True)\n"
+                "(out / 'partial.tmp').write_text('incomplete')\n"
+                "sys.stderr.write('CUDA driver version is insufficient\\n')\n"
+                f"sys.exit({wml.CUDA_UNAVAILABLE_EXIT_CODE})\n"
+            )
+            fake_gpu.chmod(0o755)
+            fake_cpu = Path(directory) / "flames"
+            fake_cpu.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "import nibabel as nib\n"
+                "import numpy as np\n"
+                "src = nib.load(sys.argv[1])\n"
+                "out = Path(sys.argv[2])\n"
+                "assert not out.exists(), f'partial output dir not cleaned: {out}'\n"
+                "out.mkdir()\n"
+                "vol = np.asarray(src.dataobj)\n"
+                "nib.save(nib.Nifti1Image((vol > 800).astype(np.uint8), src.affine), out / 'flair_lesions.nii')\n"
+                "nib.save(nib.Nifti1Image((vol / 1000).astype(np.float32), src.affine), out / 'flair_lesion_probability.nii')\n"
+                "print(json.dumps({'count': 1, 'totalMl': 0.5, 'provenance': {'executionProvider': 'cpu', 'onnxruntime': '1.29.0'}}))\n"
+            )
+            fake_cpu.chmod(0o755)
+            connection = RecordingConnection(nifti_to_mrd_images(phantom(), oblique_affine()))
+            with (
+                mock.patch.object(wml, "FLAMES_GPU", str(fake_gpu)),
+                mock.patch.object(wml, "FLAMES", str(fake_cpu)),
+            ):
+                wml.process(connection, {"parameters": {"wmlusegpu": True, "sendoriginal": False}}, None)
+        self.assertEqual(
+            [level for level, _ in connection.logs],
+            [constants.MRD_LOGGING_WARNING, constants.MRD_LOGGING_INFO],
+        )
+        self.assertIn("CPU fallback", connection.logs[0][1])
+        self.assertIn("(CPU fallback)", connection.logs[1][1])
+        mask_meta = ismrmrd.Meta.deserialize(connection.series()[5][0].attribute_string)
+        params = json.loads(mask_meta["OpenReconParameters"])
+        self.assertTrue(params["use_gpu"])
+        self.assertEqual(params["execution_provider"], "cpu")
+        self.assertIn("CUDA driver version is insufficient", params["flames_provenance"]["gpuFallbackReason"])
+
+    def test_deterministic_input_error_does_not_retry_on_cpu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cpu_marker = Path(directory) / "cpu_was_called"
+            fake_gpu = Path(directory) / "flames-gpu"
+            fake_gpu.write_text("#!/bin/sh\necho 'SynthStrip found no brain' >&2\nexit 1\n")
+            fake_gpu.chmod(0o755)
+            fake_cpu = Path(directory) / "flames"
+            fake_cpu.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "from pathlib import Path\n"
+                f"Path({str(cpu_marker)!r}).write_text('called')\n"
+                "sys.exit(0)\n"
+            )
+            fake_cpu.chmod(0o755)
+            connection = RecordingConnection(nifti_to_mrd_images(phantom(), oblique_affine()))
+            with (
+                mock.patch.object(wml, "FLAMES_GPU", str(fake_gpu)),
+                mock.patch.object(wml, "FLAMES", str(fake_cpu)),
+            ):
+                wml.process(connection, {"parameters": {"wmlusegpu": True, "sendoriginal": False}}, None)
+            self.assertFalse(cpu_marker.exists(), "Deterministic input error should not retry on CPU")
+        self.assertEqual(connection.logs[-1][0], constants.MRD_LOGGING_ERROR)
+        self.assertIn("SynthStrip found no brain", connection.logs[-1][1])
+
+    def test_run_flames_refuses_nonempty_output_dir_without_deleting_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            existing = Path(directory) / "existing"
+            existing.mkdir()
+            sentinel = existing / "keep.txt"
+            sentinel.write_text("preserve me")
+            with self.assertRaisesRegex(RuntimeError, "not empty"):
+                wml.run_flames(
+                    Path(directory) / "flair.nii.gz", existing, "fold0", False, use_gpu=True
+                )
+            self.assertTrue(sentinel.exists())
+            self.assertEqual(sentinel.read_text(), "preserve me")
+
+    def test_openrecon_label_declares_gpu_support_and_flag(self):
+        label_path = Path(wml.__file__).with_name("OpenReconLabel.json")
+        label = json.loads(label_path.read_text())
+        self.assertTrue(label["reconstruction"]["can_use_gpu"])
+        self.assertEqual(label["reconstruction"]["min_count_required_gpus"], 0)
+        self.assertGreaterEqual(label["reconstruction"]["min_required_gpu_memory"], 10048)
+        params = {param["id"]: param for param in label["parameters"]}
+        self.assertIn("wmlusegpu", params)
+        self.assertEqual(params["wmlusegpu"]["type"], "boolean")
+        self.assertEqual(params["wmlusegpu"]["default"], wml.DEFAULTS["wmlusegpu"])
 
     def test_metrics_measure_26_connected_lesions_in_ras_coordinates(self):
         mask = np.zeros((8, 8, 4), dtype=bool)
@@ -500,7 +693,7 @@ class WhiteMatterLesionsOpenReconTests(unittest.TestCase):
         self.assertNotEqual(metas[0]["SeriesInstanceUID"], metas[1]["SeriesInstanceUID"])
 
     def test_without_sendoriginal_a_failure_returns_nothing(self):
-        def flames(*args):
+        def flames(*args, **kwargs):
             raise RuntimeError("FLAMeS failed")
 
         connection = RecordingConnection(nifti_to_mrd_images(phantom(), oblique_affine()))
@@ -525,8 +718,12 @@ class WhiteMatterLesionsOpenReconTests(unittest.TestCase):
             ) > 0
 
         connection = RecordingConnection(nifti_to_mrd_images(volume, flair.affine))
-        wml.process(connection, {"parameters": {"sendoriginal": False}}, None)
+        wml.process(
+            connection, {"parameters": {"sendoriginal": False, "wmlusegpu": False}}, None
+        )
         self.assertEqual(connection.logs[-1][0], constants.MRD_LOGGING_INFO, connection.logs)
+        mask_meta = ismrmrd.Meta.deserialize(connection.series()[5][0].attribute_string)
+        self.assertEqual(json.loads(mask_meta["OpenReconParameters"])["execution_provider"], "cpu")
         _, mask_xyz, affine = wml.mrd_series_to_volume(connection.series()[5])
         np.testing.assert_allclose(affine, flair.affine, atol=1e-3)
         agreement = dice(mask_xyz > 0, expected)

@@ -20,14 +20,22 @@ setup:
     echo "179472456b8591364c0a1d4912d95c69e2b5743c87a9397aa9409fb58436f70c  ${flair}" | sha256sum -c -
 
 tests:
-  - name: FLAMeS release installed
-    description: Verify the web app's standalone release matches the container version and finds all six models.
+  - name: FLAMeS release and CUDA GPU runtime installed
+    description: Verify the standalone release matches the container version, finds all six models, sets NVIDIA_DISABLE_REQUIRE, and resolves ONNX Runtime CUDA 11.8 libraries.
     command: |
+      test "${NVIDIA_DISABLE_REQUIRE}" = "true"
       head -n 1 /opt/flames/README.txt
       flames self-check 2>/dev/null
+      flames-gpu self-check 2>/dev/null
+      LDD_OUT="$(ldd /opt/flames-gpu/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime_providers_cuda.so)"
+      ! printf '%s\n' "${LDD_OUT}" | grep -q "not found"
+      echo "cuda provider libraries resolved"
     expected_output_contains:
       - "FLAMeS white matter lesions ${version} for linux-x64"
       - '"count":6'
+      - '"cudaProviderInstalled":true'
+      - '"cudaBackendSupported":true'
+      - "cuda provider libraries resolved"
 
   - name: OpenRecon assets and adapter import
     description: Verify the scanner label and MRD reconstruction module are installed.
@@ -76,6 +84,25 @@ tests:
       print('FLAMeS matches the web app:', report['count'], 'lesions', round(report['totalMl'], 2), 'ml')
       "
     expected_output_contains: "FLAMeS matches the web app"
+
+  - name: GPU runner pipeline matches upstream FLAMeS
+    description: Exercise flames-gpu against the pinned FLAIR (on CPU when no GPU is attached) to catch upstream pipeline or ONNX Runtime regressions.
+    command: |
+      rm -rf "${output_dir}/gpu_runner"
+      flames-gpu "${flair}" "${output_dir}/gpu_runner" --device cpu 2>/dev/null > "${output_dir}/gpu_runner.json"
+      python3 -c "
+      import json
+      import nibabel as nib
+      import numpy as np
+      report = json.load(open('${output_dir}/gpu_runner.json'))
+      cli_mask = np.asarray(nib.load('${output_dir}/cli/MSLesSeg_P57_T1_FLAIR_lesions.nii').dataobj) > 0
+      gpu_mask = np.asarray(nib.load('${output_dir}/gpu_runner/MSLesSeg_P57_T1_FLAIR_lesions.nii').dataobj) > 0
+      dice = 2 * np.logical_and(cli_mask, gpu_mask).sum() / (cli_mask.sum() + gpu_mask.sum())
+      assert dice >= 0.998, dice
+      assert report['provenance']['onnxruntime'] == '1.18.0'
+      print(f'flames-gpu matches flames: Dice {dice:.5f}, {report[\"count\"]} lesions')
+      "
+    expected_output_contains: "flames-gpu matches flames"
 
   - name: Scanner path matches a direct FLAMeS run
     description: Slice the oblique FLAIR into MRD images, run the adapter with real FLAMeS, compare its mask series with the direct command and verify the metrics report describes the returned mask.

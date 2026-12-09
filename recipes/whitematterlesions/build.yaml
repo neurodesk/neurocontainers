@@ -9,18 +9,21 @@ copyright:
   - license: other-open
     name: FreeSurfer Software License Agreement
     url: https://surfer.nmr.mgh.harvard.edu/fswiki/FreeSurferSoftwareLicense
+  - license: MIT
+    url: https://github.com/microsoft/onnxruntime/blob/v{{ context.onnxruntime_gpu_version }}/LICENSE
 
 architectures:
   - x86_64
 
 variables:
-  openrecon_ubuntu_version: "24.04"
+  openrecon_ubuntu_version: "22.04"
   openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
   flames_version: "0.5.20261119"
-  pillow_version: "13.0.0"
+  pillow_version: "12.3.0"
+  onnxruntime_gpu_version: "1.18.0"
 
 auto_update:
   container_version: flames
@@ -28,12 +31,28 @@ auto_update:
   local:
   - macros/openrecon
   sources:
+  # Ubuntu 22.04 ships Python 3.10; Pillow 13+ requires Python >= 3.11.
   - id: pillow
     dependency: true
     method: pypi
     package: pillow
+    version_regex: '^(?P<version>1[0-2]\.[0-9]+\.[0-9]+)$'
     target:
       variable: pillow_version
+  # ONNX Runtime 1.18.0 is the last release publishing both CUDA 11.8 + cuDNN 8
+  # Linux binaries and matching onnxruntime-node / onnxruntime-common npm
+  # packages. Keep the pin fixed unless all three ORT archives and their
+  # sha256 digests in files: are updated together.
+  - id: onnxruntime_gpu
+    dependency: true
+    method: github_release_asset
+    repo: microsoft/onnxruntime
+    asset: onnxruntime-linux-x64-gpu-{version}.tgz
+    version_regex: '^v(?P<version>1\.18\.0)$'
+    target:
+      file: onnxruntime_gpu_archive
+      variables:
+        onnxruntime_gpu_version: version
   - id: flames
     method: github_release_asset
     repo: neurodesk/webapps
@@ -74,14 +93,23 @@ auto_update:
 
 build:
   kind: neurodocker
-  base-image: ubuntu:24.04
+  # CUDA 11.8 matches OpenRecon scanner GPU drivers (as in MuscleMap, TopoFit,
+  # and SynthSeg), and cuDNN 8 matches SynthSeg and ONNX Runtime 1.18.0's
+  # CUDA 11 execution provider.
+  base-image: nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu22.04
   pkg-manager: apt
 
   directives:
     - environment:
         DEBIAN_FRONTEND: noninteractive
+        # The NVIDIA CUDA base image declares NVIDIA_REQUIRE_CUDA=cuda>=11.8,
+        # which makes the scanner's NVIDIA prestart hook reject the container.
+        # Match TopoFit and SynthSeg by disabling that image-level gate and
+        # letting ONNX Runtime perform the real runtime compatibility check.
+        NVIDIA_DISABLE_REQUIRE: "true"
         WHITEMATTERLESIONS_WORKSPACE: /tmp/share/whitematterlesions
         FLAMES_EXECUTABLE: /opt/flames/flames
+        FLAMES_GPU_EXECUTABLE: /usr/local/bin/flames-gpu
         OPENRECON_SOFTWARE_VERSION: "{{ context.flames_version }}"
         OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
 
@@ -94,7 +122,7 @@ build:
     - include: macros/openrecon/neurodocker.yaml
 
     - run:
-        - python3 -m pip install --break-system-packages --no-cache-dir Pillow=={{ context.pillow_version }}
+        - python3 -m pip install --no-cache-dir Pillow=={{ context.pillow_version }}
 
     # The web app's standalone release: its own Node.js runtime, SynthStrip and
     # all five FLAMeS folds, so the scanner runs the browser's exact pipeline.
@@ -103,6 +131,21 @@ build:
         - tar -xzf {{ get_file("flames_archive") }} -C /opt/flames --strip-components=1
         - ln -s /opt/flames/flames /usr/local/bin/flames
         - flames self-check
+
+    # Install ONNX Runtime Node with the CUDA 11.8 execution provider alongside
+    # the unmodified upstream CPU release so GPU inference runs the exact same
+    # SynthStrip + FLAMeS JavaScript pipeline and verified model files.
+    - run:
+        - mkdir -p /opt/flames-gpu/node_modules/onnxruntime-node /opt/flames-gpu/node_modules/onnxruntime-common
+        - tar -xzf {{ get_file("onnxruntime_node_archive") }} -C /opt/flames-gpu/node_modules/onnxruntime-node --strip-components=1
+        - tar -xzf {{ get_file("onnxruntime_common_archive") }} -C /opt/flames-gpu/node_modules/onnxruntime-common --strip-components=1
+        - rm -rf /opt/flames-gpu/node_modules/onnxruntime-node/bin/napi-v3/darwin /opt/flames-gpu/node_modules/onnxruntime-node/bin/napi-v3/win32 /opt/flames-gpu/node_modules/onnxruntime-node/bin/napi-v3/linux/arm64
+        - tar -xzf {{ get_file("onnxruntime_gpu_archive") }} -C /opt/flames-gpu/node_modules/onnxruntime-node/bin/napi-v3/linux/x64 --strip-components=2 --wildcards '*/lib/libonnxruntime.so.{{ context.onnxruntime_gpu_version }}' '*/lib/libonnxruntime_providers_shared.so' '*/lib/libonnxruntime_providers_cuda.so'
+        - install -m 0755 {{ get_file("flames_gpu.mjs") }} /opt/flames-gpu/flames_gpu.mjs
+        - printf '#!/bin/sh\nexec /opt/flames/runtime/node /opt/flames-gpu/flames_gpu.mjs "$@"\n' > /usr/local/bin/flames-gpu
+        - chmod 0755 /usr/local/bin/flames-gpu
+        - LDD_OUT="$(ldd /opt/flames-gpu/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime_providers_cuda.so)" && ! printf '%s\n' "$LDD_OUT" | grep -q "not found"
+        - flames-gpu self-check
 
     - run:
         - install -m 0755 {{ get_file("whitematterlesions.py") }} /opt/code/python-ismrmrd-server/whitematterlesions.py
@@ -117,11 +160,23 @@ build:
 deploy:
   bins:
     - flames
+    - flames-gpu
 
 files:
   - name: flames_archive
     url: "https://github.com/neurodesk/webapps/releases/download/white-matter-lesions-v0.5.20261119/flames-0.5.20261119-linux-x64.tar.gz"
     sha256: "be19088cbe196209f3e6f8f91fe7a7d7f9c9286fc0cfb9fa962a6badc37360dd"
+  - name: onnxruntime_gpu_archive
+    url: "https://github.com/microsoft/onnxruntime/releases/download/v{{ context.onnxruntime_gpu_version }}/onnxruntime-linux-x64-gpu-{{ context.onnxruntime_gpu_version }}.tgz"
+    sha256: "e49980108c0b9dd718c14fa2e6ba3cd90b9ff8e9bde8ebac0a2f1aacdc0603ca"
+  - name: onnxruntime_node_archive
+    url: "https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-{{ context.onnxruntime_gpu_version }}.tgz"
+    sha256: "d9ffdc4b27fa5d65878153b6c6182c6634fad7102673eddba0cf12f919fb9edd"
+  - name: onnxruntime_common_archive
+    url: "https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-{{ context.onnxruntime_gpu_version }}.tgz"
+    sha256: "6db107b1d424c6103cb475e6f65e3ae7d237b6187eb9a9914eb4652d75c0bc46"
+  - name: flames_gpu.mjs
+    filename: flames_gpu.mjs
   - name: whitematterlesions.py
     filename: whitematterlesions.py
   - name: test_whitematterlesions_openrecon.py
@@ -143,14 +198,16 @@ readme: |-
 
   FLAMeS white matter lesion segmentation from one FLAIR image, as the
   Neurodesk White matter lesions web app runs it. SynthStrip finds the brain,
-  then FLAMeS (nnU-Net, converted to ONNX) segments the lesions on the CPU.
-  It needs no GPU and no network connection.
+  then FLAMeS (nnU-Net, converted to ONNX) segments the lesions on CPU
+  (`flames`) or optionally on an NVIDIA GPU via CUDA 11.8 (`flames-gpu`).
+  It needs no network connection.
 
   Segment a FLAIR:
   ```bash
   flames flair.nii.gz results
   flames flair.nii.gz results --folds 5          # five-fold ensemble
   flames flair.nii.gz results --skull-stripped   # brain-only input
+  flames-gpu flair.nii.gz results --folds 5      # CUDA 11.8 GPU inference (pass --nv with Apptainer)
   ```
 
   `results/` receives `flair_lesions.nii` (lesion mask),
