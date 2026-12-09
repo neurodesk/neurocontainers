@@ -14,7 +14,7 @@ architectures:
 variables:
   mne_version: "1.13.2"
   vscode_version: "1.149.0"
-  pipeline_commit: "a896dfb89bc018f14421f4f7e386e3b0a687f5a8"
+  pipeline_commit: "1d5e1c65249a640d9d8798df200afb7d66cbbcfa"
   miniconda_version: py311_25.5.1-0
   vscode_arch:
     try:
