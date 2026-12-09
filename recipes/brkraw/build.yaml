@@ -1,5 +1,5 @@
 name: brkraw
-version: 0.5.7
+version: "0.6.1"
 
 copyright:
   - license: GPL-3.0-only
@@ -10,7 +10,7 @@ architectures:
   - aarch64
 
 variables:
-  brkraw_version: "0.5.7"
+  brkraw_version: "0.6.1"
   scipy_version: "1.15.3"
 
 auto_update:

@@ -15,7 +15,7 @@
 # the expected behavior but cannot be fully validated with NIfTI test data.
 
 name: brkraw
-version: 0.5.7
+version: "0.6.1"
 scipy_version: "1.15.3"
 
 required_files:
