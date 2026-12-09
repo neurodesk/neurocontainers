@@ -30,6 +30,7 @@ python3 - "$upstream_version" <<'PY'
 from pathlib import Path
 import re
 import sys
+import tomllib
 
 version = sys.argv[1]
 for name, expected in (("Cargo.toml", 2), ("crates/qsmxt-engine/Cargo.toml", 1)):
@@ -37,9 +38,15 @@ for name, expected in (("Cargo.toml", 2), ("crates/qsmxt-engine/Cargo.toml", 1))
     text, count = re.subn(r'^version = "0\.0\.0"', f'version = "{version}"', path.read_text(), flags=re.M)
     assert count == expected, (name, count, expected)
     path.write_text(text)
+workspace = tomllib.loads(Path("Cargo.toml").read_text())
+members = [
+    tomllib.loads((Path(member) / "Cargo.toml").read_text())["package"]["name"]
+    for member in workspace["workspace"]["members"]
+]
+assert set(members) >= {"qsmxt", "qsmxt-engine", "qsmxt-io", "qsmxt-tui"}, members
 path = Path("Cargo.lock")
 text = path.read_text()
-for name in ("qsmxt", "qsmxt-engine", "qsmxt-io", "qsmxt-tui"):
+for name in members:
     old = f'name = "{name}"\nversion = "0.0.0"'
     assert text.count(old) == 1, name
     text = text.replace(old, f'name = "{name}"\nversion = "{version}"')

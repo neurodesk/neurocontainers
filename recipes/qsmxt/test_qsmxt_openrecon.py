@@ -3047,6 +3047,7 @@ def test_all_outputs_follow_selected_echo_count(tmp_path, max_echoes, caplog):
     )
     pair_settings = conversion["settings"]
     command = qsmxt._qsmxt_command(tmp_path / "bids", tmp_path / "out", pair_settings)
+    assert "--do-magnitude" in command, command
     assert ("--do-t2starmap" in command) is (max_echoes >= 3), command
     assert ("--do-r2starmap" in command) is (max_echoes >= 3), command
     assert conversion["n_echoes"] == max_echoes

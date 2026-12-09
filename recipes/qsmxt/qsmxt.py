@@ -806,6 +806,7 @@ def _qsmxt_command(bids_dir, output_dir, settings):
     # Auto-enable the generation flags for any derivative the user selected in
     # sendoutputs; otherwise the map is requested but never produced by QSMxT.
     selected = _selected_output_ids(settings["send_outputs"])
+    do_magnitude = "magnitude" in selected
     do_swi = settings["do_swi"] or "swi" in selected
     do_t2starmap = settings["do_t2starmap"] or "t2star" in selected
     do_r2starmap = settings["do_r2starmap"] or "r2star" in selected
@@ -816,6 +817,8 @@ def _qsmxt_command(bids_dir, output_dir, settings):
         cmd.append("--no-qsm")
     if settings["regional_qsm_table"]:
         cmd.append("--do-analysis")
+    if do_magnitude:
+        cmd.append("--do-magnitude")
     if do_swi:
         cmd.append("--do-swi")
     if do_t2starmap:
