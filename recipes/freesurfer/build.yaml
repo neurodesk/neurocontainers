@@ -1,5 +1,5 @@
 name: freesurfer
-version: 8.2.0
+version: "8.3.0"
 # https://surfer.nmr.mgh.harvard.edu/pub/dist/freesurfer/
 
 
@@ -12,7 +12,7 @@ architectures:
   - x86_64
 
 variables:
-  freesurfer_version: "8.2.0"
+  freesurfer_version: "8.3.0"
   virtualgl_version: "3.1.5"
   virtualgl_sha256: df3f7788ce41b182a47c0d298e5cd6d2d63579522cb41825970b7726e825485e
 

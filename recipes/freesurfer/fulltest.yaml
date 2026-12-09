@@ -10,7 +10,7 @@
 #   - BOLD: 64x64x33x300, 3.125x3.125x4mm, TR=2s (4D functional)
 
 name: freesurfer
-version: 8.2.0
+version: "8.3.0"
 virtualgl_version: "3.1.5"
 
 required_files:
