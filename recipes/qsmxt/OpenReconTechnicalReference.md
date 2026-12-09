@@ -624,7 +624,7 @@ Every non-background SynthSeg v1 label is available by id or slug. Bilateral slu
 
 `ventricles` is the union `4,5,14,15,43,44`. Other unions use comma-separated terms, such as `thalamus,caudate`, `left-thalamus,right-caudate`, or `4,43`. Duplicate terms are deduplicated by the native resolver. Background id 0 and unknown ids are invalid. `mean` and `none` cannot be mixed with region terms.
 
-Region selection enables SynthSeg on combined GRE magnitude anatomy. The offset is the ROI mean within defined reconstruction support. QSMxT subtracts this offset over the whole support and keeps unsupported voxels at zero. Empty intersections fail. Fewer than 50 supported ROI voxels produce a warning. Native reference summaries record the offset and voxel count. `csf` is label 24 in SynthSeg v2, distinct from `ventricles`. Public v2 weights are unavailable. This recipe packages the pinned v1 model.
+Region selection enables SynthSeg on combined GRE magnitude anatomy. The offset is the ROI mean within defined reconstruction support. QSMxT subtracts this offset over the whole support and keeps unsupported voxels at zero. Empty intersections fail. Fewer than 50 supported ROI voxels produce a warning. Native reference summaries record the offset and voxel count. `csf` is label 24 in SynthSeg v2, distinct from `ventricles`. The OpenRecon adapter runs SynthSeg v1 by default, while the container also packages SynthSeg v2 weights for CLI use.
 
 ### Regional QSM report
 
@@ -653,9 +653,18 @@ QSMxT excludes zero and nonfinite voxels and labels without valid values.
 
 Each page repeats the input variant, requested reference, native reference, and
 offset, and displays region labels, mean/SD/median in ppm, and valid/total voxel
-counts. Long names and references wrap; all rows paginate into equal-size
-1600 by 1800 grayscale pages. Rendering uses matplotlib's packaged DejaVu font
-and Pillow, supplied by the existing OpenRecon macro.
+counts on a dark background (black `0` canvas with bright text, matching MuscleMap).
+SynthSeg deep gray matter / subcortical labels (thalamus, caudate, putamen, pallidum,
+hippocampus, amygdala, accumbens area, and ventral DC) are paired left/right and placed
+first so all standard SynthSeg v1/v2 structures fit on a single 1600 by 1800 grayscale
+page, while longer custom label tables still paginate across equal-size pages. Rendering
+uses matplotlib's packaged DejaVu font and Pillow, supplied by the existing OpenRecon macro.
+
+Whenever segmentation runs (`regionalqsmtable=true`, a region `qsmreference` with QSM
+enabled, `sendoutputs=segmentation`, `sendoutputs=all`, or advanced `dosegmentation=true`),
+the adapter also returns the native `*_dseg.nii*` volume as `QSMxT segmentation DC`/`ND`
+(`OR_QSM_SEG`, `DataRole=Segmentation`) with exact integer FreeSurfer label IDs in `uint16`
+(`RescaleSlope=1`, `RescaleIntercept=0`, `QSMxTWindowDomain=label`).
 
 The adapter validates and sends quantitative maps first. Inside the temporary
 run directory, it prepares and separately validates one report MRD message

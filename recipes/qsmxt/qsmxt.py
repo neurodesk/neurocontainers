@@ -214,6 +214,12 @@ QSMXT_OUTPUTS = {
         "series": "QSMxT mask",
         "units": "binary",
     },
+    "segmentation": {
+        "suffix": "dseg",
+        "token": "OR_QSM_SEG",
+        "series": "QSMxT segmentation",
+        "units": "label",
+    },
     "magnitude": {
         "suffix": "part-mag_T2starw",
         "fallback_suffixes": ("CombinedMagnitude", "magnitude"),
@@ -402,6 +408,12 @@ def process(connection, config, metadata):
                         "QSMxT completed for %s input but no requested output files were found",
                         variant,
                     )
+                if _segmentation_runs(pair_settings) and not any(
+                    output_id == "segmentation" for output_id, _, _ in output_specs
+                ):
+                    message = f"Expected QSMxT segmentation map missing for {variant} input."
+                    logging.error(message)
+                    connection.send_logging(constants.MRD_LOGGING_ERROR, message)
                 if pair_settings["regional_qsm_table"]:
                     try:
                         pages = qsmxt_regional_report.build_pages(
@@ -807,6 +819,7 @@ def _qsmxt_command(bids_dir, output_dir, settings):
     # sendoutputs; otherwise the map is requested but never produced by QSMxT.
     selected = _selected_output_ids(settings["send_outputs"])
     do_magnitude = "magnitude" in selected
+    do_segmentation = settings["do_segmentation"] or "segmentation" in selected
     do_swi = settings["do_swi"] or "swi" in selected
     do_t2starmap = settings["do_t2starmap"] or "t2star" in selected
     do_r2starmap = settings["do_r2starmap"] or "r2star" in selected
@@ -815,6 +828,8 @@ def _qsmxt_command(bids_dir, output_dir, settings):
         cmd.extend(["--do-chisep", "--chisep", settings["source_separation"]])
     if settings["no_qsm"]:
         cmd.append("--no-qsm")
+    if do_segmentation:
+        cmd.append("--do-segmentation")
     if settings["regional_qsm_table"]:
         cmd.append("--do-analysis")
     if do_magnitude:
@@ -864,6 +879,25 @@ def _run_qsmxt(bids_dir, output_dir, settings):
         raise RuntimeError(f"qsmxt failed with exit code {result.returncode}")
 
 
+def _uses_region_reference(settings):
+    return str(settings.get("qsm_reference", "mean") or "mean").strip().lower() not in {
+        "mean",
+        "none",
+    }
+
+
+def _segmentation_runs(settings):
+    # Mirrors upstream QSMxT qsmxt-engine/src/config/dependencies.rs
+    # (enforce_analysis_dependencies / enforce_reference_dependencies).
+    selected = _selected_output_ids(settings["send_outputs"])
+    return bool(
+        settings.get("regional_qsm_table")
+        or (not settings.get("no_qsm") and _uses_region_reference(settings))
+        or settings.get("do_segmentation")
+        or "segmentation" in selected
+    )
+
+
 def _find_qsmxt_outputs(output_dir, conversion, settings):
     selected = [
         output_id for output_id in _selected_output_ids(settings["send_outputs"])
@@ -871,6 +905,8 @@ def _find_qsmxt_outputs(output_dir, conversion, settings):
     ]
     if settings["source_separation"] != "off":
         selected.extend(SOURCE_SEPARATION_OUTPUTS)
+    if _segmentation_runs(settings) and "segmentation" not in selected:
+        selected.append("segmentation")
     derivative_anat_dir = (
         output_dir
         / QSMXT_DERIVATIVE_ROOT
@@ -901,7 +937,8 @@ def _find_qsmxt_outputs(output_dir, conversion, settings):
         if not candidates:
             if output_id in SOURCE_SEPARATION_OUTPUTS:
                 raise RuntimeError(f"QSMxT did not produce required {output_id} map")
-            logging.info(
+            log_missing = logging.warning if output_id == "segmentation" else logging.info
+            log_missing(
                 "Requested QSMxT output %s not found in %s",
                 output_id,
                 derivative_anat_dir,
@@ -2140,6 +2177,7 @@ def _settings_from_config(config, metadata=None):
             params, "acquisitiontype", "", ("", "2d", "3d"),
         ).upper(),
         "no_qsm": no_qsm,
+        "do_segmentation": _config_bool(params, "dosegmentation", False),
         "do_swi": _config_bool(params, "doswi", False),
         "do_t2starmap": _config_bool(params, "dot2starmap", False),
         "do_r2starmap": _config_bool(params, "dor2starmap", False),
@@ -2808,9 +2846,15 @@ def _output_meta(
     image_comment = _scanner_display_comment(series_name, display_meta)
     if output_id == "t2star":
         image_comment += "; DICOM values in ms"
+    elif output_id == "segmentation":
+        image_comment += "; FreeSurfer SynthSeg label IDs"
 
-    meta["DataRole"] = ["Image", "Quantitative"]
-    meta["ImageProcessingHistory"] = ["PYTHON", "QSMXT"]
+    if output_id == "segmentation":
+        meta["DataRole"] = "Segmentation"
+        meta["ImageProcessingHistory"] = ["PYTHON", "QSMXT", "SYNTHSEG"]
+    else:
+        meta["DataRole"] = ["Image", "Quantitative"]
+        meta["ImageProcessingHistory"] = ["PYTHON", "QSMXT"]
     meta["SeriesDescription"] = series_name
     meta["SequenceDescription"] = series_name
     meta["ProtocolName"] = series_name
@@ -2855,6 +2899,7 @@ def _output_meta(
     meta["QSMxTWindowDomain"] = {
         **{output: "ppb" for output in SUSCEPTIBILITY_OUTPUTS},
         "t2star": "ms",
+        "segmentation": "label",
         **{output: "scaled-a.u." for output in SWI_LIKE_OUTPUTS},
     }.get(output_id, "physical")
     meta["QSMxTDisplayMin"] = str(int(display_meta["display_min"]))
@@ -2872,7 +2917,12 @@ def _output_meta(
         meta["PixelPaddingRangeLimit"] = str(
             int(display_meta["padding_value"])
         )
-    if output_id in SUSCEPTIBILITY_OUTPUTS | SWI_LIKE_OUTPUTS | {"t2star"}:
+    if output_id == "segmentation":
+        # DICOM PS3.3 C.11.2.1.2 LINEAR window: width = max_label + 1,
+        # center = width / 2 maps every integer label 0..max_label distinctly.
+        meta["WindowCenter"] = _format_display_number(physical_center)
+        meta["WindowWidth"] = str(max(1, int(np.rint(physical_width))))
+    elif output_id in SUSCEPTIBILITY_OUTPUTS | SWI_LIKE_OUTPUTS | {"t2star"}:
         meta["WindowCenter"] = str(
             int(np.rint(physical_center * dicom_value_scale))
         )
@@ -2930,10 +2980,15 @@ def _validate_output_images(output_images, input_images):
                     f"image {index} data range {data_min}..{data_max} is outside "
                     f"{SCANNER_DISPLAY_MIN}..{SCANNER_DISPLAY_MAX}"
                 )
+        output_id = _meta_text(meta, "QSMxTOutput")
         data_roles = meta.get("DataRole") or []
         if not isinstance(data_roles, (list, tuple)):
             data_roles = [data_roles]
-        if "Quantitative" not in {str(value) for value in data_roles}:
+        role_set = {str(value) for value in data_roles}
+        if output_id == "segmentation":
+            if "Segmentation" not in role_set or "Quantitative" in role_set:
+                errors.append(f"image {index} segmentation DataRole must be Segmentation")
+        elif "Quantitative" not in role_set:
             errors.append(f"image {index} DataRole is not Quantitative")
         for key in (
             "QSMxTDisplayScale",
@@ -2952,7 +3007,11 @@ def _validate_output_images(output_images, input_images):
         display_offset = _meta_float(meta, "QSMxTDisplayOffset")
         rescale_slope = _meta_float(meta, "RescaleSlope")
         rescale_intercept = _meta_float(meta, "RescaleIntercept")
-        output_id = _meta_text(meta, "QSMxTOutput")
+        if output_id == "segmentation":
+            if display_scale != 1.0 or (display_offset or 0.0) != 0.0:
+                errors.append(
+                    f"image {index} segmentation must preserve integer label values without scaling"
+                )
         dicom_value_scale = _dicom_value_scale(output_id, display_scale or 1.0)
         if display_scale is not None and display_scale > 0.0:
             expected_slope = dicom_value_scale / display_scale
@@ -2981,7 +3040,7 @@ def _validate_output_images(output_images, input_images):
         if _meta_text(meta, "RescaleType") != "US":
             errors.append(f"image {index} RescaleType is not US")
 
-        if output_id in SUSCEPTIBILITY_OUTPUTS | SWI_LIKE_OUTPUTS | {"t2star"}:
+        if output_id in SUSCEPTIBILITY_OUTPUTS | SWI_LIKE_OUTPUTS | {"t2star", "segmentation"}:
             window_center = _meta_float(meta, "WindowCenter")
             window_width = _meta_float(meta, "WindowWidth")
             physical_window_center = _meta_float(
@@ -2992,11 +3051,20 @@ def _validate_output_images(output_images, input_images):
                 meta,
                 "QSMxTPhysicalWindowWidth",
             )
+            expected_window_center = (
+                physical_window_center
+                if output_id == "segmentation"
+                else (
+                    np.rint(physical_window_center * dicom_value_scale)
+                    if physical_window_center is not None
+                    else None
+                )
+            )
             if window_center is None:
                 errors.append(f"image {index} is missing WindowCenter")
-            elif physical_window_center is None or not np.isclose(
+            elif expected_window_center is None or not np.isclose(
                 window_center,
-                np.rint(physical_window_center * dicom_value_scale),
+                expected_window_center,
             ):
                 errors.append(
                     f"image {index} WindowCenter does not match physical window"
@@ -3451,6 +3519,42 @@ def _scanner_display_volume(data, output_id, units):
             "window_input_max": 1.0,
             "display_min": int(np.min(display)) if display.size else 0,
             "display_max": int(np.max(display)) if display.size else 0,
+        }
+
+    if output_id == "segmentation" or units == "label":
+        cleaned = np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0)
+        rounded = np.rint(cleaned)
+        clipped_voxels = int(
+            np.count_nonzero(
+                (rounded < SCANNER_DISPLAY_MIN) | (rounded > SCANNER_DISPLAY_MAX)
+            )
+        )
+        display = np.clip(rounded, SCANNER_DISPLAY_MIN, SCANNER_DISPLAY_MAX).astype(
+            np.uint16,
+            copy=False,
+        )
+        display_min = int(np.min(display)) if display.size else 0
+        display_max = int(np.max(display)) if display.size else 0
+        if display_max == 0:
+            logging.warning("QSMxT segmentation output is all zeros (empty segmentation)")
+        window_max = float(display_max + 1)
+        return display, {
+            "scale": 1.0,
+            "offset": 0.0,
+            "rescale_slope": 1.0,
+            "rescale_intercept": 0.0,
+            "padding_value": None,
+            "units": units,
+            "formula": f"{units} = display / 1",
+            "clipped_voxels": clipped_voxels,
+            "input_min": float(np.min(finite)) if finite.size else 0.0,
+            "input_max": float(np.max(finite)) if finite.size else 0.0,
+            "scale_input_min": 0.0,
+            "scale_input_max": float(max(1, display_max)),
+            "window_input_min": 0.0,
+            "window_input_max": window_max,
+            "display_min": display_min,
+            "display_max": display_max,
         }
 
     input_min = float(np.min(finite)) if finite.size else 0.0
