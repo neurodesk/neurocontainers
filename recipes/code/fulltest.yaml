@@ -1043,6 +1043,12 @@ tests:
                       try:process.wait(timeout=10)
                       except subprocess.TimeoutExpired:
                           os.killpg(process.pid,signal.SIGKILL);process.wait(timeout=10)
+                  term_deadline=time.monotonic()+5
+                  kill_deadline=term_deadline+5
+                  while time.monotonic()<kill_deadline:
+                      try:os.killpg(process.pid,signal.SIGTERM if time.monotonic()<term_deadline else signal.SIGKILL)
+                      except ProcessLookupError:break
+                      time.sleep(0.1)
       PYTHON
     timeout: 150
     expected_exit_code: 0
