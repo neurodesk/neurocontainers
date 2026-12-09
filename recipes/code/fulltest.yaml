@@ -1018,13 +1018,19 @@ tests:
                   window=found.stdout.splitlines()[0]
                   title=subprocess.check_output(['xdotool','getwindowname',window],text=True)
                   assert 'neurocontainers-proof.py' in title and 'Visual Studio Code' in title,title
-                  # Wait for the editor renderer to paint the mapped document window.
-                  time.sleep(2)
+                  # Poll until the software-rendered editor paints the mapped document window.
                   screenshot=root/'editor.png'
-                  subprocess.run(['import','-window',window,str(screenshot)],check=True,timeout=30)
-                  with Image.open(screenshot) as image:
-                      assert image.width>=400 and image.height>=300
-                      assert len(set(image.convert('RGB').resize((256,256)).getdata()))>32
+                  rendered=None
+                  while True:
+                      assert process.poll() is None,('Code CLI early exit',process.returncode,log_path.read_text(errors='replace'))
+                      subprocess.run(['import','-window',window,str(screenshot)],check=True,timeout=30)
+                      with Image.open(screenshot) as image:
+                          colors=len(set(image.convert('RGB').resize((256,256)).getdata()))
+                          rendered=(image.width,image.height,colors)
+                      if rendered[0]>=400 and rendered[1]>=300 and rendered[2]>32:
+                          break
+                      assert time.monotonic()<deadline,('VSCode window did not finish rendering',rendered,log_path.read_text(errors='replace'))
+                      time.sleep(1)
                   assert process.poll() is None
                   assert hashlib.sha256(source.read_bytes()).hexdigest()==original
                   print('Actual native VSCode mapped and rendered the named Python document with unchanged file bytes')
