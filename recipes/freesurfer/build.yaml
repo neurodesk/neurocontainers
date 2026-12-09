@@ -21,8 +21,9 @@ auto_update:
   container_version: freesurfer
   sources:
     - id: freesurfer
-      method: github_tags
-      repo: freesurfer/freesurfer
+      method: webpage
+      url: https://surfer.nmr.mgh.harvard.edu/pub/dist/freesurfer/
+      version_regex: 'href="(?P<version>\d+\.\d+\.\d+)/"'
       target:
         variable: freesurfer_version
     - id: virtualgl
