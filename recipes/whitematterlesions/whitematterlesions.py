@@ -11,6 +11,7 @@ import copy
 import json
 import logging
 import os
+import shutil
 import subprocess
 import traceback
 import uuid
@@ -31,11 +32,15 @@ WORKSPACE = Path(
     os.environ.get("WHITEMATTERLESIONS_WORKSPACE", "/tmp/share/whitematterlesions")
 )
 FLAMES = os.environ.get("FLAMES_EXECUTABLE", "/opt/flames/flames")
+FLAMES_GPU = os.environ.get("FLAMES_GPU_EXECUTABLE", "/usr/local/bin/flames-gpu")
+CUDA_UNAVAILABLE_EXIT_CODE = 75
+GPU_TIMEOUT_SECONDS = {"fold0": 600, "ensemble": 1800}
 SEND_CHUNK_SIZE = 64
 RESEARCH_WARNING = "RESEARCH ONLY - REVIEW THE LESION MASK BEFORE USE"
 PROBABILITY_SCALE = 1000
 DEFAULTS = {
     "sendoriginal": True,
+    "wmlusegpu": True,
     "wmlmodel": "fold0",
     "wmlskullstripped": False,
     "wmlprobability": False,
@@ -67,25 +72,48 @@ class LesionMetric:
     centroid_ras_mm: tuple[float, float, float]
 
 
-def run_flames(
-    input_path: Path, output_dir: Path, model: str, skull_stripped: bool
+class _FlamesCommandError(RuntimeError):
+    def __init__(self, message: str, returncode: int | None = None):
+        super().__init__(message)
+        self.returncode = returncode
+
+
+def _gpu_timeout_seconds(model: str) -> float:
+    raw = os.environ.get("FLAMES_GPU_TIMEOUT_SECONDS", "").strip()
+    if raw:
+        timeout = float(raw)
+        if timeout <= 0:
+            raise ValueError(f"FLAMES_GPU_TIMEOUT_SECONDS must be positive, got {raw!r}")
+        return timeout
+    return float(GPU_TIMEOUT_SECONDS.get(model, 600))
+
+
+def _run_flames_command(
+    command: list[str],
+    input_path: Path,
+    output_dir: Path,
+    *,
+    timeout: float | None = None,
 ) -> FlamesResult:
-    command = [
-        FLAMES, str(input_path), str(output_dir), "--folds", FOLDS[model], "--offline"
-    ]
-    if skull_stripped:
-        command.append("--skull-stripped")
     logging.info("Running %s", " ".join(command))
-    completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    completed = subprocess.run(
+        command, capture_output=True, text=True, check=False, timeout=timeout
+    )
     for line in completed.stderr.splitlines():
         logging.info("flames: %s", line)
     if completed.returncode != 0:
         lines = completed.stderr.strip().splitlines()
-        raise RuntimeError(
+        raise _FlamesCommandError(
             f"flames exited with status {completed.returncode}: "
-            f"{lines[-1] if lines else 'no message'}"
+            f"{lines[-1] if lines else 'no message'}",
+            returncode=completed.returncode,
         )
-    report = json.loads(completed.stdout.strip().splitlines()[-1])
+    stdout_lines = completed.stdout.strip().splitlines()
+    if not stdout_lines:
+        raise _FlamesCommandError(
+            "flames produced no JSON summary on stdout", returncode=0
+        )
+    report = json.loads(stdout_lines[-1])
     stem = input_path.name.removesuffix(".gz").removesuffix(".nii")
     return FlamesResult(
         mask=output_dir / f"{stem}_lesions.nii",
@@ -93,8 +121,81 @@ def run_flames(
         table=output_dir / f"{stem}_lesions.tsv",
         lesion_count=int(report["count"]),
         volume_ml=float(report["totalMl"]),
-        provenance=report["provenance"],
+        provenance=dict(report["provenance"]),
     )
+
+
+def _should_retry_on_cpu(error: Exception) -> bool:
+    if isinstance(error, _FlamesCommandError):
+        # Retry only on explicit CUDA unavailability/runtime failure (75),
+        # signal termination (negative returncode, e.g. SIGSEGV/SIGKILL), or
+        # missing/malformed output on a zero exit; do not retry deterministic
+        # input/validation errors (exit code 1).
+        return error.returncode in (CUDA_UNAVAILABLE_EXIT_CODE, 0) or (
+            error.returncode is not None and error.returncode < 0
+        )
+    return isinstance(
+        error,
+        (
+            subprocess.TimeoutExpired,
+            OSError,
+            json.JSONDecodeError,
+            KeyError,
+            ValueError,
+            TypeError,
+        ),
+    )
+
+
+def run_flames(
+    input_path: Path,
+    output_dir: Path,
+    model: str,
+    skull_stripped: bool,
+    use_gpu: bool = False,
+) -> FlamesResult:
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise RuntimeError(
+            f"Output directory {output_dir} is not empty. Choose a new or empty directory."
+        )
+    extra = ["--skull-stripped"] if skull_stripped else []
+    cpu_command = [
+        FLAMES, str(input_path), str(output_dir), "--folds", FOLDS[model], "--offline", *extra
+    ]
+    if not use_gpu:
+        return _run_flames_command(cpu_command, input_path, output_dir)
+
+    gpu_command = [
+        FLAMES_GPU,
+        str(input_path),
+        str(output_dir),
+        "--device",
+        "cuda",
+        "--folds",
+        FOLDS[model],
+        "--offline",
+        *extra,
+    ]
+    existed_before = output_dir.exists()
+    try:
+        return _run_flames_command(
+            gpu_command, input_path, output_dir, timeout=_gpu_timeout_seconds(model)
+        )
+    except Exception as gpu_error:
+        if not _should_retry_on_cpu(gpu_error):
+            raise
+        logging.warning(
+            "FLAMeS GPU inference failed (%s); removing partial outputs and retrying on CPU",
+            gpu_error,
+        )
+        if output_dir.exists():
+            shutil.rmtree(output_dir)
+            if existed_before:
+                output_dir.mkdir(parents=True, exist_ok=True)
+        result = _run_flames_command(cpu_command, input_path, output_dir)
+        provenance = dict(result.provenance)
+        provenance["gpuFallbackReason"] = str(gpu_error)
+        return replace(result, provenance=provenance)
 
 
 def _config_value(config, key: str, default, value_type: str):
@@ -111,10 +212,26 @@ def _config_value(config, key: str, default, value_type: str):
 
 
 def _config_bool(config, key: str) -> bool:
-    value = _config_value(config, key, DEFAULTS[key], "bool")
-    if isinstance(value, str):
-        return value.strip().lower() in {"1", "true", "yes", "on"}
-    return bool(value)
+    default = DEFAULTS[key]
+    raw = None
+    if isinstance(config, dict):
+        parameters = config.get("parameters", config)
+        if isinstance(parameters, dict) and key in parameters:
+            raw = parameters[key]
+    if raw is None:
+        raw = _config_value(config, key, default, "str")
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return bool(raw)
+    if isinstance(raw, str):
+        token = raw.strip().lower()
+        if token in {"1", "true", "yes", "on"}:
+            return True
+        if token in {"0", "false", "no", "off"}:
+            return False
+        return default
+    return bool(raw)
 
 
 def _config_model(config) -> str:
@@ -635,6 +752,7 @@ def process(connection, config, metadata):
     del metadata
     try:
         model = _config_model(config)
+        use_gpu = _config_bool(config, "wmlusegpu")
         skull_stripped = _config_bool(config, "wmlskullstripped")
         send_original = _config_bool(config, "sendoriginal")
         send_probability = _config_bool(config, "wmlprobability")
@@ -652,7 +770,9 @@ def process(connection, config, metadata):
         if not series:
             raise ValueError("no magnitude MRD image series was received")
         logging.info(
-            "FLAMeS received %d series and skipped %d other messages", len(series), skipped
+            "FLAMeS received %d series and skipped %d other messages "
+            "(model=%s, use_gpu=%s, skull_stripped=%s, probability=%s)",
+            len(series), skipped, model, use_gpu, skull_stripped, send_probability,
         )
 
         next_series_index = max(series) + 1
@@ -677,11 +797,22 @@ def process(connection, config, metadata):
             nifti.set_sform(affine, code=1)
             nib.save(nifti, str(input_path))
 
-            result = run_flames(input_path, run_dir / "flames", model, skull_stripped)
+            result = run_flames(
+                input_path, run_dir / "flames", model, skull_stripped, use_gpu=use_gpu
+            )
+            execution_provider = str(result.provenance.get("executionProvider", "cpu"))
+            fallback_reason = result.provenance.get("gpuFallbackReason")
+            if fallback_reason:
+                connection.send_logging(
+                    constants.MRD_LOGGING_WARNING,
+                    f"FLAMeS GPU unavailable ({fallback_reason}); completed on CPU fallback.",
+                )
             outputs, result = segmentation_series(
                 result, ordered, volume_xyz, affine, next_series_index, send_probability,
                 processing=processing_metadata("FLAMeS", __file__, {
-                    "model": model, "skull_stripped": skull_stripped,
+                    "model": model, "use_gpu": use_gpu,
+                    "execution_provider": execution_provider,
+                    "skull_stripped": skull_stripped,
                     "flames_provenance": result.provenance,
                 }),
             )
@@ -689,11 +820,14 @@ def process(connection, config, metadata):
             for label, images in outputs:
                 _send_images(connection, images, label)
             next_series_index += len(outputs)
-            summaries.append(f"{result.lesion_count} lesions, {result.volume_ml:.2f} ml")
+            fallback_note = " (CPU fallback)" if fallback_reason else ""
+            summaries.append(
+                f"{result.lesion_count} lesions, {result.volume_ml:.2f} ml{fallback_note}"
+            )
             logging.info(
-                "WHITEMATTERLESIONS_RESULT series=%d lesions=%d volume_ml=%.3f "
+                "WHITEMATTERLESIONS_RESULT series=%d device=%s lesions=%d volume_ml=%.3f "
                 "table=%s provenance=%s",
-                source_series_index, result.lesion_count, result.volume_ml,
+                source_series_index, execution_provider, result.lesion_count, result.volume_ml,
                 result.table, json.dumps(result.provenance),
             )
 

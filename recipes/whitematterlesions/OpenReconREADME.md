@@ -1,10 +1,14 @@
 # White matter lesions OpenRecon
 
 This OpenRecon workflow segments white matter lesions on a reconstructed FLAIR
-series during the scanner session. It runs FLAMeS exactly as the Neurodesk
-White matter lesions web app does. The container holds the web app's standalone
-`flames` command, unchanged. That command includes SynthStrip and all five
-FLAMeS folds. It runs on the CPU and needs no GPU or network connection.
+series during the scanner session. It runs FLAMeS as the Neurodesk White matter
+lesions web app does. The container holds the web app's standalone `flames`
+command (CPU, ONNX Runtime 1.29) alongside an optional CUDA 11.8 GPU runner
+(`flames-gpu`, ONNX Runtime 1.18) that executes the same SynthStrip and FLAMeS
+JavaScript pipeline and verified ONNX models on CUDA device 0. CPU parity
+between `flames-gpu --device cpu` and `flames` is verified; CUDA GPU outputs
+may differ slightly due to cuDNN floating-point numerics. No network connection
+is required.
 
 FLAMeS is research software. An automated lesion mask can miss lesions or
 include artefacts. Review it before use.
@@ -62,21 +66,42 @@ resampled onto the scanner grid.
 
 ## Parameters
 
-- **Model.** FLAMeS fold 0 is the default. The five-fold ensemble averages all
-  published folds and takes about five times as long. On held-out scans the
-  ensemble raised Dice from 0.61 to 0.65 for multiple sclerosis lesions and from
-  0.726 to 0.733 for vascular lesions.
-- **Image is already skull-stripped.** By default SynthStrip finds the brain.
-  Enable this only for brain-only input, so that nonzero voxels are used as the
-  brain.
-- **Keep original images.** Return the FLAIR before FLAMeS runs, so the scanner
-  keeps it even when segmentation fails.
-- **Send lesion probability.** Also return the probability map.
+- **Use GPU (`wmlusegpu`).** Enabled by default. Runs SynthStrip and FLAMeS on
+  CUDA device 0 via ONNX Runtime 1.18 with CUDA 11.8 and cuDNN 8 (sharing CUDA
+  11.8 compatibility with MuscleMap, TopoFit, and SynthSeg, and cuDNN 8 with
+  SynthSeg). Disable this flag to force CPU execution. Before running on GPU,
+  the runner checks that CUDA device 0 is accessible and has at least 6144 MiB
+  free VRAM (`FLAMES_GPU_MIN_FREE_MIB`). If no usable GPU is available, free
+  VRAM is below the threshold, or CUDA inference fails, partial outputs are
+  cleaned up, a warning is logged to the scanner, and the workflow retries once
+  on CPU. Deterministic input errors (such as a failed brain extraction) fail
+  immediately without retrying on CPU.
+- **Model (`wmlmodel`).** FLAMeS fold 0 is the default. The five-fold ensemble
+  averages all published folds and takes about five times as long. On held-out
+  scans the ensemble raised Dice from 0.61 to 0.65 for multiple sclerosis
+  lesions and from 0.726 to 0.733 for vascular lesions.
+- **Image is already skull-stripped (`wmlskullstripped`).** By default
+  SynthStrip finds the brain. Enable this only for brain-only input, so that
+  nonzero voxels are used as the brain.
+- **Keep original images (`sendoriginal`).** Return the FLAIR before FLAMeS
+  runs, so the scanner keeps it even when segmentation fails.
+- **Send lesion probability (`wmlprobability`).** Also return the probability
+  map.
 
 ## Run time and resources
 
-With fold 0, the web app's 240 × 240 × 81 example FLAIR took 86 s on 8 CPU
-threads, with a peak memory of 4.8 GB. The workflow uses every available core.
+With **Use GPU** enabled, SynthStrip and each FLAMeS fold are loaded one at a
+time on CUDA device 0. Because SynthStrip processes the full conformed brain
+volume (up to 320³ voxels) and ONNX Runtime 1.18 uses cuDNN's default workspace
+and arena policy, the OpenRecon label declares optional GPU support
+(`can_use_gpu: true`, `min_count_required_gpus: 0`) with
+`min_required_gpu_memory: 10048` MB (matching MuscleMap, TopoFit, and SynthSeg),
+8192 MB system memory, and 4 CPU cores. Setting `min_count_required_gpus: 0`
+allows CPU-only scanners to admit the container while GPU-equipped scanners can
+still attach the GPU. Live CUDA execution speed and peak VRAM have not yet been
+benchmarked on physical scanner GPU hardware. On CPU, with fold 0, the web
+app's 240 × 240 × 81 example FLAIR took 86 s on 8 CPU threads, with a peak
+memory of 4.8 GB, using every available core.
 
 ## Accuracy
 
