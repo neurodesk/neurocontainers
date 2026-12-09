@@ -65,9 +65,10 @@ Use **Output maps** to select what returns to the scanner database:
 | Option | Result |
 | --- | --- |
 | QSM | Quantitative susceptibility map. This is the default. |
-| All available | Compatible maps from the run, including combined magnitude and the brain mask. |
+| All available | Compatible maps from the run, including combined magnitude, the brain mask, and SynthSeg segmentation (adds SynthSeg processing time). |
 | Magnitude | Combined magnitude image from the root sum of squares across echoes. |
 | Mask | Brain mask used for reconstruction, useful for checking brain coverage. |
+| Segmentation | SynthSeg whole-brain parcellation (`dseg`) preserving integer FreeSurfer label IDs (adds SynthSeg processing time). Also returned automatically whenever **Regional QSM table** or a region **QSM reference** runs SynthSeg. |
 | SWI | Susceptibility-weighted image. |
 | SMWI | Susceptibility map-weighted images: the magnitude weighted by the QSM map. Returns a paramagnetic and a diamagnetic series. |
 | T2 star | T2* relaxation map. Use at least three equally spaced echoes. |
@@ -137,18 +138,23 @@ A region reference runs packaged SynthSeg on combined magnitude anatomy.
 QSMxT subtracts the mean susceptibility within the selected region and
 reconstructed support from the whole supported map. Unknown names, unsupported
 ids, and empty intersections fail. `ventricles` covers labels 4, 5, 14, 15, 43,
-and 44. `csf` is a different SynthSeg v2 label whose public weights are unavailable
-in this package. The
+and 44. `csf` is a SynthSeg v2 label (24); the OpenRecon adapter uses SynthSeg
+v1 by default, while the container also packages SynthSeg v2 weights for CLI
+use. The
 [technical reference](https://github.com/neurodesk/neurocontainers/blob/main/recipes/qsmxt/OpenReconTechnicalReference.md#anatomical-reference-regions)
 lists every v1 region.
 
 ## Return a regional QSM table
 
-Turn on **Regional QSM table** to return a table series alongside your selected
-**Output maps**. It defaults to off. QSMxT runs packaged SynthSeg on combined GRE
-magnitude anatomy and reports each region's mean, standard deviation, and median
-susceptibility in ppm, with valid and total voxel counts. Analysis adds processing
-time. **Both** returns separate `DC` and `ND` tables.
+Turn on **Regional QSM table** to return the SynthSeg segmentation map and a
+dark-background table series alongside your selected **Output maps**. It
+defaults to off. QSMxT runs packaged SynthSeg on combined GRE magnitude anatomy
+and reports each region's mean, standard deviation, and median susceptibility in
+ppm, with valid and total voxel counts. Subcortical deep gray matter structures
+(thalamus, caudate, putamen, pallidum, hippocampus, amygdala, accumbens area,
+and ventral DC) are grouped first, paired left and right, so all standard
+SynthSeg regions fit on a single dark-background page. Analysis adds processing
+time. **Both** returns separate `DC` and `ND` segmentation maps and tables.
 
 The table uses the **QSM reference** setting. Each page shows the requested
 reference, the reference and offset recorded by QSMxT, and the input variant.
@@ -193,8 +199,8 @@ are implementation-defined descriptions of the derived pixels:
 
 - `OR_QSM_CHIMAP`, `OR_QSM_PARA`, `OR_QSM_DIA`, and `OR_QSM_TOTAL` identify
   QSM, paramagnetic, diamagnetic, and total separated susceptibility maps.
-- `OR_QSM_MASK` and `OR_QSM_MAG` identify the reconstruction mask and
-  combined magnitude image.
+- `OR_QSM_MASK`, `OR_QSM_SEG`, and `OR_QSM_MAG` identify the reconstruction mask,
+  SynthSeg label map, and combined magnitude image.
 - `OR_QSM_SWI`, `OR_QSM_SMWI_PARA`, and `OR_QSM_SMWI_DIA` identify the SWI
   and the two SMWI susceptibility-weighted contrasts.
 - `OR_QSM_T2STAR` and `OR_QSM_R2STAR` identify relaxation maps.

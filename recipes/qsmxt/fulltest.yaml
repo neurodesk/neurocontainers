@@ -625,6 +625,7 @@ tests:
       assert {value["id"] for value in parameters["vsharpgrid"]["values"]} == {"native", "finest", "isotropic"}
       assert parameters["regionalqsmtable"]["default"] is False
       assert parameters["regionalqsmtable"]["type"] == "boolean"
+      assert "segmentation" in {value["id"] for value in parameters["sendoutputs"]["values"]}
       assert "swiunwrapping" not in parameters
       defaults = {key: parameter["default"] for key, parameter in parameters.items()}
       settings = qsmxt._settings_from_config({"parameters": defaults})
@@ -648,7 +649,7 @@ tests:
 
   - name: regional QSM table report
     architectures: [x86_64]
-    description: Render native-shaped regional TSV values and validate the installed explicit-volume MRD report
+    description: Render dark-background regional TSV with deep gray matter first and validate segmentation and report MRD contracts
     script: |
       set -euo pipefail
       PYTHONPATH=/opt/code/python-ismrmrd-server python - <<'PY'
@@ -657,6 +658,7 @@ tests:
       from pathlib import Path
 
       import ismrmrd
+      import nibabel as nib
       import numpy as np
       import qsmxt
       import qsmxt_regional_report
@@ -667,17 +669,38 @@ tests:
           anat = output / "derivatives/qsmxt/sub-01/anat"
           anat.mkdir(parents=True)
           tsv = anat / "sub-01_desc-segmentation_stats.tsv"
-          tsv.write_text(
+          labels = [
+              (2, "left cerebral white matter"), (3, "left cerebral cortex"),
+              (4, "left lateral ventricle"), (5, "left inferior lateral ventricle"),
+              (7, "left cerebellum white matter"), (8, "left cerebellum cortex"),
+              (10, "left thalamus"), (11, "left caudate"), (12, "left putamen"),
+              (13, "left pallidum"), (14, "3rd ventricle"), (15, "4th ventricle"),
+              (16, "brain-stem"), (17, "left hippocampus"), (18, "left amygdala"),
+              (26, "left accumbens area"), (28, "left ventral DC"),
+              (41, "right cerebral white matter"), (42, "right cerebral cortex"),
+              (43, "right lateral ventricle"), (44, "right inferior lateral ventricle"),
+              (46, "right cerebellum white matter"), (47, "right cerebellum cortex"),
+              (49, "right thalamus"), (50, "right caudate"), (51, "right putamen"),
+              (52, "right pallidum"), (53, "right hippocampus"), (54, "right amygdala"),
+              (58, "right accumbens area"), (60, "right ventral DC"),
+          ]
+          header = (
               "map\tunit\tindex\tname\tn_voxels\tn_valid\tvolume_mm3\tmean\tsd\tmedian\t"
               "min\tmax\tp5\tp95\treference\treference_offset_ppm\n"
-              "Chimap\tppm\t10\tleft thalamus\t36\t32\t1187.4\t0.012000\t0.030000\t"
-              "0.011000\t-0.010000\t0.090000\t-0.005000\t0.080000\tmean\t0.002000\n"
+          )
+          tsv.write_text(
+              header + "".join(
+                  f"Chimap\tppm\t{idx}\t{name}\t36\t32\t1187.4\t0.012000\t0.030000\t"
+                  "0.011000\t-0.010000\t0.090000\t-0.005000\t0.080000\tmean\t0.002000\n"
+                  for idx, name in labels
+              )
           )
           pages = qsmxt_regional_report.build_pages(
               output, input_variant="distortion-corrected", requested_reference="mean",
           )
-          assert pages and pages[0].dtype == np.uint16
+          assert len(pages) == 1 and pages[0].dtype == np.uint16
           assert pages[0].min() == 0 and pages[0].max() == 4095
+          assert pages[0][0, 0] == 0 and float(np.mean(pages[0] == 0)) > 0.8
           source = ismrmrd.Image.from_array(np.ones((2, 3, 4), dtype=np.float32), transpose=False)
           conversion = {"anchor_image": source, "input_variant": "distortion-corrected", "input_short_label": "DC"}
           report = qsmxt._build_regional_report_image(pages, conversion, qsmxt.OUTPUT_SERIES_START)
@@ -685,6 +708,25 @@ tests:
           np.testing.assert_array_equal(report.data[0, 0], np.rot90(pages[0], 2))
           assert ismrmrd.Meta.deserialize(report.attribute_string)["DataRole"] == "Segmentation"
           assert report.data.shape[1] == len(pages)
+
+          dseg_path = anat / "sub-01_dseg.nii.gz"
+          dseg = np.zeros((4, 3, 2), dtype=np.float32)
+          dseg[0, 0, 0] = 10.0
+          dseg[1, 0, 0] = 49.0
+          nib.save(nib.Nifti1Image(dseg, np.eye(4)), dseg_path)
+          spec = qsmxt.QSMXT_OUTPUTS["segmentation"]
+          seg_images = qsmxt._nifti_to_mrd_images(
+              dseg_path, source, qsmxt.OUTPUT_SERIES_START + 1,
+              "QSMxT segmentation DC", spec["token"], "segmentation", spec["units"],
+              input_variant="distortion-corrected",
+          )
+          qsmxt._validate_output_images(seg_images, [source])
+          seg_meta = ismrmrd.Meta.deserialize(seg_images[0].attribute_string)
+          assert seg_meta["DataRole"] == "Segmentation"
+          assert seg_meta["ImageType"] == "DERIVED\\PRIMARY\\M\\OR_QSM_SEG"
+          assert seg_meta["RescaleSlope"] == "1" and seg_meta["RescaleIntercept"] == "0"
+          assert seg_meta["WindowCenter"] == "25" and seg_meta["WindowWidth"] == "50"
+          assert {0, 10, 49} <= set(np.concatenate([img.data.ravel() for img in seg_images]).tolist())
       print("Installed regional QSM table renderer and MRD contract verified")
       PY
 
@@ -958,6 +1000,59 @@ tests:
     description: Run packaged SynthSeg v1 with a 128-voxel crop on MNI anatomy, independently of custom segmentation reference tests
     command: python /opt/qsmxt/verify_v10_runtime.py --segmentation v1
     expected_output_contains: Packaged offline SynthSeg v1 delineated ventricles on MNI anatomy
+
+  - name: OpenRecon segmentation preserves real SynthSeg anatomy labels
+    architectures: [x86_64]
+    description: Run packaged SynthSeg v1 on MNI anatomy and verify OpenRecon automatic discovery and exact FreeSurfer MRD label preservation
+    script: |
+      set -euo pipefail
+      PYTHONPATH=/opt/code/python-ismrmrd-server python - <<'PY'
+      import subprocess
+      import tempfile
+      from pathlib import Path
+
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+      import qsmxt
+
+      with tempfile.TemporaryDirectory() as work:
+          root = Path(work)
+          anat = root / "derivatives/qsmxt/sub-01/anat"
+          anat.mkdir(parents=True)
+          dseg_path = anat / "sub-01_dseg.nii"
+          subprocess.run(
+              [
+                  "/opt/qsmxt/qsmxt", "segment", "/opt/qsmxt/test-data/MNI152_T1_2mm.nii.gz",
+                  "--output", str(dseg_path), "--synthseg-version", "v1",
+                  "--synthseg-crop", "128", "--no-synthseg-flip-averaging",
+              ],
+              check=True,
+          )
+          native_labels = set(np.unique(np.rint(nib.load(dseg_path).get_fdata())).astype(int).tolist())
+          assert {4, 43, 10, 11, 12, 13, 49, 50, 51, 52} <= native_labels, sorted(native_labels)
+          settings = qsmxt._settings_from_config({"parameters": {"qsmreference": "ventricles"}})
+          specs = qsmxt._find_qsmxt_outputs(root, {"subject": "01"}, settings)
+          assert [output_id for output_id, _, _ in specs] == ["segmentation"]
+          source = ismrmrd.Image.from_array(np.ones((2, 3, 4), dtype=np.float32), transpose=False)
+          conversion = {
+              "subject": "01",
+              "anchor_image": source,
+              "input_variant": "distortion-corrected",
+              "input_short_label": "DC",
+          }
+          images = qsmxt._build_output_images(specs, conversion, [source])
+          qsmxt._validate_output_images(images, [source])
+          mrd_labels = set(np.concatenate([img.data.ravel() for img in images]).tolist())
+          assert mrd_labels == native_labels
+          meta = ismrmrd.Meta.deserialize(images[0].attribute_string)
+          max_label = max(native_labels)
+          assert meta["DataRole"] == "Segmentation"
+          assert meta["WindowWidth"] == str(max_label + 1)
+          assert meta["WindowCenter"] == qsmxt._format_display_number((max_label + 1) / 2.0)
+      print("OpenRecon segmentation preserved real SynthSeg MNI labels")
+      PY
+    expected_output_contains: OpenRecon segmentation preserved real SynthSeg MNI labels
 
   - name: offline SynthSeg 2.0 anatomy and label table
     description: Run packaged SynthSeg 2.0 without network access and verify its distinct label table.

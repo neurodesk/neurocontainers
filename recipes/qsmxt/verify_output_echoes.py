@@ -77,8 +77,8 @@ def verify(binary, root):
         sequenceParameters=SimpleNamespace(TE=[6.0, 12.0, 18.0]),
     )
     compatible = {
-        "QSMxT QSM DC", "QSMxT mask DC", "QSMxT magnitude DC", "QSMxT SWI DC",
-        "QSMxT SMWI paramagnetic DC", "QSMxT SMWI diamagnetic DC",
+        "QSMxT QSM DC", "QSMxT mask DC", "QSMxT segmentation DC", "QSMxT magnitude DC",
+        "QSMxT SWI DC", "QSMxT SMWI paramagnetic DC", "QSMxT SMWI diamagnetic DC",
     }
     previous_root = qsmxt.OPENRECON_WORK_ROOT
     try:
@@ -92,16 +92,32 @@ def verify(binary, root):
             assert connection.closed
             assert not connection.errors, "\n".join(connection.errors)
             derived = {}
+            derived_meta = {}
             for image in connection.returned:
-                name = str(ismrmrd.Meta.deserialize(image.attribute_string).get("SequenceDescription"))
+                meta = ismrmrd.Meta.deserialize(image.attribute_string)
+                name = str(meta.get("SequenceDescription"))
                 if name.startswith("QSMxT "):
                     derived.setdefault(name, []).append(image.data)
+                    derived_meta.setdefault(name, meta)
             expected = compatible | ({"QSMxT T2star DC", "QSMxT R2star DC"} if count == 3 else set())
             assert set(derived) == expected, (count, sorted(derived), sorted(expected))
             for name, slices in derived.items():
                 data = np.asarray(slices)
-                assert np.isfinite(data).all() and np.any(data != 0), (count, name)
-            print(f"{count} echo(s): returned {len(derived)} finite nonzero map series in "
+                assert np.isfinite(data).all(), (count, name)
+                if name == "QSMxT segmentation DC":
+                    # The 32x32x24 synthetic ellipsoid is not human brain anatomy,
+                    # so SynthSeg legitimately outputs an empty (all-zero) label
+                    # map here; real anatomical FreeSurfer label preservation is
+                    # verified on MNI152_T1_2mm in fulltest.yaml.
+                    meta = derived_meta[name]
+                    assert data.dtype == np.uint16
+                    assert meta["DataRole"] == "Segmentation"
+                    assert float(meta["RescaleSlope"]) == 1.0
+                    assert float(meta["RescaleIntercept"]) == 0.0
+                    assert meta["WindowWidth"] == str(int(data.max()) + 1)
+                else:
+                    assert np.any(data != 0), (count, name)
+            print(f"{count} echo(s): returned {len(derived)} finite map series in "
                   f"{time.monotonic() - started:.2f}s: {', '.join(sorted(derived))}", flush=True)
 
         connection = Connection(input_images(bids, 3))

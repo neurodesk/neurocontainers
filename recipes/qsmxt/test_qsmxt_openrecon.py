@@ -355,6 +355,11 @@ def _fake_qsmxt_binary(tmp_path, affine_offset=None):
             dest = output / "derivatives" / "qsmxt" / "sub-01" / "anat" / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             nib.save(nib.Nifti1Image(data, affine), str(dest))
+            if "--do-segmentation" in sys.argv:
+                dseg = np.zeros(img.shape, dtype=np.float32)
+                dseg.flat[0] = 10.0
+                dseg_dest = dest.with_name(dest.name.replace("_Chimap.nii", "_dseg.nii"))
+                nib.save(nib.Nifti1Image(dseg, affine), str(dseg_dest))
             """
         )
     )
@@ -1093,6 +1098,7 @@ def test_openrecon_label_exposes_processing_defaults():
     assert parameters["vsharpgrid"]["default"] == "native"
     assert parameters["regionalqsmtable"]["default"] is False
     assert parameters["regionalqsmtable"]["type"] == "boolean"
+    assert "segmentation" in {value["id"] for value in parameters["sendoutputs"]["values"]}
     assert "swiunwrapping" not in parameters
     assert parameters["qsmalgorithm"]["default"] == "rts"
     qsm_algorithms = {
@@ -3048,12 +3054,13 @@ def test_all_outputs_follow_selected_echo_count(tmp_path, max_echoes, caplog):
     pair_settings = conversion["settings"]
     command = qsmxt._qsmxt_command(tmp_path / "bids", tmp_path / "out", pair_settings)
     assert "--do-magnitude" in command, command
+    assert "--do-segmentation" in command, command
     assert ("--do-t2starmap" in command) is (max_echoes >= 3), command
     assert ("--do-r2starmap" in command) is (max_echoes >= 3), command
     assert conversion["n_echoes"] == max_echoes
     if max_echoes < 3:
         assert set(qsmxt._selected_output_ids(pair_settings["send_outputs"])) == {
-            "qsm", "mask", "magnitude", "swi", "paramagnetic", "diamagnetic",
+            "qsm", "mask", "segmentation", "magnitude", "swi", "paramagnetic", "diamagnetic",
             "separated-total", "smwi-paramagnetic", "smwi-diamagnetic",
         }
         assert f"All omits T2*/R2* for {max_echoes} selected echo(s)" in caplog.text
