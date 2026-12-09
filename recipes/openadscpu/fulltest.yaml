@@ -1,6 +1,6 @@
 name: openadscpu
 version: 1.0.0
-upstream_commit: 6c378d1ae36278c9351c247e00286f19e0a893ac
+upstream_commit: "22015455f108540d04a1fe29f0ff1630abd825af"
 tests:
 - name: OpenADS launcher
   command: command -v ads
