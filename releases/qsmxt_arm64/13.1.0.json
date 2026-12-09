@@ -1,0 +1,19 @@
+{
+  "apps": {
+    "qsmxt_arm64 13.1.0": {
+      "version": "20261209",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image reconstruction",
+    "phase processing",
+    "quantitative imaging",
+    "structural imaging",
+    "workflows"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "qsmxt"
+}
