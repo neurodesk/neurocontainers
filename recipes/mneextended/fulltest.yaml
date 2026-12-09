@@ -4,8 +4,8 @@ mne_version: "1.13.2"
 autoreject_version: "0.5.2"
 mne_bids_version: "0.20.0"
 mnelab_version: 1.5.4
-vscode_version: "1.148.0"
-pipeline_commit: "a896dfb89bc018f14421f4f7e386e3b0a687f5a8"
+vscode_version: "1.149.0"
+pipeline_commit: "1d5e1c65249a640d9d8798df200afb7d66cbbcfa"
 name: mneextended
 version: "1.2.0"
 default_timeout: 60
