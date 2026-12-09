@@ -1,7 +1,7 @@
 {
   "apps": {
     "svrtk 20260626": {
-      "version": "20261101",
+      "version": "20261208",
       "exec": "",
       "apptainer_args": []
     }
