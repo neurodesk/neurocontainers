@@ -15,7 +15,7 @@
 # the expected behavior but cannot be fully validated with NIfTI test data.
 
 name: brkraw
-version: 0.5.7
+version: "0.6.1"
 scipy_version: "1.15.3"
 
 required_files:
@@ -65,11 +65,12 @@ tests:
       - "--reco-id"
       - "--sidecar"
 
-  - name: brkraw convert-batch help
-    description: Display the batch conversion interface.
-    command: brkraw convert-batch --help
+  - name: brkraw convert batch help
+    description: Display the batch conversion option in brkraw convert.
+    command: brkraw convert --help
     expected_output_contains:
-      - "Root folder containing datasets"
+      - "--batch"
+      - "Convert every dataset"
       - "--output"
       - "--sidecar"
 
@@ -584,9 +585,9 @@ tests:
     expected_exit_code: 2
     expected_output_contains: "Path not found:"
 
-  - name: brkraw convert-batch error handling
+  - name: brkraw convert batch error handling
     description: Reject a missing batch input directory.
-    command: brkraw convert-batch nonexistent_directory
+    command: brkraw convert --batch nonexistent_directory
     expected_exit_code: 2
     expected_output_contains: "Path not found:"
 
