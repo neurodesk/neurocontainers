@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "qsmbly_arm64 0.32.0": {
+      "version": "20261209",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "structural imaging"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "qsmbly"
+}

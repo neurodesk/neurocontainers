@@ -1,0 +1,12 @@
+{
+  "apps": {
+    "qsmbly 0.32.0": {
+      "version": "20261209",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "structural imaging"
+  ]
+}
