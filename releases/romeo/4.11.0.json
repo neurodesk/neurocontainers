@@ -1,0 +1,12 @@
+{
+  "apps": {
+    "romeo 4.11.0": {
+      "version": "20261207",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "phase processing"
+  ]
+}
