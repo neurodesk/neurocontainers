@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "opensim 4.6.0": {
+      "version": "20261209",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "body",
+    "workflows"
+  ]
+}
