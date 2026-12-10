@@ -1,0 +1,237 @@
+name: deepcor
+version: 0.1.0
+upstream_version: "0.1.0"
+source_commit: "2244e61d5b25d9dc6740a2de21b334ac39669df6"
+torch_version: "2.15.0"
+antspyx_version: "0.6.3"
+
+tests:
+  - name: launchers available
+    description: Verify both deepcor CLI and deepcor-python wrappers are on PATH.
+    command: |
+      set -euo pipefail
+      command -v deepcor
+      command -v deepcor-python
+    expected_output_contains: "deepcor-python"
+
+  - name: version and cache fallback without polluting HOME
+    description: Verify deepcor --version works with truly unwritable HOME/TMPDIR, falls back to private /tmp cache dirs, and does not create folders inside a writable HOME.
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      writable_home="$tmpdir/home"
+      mkdir -p "$writable_home"
+
+      # Writable HOME: --version must not proactively create .config/.cache/.ipython
+      env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u IPYTHONDIR \
+        HOME="$writable_home" deepcor --version
+      test ! -e "$writable_home/.config"
+      test ! -e "$writable_home/.cache"
+      test ! -e "$writable_home/.ipython"
+
+      # Truly unwritable HOME/TMPDIR (even as root): wrapper must select private /tmp cache dirs
+      env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u IPYTHONDIR \
+        HOME=/proc/nonexistent-home TMPDIR=/proc/nonexistent-tmpdir \
+        deepcor-python - <<'PY'
+      import os
+      mpl = os.environ.get("MPLCONFIGDIR", "")
+      ipy = os.environ.get("IPYTHONDIR", "")
+      assert mpl.startswith("/tmp/"), f"expected /tmp MPLCONFIGDIR fallback, got {mpl!r}"
+      assert os.path.isdir(mpl) and os.access(mpl, os.W_OK | os.X_OK), mpl
+      assert ipy.startswith("/tmp/"), f"expected /tmp IPYTHONDIR fallback, got {ipy!r}"
+      assert os.path.isdir(ipy) and os.access(ipy, os.W_OK | os.X_OK), ipy
+      PY
+    expected_output_contains: "${upstream_version}"
+
+  - name: cli help and argument validation
+    description: Verify CLI help output and fast failure with specific diagnostics on invalid device/argument combinations.
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      err="$tmpdir/err.log"
+
+      deepcor --help
+
+      if deepcor --epi /tmp/x --gm-mask /tmp/y --cf-mask /tmp/z --confounds /tmp/c -o /tmp/o --device bogus 2>"$err"; then
+        echo "expected --device bogus to fail" >&2
+        exit 1
+      fi
+      grep -q "Unsupported --device" "$err"
+
+      if deepcor --epi /tmp/x --gm-mask /tmp/y --cf-mask /tmp/z --confounds /tmp/c -o /tmp/o --model-version v1 2>"$err"; then
+        echo "expected v1 with --confounds to fail" >&2
+        exit 1
+      fi
+      grep -q -- "--confounds is only used by v2" "$err"
+
+      if deepcor --epi /tmp/x --gm-mask /tmp/y --cf-mask /tmp/z --confounds /tmp/c -o /tmp/o --learning-rate nan 2>"$err"; then
+        echo "expected --learning-rate nan to fail" >&2
+        exit 1
+      fi
+      grep -q "must be a finite number" "$err"
+    expected_output_contains: "--confounds"
+
+  - name: core imports, source commit, and pinned package versions
+    description: Verify deepcor metadata, recorded source commit, CUDA PyTorch, antspyx, and scientific dependencies.
+    command: |
+      deepcor-python - <<'PY'
+      from importlib import metadata
+      from pathlib import Path
+      import torch, ants, nilearn, sklearn, matplotlib, deepcor
+
+      pkg_ver = metadata.version("deepcor")
+      assert pkg_ver == "${upstream_version}", (pkg_ver, "${upstream_version}")
+      recorded_commit = Path("/opt/deepcor/SOURCE_COMMIT").read_text().strip()
+      assert recorded_commit == "${source_commit}", (recorded_commit, "${source_commit}")
+      expected_torch = "${torch_version}+cu132"
+      assert torch.__version__ == expected_torch, (torch.__version__, expected_torch)
+      assert torch.version.cuda is not None, f"expected CUDA torch, got {torch.__version__}"
+      ants_ver = metadata.version("antspyx")
+      assert ants_ver == "${antspyx_version}", (ants_ver, "${antspyx_version}")
+      models = deepcor.list_models()
+      assert "v1" in models and "v2" in models, models
+      print(f"imports ok: deepcor={pkg_ver} commit={recorded_commit[:7]} torch={torch.__version__} antspyx={ants_ver}")
+      PY
+    expected_output_contains: "imports ok:"
+
+  - name: end-to-end synthetic fMRI denoising (v2, quiet, v1 + dummy scans)
+    description: Run DeepCor v2 (with dashboard PNG check and --quiet single-line stdout check) and DeepCor v1 (without confounds and with --n-dummy-scans trimming) on CPU under truly unwritable HOME/TMPDIR.
+    timeout: 600
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      deepcor-python - "$tmpdir" <<'PY'
+      import os, sys
+      import numpy as np
+      import pandas as pd
+      import ants
+
+      tmp = sys.argv[1]
+      rng = np.random.default_rng(42)
+      nx, ny, nz, nt = 8, 8, 6, 40
+
+      gm_mask = np.zeros((nx, ny, nz), dtype=np.float32)
+      cf_mask = np.zeros((nx, ny, nz), dtype=np.float32)
+      gm_mask[1:4, 1:7, 1:5] = 1.0  # 72 voxels
+      cf_mask[4:7, 1:7, 1:5] = 1.0  # 72 voxels
+
+      t = np.linspace(0, 4 * np.pi, nt, dtype=np.float32)
+      shared_noise = np.sin(1.5 * t) + 0.5 * np.cos(2.7 * t)
+      neural_sig = np.sin(0.6 * t)
+
+      epi = np.zeros((nx, ny, nz, nt), dtype=np.float32)
+      epi[gm_mask == 1] = (
+          100.0
+          + 5.0 * neural_sig
+          + 3.0 * shared_noise
+          + rng.normal(0, 0.5, size=(int(gm_mask.sum()), nt))
+      )
+      epi[cf_mask == 1] = (
+          100.0
+          + 3.0 * shared_noise
+          + rng.normal(0, 0.5, size=(int(cf_mask.sum()), nt))
+      )
+
+      ants.image_write(ants.from_numpy(epi, spacing=(2.0, 2.0, 2.0, 2.0)), os.path.join(tmp, "epi.nii.gz"))
+      ants.image_write(ants.from_numpy(gm_mask, spacing=(2.0, 2.0, 2.0)), os.path.join(tmp, "gm_mask.nii.gz"))
+      ants.image_write(ants.from_numpy(cf_mask, spacing=(2.0, 2.0, 2.0)), os.path.join(tmp, "cf_mask.nii.gz"))
+
+      conf_df = pd.DataFrame({
+          col: rng.normal(0, 0.1, size=nt)
+          for col in ("trans_x", "trans_y", "trans_z", "rot_x", "rot_y", "rot_z")
+      })
+      conf_df.to_csv(os.path.join(tmp, "confounds.tsv"), sep="\t", index=False)
+      PY
+
+      # 1) DeepCor v2 with --quiet, dashboard PNG, unequal latent dims, and unwritable HOME/TMPDIR
+      stderr_file="$tmpdir/stderr_v2.log"
+      quiet_out="$(
+        env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u IPYTHONDIR \
+          HOME=/proc/nonexistent-home TMPDIR=/proc/nonexistent-tmpdir \
+          OMP_NUM_THREADS=2 \
+          deepcor \
+            --epi "$tmpdir/epi.nii.gz" \
+            --gm-mask "$tmpdir/gm_mask.nii.gz" \
+            --cf-mask "$tmpdir/cf_mask.nii.gz" \
+            --confounds "$tmpdir/confounds.tsv" \
+            --output-dir "$tmpdir/out_v2" \
+            --model-version v2 \
+            --latent-dims 4 3 \
+            --n-epochs 2 \
+            --batch-size 16 \
+            --n-repetitions 1 \
+            --device cpu \
+            --dashboard save \
+            --seed 42 \
+            --quiet 2>"$stderr_file"
+      )" || {
+        cat "$stderr_file" >&2
+        exit 1
+      }
+
+      if grep -q "Matplotlib created a temporary cache directory" "$stderr_file"; then
+        cat "$stderr_file" >&2
+        exit 1
+      fi
+
+      test "$(printf '%s\n' "$quiet_out" | wc -l)" -eq 1
+      test "$quiet_out" = "$tmpdir/out_v2/denoised_deepcor_S0_R0_avg.nii.gz"
+      test -f "$tmpdir/out_v2/denoised_deepcor_S0_R0_avg.nii.gz"
+      test -f "$tmpdir/out_v2/input_data_S0_R0.nii.gz"
+      test -f "$tmpdir/out_v2/denoised_compcor_S0_R0.nii.gz"
+      test -f "$tmpdir/out_v2/model_final_ens0.pt"
+      test -s "$tmpdir/out_v2/dashboard_S0_R0_rep_0.png"
+
+      # 2) DeepCor v1 without confounds and with --n-dummy-scans 2
+      stderr_v1="$tmpdir/stderr_v1.log"
+      env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u IPYTHONDIR \
+        HOME=/proc/nonexistent-home TMPDIR=/proc/nonexistent-tmpdir \
+        OMP_NUM_THREADS=2 \
+        deepcor \
+          --epi "$tmpdir/epi.nii.gz" \
+          --gm-mask "$tmpdir/gm_mask.nii.gz" \
+          --cf-mask "$tmpdir/cf_mask.nii.gz" \
+          --output-dir "$tmpdir/out_v1" \
+          --model-version v1 \
+          --latent-dims 4 \
+          --n-dummy-scans 2 \
+          --n-epochs 2 \
+          --batch-size 16 \
+          --n-repetitions 1 \
+          --device cpu \
+          --dashboard none \
+          --seed 42 2>"$stderr_v1" || {
+            cat "$stderr_v1" >&2
+            exit 1
+          }
+
+      test -f "$tmpdir/out_v1/denoised_deepcor_S0_R0_avg.nii.gz"
+
+      deepcor-python - \
+        "$tmpdir/out_v2/denoised_deepcor_S0_R0_avg.nii.gz" \
+        "$tmpdir/out_v2/denoised_compcor_S0_R0.nii.gz" \
+        "$tmpdir/out_v1/denoised_deepcor_S0_R0_avg.nii.gz" \
+        "$tmpdir/out_v2/model_final_ens0.pt" <<'PY'
+      import sys, numpy as np, ants, torch
+
+      dc_v2 = ants.image_read(sys.argv[1]).numpy()
+      cc_v2 = ants.image_read(sys.argv[2]).numpy()
+      dc_v1 = ants.image_read(sys.argv[3]).numpy()
+      assert dc_v2.shape == (8, 8, 6, 40), dc_v2.shape
+      assert cc_v2.shape == (8, 8, 6, 40), cc_v2.shape
+      assert dc_v1.shape == (8, 8, 6, 38), dc_v1.shape
+      for arr, name in ((dc_v2, "v2"), (cc_v2, "compcor"), (dc_v1, "v1")):
+          assert np.isfinite(arr).all(), f"non-finite values in {name}"
+          assert np.abs(arr).sum() > 0, f"all-zero output in {name}"
+
+      ckpt = torch.load(sys.argv[4], map_location="cpu", weights_only=False)
+      sd = ckpt["model_state_dict"]
+      # --latent-dims 4 3 => signal_dim=4 (s), noise_dim=3 (z)
+      assert sd["fc_mu_s.weight"].shape[0] == 4, sd["fc_mu_s.weight"].shape
+      assert sd["fc_mu_z.weight"].shape[0] == 3, sd["fc_mu_z.weight"].shape
+      print("deepcor end-to-end ok:", dc_v2.shape, dc_v1.shape)
+      PY
+    expected_output_contains: "deepcor end-to-end ok:"
