@@ -21,8 +21,8 @@ variables:
   pg_major: "18"
   postgres_amd64_version: "18.7-1.pgdg24.04+5"
   postgres_arm64_version: "18.7-1.pgdg24.04+5"
-  postgis_amd64_version: "3.7.0+dfsg-2.pgdg24.04+1"
-  postgis_arm64_version: "3.7.0+dfsg-2.pgdg24.04+1"
+  postgis_amd64_version: "3.7.0+dfsg-3.pgdg24.04+1"
+  postgis_arm64_version: "3.7.0+dfsg-3.pgdg24.04+1"
   pgvector_amd64_version: "0.8.7-2.pgdg24.04+1"
   pgvector_arm64_version: "0.8.7-2.pgdg24.04+1"
   plproxy_amd64_version: "2.12.0-2.pgdg24.04+1"
@@ -33,8 +33,8 @@ variables:
   hll_arm64_version: "2.21-2.pgdg24.04+1"
   tdigest_amd64_version: "1.4.7-2.pgdg24.04+1"
   tdigest_arm64_version: "1.4.7-2.pgdg24.04+1"
-  hypopg_amd64_version: "1.4.5-2.pgdg24.04+1"
-  hypopg_arm64_version: "1.4.5-2.pgdg24.04+1"
+  hypopg_amd64_version: "1.4.6-1.pgdg24.04+1"
+  hypopg_arm64_version: "1.4.6-1.pgdg24.04+1"
   pgedge_vectorizer_tag: "v1.1"
   postgres_version:
     try:
