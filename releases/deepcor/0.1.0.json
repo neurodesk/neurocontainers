@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "deepcor 0.1.0": {
+      "version": "20261210",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "functional imaging",
+    "machine learning"
+  ]
+}
