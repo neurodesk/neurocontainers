@@ -1,0 +1,401 @@
+name: deepcor
+version: 0.1.0
+
+copyright:
+  - license: MIT
+    url: https://github.com/Aglinskas/deepcor-fmri-toolbox/blob/{{ context.source_commit }}/LICENSE
+
+# antspyx only publishes x86_64 manylinux wheels on PyPI.
+architectures:
+  - x86_64
+
+variables:
+  upstream_version: "0.1.0"
+  source_commit: "2244e61d5b25d9dc6740a2de21b334ac39669df6"
+  torch_version: "2.15.0"
+  pytorch_wheel_channel: "cu132"
+  antspyx_version: "0.6.3"
+  numpy_version: "2.3.5"
+  pandas_version: "3.1.2"
+  matplotlib_version: "3.11.2"
+  nilearn_version: "0.14.1"
+  scikit_learn_version: "1.10.0"
+  scipy_version: "1.15.3"
+  tqdm_version: "4.70.1"
+  ipython_version: "9.19.1"
+
+structured_readme:
+  description: >-
+    DeepCor denoises task-based and resting-state 4D fMRI data using
+    Contrastive Variational Autoencoders (CVAEs). It trains an ensemble of
+    subject-specific CVAEs to disentangle neural BOLD signals in gray matter
+    (ROI) from shared physiological, motion, and scanner noise in non-gray-matter
+    voxels (RONI), without requiring external pretrained weights. The container
+    provides a `deepcor` CLI wrapper around `DeepCorDenoiser` as well as
+    `deepcor-python` for running custom Python scripts against the high-level
+    and low-level `deepcor` APIs. CUDA 13.2 PyTorch is included for NVIDIA GPU
+    acceleration (requiring a compute capability sm_75+ / Turing or newer GPU
+    and an NVIDIA driver from the 580 series or newer when run with `--nv`;
+    CPU-only hosts automatically use CPU, and older GPUs such as P100/V100
+    should pass `--device cpu`). For faster non-interactive batch runs, pass
+    `--dashboard none`.
+  example: |
+    # Denoise a single 4D fMRI run using DeepCor v2 (confound-aware CVAE)
+    deepcor \
+      --epi sub-01_task-rest_bold.nii.gz \
+      --gm-mask sub-01_gm_mask.nii.gz \
+      --cf-mask sub-01_cf_mask.nii.gz \
+      --confounds sub-01_desc-confounds_timeseries.tsv \
+      --output-dir out/sub-01 \
+      --dashboard none
+
+    # Or use the Python API directly without shadowing host python
+    deepcor-python -c "import deepcor; print(deepcor.__version__, deepcor.list_models())"
+  documentation: https://deepcor-denoising.com/
+  citation: |-
+    Zhu Y, Aglinskas A, Anzellotti S. DeepCor: denoising fMRI data with
+    contrastive autoencoders. Nature Methods. 2026;23(2):334-337.
+    https://doi.org/10.1038/s41592-025-02967-x
+
+auto_update:
+  method: sources
+  container_version: deepcor
+  sources:
+    - id: deepcor
+      method: github_commit
+      repo: Aglinskas/deepcor-fmri-toolbox
+      ref: main
+      version_file: pyproject.toml
+      version_regex: '(?m)^version = "(?P<version>[0-9.]+)"'
+      target:
+        variable: source_commit
+        fulltest_variable: source_commit
+        variables:
+          upstream_version: version
+    - id: deepcor_source_digest
+      method: http_digest
+      url: https://github.com/Aglinskas/deepcor-fmri-toolbox/archive/{{ context.source_commit }}.tar.gz
+      target:
+        file: deepcor_source
+    - id: torch
+      dependency: true
+      method: webpage
+      url: https://download.pytorch.org/whl/cu132/torch/
+      version_regex: 'torch-(?P<version>\d+\.\d+\.\d+)(?:\+|%2B)cu132-cp312-cp312-manylinux_2_28_x86_64\.whl'
+      target:
+        variable: torch_version
+        fulltest_variable: torch_version
+    - id: antspyx
+      dependency: true
+      method: webpage
+      url: https://pypi.org/simple/antspyx/
+      version_regex: 'antspyx-(?P<version>\d+\.\d+\.\d+)-cp312-cp312-manylinux_[^"]*_x86_64\.whl'
+      target:
+        variable: antspyx_version
+        fulltest_variable: antspyx_version
+    # antspyx 0.6.3 requires numpy<2.4.0 and scipy<1.16.
+    - id: numpy
+      dependency: true
+      method: pypi
+      package: numpy
+      version_regex: '^(?P<version>2\.[0-3]\.[0-9]+)$'
+      target:
+        variable: numpy_version
+    - id: pandas
+      dependency: true
+      method: pypi
+      package: pandas
+      target:
+        variable: pandas_version
+    - id: matplotlib
+      dependency: true
+      method: pypi
+      package: matplotlib
+      target:
+        variable: matplotlib_version
+    - id: nilearn
+      dependency: true
+      method: pypi
+      package: nilearn
+      target:
+        variable: nilearn_version
+    - id: scikit_learn
+      dependency: true
+      method: pypi
+      package: scikit-learn
+      target:
+        variable: scikit_learn_version
+    - id: scipy
+      dependency: true
+      method: pypi
+      package: scipy
+      version_regex: '^(?P<version>1\.1[0-5]\.[0-9]+)$'
+      target:
+        variable: scipy_version
+    - id: tqdm
+      dependency: true
+      method: pypi
+      package: tqdm
+      target:
+        variable: tqdm_version
+    - id: ipython
+      dependency: true
+      method: pypi
+      package: ipython
+      target:
+        variable: ipython_version
+
+files:
+  - name: deepcor_source
+    url: https://github.com/Aglinskas/deepcor-fmri-toolbox/archive/{{ context.source_commit }}.tar.gz
+    sha256: "0ec51f2bea3b38afb4bbae6629da113869e2eb4843ea2e5fd5af33032991404a"
+  - name: deepcor_cli.py
+    filename: deepcor_cli.py
+  - name: deepcor-wrapper
+    executable: true
+    contents: |-
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # Check whether a directory is usable without proactively creating folders
+      # inside a writable HOME on commands that never need them (e.g. --version).
+      _writable_dir_node() {
+        local dir="$1"
+        [ -d "${dir}" ] && [ -w "${dir}" ] && [ -x "${dir}" ] || return 1
+        case "$(stat -f -c '%T' -- "${dir}" 2>/dev/null || true)" in
+          proc|sysfs|cgroup*|devpts|mqueue|securityfs|debugfs|tracefs) return 1 ;;
+        esac
+        return 0
+      }
+
+      _can_use_dir() {
+        local dir="$1"
+        local stop_at="${2:-}"
+        case "${dir}" in
+          ""|*$'\n'*) return 1 ;;
+        esac
+        if [ -n "${stop_at}" ]; then
+          _writable_dir_node "${stop_at}" || return 1
+        fi
+        if [ -e "${dir}" ] || [ -L "${dir}" ]; then
+          _writable_dir_node "${dir}"
+          return $?
+        fi
+        local cur="${dir%/}"
+        while [ -n "${cur}" ] && [ ! -e "${cur}" ] && [ ! -L "${cur}" ]; do
+          if [ -n "${stop_at}" ] && [ "${cur}" = "${stop_at%/}" ]; then
+            return 1
+          fi
+          case "${cur}" in
+            */*) cur="${cur%/*}" ;;
+            *) cur="." ;;
+          esac
+          [ -n "${cur}" ] || cur="/"
+        done
+        _writable_dir_node "${cur}"
+      }
+
+      _is_private_dir() {
+        local dir="$1"
+        [ ! -L "${dir}" ] && [ -d "${dir}" ] && [ -O "${dir}" ] && [ -w "${dir}" ] && [ -x "${dir}" ] && [ "$(stat -c '%a' -- "${dir}" 2>/dev/null)" = "700" ]
+      }
+
+      _safe_scratch_base() {
+        local dir="$1"
+        case "${dir}" in
+          ""|*$'\n'*) return 1 ;;
+        esac
+        [ -d "${dir}" ] && [ -w "${dir}" ] && [ -x "${dir}" ] || return 1
+        local uid overflow_uid="" uid_map_data cur owner mode
+        uid="$(id -u)"
+        if uid_map_data="$(cat /proc/self/uid_map 2>/dev/null)" && [ -n "${uid_map_data}" ]; then
+          if ! awk '$2 == 0 { found = 1 } END { exit !found }' <<< "${uid_map_data}"; then
+            overflow_uid="$(cat /proc/sys/kernel/overflowuid 2>/dev/null)" || overflow_uid=""
+          fi
+        fi
+        cur="${dir}"
+        while true; do
+          owner="$(stat -c '%u' -- "${cur}" 2>/dev/null)" || return 1
+          mode="$(stat -c '%a' -- "${cur}" 2>/dev/null)" || return 1
+          if [ $(( 8#${mode} & 0022 )) -ne 0 ] && [ ! -k "${cur}" ]; then
+            return 1
+          fi
+          if [ "${owner}" -ne 0 ] && [ "${owner}" -ne "${uid}" ]; then
+            if [ -z "${overflow_uid}" ] || [ "${owner}" -ne "${overflow_uid}" ]; then
+              return 1
+            fi
+            if [ "${cur}" != "/tmp" ] && [ "${cur}" != "/" ]; then
+              return 1
+            fi
+          fi
+          [ "${cur}" = "/" ] && break
+          cur="${cur%/*}"
+          [ -n "${cur}" ] || cur="/"
+        done
+      }
+
+      _select_private_dir() {
+        local prefix="$1"
+        local subdir="$2"
+        local uid
+        uid="$(id -u)"
+        local base resolved candidate target
+        for base in "${TMPDIR:-}" /tmp; do
+          case "${base}" in
+            ""|*$'\n'*) continue ;;
+          esac
+          resolved="$(realpath -e -- "${base}" 2>/dev/null && printf x)" || continue
+          resolved="${resolved%$'\nx'}"
+          _safe_scratch_base "${resolved}" || continue
+          candidate="${resolved%/}/${prefix}-${uid}"
+          if ! [ -e "${candidate}" ] && ! [ -L "${candidate}" ]; then
+            mkdir -m 0700 -- "${candidate}" 2>/dev/null || true
+          fi
+          if _is_private_dir "${candidate}"; then
+            target="${candidate}/${subdir}"
+            if ! [ -e "${target}" ] && ! [ -L "${target}" ]; then
+              mkdir -m 0700 -- "${target}" 2>/dev/null || true
+            fi
+            if _is_private_dir "${target}"; then
+              printf '%s\n' "${target}"
+              return 0
+            fi
+          fi
+          if target="$(mktemp -d "${resolved%/}/${prefix}-${subdir}.XXXXXX" 2>/dev/null)"; then
+            printf '%s\n' "${target}"
+            return 0
+          fi
+        done
+        return 1
+      }
+
+      if [ -n "${MPLCONFIGDIR:-}" ]; then
+        if ! _can_use_dir "${MPLCONFIGDIR}"; then
+          if _mpl_dir="$(_select_private_dir deepcor matplotlib)"; then
+            export MPLCONFIGDIR="${_mpl_dir}"
+          else
+            unset MPLCONFIGDIR
+          fi
+        fi
+      else
+        _cfg_target=""
+        _cfg_stop=""
+        if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+          _cfg_target="${XDG_CONFIG_HOME}/matplotlib"
+        elif [ -n "${HOME:-}" ]; then
+          _cfg_target="${HOME}/.config/matplotlib"
+          _cfg_stop="${HOME}"
+        fi
+        _cache_target=""
+        _cache_stop=""
+        if [ -n "${XDG_CACHE_HOME:-}" ]; then
+          _cache_target="${XDG_CACHE_HOME}/matplotlib"
+        elif [ -n "${HOME:-}" ]; then
+          _cache_target="${HOME}/.cache/matplotlib"
+          _cache_stop="${HOME}"
+        fi
+
+        if ! _can_use_dir "${_cfg_target}" "${_cfg_stop}"; then
+          if _mpl_dir="$(_select_private_dir deepcor matplotlib)"; then
+            export MPLCONFIGDIR="${_mpl_dir}"
+          fi
+        elif ! _can_use_dir "${_cache_target}" "${_cache_stop}"; then
+          if _cache_root="$(_select_private_dir deepcor cache)"; then
+            export XDG_CACHE_HOME="${_cache_root}"
+          fi
+        fi
+      fi
+
+      case "$(basename "$0")" in
+        deepcor-python)
+          if [ -n "${IPYTHONDIR:-}" ]; then
+            if ! _can_use_dir "${IPYTHONDIR}"; then
+              if _ipy_dir="$(_select_private_dir deepcor ipython)"; then
+                export IPYTHONDIR="${_ipy_dir}"
+              else
+                unset IPYTHONDIR
+              fi
+            fi
+          else
+            _ipy_target="${HOME:+${HOME}/.ipython}"
+            if ! _can_use_dir "${_ipy_target}" "${HOME:-}"; then
+              if _ipy_dir="$(_select_private_dir deepcor ipython)"; then
+                export IPYTHONDIR="${_ipy_dir}"
+              fi
+            fi
+          fi
+          exec /opt/deepcor/venv/bin/python "$@"
+          ;;
+        *)
+          exec /opt/deepcor/venv/bin/python /opt/deepcor/deepcor_cli.py "$@"
+          ;;
+      esac
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        PYTHONNOUSERSITE: "1"
+        MPLBACKEND: Agg
+        PATH: /opt/deepcor/venv/bin:$PATH
+
+    - install:
+        - ca-certificates
+        - libglib2.0-0t64
+        - libgomp1
+        - python3
+        - python3-venv
+
+    # Separate the multi-GB CUDA PyTorch layer from DeepCor and launcher updates
+    # so CLI or wrapper edits do not re-download PyTorch.
+    - run:
+        - python3 -m venv /opt/deepcor/venv
+        - /opt/deepcor/venv/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/{{ context.pytorch_wheel_channel }} "torch=={{ context.torch_version }}+{{ context.pytorch_wheel_channel }}"
+        - rm -rf /root/.cache/pip
+
+    - run:
+        - printf 'torch==%s+%s\n' "{{ context.torch_version }}" "{{ context.pytorch_wheel_channel }}" > /tmp/torch-constraints.txt
+        - mkdir -p /tmp/deepcor-src
+        - tar -xzf {{ get_file("deepcor_source") }} --strip-components=1 -C /tmp/deepcor-src
+        - >-
+          /opt/deepcor/venv/bin/pip install --no-cache-dir -c /tmp/torch-constraints.txt
+          "antspyx=={{ context.antspyx_version }}"
+          "numpy=={{ context.numpy_version }}"
+          "pandas=={{ context.pandas_version }}"
+          "matplotlib=={{ context.matplotlib_version }}"
+          "nilearn=={{ context.nilearn_version }}"
+          "scikit-learn=={{ context.scikit_learn_version }}"
+          "scipy=={{ context.scipy_version }}"
+          "tqdm=={{ context.tqdm_version }}"
+          "ipython=={{ context.ipython_version }}"
+          /tmp/deepcor-src
+        - /opt/deepcor/venv/bin/pip check
+        - printf '%s\n' "{{ context.source_commit }}" > /opt/deepcor/SOURCE_COMMIT
+        - find /opt/deepcor -type d ! -perm -a+rx -exec chmod a+rx {} +
+        - find /opt/deepcor -type f ! -perm -a+r -exec chmod a+r {} +
+        - rm -rf /tmp/deepcor-src /tmp/torch-constraints.txt /root/.cache/pip
+
+    - run:
+        - install -m 0644 {{ get_file("deepcor_cli.py") }} /opt/deepcor/deepcor_cli.py
+        - install -m 0755 {{ get_file("deepcor-wrapper") }} /usr/local/bin/deepcor
+        - ln -sf deepcor /usr/local/bin/deepcor-python
+
+deploy:
+  # Expose only the wrapper launchers instead of the venv bin directory so
+  # loading the module does not shadow the host python/pip binaries.
+  bins:
+    - deepcor
+    - deepcor-python
+
+domains:
+  - neuroimaging
+
+categories:
+  - functional imaging
+  - machine learning
+
+icon: "data:image/png;base64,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"
