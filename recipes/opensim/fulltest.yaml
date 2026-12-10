@@ -1,0 +1,94 @@
+name: opensim
+version: "4.6.0"
+upstream_version: "4.6"
+
+tests:
+  - name: opensim CLI launchers available
+    description: Verify opensim-cmd, opensense, and python are installed on PATH.
+    command: command -v opensim-cmd && command -v opensense && command -v python
+    expected_output_contains: "/opt/opensim/bin/opensim-cmd"
+
+  - name: opensim-cmd reports upstream version
+    description: Verify opensim-cmd executes cleanly and matches upstream_version.
+    command: opensim-cmd --version
+    expected_output_contains: "OpenSim version ${upstream_version}"
+
+  - name: opensense prints help
+    description: Verify the OpenSense IMU CLI executes cleanly.
+    command: opensense -Help
+    expected_output_contains: "-InverseKinematics"
+
+  - name: python bindings import with unwritable home
+    description: Verify opensim, Moco, report, numpy, and matplotlib import cleanly without HOME.
+    command: >-
+      env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME HOME=/nonexistent
+      python -c "import opensim as osim, numpy, matplotlib;
+      assert osim.__version__ == '${upstream_version}', osim.__version__;
+      print('opensim python ok', osim.__version__, numpy.__version__, matplotlib.__version__)"
+    expected_output_contains: "opensim python ok ${upstream_version}"
+
+  - name: opensim-cmd print-xml works
+    description: Verify opensim-cmd can generate an XML setup template in a temporary directory.
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      cd "$tmpdir"
+      opensim-cmd print-xml InverseKinematicsTool
+      test -s default_InverseKinematicsTool.xml
+      grep -q "InverseKinematicsTool" default_InverseKinematicsTool.xml
+      echo "print-xml ok"
+    expected_output_contains: "print-xml ok"
+
+  - name: forward simulation and Moco optimal control solve
+    description: Run a real Simbody forward integration and a Moco CasADi/Ipopt optimal control solve.
+    command: |
+      set -euo pipefail
+      env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME HOME=/nonexistent python - <<'PY'
+      import opensim as osim
+
+      # 1. Build a simple 1-DOF sliding mass model and integrate forward dynamics.
+      model = osim.Model()
+      model.setName("sliding_mass")
+      model.set_gravity(osim.Vec3(0, 0, 0))
+      body = osim.Body("body", 2.0, osim.Vec3(0), osim.Inertia(0))
+      model.addComponent(body)
+      joint = osim.SliderJoint("slider", model.getGround(), body)
+      coord = joint.updCoordinate()
+      coord.setName("position")
+      model.addComponent(joint)
+      actu = osim.CoordinateActuator()
+      actu.setCoordinate(coord)
+      actu.setName("actuator")
+      actu.setOptimalForce(1.0)
+      model.addComponent(actu)
+      model.finalizeConnections()
+
+      state = model.initSystem()
+      coord.setSpeedValue(state, 1.5)
+      manager = osim.Manager(model)
+      manager.initialize(state)
+      final_state = manager.integrate(0.5)
+      pos = coord.getValue(final_state)
+      assert abs(pos - 0.75) < 1e-4, f"unexpected forward position: {pos}"
+
+      # 2. Solve a minimum-effort Moco optimal control problem (tests CasADi + Ipopt).
+      study = osim.MocoStudy()
+      problem = study.updProblem()
+      problem.setModel(model)
+      problem.setTimeBounds(0.0, 1.0)
+      problem.setStateInfo("/slider/position/value", [-5.0, 5.0], 0.0, 1.0)
+      problem.setStateInfo("/slider/position/speed", [-50.0, 50.0], 0.0, 0.0)
+      problem.setControlInfo("/actuator", [-50.0, 50.0])
+      problem.addGoal(osim.MocoControlGoal("effort"))
+
+      solver = study.initCasADiSolver()
+      solver.set_num_mesh_intervals(10)
+      solver.set_verbosity(0)
+      solution = study.solve()
+      assert solution.success(), "Moco solve did not succeed"
+      final_val = float(solution.getState("/slider/position/value").to_numpy()[-1])
+      assert abs(final_val - 1.0) < 1e-3, f"unexpected Moco final state: {final_val}"
+      print(f"simulation+moco ok pos={pos:.4f} moco_end={final_val:.4f}")
+      PY
+    expected_output_contains: "simulation+moco ok"
