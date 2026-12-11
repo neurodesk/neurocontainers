@@ -1,7 +1,7 @@
 {
   "apps": {
     "mneextended 1.2.0": {
-      "version": "20261208",
+      "version": "20261211",
       "exec": "",
       "apptainer_args": []
     }
