@@ -11,7 +11,7 @@
 # QuPath's primary format, but OME-TIFF conversion and basic tests can still run.
 
 name: qupath
-version: 0.7.0
+version: 0.7.1
 
 test_data:
   output_dir: test_output
