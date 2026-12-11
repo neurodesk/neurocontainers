@@ -1,5 +1,5 @@
 name: nextpyp
-version: 0.7.3
+version: "0.7.4"
 
 copyright:
   - license: BSD-3-Clause
@@ -9,9 +9,9 @@ architectures:
   - x86_64
 
 variables:
-  nextpyp_version: "0.7.3"
-  apptainer_version: "1.5.3"
-  base_image_digest: "sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8"
+  nextpyp_version: "0.7.4"
+  apptainer_version: "1.6.0"
+  base_image_digest: "sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
   download_base: https://nextpyp.app/files/pyp/{{ context.nextpyp_version }}
 
 auto_update:
