@@ -1,7 +1,7 @@
 {
   "apps": {
     "maestro 20260803": {
-      "version": "20260928",
+      "version": "20261211",
       "exec": "",
       "apptainer_args": []
     }
