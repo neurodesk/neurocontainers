@@ -4,10 +4,10 @@ variables:
   debian_security_snapshot: 20260901T000000Z
   mne_version: "1.13.2"
   autoreject_version: "0.5.2"
-  mne_bids_version: "0.20.0"
+  mne_bids_version: "0.21.0"
   mnelab_version: 1.5.4
   pyedflib_version: "0.1.42"
-  vscode_version: "1.149.0"
+  vscode_version: "1.150.0"
   vscode_platform:
     try:
       - value: linux-deb-x64

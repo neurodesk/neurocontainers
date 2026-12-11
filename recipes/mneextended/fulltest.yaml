@@ -2,9 +2,9 @@ flux_commit: "6310101dc1957c2cf5370e1c0d21c6ff94e3457e"
 openneuro_version: "2026.9.1"
 mne_version: "1.13.2"
 autoreject_version: "0.5.2"
-mne_bids_version: "0.20.0"
+mne_bids_version: "0.21.0"
 mnelab_version: 1.5.4
-vscode_version: "1.149.0"
+vscode_version: "1.150.0"
 pipeline_commit: "1d5e1c65249a640d9d8798df200afb7d66cbbcfa"
 name: mneextended
 version: "1.2.0"
