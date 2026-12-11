@@ -10,11 +10,11 @@ architectures:
   - x86_64
 
 variables:
-  upstream_commit: 22c765eb9285f1d482e11d3c111e6f78fc479d92
+  upstream_commit: "aa3f2f65cdf16a49f897adb3872e53d06836ead2"
   model_sha256: 5eacc9a6e1e0d10d24885100189217fa1265f724c8e8cb63fb0cd1d269a3a31f
   nnunet_version: 2.8.1
-  torch_version: 2.8.0
-  torchvision_version: 0.23.0
+  torch_version: "2.11.0"
+  torchvision_version: "0.26.0"
   architectures_version: 0.4.4
 
 auto_update:
@@ -44,6 +44,8 @@ auto_update:
       method: pypi
       package: torch
       dependency: true
+      # CUDA 12.8 wheels on download.pytorch.org/whl/cu128 end at PyTorch 2.11.
+      version_regex: '^(?P<version>2\.11\.\d+)$'
       target:
         variable: torch_version
         fulltest_variable: torch_version
@@ -51,6 +53,8 @@ auto_update:
       method: pypi
       package: torchvision
       dependency: true
+      # Paired torchvision releases for PyTorch 2.11 on cu128 end at 0.26.x.
+      version_regex: '^(?P<version>0\.26\.\d+)$'
       target:
         variable: torchvision_version
         fulltest_variable: torchvision_version
@@ -96,8 +100,6 @@ build:
         - rm -rf /tmp/maestro-model
         - cp {{ get_file("config.sh") }} /opt/maestro/config.sh
         - sed -i 's|source config.sh|source /opt/maestro/config.sh|' /opt/maestro/run_inference.sh
-        # MAESTRO's upstream launcher uses a command not provided by nnU-Net 2.8.1.
-        - sed -i 's|nnUNetv2_predict_using_modelfolder|nnUNetv2_predict_from_modelfolder|' /opt/maestro/run_inference.sh
         # Resolve input symlinks correctly even when given a relative directory.
         - sed -i 's|INPUT_DIR="$1"|INPUT_DIR=$(realpath -e "$1")|' /opt/maestro/organize_data.sh
         - chmod +x /opt/maestro/*.sh
