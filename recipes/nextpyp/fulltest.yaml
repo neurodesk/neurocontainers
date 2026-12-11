@@ -1,5 +1,5 @@
 name: nextpyp
-version: 0.7.3
+version: "0.7.4"
 
 # The 43 GB processing image (pyp.sif) is not downloaded here. Stand-in SIF
 # files cover its download and linking; the web server image shipped in the
