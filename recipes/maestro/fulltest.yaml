@@ -2,8 +2,8 @@ name: maestro
 version: "20260803"
 upstream_commit: "aa3f2f65cdf16a49f897adb3872e53d06836ead2"
 nnunet_version: 2.8.1
-torch_version: "2.15.0"
-torchvision_version: "0.29.2"
+torch_version: "2.11.0"
+torchvision_version: "0.26.0"
 architectures_version: 0.4.4
 
 tests:
