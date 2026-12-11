@@ -1,0 +1,19 @@
+{
+  "apps": {
+    "qupath 0.7.1": {
+      "version": "20261211",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "qupathGUI-qupath 0.7.1": {
+      "version": "20261211",
+      "exec": "QuPath",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "structural imaging",
+    "data organisation"
+  ]
+}
