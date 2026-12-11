@@ -1,7 +1,7 @@
 {
   "apps": {
     "postgresanalytics_arm64 18.7.0": {
-      "version": "20261128",
+      "version": "20261210",
       "exec": "",
       "apptainer_args": []
     }
