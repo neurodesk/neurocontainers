@@ -10,7 +10,7 @@ architectures:
   - x86_64
 
 variables:
-  upstream_commit: "aa3f2f65cdf16a49f897adb3872e53d06836ead2"
+  upstream_commit: "0940d8b402c9042e9cd7160df6b34980074d9d16"
   model_sha256: 5eacc9a6e1e0d10d24885100189217fa1265f724c8e8cb63fb0cd1d269a3a31f
   nnunet_version: 2.8.1
   torch_version: "2.11.0"
