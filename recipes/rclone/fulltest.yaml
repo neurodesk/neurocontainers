@@ -1,5 +1,5 @@
 name: rclone
-version: 1.76.0
+version: "1.76.1"
 
 tests:
   - name: rclone binary available
