@@ -1,5 +1,5 @@
 name: tiatoolbox
-version: 2.1.3
+version: "2.2.1"
 
 description: Code-only computational pathology toolbox for dermatopathology WSI reading, tissue masking, Macenko/Vahadane stain normalization, and tiling.
 
@@ -22,7 +22,7 @@ architectures:
   - aarch64
 
 variables:
-  upstream_version: "2.1.3"
+  upstream_version: "2.2.1"
   # Pinned official CPU-only PyTorch and torchvision wheels (avoids proprietary
   # NVIDIA CUDA wheels and satisfies tiatoolbox's torch<2.13, torchvision<0.28).
   torch_version: "2.12.1"
