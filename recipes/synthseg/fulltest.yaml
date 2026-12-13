@@ -8,8 +8,8 @@
 #   - T1w: 160x192x192, 1x1.33x1.33 mm (3D structural)
 #
 name: synthseg
-version: "8.2.0"
-upstream_version: "8.2.0"
+version: "8.3.0"
+upstream_version: "8.3.0"
 
 required_files:
   - dataset: ds000001
