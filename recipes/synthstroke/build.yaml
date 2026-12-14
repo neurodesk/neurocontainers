@@ -1,5 +1,5 @@
 variables:
-  upstream_commit: f627b57b8f9291bfa870cb54cb21ddbeb4941d39
+  upstream_commit: "3bca9a0eee2096d72c662b0ce90fafc218283519"
   baseline_weights_commit: b693a650026359705688fbce409219c4dbb5d6be
 
 name: synthstroke
