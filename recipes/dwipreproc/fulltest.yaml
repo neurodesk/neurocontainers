@@ -1,0 +1,22 @@
+name: dwipreproc
+version: 0.1.0
+
+tests:
+  - name: CLI version and help
+    description: Verify dwipreproc launcher is installed and reports version/help.
+    command: dwipreproc --version && dwipreproc --help
+    expected_output_contains: "dwipreproc ${version}"
+
+  - name: OpenRecon label installed and server importable
+    description: Verify OpenReconLabel.json and dwipreproc server module load cleanly.
+    command: >-
+      python3 -c "import json, sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server');
+      lbl = json.load(open('/opt/code/python-ismrmrd-server/OpenReconLabel.json'));
+      assert lbl['general']['id'] == 'dwipreproc';
+      import dwipreproc; assert callable(dwipreproc.process); print('openrecon_ok')"
+    expected_output_contains: "openrecon_ok"
+
+  - name: Synthetic magnitude, complex, phase, MRD, and N4 smoke suite
+    description: Exercise MRtrix3, FSL, ANTs N4, dynamic mag/complex detection, and MRD round-trip.
+    command: python3 /opt/code/python-ismrmrd-server/smoke_test.py
+    expected_output_contains: "dwipreproc smoke tests PASSED"
