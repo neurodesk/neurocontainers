@@ -1,5 +1,5 @@
 name: histo2mri
-version: 0.1.0
+version: "0.1.1"
 
 copyright:
   - license: MIT
@@ -10,7 +10,7 @@ architectures:
   - aarch64
 
 variables:
-  upstream_version: "0.1.0"
+  upstream_version: "0.1.1"
   torch_x86_64_version: "2.15.0"
   torch_aarch64_version: "2.15.0"
   torch_version:
