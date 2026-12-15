@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -19,8 +20,50 @@ try:
 except ImportError:  # pragma: no cover - unit tests outside container
     shared = None
 
+LOGGER = logging.getLogger("dwipreproc.mrd")
+
 LPS_TO_RAS = np.array([-1.0, -1.0, 1.0], dtype=float)
 B0_THRESHOLD = 50.0
+DERIVED_DWI_TOKENS = frozenset({"ADC", "TRACEW", "EXP", "COLFA", "TENSOR", "FA"})
+MINIHEAD_DIAG_STRING_KEYS = (
+    "ImageType",
+    "ComplexImageComponent",
+    "InPlanePhaseEncodingDirection",
+    "DiffusionDirectionality",
+)
+MINIHEAD_DIAG_NUMBER_KEYS = (
+    "B_value",
+    "PhaseEncodingDirectionPositive",
+)
+MINIHEAD_DIAG_ARRAY_KEYS = (
+    "DiffusionGradientDirection",
+)
+SAFE_DIAG_META_KEYS = (
+    "SeriesDescription",
+    "SequenceDescription",
+    "ProtocolName",
+    "ImageType",
+    "DicomImageType",
+    "ImageTypeValue3",
+    "ImageTypeValue4",
+    "ComplexImageComponent",
+    "PhaseEncodingDirection",
+    "InPlanePhaseEncodingDirectionDICOM",
+    "InPlanePhaseEncodingDirection",
+    "PhaseEncodingDirectionPositive",
+    "TotalReadoutTime",
+    "EffectiveEchoSpacing",
+    "RescaleSlope",
+    "RescaleIntercept",
+    "WindowCenter",
+    "WindowWidth",
+    "DiffusionBValue",
+    "BValue",
+    "DiffusionGradientDirection",
+    "DiffusionGradientFrame",
+    "OpenReconPhaseUnits",
+    "OpenReconAcquisitionRole",
+)
 
 
 @dataclass(frozen=True)
@@ -43,16 +86,22 @@ class ReconstructedSeries:
 
 @dataclass(frozen=True)
 class AssembledDataset:
-    """Validated AP/PA magnitude (+ optional phase) bundle ready for preprocessing."""
+    """Validated AP (+ optional PA) magnitude (+ optional phase) bundle ready for preprocessing."""
 
     ap_mag: ReconstructedSeries
-    pa_mag: ReconstructedSeries
+    pa_mag: ReconstructedSeries | None
     ap_phase: ReconstructedSeries | None
     pa_phase: ReconstructedSeries | None
     use_phase: bool
     input_series_indices: frozenset[int]
     ap_metadata_pe_row: str | None
     pa_metadata_pe_row: str | None
+    pe_mode: str = "dual"  # "dual" or "single"
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def has_pa(self) -> bool:
+        return self.pa_mag is not None
 
     def write_nifti_inputs(self, input_dir: Path) -> dict[str, Path]:
         """Serialize assembled 4D volumes and FSL gradient tables to disk."""
@@ -81,20 +130,23 @@ class AssembledDataset:
         assert self.ap_mag.bvals is not None and self.ap_mag.bvecs_fsl is not None
         paths["bval"], paths["bvec"] = _save_grad("ap_mag", self.ap_mag.bvals, self.ap_mag.bvecs_fsl)
 
-        paths["rgpm"] = _save_nii("pa_mag.nii.gz", self.pa_mag.voxels, self.pa_mag.affine, np.float32)
-        assert self.pa_mag.bvals is not None and self.pa_mag.bvecs_fsl is not None
-        paths["rgpm_bval"], paths["rgpm_bvec"] = _save_grad(
-            "pa_mag", self.pa_mag.bvals, self.pa_mag.bvecs_fsl
-        )
+        if self.pa_mag is not None:
+            paths["rgpm"] = _save_nii("pa_mag.nii.gz", self.pa_mag.voxels, self.pa_mag.affine, np.float32)
+            assert self.pa_mag.bvals is not None and self.pa_mag.bvecs_fsl is not None
+            paths["rgpm_bval"], paths["rgpm_bvec"] = _save_grad(
+                "pa_mag", self.pa_mag.bvals, self.pa_mag.bvecs_fsl
+            )
 
         if self.use_phase:
-            assert self.ap_phase is not None and self.pa_phase is not None
+            assert self.ap_phase is not None
             paths["dmri_ph"] = _save_nii(
                 "ap_phase_signed.nii.gz", self.ap_phase.voxels, self.ap_phase.affine, np.float32
             )
-            paths["rgpm_ph"] = _save_nii(
-                "pa_phase_signed.nii.gz", self.pa_phase.voxels, self.pa_phase.affine, np.float32
-            )
+            if self.pa_mag is not None:
+                assert self.pa_phase is not None
+                paths["rgpm_ph"] = _save_nii(
+                    "pa_phase_signed.nii.gz", self.pa_phase.voxels, self.pa_phase.affine, np.float32
+                )
 
         return paths
 
@@ -342,29 +394,84 @@ def validate_single_image(image: Any) -> None:
         raise ValueError("Input MRD directions must form a right-handed coordinate system")
 
 
-def classify_component(
+def _series_description_text(meta: dict[str, Any]) -> str:
+    parts = [
+        _meta_text(meta, key)
+        for key in ("SeriesDescription", "SequenceDescription", "ProtocolName", "ImageComments")
+    ]
+    return " ".join(p for p in parts if p)
+
+
+def _is_derived_dwi_product(meta: dict[str, Any]) -> str | None:
+    """Detect Siemens inline derived diffusion maps (ADC, TRACEW, EXP, ColFA, TENSOR, FA)."""
+    tokens: list[str] = []
+    for key in ("ImageType", "DicomImageType", "ImageTypeText", "ImageTypeValue3", "ImageTypeValue4"):
+        for val in _meta_values(meta, key):
+            tokens.extend(tok.strip().upper() for tok in re.split(r"[\\/\s,]+", val) if tok.strip())
+    minihead = _decode_minihead(meta)
+    mh_img_type = _minihead_string(minihead, "ImageType")
+    if mh_img_type:
+        tokens.extend(tok.strip().upper() for tok in re.split(r"[\\/\s,]+", mh_img_type) if tok.strip())
+    for tok in tokens:
+        if tok in DERIVED_DWI_TOKENS:
+            return tok
+
+    desc = _series_description_text(meta).upper()
+    match = re.search(r"(?:^|[_\-\s/])(ADC|TRACEW|EXP|COLFA|TENSOR)(?:$|[_\-\s/])", desc)
+    if match:
+        return match.group(1)
+    return None
+
+
+def classify_component_detailed(
     image: Any,
     meta: dict[str, Any],
     series_overrides: dict[str, int],
-) -> str:
-    """Classify an MRD image as 'magnitude' or 'phase', rejecting contradictions."""
+) -> tuple[str, str]:
+    """Classify an MRD image as 'magnitude' or 'phase' with a diagnostic reason.
+
+    Matches QSMxT's scanner-tested precedence:
+    1. Explicit series overrides win (contradiction with explicit metadata fails).
+    2. Explicit MRD IMTYPE_PHASE wins (contradiction with explicit MAGNITUDE meta fails).
+    3. Explicit metadata (ComplexImageComponent, ImageType/ImageTypeValue3/4, IceMiniHead,
+       or _PHA/_PH/PHASE series name) can identify phase even when a scanner leaves
+       header.image_type as IMTYPE_MAGNITUDE (0 or 1).
+    4. Fallback to header.image_type == IMTYPE_MAGNITUDE (or 0).
+    """
     header = image.getHead()
     series_idx = int(header.image_series_index)
-    votes: set[str] = set()
+    img_type = int(header.image_type)
 
-    if int(header.image_type) == int(ismrmrd.IMTYPE_PHASE):
-        votes.add("phase")
-    elif int(header.image_type) == int(ismrmrd.IMTYPE_MAGNITUDE):
-        votes.add("magnitude")
+    override_comp: str | None = None
+    if series_idx >= 0:
+        in_phase_ov = series_idx in (
+            series_overrides.get("apphaseseries", -1),
+            series_overrides.get("paphaseseries", -1),
+        )
+        in_mag_ov = series_idx in (
+            series_overrides.get("apseries", -1),
+            series_overrides.get("paseries", -1),
+        )
+        if in_phase_ov and in_mag_ov:
+            raise ValueError(f"Series {series_idx} is configured as both magnitude and phase override")
+        if in_phase_ov:
+            override_comp = "phase"
+        elif in_mag_ov:
+            override_comp = "magnitude"
+
+    meta_votes: set[str] = set()
+    meta_reasons: list[str] = []
 
     cic = _meta_text(meta, "ComplexImageComponent").upper()
     if cic in ("PHASE", "P"):
-        votes.add("phase")
+        meta_votes.add("phase")
+        meta_reasons.append(f"ComplexImageComponent={cic}")
     elif cic in ("MAGNITUDE", "M"):
-        votes.add("magnitude")
+        meta_votes.add("magnitude")
+        meta_reasons.append(f"ComplexImageComponent={cic}")
 
     image_type_tokens: list[str] = []
-    for key in ("ImageType", "DicomImageType", "ImageTypeText"):
+    for key in ("ImageType", "DicomImageType", "ImageTypeText", "ImageTypeValue3", "ImageTypeValue4"):
         for val in _meta_values(meta, key):
             image_type_tokens.extend(tok.strip().upper() for tok in val.split("\\") if tok.strip())
     minihead = _decode_minihead(meta)
@@ -373,30 +480,246 @@ def classify_component(
         image_type_tokens.extend(tok.strip().upper() for tok in mh_img_type.split("\\") if tok.strip())
     mh_cic = _minihead_string(minihead, "ComplexImageComponent").upper()
     if mh_cic in ("PHASE", "P"):
-        votes.add("phase")
+        meta_votes.add("phase")
+        meta_reasons.append(f"IceMiniHead.ComplexImageComponent={mh_cic}")
     elif mh_cic in ("MAGNITUDE", "M"):
-        votes.add("magnitude")
+        meta_votes.add("magnitude")
+        meta_reasons.append(f"IceMiniHead.ComplexImageComponent={mh_cic}")
 
     if "PHASE" in image_type_tokens or "P" in image_type_tokens:
-        votes.add("phase")
+        meta_votes.add("phase")
+        meta_reasons.append("ImageType=P")
     elif "M" in image_type_tokens or "MAGNITUDE" in image_type_tokens:
-        votes.add("magnitude")
+        meta_votes.add("magnitude")
+        meta_reasons.append("ImageType=M")
 
-    if series_idx >= 0:
-        if series_idx in (series_overrides.get("apphaseseries", -1), series_overrides.get("paphaseseries", -1)):
-            votes.add("phase")
-        if series_idx in (series_overrides.get("apseries", -1), series_overrides.get("paseries", -1)):
-            votes.add("magnitude")
+    # Series name hint (mirrors QSMxT _classify_series for _Pha/_ph/PHASE)
+    desc_upper = _series_description_text(meta).upper()
+    name_vote: str | None = None
+    if re.search(r"(?:^|[_\-\s/\\])(PHASE|PHA|PH)(?:$|[_\-\s/\\])", desc_upper) or desc_upper.endswith("_PHA"):
+        name_vote = "phase"
 
-    if len(votes) > 1:
+    if len(meta_votes) > 1:
         raise ValueError(
-            f"Contradictory magnitude/phase classification for series {series_idx}: {sorted(votes)}"
+            f"Contradictory magnitude/phase metadata for series {series_idx}: {meta_reasons}"
         )
-    if len(votes) == 1:
-        return next(iter(votes))
+
+    explicit_meta = next(iter(meta_votes)) if len(meta_votes) == 1 else None
+
+    if override_comp is not None:
+        if explicit_meta is not None and explicit_meta != override_comp:
+            raise ValueError(
+                f"Contradictory magnitude/phase classification for series {series_idx}: "
+                f"override={override_comp}, meta={meta_reasons}"
+            )
+        if img_type == int(ismrmrd.IMTYPE_PHASE) and override_comp != "phase":
+            raise ValueError(
+                f"Contradictory magnitude/phase classification for series {series_idx}: "
+                f"override={override_comp}, image_type=IMTYPE_PHASE"
+            )
+        return override_comp, f"override({override_comp})"
+
+    if img_type == int(ismrmrd.IMTYPE_PHASE):
+        if explicit_meta == "magnitude":
+            raise ValueError(
+                f"Contradictory magnitude/phase classification for series {series_idx}: "
+                f"image_type=IMTYPE_PHASE, meta={meta_reasons}"
+            )
+        return "phase", "IMTYPE_PHASE" + (f"+{','.join(meta_reasons)}" if meta_reasons else "")
+
+    if explicit_meta == "phase":
+        suffix = " (overriding IMTYPE_MAGNITUDE)" if img_type == int(ismrmrd.IMTYPE_MAGNITUDE) else ""
+        return "phase", f"meta({','.join(meta_reasons)}){suffix}"
+
+    if explicit_meta == "magnitude":
+        return "magnitude", f"meta({','.join(meta_reasons)})"
+
+    if name_vote == "phase":
+        suffix = " (overriding IMTYPE_MAGNITUDE)" if img_type == int(ismrmrd.IMTYPE_MAGNITUDE) else ""
+        return "phase", f"series_name{suffix}"
+
+    if img_type in (0, int(ismrmrd.IMTYPE_MAGNITUDE)):
+        return "magnitude", "IMTYPE_MAGNITUDE" if img_type == int(ismrmrd.IMTYPE_MAGNITUDE) else "image_type=0"
+
     raise ValueError(
-        f"Unable to classify series {series_idx} as magnitude or phase from MRD image_type or metadata"
+        f"Unable to classify series {series_idx} as magnitude or phase from MRD image_type={img_type} or metadata"
     )
+
+
+def classify_component(
+    image: Any,
+    meta: dict[str, Any],
+    series_overrides: dict[str, int],
+) -> str:
+    """Classify an MRD image as 'magnitude' or 'phase', rejecting contradictions."""
+    comp, _ = classify_component_detailed(image, meta, series_overrides)
+    return comp
+
+
+def _summarize_xml_metadata(metadata: Any) -> str:
+    """Produce a concise, PHI-free summary of the ISMRMRD XML header."""
+    if metadata is None:
+        return "xml_metadata=None"
+    xml_str = ""
+    if isinstance(metadata, (bytes, bytearray)):
+        xml_str = metadata.decode("utf-8", errors="replace")
+    elif isinstance(metadata, str):
+        xml_str = metadata
+    elif hasattr(metadata, "toXML"):
+        try:
+            raw = metadata.toXML("utf-8")
+            xml_str = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+        except Exception:
+            return f"xml_metadata=unserializable({type(metadata).__name__})"
+    if not xml_str.strip():
+        return "xml_metadata=empty"
+    try:
+        root = ET.fromstring(xml_str)
+    except ET.ParseError as exc:
+        return f"xml_metadata=parse_error({exc})"
+
+    def _local(tag: str) -> str:
+        return tag.split("}", 1)[-1]
+
+    protocol = ""
+    system_model = ""
+    field_strength = ""
+    enc_limits: dict[str, str] = {}
+    user_param_names: list[str] = []
+    for elem in root.iter():
+        tag = _local(elem.tag)
+        text = (elem.text or "").strip()
+        if tag == "protocolName" and text and not protocol:
+            protocol = text
+        elif tag == "systemModel" and text and not system_model:
+            system_model = text
+        elif tag == "systemFieldStrength_T" and text and not field_strength:
+            field_strength = text
+        elif tag == "encodingLimits":
+            for child in elem:
+                cname = _local(child.tag)
+                mx = next(((c.text or "").strip() for c in child if _local(c.tag) == "maximum"), "")
+                if mx:
+                    enc_limits[cname] = mx
+        elif tag in ("userParameterLong", "userParameterDouble", "userParameterString", "userParameterBase64"):
+            pname = next(((c.text or "").strip() for c in elem if _local(c.tag) == "name"), "")
+            if pname and pname not in user_param_names:
+                user_param_names.append(pname)
+    return (
+        f"xml_metadata protocol={protocol!r} model={system_model!r} field_T={field_strength or '?'} "
+        f"limits={enc_limits} user_params={user_param_names[:25]}"
+    )
+
+
+def summarize_mrd_stream(
+    images: list[Any],
+    metadata: Any = None,
+    series_overrides: dict[str, int] | None = None,
+) -> list[str]:
+    """Generate PHI-free diagnostic lines describing every incoming series, phase stats, and IceMiniHead tags."""
+    overrides = {
+        k: int(v)
+        for k, v in (series_overrides or {}).items()
+        if v is not None and int(v) >= 0
+    }
+    lines = [
+        f"mrd_diag total_images={len(images)} {_summarize_xml_metadata(metadata)}"
+    ]
+    if not images:
+        return lines
+
+    by_series: dict[int, list[tuple[Any, dict[str, Any]]]] = defaultdict(list)
+    for img in images:
+        meta = get_meta(img)
+        sidx = int(img.getHead().image_series_index)
+        by_series[sidx].append((img, meta))
+
+    lines.append(f"mrd_diag incoming_series_indices={sorted(by_series.keys())}")
+    for sidx, pairs in sorted(by_series.items()):
+        imgs = [p[0] for p in pairs]
+        metas = [p[1] for p in pairs]
+        img0, meta0 = imgs[0], metas[0]
+        h0 = img0.getHead()
+
+        img_types = sorted({int(im.getHead().image_type) for im in imgs})
+        dtypes = sorted({str(np.asarray(im.data).dtype) for im in imgs})
+        shapes = sorted({tuple(np.asarray(im.data).shape) for im in imgs})
+        counters = {
+            attr: len({int(getattr(im.getHead(), attr)) for im in imgs})
+            for attr in ("slice", "repetition", "set", "contrast", "average", "phase")
+        }
+
+        try:
+            comp, comp_reason = classify_component_detailed(img0, meta0, overrides)
+        except Exception as exc:
+            comp, comp_reason = "error", f"ERROR({exc})"
+        derived_tok = _is_derived_dwi_product(meta0)
+
+        # Sample pixel stats across up to 32 evenly spaced frames to stay fast on large scans
+        step = max(1, len(imgs) // 32)
+        sample = np.concatenate([np.asarray(im.data, dtype=np.float64).ravel() for im in imgs[::step]])
+        finite = sample[np.isfinite(sample)]
+        if finite.size:
+            p01, p50, p99 = np.percentile(finite, [1, 50, 99])
+            int_like = bool(np.allclose(finite, np.round(finite), atol=1e-4))
+            pix_summary = (
+                f"min={float(np.min(finite)):.4g} p1={float(p01):.4g} p50={float(p50):.4g} "
+                f"p99={float(p99):.4g} max={float(np.max(finite)):.4g} int_like={int_like}"
+            )
+        else:
+            pix_summary = "no_finite_pixels"
+
+        safe_meta = {
+            k: meta0[k]
+            for k in SAFE_DIAG_META_KEYS
+            if k in meta0 and meta0[k] not in (None, "", [])
+        }
+        all_keys = sorted(str(k) for k in meta0.keys())
+
+        minihead = _decode_minihead(meta0)
+        mh_info: dict[str, Any] = {"present": bool(minihead), "bytes": len(minihead)}
+        if minihead:
+            for k in MINIHEAD_DIAG_STRING_KEYS:
+                val = _minihead_string(minihead, k)
+                if val:
+                    mh_info[k] = val
+            for k in MINIHEAD_DIAG_NUMBER_KEYS:
+                val = _minihead_number(minihead, k)
+                if val is not None:
+                    mh_info[k] = val
+            for k in MINIHEAD_DIAG_ARRAY_KEYS:
+                arr = _minihead_double_array(minihead, k)
+                if arr is not None:
+                    mh_info[k] = [round(float(x), 5) for x in arr]
+            # Also report distinct B_value values across sampled frames from IceMiniHead
+            mh_bvals = sorted(
+                {
+                    round(val, 1)
+                    for m in metas[::step]
+                    for val in (_minihead_number(_decode_minihead(m), "B_value"),)
+                    if val is not None
+                }
+            )
+            if mh_bvals:
+                mh_info["sampled_B_values"] = mh_bvals
+
+        geom = (
+            f"matrix={tuple(map(int, h0.matrix_size))} fov={[round(float(x), 2) for x in h0.field_of_view]} "
+            f"read={[round(float(x), 4) for x in h0.read_dir]} "
+            f"phase={[round(float(x), 4) for x in h0.phase_dir]} "
+            f"slice={[round(float(x), 4) for x in h0.slice_dir]} "
+            f"pos0={[round(float(x), 2) for x in h0.position]}"
+        )
+        lines.append(
+            f"mrd_diag series={sidx} n={len(imgs)} comp={comp}({comp_reason}) "
+            f"derived={derived_tok} img_types={img_types} dtypes={dtypes} shapes={shapes} "
+            f"counters={counters} pixels=({pix_summary})"
+        )
+        lines.append(f"mrd_diag series={sidx} geom=({geom})")
+        lines.append(
+            f"mrd_diag series={sidx} meta_keys={all_keys} safe_meta={safe_meta} minihead={mh_info}"
+        )
+    return lines
 
 
 def _extract_pe_direction(meta: dict[str, Any]) -> str | None:
@@ -851,6 +1174,8 @@ def _opposite_pe(pe_direction: str) -> str:
 def _assign_series_roles(
     series_buckets: dict[int, tuple[str, list[Any], list[dict[str, Any]]]],
     series_overrides: dict[str, int],
+    *,
+    allow_single_pe: bool = True,
 ) -> dict[tuple[str, str], int]:
     """Assign each incoming series to (role, component) in {ap, pa} x {magnitude, phase}."""
     assigned: dict[tuple[str, str], int] = {}
@@ -970,6 +1295,9 @@ def _assign_series_roles(
             free_roles = [r for r in ("ap", "pa") if (r, comp) not in assigned]
             if len(comp_left) == 1 and len(free_roles) == 1:
                 assigned[(free_roles[0], comp)] = comp_left[0][0]
+            elif len(comp_left) == 1 and free_roles == ["ap", "pa"] and allow_single_pe:
+                # Single-polarity session: the sole incoming series for this component is primary.
+                assigned[("ap", comp)] = comp_left[0][0]
             elif len(comp_left) == 2 and len(free_roles) == 2 and comp_left[0][2] != comp_left[1][2]:
                 comp_left.sort(key=lambda x: x[2], reverse=True)
                 assigned[("ap", comp)] = comp_left[0][0]
@@ -980,7 +1308,23 @@ def _assign_series_roles(
                     "provide PhaseEncodingDirection metadata or apseries/paseries overrides."
                 )
 
+    # If only a single polarity arrived and its SeriesDescription happened to contain 'PA',
+    # promote it to the primary slot when single-PE fallback is permitted.
+    if allow_single_pe and ("ap", "magnitude") not in assigned and ("pa", "magnitude") in assigned:
+        assigned[("ap", "magnitude")] = assigned.pop(("pa", "magnitude"))
+        if ("pa", "phase") in assigned and ("ap", "phase") not in assigned:
+            assigned[("ap", "phase")] = assigned.pop(("pa", "phase"))
+
     return assigned
+
+
+def _format_bval_summary(bvals: np.ndarray | None) -> str:
+    if bvals is None or bvals.size == 0:
+        return "none"
+    counts: dict[int, int] = defaultdict(int)
+    for b in bvals.reshape(-1):
+        counts[int(round(float(b)))] += 1
+    return ", ".join(f"b={b}:{n}" for b, n in sorted(counts.items()))
 
 
 def assemble_mrd_dataset(
@@ -989,10 +1333,16 @@ def assemble_mrd_dataset(
     *,
     phase_units: str = "auto",
     series_overrides: dict[str, int] | None = None,
+    pe_mode: str = "auto",
 ) -> AssembledDataset:
-    """Validate, classify, and assemble incoming MRD images into AP/PA mag (+ optional phase)."""
+    """Validate, classify, and assemble incoming MRD images into AP (+ optional PA) mag (+ optional phase)."""
     if not images:
         raise ValueError("No reconstructed MRD images were received")
+
+    mode_pe = (pe_mode or "auto").strip().lower()
+    if mode_pe not in ("auto", "dual", "single"):
+        raise ValueError(f"Unsupported pe_mode={pe_mode!r}; expected 'auto', 'dual', or 'single'")
+    allow_single_pe = mode_pe in ("auto", "single")
 
     overrides = {
         k: int(v)
@@ -1008,11 +1358,14 @@ def assemble_mrd_dataset(
     diff_dim, xml_table = _parse_xml_diffusion_info(metadata)
 
     # Group by (image_series_index, component) so even scanners putting mag & phase
-    # on the same series_index are still cleanly separated!
+    # on the same series_index are still cleanly separated.
     raw_groups: dict[tuple[int, str], tuple[list[Any], list[dict[str, Any]]]] = defaultdict(
         lambda: ([], [])
     )
     input_series_indices: set[int] = set()
+    overridden_series = set(overrides.values())
+    skipped_derived: list[tuple[int, str]] = []
+
     for image in images:
         meta = get_meta(image)
         sidx = int(image.getHead().image_series_index)
@@ -1021,39 +1374,93 @@ def assemble_mrd_dataset(
         raw_groups[(sidx, comp)][0].append(image)
         raw_groups[(sidx, comp)][1].append(meta)
 
-    # Map each (series_index, component) bucket to a unique synthetic bucket ID if needed
-    # while keeping real series_index for override matching.
-    # If two components share a series_index, assign overrides carefully and keep them separate.
+    # Filter out Siemens inline derived diffusion maps (ADC, TRACEW, EXP, ColFA, TENSOR, FA)
+    # when real source series are present and the series was not explicitly selected by override.
+    filtered_groups: dict[tuple[int, str], tuple[list[Any], list[dict[str, Any]]]] = {}
+    non_derived_present = any(
+        (sidx in overridden_series) or (_is_derived_dwi_product(metas[0]) is None)
+        for (sidx, _), (_, metas) in raw_groups.items()
+    )
+    for (sidx, comp), (imgs, metas) in sorted(raw_groups.items()):
+        derived_tok = _is_derived_dwi_product(metas[0]) if metas else None
+        if derived_tok is not None and sidx not in overridden_series and non_derived_present:
+            skipped_derived.append((sidx, derived_tok))
+            LOGGER.info(
+                "Skipping inline derived diffusion series %d (token=%s, frames=%d)",
+                sidx,
+                derived_tok,
+                len(imgs),
+            )
+            continue
+        filtered_groups[(sidx, comp)] = (imgs, metas)
+
+    warnings: list[str] = []
+    if skipped_derived:
+        warnings.append(
+            "skipped_derived_series:" + ",".join(f"{s}:{t}" for s, t in skipped_derived)
+        )
+
+    # Map each (series_index, component) bucket to a unique key while preserving real series_index.
     buckets_by_key: dict[int, tuple[str, list[Any], list[dict[str, Any]]]] = {}
     synthetic_id = 100000
     bucket_real_series: dict[int, int] = {}
-    for (sidx, comp), (imgs, metas) in sorted(raw_groups.items()):
+    for (sidx, comp), (imgs, metas) in sorted(filtered_groups.items()):
         bkey = sidx if sidx not in buckets_by_key else synthetic_id
         if bkey == synthetic_id:
             synthetic_id += 1
         buckets_by_key[bkey] = (comp, imgs, metas)
         bucket_real_series[bkey] = sidx
 
-    assigned = _assign_series_roles(buckets_by_key, overrides)
+    assigned = _assign_series_roles(buckets_by_key, overrides, allow_single_pe=allow_single_pe)
 
     if ("ap", "magnitude") not in assigned:
         raise ValueError("Missing primary AP magnitude DWI series")
-    if ("pa", "magnitude") not in assigned:
+
+    if mode_pe == "single" and ("pa", "magnitude") in assigned:
+        dropped_pa = bucket_real_series[assigned.pop(("pa", "magnitude"))]
+        dropped_pa_ph = (
+            bucket_real_series[assigned.pop(("pa", "phase"))]
+            if ("pa", "phase") in assigned
+            else None
+        )
+        LOGGER.info(
+            "pe_mode='single' requested: ignoring reverse-PE series pa_mag=%d pa_phase=%s",
+            dropped_pa,
+            dropped_pa_ph,
+        )
+        warnings.append(f"ignored_pa_due_to_single_pe_mode:{dropped_pa}")
+
+    has_pa = ("pa", "magnitude") in assigned
+    if not has_pa and mode_pe == "dual":
         raise ValueError(
             "Missing reverse phase-encoding (PA/RGPM) magnitude series; "
-            "full OpenRecon DWI preprocessing requires both AP and PA acquisitions."
+            "pe_mode='dual' requires both AP and PA acquisitions."
         )
 
     has_ap_ph = ("ap", "phase") in assigned
     has_pa_ph = ("pa", "phase") in assigned
-    if has_ap_ph != has_pa_ph:
-        present = "AP" if has_ap_ph else "PA"
-        missing = "PA" if has_ap_ph else "AP"
-        raise ValueError(
-            f"Incomplete phase data received: found {present} phase series without matching {missing} phase series. "
-            "Provide phase for both AP and PA for complex denoising, or magnitude only for both."
+    if has_pa:
+        if has_ap_ph != has_pa_ph:
+            present = "AP" if has_ap_ph else "PA"
+            missing = "PA" if has_ap_ph else "AP"
+            raise ValueError(
+                f"Incomplete phase data received: found {present} phase series without matching {missing} phase series. "
+                "Provide phase for both AP and PA for complex denoising, or magnitude only for both."
+            )
+        use_phase = has_ap_ph and has_pa_ph
+        effective_pe_mode = "dual"
+    else:
+        if has_pa_ph:
+            raise ValueError(
+                "Received reverse-PE phase series without matching reverse-PE magnitude series."
+            )
+        use_phase = has_ap_ph
+        effective_pe_mode = "single"
+        warnings.append("single_pe_fallback_no_pa_series")
+        LOGGER.info(
+            "Only one phase-encoding polarity received; activating single-PE fallback "
+            "(TOPUP will be skipped; EDDY will run without --topup)."
         )
-    use_phase = has_ap_ph and has_pa_ph
 
     def _build(role: str, comp: str) -> ReconstructedSeries:
         bkey = assigned[(role, comp)]
@@ -1072,26 +1479,55 @@ def assemble_mrd_dataset(
         )
 
     ap_mag = _build("ap", "magnitude")
-    pa_mag = _build("pa", "magnitude")
+    pa_mag = _build("pa", "magnitude") if has_pa else None
     ap_phase = _build("ap", "phase") if use_phase else None
-    pa_phase = _build("pa", "phase") if use_phase else None
-
-    # Validate spatial alignment between AP and PA
-    if ap_mag.voxels.shape[:3] != pa_mag.voxels.shape[:3]:
-        raise ValueError(
-            f"AP spatial shape {ap_mag.voxels.shape[:3]} does not match PA shape {pa_mag.voxels.shape[:3]}"
-        )
-    if not np.allclose(ap_mag.affine, pa_mag.affine, atol=0.01, rtol=0):
-        raise ValueError("AP and PA spatial geometries do not match within 0.01 mm")
+    pa_phase = _build("pa", "phase") if (use_phase and has_pa) else None
 
     if ap_mag.bvals is None or ap_mag.bvecs_fsl is None:
-        raise ValueError("Missing diffusion b-values/b-vectors on AP magnitude series")
-    if pa_mag.bvals is None or pa_mag.bvecs_fsl is None:
-        raise ValueError("Missing diffusion b-values/b-vectors on PA magnitude series")
+        raise ValueError("Missing diffusion b-values/b-vectors on primary DWI magnitude series")
+
+    if pa_mag is not None:
+        # Validate spatial alignment between AP and PA
+        if ap_mag.voxels.shape[:3] != pa_mag.voxels.shape[:3]:
+            raise ValueError(
+                f"AP spatial shape {ap_mag.voxels.shape[:3]} does not match PA shape {pa_mag.voxels.shape[:3]}"
+            )
+        aff_diff = float(np.max(np.abs(ap_mag.affine - pa_mag.affine)))
+        if not np.allclose(ap_mag.affine, pa_mag.affine, atol=0.01, rtol=0):
+            raise ValueError(
+                f"AP and PA spatial geometries do not match within 0.01 mm (max affine diff={aff_diff:.5f})"
+            )
+        if pa_mag.bvals is None or pa_mag.bvecs_fsl is None:
+            raise ValueError("Missing diffusion b-values/b-vectors on PA magnitude series")
+        LOGGER.info(
+            "Assembled dual-PE dataset: ap_series=%d(%s, %s) pa_series=%d(%s, %s) affine_max_diff=%.6g",
+            ap_mag.series_index,
+            ap_mag.voxels.shape,
+            _format_bval_summary(ap_mag.bvals),
+            pa_mag.series_index,
+            pa_mag.voxels.shape,
+            _format_bval_summary(pa_mag.bvals),
+            aff_diff,
+        )
+    else:
+        LOGGER.info(
+            "Assembled single-PE dataset: ap_series=%d(%s, %s) pe_dir=%s readout_s=%s",
+            ap_mag.series_index,
+            ap_mag.voxels.shape,
+            _format_bval_summary(ap_mag.bvals),
+            ap_mag.pe_direction,
+            ap_mag.total_readout_time,
+        )
 
     if use_phase:
-        assert ap_phase is not None and pa_phase is not None
-        for label, mag_s, ph_s in (("AP", ap_mag, ap_phase), ("PA", pa_mag, pa_phase)):
+        assert ap_phase is not None
+        pairs_to_check: list[tuple[str, ReconstructedSeries, ReconstructedSeries]] = [
+            ("AP", ap_mag, ap_phase)
+        ]
+        if pa_mag is not None:
+            assert pa_phase is not None
+            pairs_to_check.append(("PA", pa_mag, pa_phase))
+        for label, mag_s, ph_s in pairs_to_check:
             if mag_s.voxels.shape != ph_s.voxels.shape:
                 raise ValueError(
                     f"{label} magnitude shape {mag_s.voxels.shape} does not match phase shape {ph_s.voxels.shape}"
@@ -1100,9 +1536,21 @@ def assemble_mrd_dataset(
                 raise ValueError(f"{label} magnitude and phase geometries do not match within 0.01 mm")
             if ph_s.bvals is not None and not np.allclose(mag_s.bvals, ph_s.bvals, atol=1.0):
                 raise ValueError(f"{label} magnitude and phase b-values do not match")
+            LOGGER.info(
+                "Verified %s phase series=%d resolved_units=%s signed_range=[%.2f, %.2f]",
+                label,
+                ph_s.series_index,
+                ph_s.phase_units_resolved,
+                float(np.min(ph_s.voxels)),
+                float(np.max(ph_s.voxels)),
+            )
 
     ap_meta_row = _pe_direction_to_acqp_row(ap_mag.pe_direction, ap_mag.total_readout_time)
-    pa_meta_row = _pe_direction_to_acqp_row(pa_mag.pe_direction, pa_mag.total_readout_time)
+    pa_meta_row = (
+        _pe_direction_to_acqp_row(pa_mag.pe_direction, pa_mag.total_readout_time)
+        if pa_mag is not None
+        else None
+    )
 
     return AssembledDataset(
         ap_mag=ap_mag,
@@ -1113,4 +1561,6 @@ def assemble_mrd_dataset(
         input_series_indices=frozenset(input_series_indices),
         ap_metadata_pe_row=ap_meta_row,
         pa_metadata_pe_row=pa_meta_row,
+        pe_mode=effective_pe_mode,
+        warnings=tuple(warnings),
     )

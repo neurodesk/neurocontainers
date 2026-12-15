@@ -136,8 +136,8 @@ def quantize_fixed_scale(
         array=scaled.astype(dtype),
         slope=1.0 / float(scale),
         intercept=0.0,
-        window_center=window_center,
-        window_width=window_width,
+        window_center=int(round(window_center)),
+        window_width=max(1, int(round(window_width))),
         clipped_count=clipped_count,
     )
 
@@ -154,8 +154,8 @@ def quantize_dynamic_uint16(data: np.ndarray, *, label: str) -> QuantizedVolume:
             array=np.zeros(arr.shape, dtype=np.uint16),
             slope=1.0,
             intercept=vmin,
-            window_center=1.0,
-            window_width=2.0,
+            window_center=1,
+            window_width=2,
             clipped_count=0,
         )
     if vmin >= 0.0:
@@ -167,8 +167,8 @@ def quantize_dynamic_uint16(data: np.ndarray, *, label: str) -> QuantizedVolume:
     quantized = np.rint((arr - intercept) / slope)
     quantized = np.clip(quantized, 0, 65535).astype(np.uint16)
     p02, p98 = np.percentile(quantized, [2, 98])
-    width = max(1.0, float(p98 - p02))
-    center = float(p02 + width / 2.0)
+    width = max(1, int(round(float(p98 - p02))))
+    center = int(round(float(p02 + width / 2.0)))
     return QuantizedVolume(
         array=quantized,
         slope=slope,
@@ -425,15 +425,21 @@ def build_output_batches(
     else:
         processing = {
             "OpenReconSoftware": "dwipreproc",
-            "OpenReconSoftwareVersion": "0.1.0",
-            "OpenReconContainerVersion": "0.1.0",
+            "OpenReconSoftwareVersion": "0.2.0",
+            "OpenReconContainerVersion": "0.2.0",
         }
 
     common_extra: dict[str, Any] = {
         "OpenReconDenoisingMode": pipeline_result.denoising_mode,
+        "OpenReconPEMode": pipeline_result.pe_mode,
+        "OpenReconTopupApplied": "true" if pipeline_result.topup_applied else "false",
         "OpenReconPEProfile": pipeline_result.pe_profile,
         "OpenReconAPAcqParams": pipeline_result.ap_pe_row,
         "OpenReconPAAcqParams": pipeline_result.pa_pe_row or "",
+        "OpenReconPhaseUnitsResolved": (
+            dataset.ap_phase.phase_units_resolved if dataset.ap_phase is not None else "none"
+        )
+        or "none",
         "OpenReconThreads": pipeline_result.threads,
         "OpenReconEddySeed": (
             "random" if pipeline_result.eddy_seed is None else str(pipeline_result.eddy_seed)
@@ -544,8 +550,8 @@ def build_output_batches(
             array=mask_bin,
             slope=1.0,
             intercept=0.0,
-            window_center=0.5,
-            window_width=1.0,
+            window_center=1,
+            window_width=1,
             clipped_count=0,
         )
         sidx = _allocate_series_index(PREFERRED_SERIES_INDICES["mask"], used_series)

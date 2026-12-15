@@ -298,7 +298,7 @@ def check_synthetic_pipelines_and_mrd() -> None:
         except ValueError as exc:
             assert "Incomplete phase" in str(exc)
 
-        # 5. Reject AP-only missing reverse-PE
+        # 5. Single-PE fallback (magnitude-only & complex) + strict dual-PE rejection
         ap_only_h5 = root / "ap_only.h5"
         convert_series_to_mrd(
             [
@@ -307,11 +307,46 @@ def check_synthetic_pipelines_and_mrd() -> None:
             ap_only_h5,
         )
         imgs_ap, xml_ap = _read_mrd_images(ap_only_h5)
+        ds_sp_mag = assemble_mrd_dataset(imgs_ap, xml_ap)
+        assert ds_sp_mag.pe_mode == "single"
+        assert ds_sp_mag.pa_mag is None
+        assert ds_sp_mag.use_phase is False
         try:
-            assemble_mrd_dataset(imgs_ap, xml_ap)
-            raise AssertionError("AP-only input should have been rejected")
+            assemble_mrd_dataset(imgs_ap, xml_ap, pe_mode="dual")
+            raise AssertionError("AP-only input should have been rejected in pe_mode='dual'")
         except ValueError as exc:
             assert "reverse phase-encoding" in str(exc).lower()
+
+        ap_only_cx_h5 = root / "ap_only_cx.h5"
+        convert_series_to_mrd(
+            [
+                SeriesSpec(paths["ap_mag"], 53, "magnitude", "ap", paths["ap_bval"], paths["ap_bvec"], paths["ap_json"]),
+                SeriesSpec(paths["ap_ph"], 55, "phase", "ap", paths["ap_bval"], paths["ap_bvec"]),
+            ],
+            ap_only_cx_h5,
+        )
+        imgs_ap_cx, xml_ap_cx = _read_mrd_images(ap_only_cx_h5)
+        ds_sp_cx = assemble_mrd_dataset(imgs_ap_cx, xml_ap_cx)
+        assert ds_sp_cx.pe_mode == "single"
+        assert ds_sp_cx.pa_mag is None
+        assert ds_sp_cx.use_phase is True
+        sp_inputs = ds_sp_cx.write_nifti_inputs(root / "sp_inputs")
+        assert "rgpm" not in sp_inputs and "dmri_ph" in sp_inputs
+        res_sp = run_pipeline(
+            PipelineConfig(
+                dmri_path=sp_inputs["dmri"],
+                bval_path=sp_inputs["bval"],
+                bvec_path=sp_inputs["bvec"],
+                dmri_ph_path=sp_inputs["dmri_ph"],
+                out_dir=root / "out_single_pe_cx",
+                threads=1,
+                stop_after="topup",
+            )
+        )
+        assert res_sp.pe_mode == "single"
+        assert res_sp.topup_applied is False
+        assert res_sp.denoising_mode == "complex"
+        assert "topup_skipped_single_pe" in res_sp.warnings
 
         # 6. Output packaging + openrecon_metadata stamping smoke check
         fa_p = root / "fa.nii.gz"

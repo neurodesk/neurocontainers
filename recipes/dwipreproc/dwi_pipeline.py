@@ -50,6 +50,7 @@ class PipelineConfig:
     rgpm_ph_path: Path | None = None
     b0_cnf_path: Path = DEFAULT_B0_CNF
     pe_profile: str = "reference"
+    pe_mode: str = "auto"  # "auto", "dual", or "single"
     ap_pe_row: str | None = None
     pa_pe_row: str | None = None
     threads: int = 4
@@ -70,6 +71,8 @@ class PipelineResult:
     threads: int
     eddy_seed: int | None
     out_dir: Path
+    pe_mode: str = "dual"  # "dual" or "single"
+    topup_applied: bool = True
     artifacts: dict[str, Path] = field(default_factory=dict)
     stage_timings: dict[str, float] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
@@ -282,34 +285,39 @@ def _resolve_eddy_command(env: dict[str, str]) -> list[str]:
     raise RuntimeError("Neither eddy_cpu nor eddy was found on PATH")
 
 
-def _resolve_pe_rows(config: PipelineConfig) -> tuple[str, str | None]:
+def _resolve_pe_rows(config: PipelineConfig, use_pa: bool) -> tuple[str, str | None]:
     if config.pe_profile == "reference":
         ap_row = config.ap_pe_row or REFERENCE_AP_PE_ROW
-        pa_row = (config.pa_pe_row or REFERENCE_PA_PE_ROW) if config.rgpm_path else None
+        pa_row = (config.pa_pe_row or REFERENCE_PA_PE_ROW) if use_pa else None
         return ap_row, pa_row
     if config.pe_profile == "metadata":
         if not config.ap_pe_row:
             raise ValueError("pe_profile='metadata' requires explicit ap_pe_row")
-        if config.rgpm_path and not config.pa_pe_row:
+        if use_pa and not config.pa_pe_row:
             raise ValueError("pe_profile='metadata' requires explicit pa_pe_row")
-        return config.ap_pe_row, config.pa_pe_row
+        return config.ap_pe_row, (config.pa_pe_row if use_pa else None)
     raise ValueError(f"Unsupported pe_profile: {config.pe_profile!r}")
 
 
-def _validate_inputs(config: PipelineConfig) -> tuple[bool, np.ndarray, np.ndarray | None]:
+def _validate_inputs(config: PipelineConfig) -> tuple[bool, bool, np.ndarray, np.ndarray | None]:
     if config.stop_after not in VALID_STOPS:
         raise ValueError(f"Unsupported stop_after={config.stop_after!r}; expected one of {VALID_STOPS}")
 
+    pe_mode_req = (config.pe_mode or "auto").strip().lower()
+    if pe_mode_req not in ("auto", "dual", "single"):
+        raise ValueError(f"Unsupported pe_mode={config.pe_mode!r}; expected 'auto', 'dual', or 'single'")
+
     has_ap_ph = config.dmri_ph_path is not None
     has_pa_ph = config.rgpm_ph_path is not None
+    use_pa = config.rgpm_path is not None and pe_mode_req != "single"
 
-    if config.rgpm_path is None:
-        if config.stop_after != "denoise":
+    if not use_pa:
+        if pe_mode_req == "dual" and config.stop_after != "denoise":
             raise ValueError(
-                "Reverse phase-encoding acquisition (-rgpm) is required for full DWI preprocessing. "
-                "Use --stop-after denoise for AP-only diagnostic denoising."
+                "Reverse phase-encoding acquisition (-rgpm) is required when pe_mode='dual'. "
+                "Use pe_mode='auto' or 'single' for single-PE fallback without TOPUP."
             )
-        if has_pa_ph:
+        if config.rgpm_path is None and has_pa_ph:
             raise ValueError("Received reverse-PE phase (-rgpm_ph) without reverse-PE magnitude (-rgpm)")
         use_phase = has_ap_ph
     else:
@@ -330,10 +338,6 @@ def _validate_inputs(config: PipelineConfig) -> tuple[bool, np.ndarray, np.ndarr
         )
     if int(np.count_nonzero(ap_bvals <= B0_THRESHOLD)) == 0:
         raise ValueError("AP DWI must contain at least one b=0 volume")
-    if config.stop_after != "denoise" and ap_bvals[0] > B0_THRESHOLD:
-        raise ValueError(
-            f"Reference pipeline expects AP volume 0 to be b=0 for QC masking (got b={ap_bvals[0]})"
-        )
     if config.stop_after in (None,):
         _check_dti_rank(ap_bvals, ap_bvecs)
 
@@ -345,7 +349,8 @@ def _validate_inputs(config: PipelineConfig) -> tuple[bool, np.ndarray, np.ndarr
         )
 
     pa_bvals: np.ndarray | None = None
-    if config.rgpm_path is not None:
+    if use_pa:
+        assert config.rgpm_path is not None
         if config.rgpm_bval_path is None or config.rgpm_bvec_path is None:
             raise ValueError("Reverse-PE acquisition requires matching bval and bvec files")
         pa_shape, pa_aff = _check_nifti_4d(config.rgpm_path, "PA magnitude")
@@ -370,7 +375,7 @@ def _validate_inputs(config: PipelineConfig) -> tuple[bool, np.ndarray, np.ndarr
         if not config.b0_cnf_path.is_file():
             raise FileNotFoundError(f"TOPUP config file not found: {config.b0_cnf_path}")
 
-    return use_phase, ap_bvals, pa_bvals
+    return use_phase, use_pa, ap_bvals, pa_bvals
 
 
 def _count_nifti_vols(path: Path) -> int:
@@ -389,10 +394,12 @@ def run_pipeline(
         if progress is not None:
             progress(message)
 
-    use_phase, ap_bvals, _ = _validate_inputs(config)
-    ap_pe_row, pa_pe_row = _resolve_pe_rows(config)
+    use_phase, use_pa, ap_bvals, _ = _validate_inputs(config)
+    ap_pe_row, pa_pe_row = _resolve_pe_rows(config, use_pa)
     threads = cpu_budget(config.threads)
     denoising_mode = "complex" if use_phase else "magnitude"
+    effective_pe_mode = "dual" if use_pa else "single"
+    first_b0_idx = int(np.flatnonzero(ap_bvals <= B0_THRESHOLD)[0])
 
     out_dir = config.out_dir.resolve()
     preproc_dir = out_dir / "preproc"
@@ -412,13 +419,27 @@ def run_pipeline(
         threads=threads,
         eddy_seed=config.eddy_seed,
         out_dir=out_dir,
+        pe_mode=effective_pe_mode,
+        topup_applied=use_pa,
     )
+    if not use_pa:
+        if config.rgpm_path is not None and (config.pe_mode or "").strip().lower() == "single":
+            result.warnings.append("rgpm_ignored_single_pe_mode")
+        result.warnings.append("topup_skipped_single_pe")
 
     def _stage(name: str, fn: Callable[[], None]) -> None:
         t0 = time.monotonic()
-        _notify(f"dwipreproc stage={name} mode={denoising_mode} threads={threads}")
+        _notify(
+            f"dwipreproc stage={name} start mode={denoising_mode} "
+            f"pe_mode={effective_pe_mode} threads={threads}"
+        )
         fn()
-        result.stage_timings[name] = round(time.monotonic() - t0, 3)
+        elapsed = round(time.monotonic() - t0, 3)
+        result.stage_timings[name] = elapsed
+        _notify(
+            f"dwipreproc stage={name} done elapsed_s={elapsed:.3f} "
+            f"mode={denoising_mode} pe_mode={effective_pe_mode}"
+        )
 
     # Stage 1 & 2: Denoising (dynamic magnitude-only vs complex)
     def _denoise() -> None:
@@ -470,8 +491,8 @@ def run_pipeline(
             )
             result.artifacts["noise_map_cx"] = preproc_dir / "noise_map_cx.nii.gz"
 
-            if config.rgpm_path is not None:
-                assert config.rgpm_ph_path is not None
+            if use_pa:
+                assert config.rgpm_path is not None and config.rgpm_ph_path is not None
                 _run_cmd(
                     [
                         "mrcalc",
@@ -542,8 +563,12 @@ def run_pipeline(
             )
             _require_files(preproc_dir / "dwi_den.mif", stage="denoise_ap_magnitude")
 
-            if config.rgpm_path is not None:
-                assert config.rgpm_bvec_path is not None and config.rgpm_bval_path is not None
+            if use_pa:
+                assert (
+                    config.rgpm_path is not None
+                    and config.rgpm_bvec_path is not None
+                    and config.rgpm_bval_path is not None
+                )
                 _run_cmd(
                     [
                         "mrconvert",
@@ -569,7 +594,7 @@ def run_pipeline(
                 _require_files(preproc_dir / "dwi_den_rgpm.mif", stage="denoise_pa_magnitude")
 
         result.artifacts["dwi_den"] = preproc_dir / "dwi_den.mif"
-        if config.rgpm_path is not None:
+        if use_pa:
             result.artifacts["dwi_den_rgpm"] = preproc_dir / "dwi_den_rgpm.mif"
 
     _stage("denoise", _denoise)
@@ -614,8 +639,12 @@ def run_pipeline(
         result.artifacts["dwi_den_unr_mif"] = preproc_dir / "dwi_den_unr.mif"
         result.artifacts["dwi_den_unr"] = preproc_dir / "dwi_den_unr.nii.gz"
 
-        if config.rgpm_path is not None:
-            assert config.rgpm_bvec_path is not None and config.rgpm_bval_path is not None
+        if use_pa:
+            assert (
+                config.rgpm_path is not None
+                and config.rgpm_bvec_path is not None
+                and config.rgpm_bval_path is not None
+            )
             _run_cmd(
                 ["mrdegibbs", "dwi_den_rgpm.mif", "dwi_den_unr_rgpm_raw.mif", "-force"],
                 cwd=preproc_dir,
@@ -659,68 +688,76 @@ def run_pipeline(
         _write_manifest(result)
         return result
 
-    # Stage 4 & 5: TOPUP
-    def _topup() -> None:
-        assert pa_pe_row is not None
-        topup_dir.mkdir(parents=True, exist_ok=True)
-        _run_cmd(
-            ["dwiextract", "-bzero", str(preproc_dir / "dwi_den_unr.mif"), "b0s_AP.nii.gz", "-force"],
-            cwd=topup_dir,
-            env=env,
-            log_dir=log_dir,
-            stage="topup_prep",
-        )
-        _run_cmd(
-            [
-                "dwiextract",
-                "-bzero",
-                str(preproc_dir / "dwi_den_unr_rgpm.mif"),
-                "b0s_PA.nii.gz",
-                "-force",
-            ],
-            cwd=topup_dir,
-            env=env,
-            log_dir=log_dir,
-            stage="topup_prep",
-        )
-        _run_cmd(
-            ["fslmerge", "-t", "b0s_APPA.nii.gz", "b0s_AP.nii.gz", "b0s_PA.nii.gz"],
-            cwd=topup_dir,
-            env=env,
-            log_dir=log_dir,
-            stage="topup_prep",
-        )
-        n_ap_b0 = _count_nifti_vols(topup_dir / "b0s_AP.nii.gz")
-        n_pa_b0 = _count_nifti_vols(topup_dir / "b0s_PA.nii.gz")
-        acqp_lines = [ap_pe_row] * n_ap_b0 + [pa_pe_row] * n_pa_b0
-        (topup_dir / "acqparams.txt").write_text("\n".join(acqp_lines) + "\n", encoding="utf-8")
+    # Stage 4 & 5: TOPUP (dual-PE only; skipped cleanly in single-PE fallback)
+    if use_pa:
+        def _topup() -> None:
+            assert pa_pe_row is not None
+            topup_dir.mkdir(parents=True, exist_ok=True)
+            _run_cmd(
+                ["dwiextract", "-bzero", str(preproc_dir / "dwi_den_unr.mif"), "b0s_AP.nii.gz", "-force"],
+                cwd=topup_dir,
+                env=env,
+                log_dir=log_dir,
+                stage="topup_prep",
+            )
+            _run_cmd(
+                [
+                    "dwiextract",
+                    "-bzero",
+                    str(preproc_dir / "dwi_den_unr_rgpm.mif"),
+                    "b0s_PA.nii.gz",
+                    "-force",
+                ],
+                cwd=topup_dir,
+                env=env,
+                log_dir=log_dir,
+                stage="topup_prep",
+            )
+            _run_cmd(
+                ["fslmerge", "-t", "b0s_APPA.nii.gz", "b0s_AP.nii.gz", "b0s_PA.nii.gz"],
+                cwd=topup_dir,
+                env=env,
+                log_dir=log_dir,
+                stage="topup_prep",
+            )
+            n_ap_b0 = _count_nifti_vols(topup_dir / "b0s_AP.nii.gz")
+            n_pa_b0 = _count_nifti_vols(topup_dir / "b0s_PA.nii.gz")
+            acqp_lines = [ap_pe_row] * n_ap_b0 + [pa_pe_row] * n_pa_b0
+            (topup_dir / "acqparams.txt").write_text("\n".join(acqp_lines) + "\n", encoding="utf-8")
 
-        _run_cmd(
-            [
-                "topup",
-                f"--imain={topup_dir / 'b0s_APPA.nii.gz'}",
-                f"--datain={topup_dir / 'acqparams.txt'}",
-                f"--config={config.b0_cnf_path.resolve()}",
-                "--out=topup",
-                "--iout=b0s_out",
-                f"--nthr={threads}",
-            ],
-            cwd=topup_dir,
-            env=env,
-            log_dir=log_dir,
-            stage="topup",
-        )
-        _require_files(
-            topup_dir / "b0s_out.nii.gz",
-            topup_dir / "topup_fieldcoef.nii.gz",
-            topup_dir / "topup_movpar.txt",
-            stage="topup",
-        )
-        result.artifacts["b0s_out"] = topup_dir / "b0s_out.nii.gz"
-        result.artifacts["topup_fieldcoef"] = topup_dir / "topup_fieldcoef.nii.gz"
-        result.artifacts["topup_movpar"] = topup_dir / "topup_movpar.txt"
+            _run_cmd(
+                [
+                    "topup",
+                    f"--imain={topup_dir / 'b0s_APPA.nii.gz'}",
+                    f"--datain={topup_dir / 'acqparams.txt'}",
+                    f"--config={config.b0_cnf_path.resolve()}",
+                    "--out=topup",
+                    "--iout=b0s_out",
+                    f"--nthr={threads}",
+                ],
+                cwd=topup_dir,
+                env=env,
+                log_dir=log_dir,
+                stage="topup",
+            )
+            _require_files(
+                topup_dir / "b0s_out.nii.gz",
+                topup_dir / "topup_fieldcoef.nii.gz",
+                topup_dir / "topup_movpar.txt",
+                stage="topup",
+            )
+            result.artifacts["b0s_out"] = topup_dir / "b0s_out.nii.gz"
+            result.artifacts["topup_fieldcoef"] = topup_dir / "topup_fieldcoef.nii.gz"
+            result.artifacts["topup_movpar"] = topup_dir / "topup_movpar.txt"
 
-    _stage("topup", _topup)
+        _stage("topup", _topup)
+    else:
+        _notify(
+            f"dwipreproc stage=topup skipped (single-PE fallback: no reverse-PE input) "
+            f"mode={denoising_mode}"
+        )
+        result.stage_timings["topup"] = 0.0
+
     if config.stop_after == "topup":
         _write_manifest(result)
         return result
@@ -732,29 +769,58 @@ def run_pipeline(
         n_vols = _count_nifti_vols(preproc_dir / "dwi_den_unr.nii.gz")
         (eddy_dir / "index.txt").write_text(" ".join(["1"] * n_vols) + "\n", encoding="utf-8")
 
-        # Match original script guard: modern FSL topup writes b0s_out_mean.nii.gz itself;
-        # only compute -Tmean when topup did not already emit it.
-        b0s_out_mean = topup_dir / "b0s_out_mean.nii.gz"
-        if not b0s_out_mean.is_file():
+        if use_pa:
+            # Match original script guard: modern FSL topup writes b0s_out_mean.nii.gz itself;
+            # only compute -Tmean when topup did not already emit it.
+            b0s_out_mean = topup_dir / "b0s_out_mean.nii.gz"
+            if not b0s_out_mean.is_file():
+                _run_cmd(
+                    ["fslmaths", "topup/b0s_out.nii.gz", "-Tmean", "topup/b0s_out_mean.nii.gz"],
+                    cwd=preproc_dir,
+                    env=env,
+                    log_dir=log_dir,
+                    stage="eddy_prep",
+                )
             _run_cmd(
-                ["fslmaths", "topup/b0s_out.nii.gz", "-Tmean", "topup/b0s_out_mean.nii.gz"],
+                ["bet", "topup/b0s_out_mean.nii.gz", "topup/my_brain", "-m", "-f", "0.25", "-n"],
                 cwd=preproc_dir,
                 env=env,
                 log_dir=log_dir,
                 stage="eddy_prep",
             )
-        _run_cmd(
-            ["bet", "topup/b0s_out_mean.nii.gz", "topup/my_brain", "-m", "-f", "0.25", "-n"],
-            cwd=preproc_dir,
-            env=env,
-            log_dir=log_dir,
-            stage="eddy_prep",
-        )
-        (topup_dir / "my_brain.nii.gz").unlink(missing_ok=True)
-        mask_path = topup_dir / "my_brain_mask.nii.gz"
-        _require_files(b0s_out_mean, mask_path, stage="eddy_prep")
-        result.artifacts["b0s_out_mean"] = b0s_out_mean
-        result.artifacts["my_brain_mask"] = mask_path
+            (topup_dir / "my_brain.nii.gz").unlink(missing_ok=True)
+            mask_path = topup_dir / "my_brain_mask.nii.gz"
+            _require_files(b0s_out_mean, mask_path, stage="eddy_prep")
+            result.artifacts["b0s_out_mean"] = b0s_out_mean
+            result.artifacts["my_brain_mask"] = mask_path
+        else:
+            # Single-PE fallback: derive the pre-eddy brain mask directly from mean AP b=0.
+            _run_cmd(
+                ["dwiextract", "-bzero", str(preproc_dir / "dwi_den_unr.mif"), "eddy/b0s_AP.nii.gz", "-force"],
+                cwd=preproc_dir,
+                env=env,
+                log_dir=log_dir,
+                stage="eddy_prep",
+            )
+            _run_cmd(
+                ["fslmaths", "eddy/b0s_AP.nii.gz", "-Tmean", "eddy/b0s_mean.nii.gz"],
+                cwd=preproc_dir,
+                env=env,
+                log_dir=log_dir,
+                stage="eddy_prep",
+            )
+            _run_cmd(
+                ["bet", "eddy/b0s_mean.nii.gz", "eddy/my_brain", "-m", "-f", "0.25", "-n"],
+                cwd=preproc_dir,
+                env=env,
+                log_dir=log_dir,
+                stage="eddy_prep",
+            )
+            (eddy_dir / "my_brain.nii.gz").unlink(missing_ok=True)
+            mask_path = eddy_dir / "my_brain_mask.nii.gz"
+            _require_files(eddy_dir / "b0s_mean.nii.gz", mask_path, stage="eddy_prep")
+            result.artifacts["b0s_out_mean"] = eddy_dir / "b0s_mean.nii.gz"
+            result.artifacts["my_brain_mask"] = mask_path
 
         eddy_cmd = _resolve_eddy_command(env) + [
             f"--imain={preproc_dir / 'dwi_den_unr.nii.gz'}",
@@ -763,12 +829,17 @@ def run_pipeline(
             f"--acqp={eddy_dir / 'acqparams.txt'}",
             f"--bvecs={config.bvec_path.resolve()}",
             f"--bvals={config.bval_path.resolve()}",
-            f"--topup={topup_dir / 'topup'}",
-            f"--out={eddy_dir / 'dwi_eddy'}",
-            "--data_is_shelled",
-            "--repol",
-            f"--nthr={threads}",
         ]
+        if use_pa:
+            eddy_cmd.append(f"--topup={topup_dir / 'topup'}")
+        eddy_cmd.extend(
+            [
+                f"--out={eddy_dir / 'dwi_eddy'}",
+                "--data_is_shelled",
+                "--repol",
+                f"--nthr={threads}",
+            ]
+        )
         if config.eddy_seed is not None:
             eddy_cmd.append(f"--initrand={int(config.eddy_seed)}")
 
@@ -779,9 +850,10 @@ def run_pipeline(
             stage="eddy",
         )
 
-        # QC mask and eddy_quad + dilated masking of eddy output (matching offline script)
+        # QC mask and eddy_quad + dilated masking of eddy output (matching offline script;
+        # uses volume 0 when b0 is first, or the first b=0 volume otherwise).
         _run_cmd(
-            ["fslroi", "eddy/dwi_eddy.nii.gz", "eddy/tmp_b0.nii.gz", "0", "1"],
+            ["fslroi", "eddy/dwi_eddy.nii.gz", "eddy/tmp_b0.nii.gz", str(first_b0_idx), "1"],
             cwd=preproc_dir,
             env=env,
             log_dir=log_dir,
@@ -1090,6 +1162,8 @@ def run_pipeline(
 def _write_manifest(result: PipelineResult) -> None:
     manifest = {
         "denoising_mode": result.denoising_mode,
+        "pe_mode": result.pe_mode,
+        "topup_applied": result.topup_applied,
         "pe_profile": result.pe_profile,
         "ap_pe_row": result.ap_pe_row,
         "pa_pe_row": result.pa_pe_row,

@@ -6,7 +6,7 @@
     "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
     "vendor": "neurodesk",
     "information": {
-      "en": "OpenRecon DWI preprocessing pipeline (MRtrix3 + FSL TOPUP/EDDY + ANTs N4) that dynamically selects magnitude-only MP-PCA denoising or complex (magnitude + phase) MP-PCA denoising from incoming MRD series, followed by Gibbs unringing, susceptibility/eddy correction, bias correction, DTI metrics (FA, MD, DEC, median b0, mask), and SSST-CSD. Research use only. See OpenReconREADME.md for details."
+      "en": "OpenRecon DWI preprocessing pipeline (MRtrix3 + FSL TOPUP/EDDY + ANTs N4) that dynamically selects magnitude-only or complex (magnitude + phase) MP-PCA denoising, runs dual-PE TOPUP + EDDY when opposite polarities arrive, and automatically falls back to single-PE EDDY (skipping TOPUP) when only one PE polarity arrives. Research use only. See OpenReconREADME.md for details."
     },
     "id": "dwipreproc",
     "regulatory_information": {
@@ -100,13 +100,25 @@
         {
           "id": "reference",
           "name": {
-            "en": "Reference (0 1 0 0.050 / 0 -1 0 0.050)"
+            "en": "Reference acqparams (Auto dual/single PE)"
           }
         },
         {
           "id": "metadata",
           "name": {
-            "en": "From MRD metadata"
+            "en": "MRD metadata acqparams (Auto dual/single PE)"
+          }
+        },
+        {
+          "id": "reference_single",
+          "name": {
+            "en": "Reference acqparams (Force single PE, skip TOPUP)"
+          }
+        },
+        {
+          "id": "metadata_single",
+          "name": {
+            "en": "MRD metadata acqparams (Force single PE, skip TOPUP)"
           }
         }
       ],

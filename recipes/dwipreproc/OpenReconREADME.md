@@ -4,23 +4,28 @@ OpenRecon image-to-image DWI preprocessing application combining **MRtrix3**, **
 
 > **Research use only.** Not cleared for clinical or diagnostic use.
 
-## Dynamic Magnitude vs. Complex Denoising
+## Dynamic Magnitude vs. Complex Denoising & Single-PE Fallback
 
-The server buffers all incoming reconstructed MRD images for the transaction and automatically selects the denoising pipeline:
+The server buffers all incoming reconstructed MRD images for the transaction and automatically selects both the denoising path and dual-PE vs. single-PE mode:
 
-| Received input series | Selected denoising path |
+| Received input series | Selected path |
 | --- | --- |
-| AP magnitude + PA (reverse-PE) magnitude | **Magnitude-only MP-PCA denoising** (`mrconvert` -> `dwidenoise`) on both acquisitions |
-| AP magnitude + PA magnitude + complete AP phase + complete PA phase | **Complex MP-PCA denoising** (`mrcalc mag phase pi 4096 -div -mult -polar` -> `dwidenoise -noise` -> `mrcalc -abs`) on both acquisitions |
-| Phase present for only one polarity or missing slices/volumes | Rejected with an actionable incomplete-phase error |
-| AP only (missing reverse-PE PA) | Rejected in full OpenRecon mode (supported with `--stop-after denoise` in the standalone CLI) |
+| AP magnitude + PA (reverse-PE) magnitude | **Dual-PE magnitude-only MP-PCA denoising** (`mrconvert` -> `dwidenoise`) + `topup` + `eddy --topup` |
+| AP magnitude + PA magnitude + complete AP phase + complete PA phase | **Dual-PE complex MP-PCA denoising** (`mrcalc mag phase pi 4096 -div -mult -polar` -> `dwidenoise -noise` -> `mrcalc -abs`) + `topup` + `eddy --topup` |
+| Single-PE magnitude only (no reverse-PE PA) | **Single-PE fallback**: magnitude-only MP-PCA denoising -> `mrdegibbs` -> skip `topup` -> mean b=0 `bet` mask -> `eddy` (without `--topup`) -> N4 bias, DTI, CSD |
+| Single-PE magnitude + matching phase (no reverse-PE PA) | **Single-PE fallback**: complex MP-PCA denoising -> `mrdegibbs` -> skip `topup` -> mean b=0 `bet` mask -> `eddy` (without `--topup`) -> N4 bias, DTI, CSD |
+| Dual-PE with phase present for only one polarity or missing slices/volumes | Rejected with an actionable incomplete-phase error |
+
+Siemens inline derived maps (`ADC`, `TRACEW`, `EXP`, `ColFA`, `TENSOR`, `FA`) are skipped automatically when source DWI series are present.
+
+Phase series classification follows QSMxT's scanner-tested precedence (`IMTYPE_PHASE`, then `ComplexImageComponent` / `ImageTypeValue3` / `ImageType` / `_Pha` series name, then `IMTYPE_MAGNITUDE`). Phase scaling auto-detects both unsigned 12-bit Siemens phase (`0..4095`, 4096 counts per `2*pi`, matching QSMxT) and signed Siemens ICE phase (`-4096..+4096`, `4096 = pi`, matching `b0mapromeo`), as well as wrapped radians.
 
 ## Pipeline Stages
 
 1. **Dynamic denoising** (MRtrix3 `dwidenoise` - magnitude or complex)
 2. **Gibbs ringing removal** (MRtrix3 `mrdegibbs`) + FSL gradient reattachment
-3. **Susceptibility distortion correction** (FSL `topup` using `b02b0_1.cnf`)
-4. **Eddy current & motion correction** (FSL `eddy_cpu diffusion --data_is_shelled --repol`)
+3. **Susceptibility distortion correction** (FSL `topup` using `b02b0_1.cnf`; skipped automatically in single-PE fallback)
+4. **Eddy current & motion correction** (FSL `eddy_cpu diffusion --data_is_shelled --repol`, with `--topup` in dual-PE mode or mean b=0 `bet` mask without `--topup` in single-PE mode)
 5. **Eddy QC & post-eddy dilated brain masking** (`bet`, `eddy_quad`, `fslmaths`)
 6. **N4 bias-field correction** (MRtrix3 `dwibiascorrect ants` with ANTs `N4BiasFieldCorrection`)
 7. **Final brain mask & median b=0 extraction** (`dwi2mask`, 2D morphological fill, `mrmath median`)
@@ -29,8 +34,13 @@ The server buffers all incoming reconstructed MRD images for the transaction and
 
 ## Acquisition Parameter Profiles (`peprofile`)
 
-- `reference` *(default)*: Uses `0 1 0 0.050` (AP) and `0 -1 0 0.050` (PA) to match the offline reference workflow exactly. Any discrepancy against incoming MRD metadata is recorded in `OpenReconMetadataPEDiscrepancy`.
-- `metadata`: Derives acquisition rows directly from `PhaseEncodingDirection` and `TotalReadoutTime` (or `EffectiveEchoSpacing * (ReconMatrixPE - 1)`).
+- `reference` *(default)*: Auto dual/single PE using `0 1 0 0.050` (AP) and `0 -1 0 0.050` (PA) to match the offline reference workflow exactly. Any discrepancy against incoming MRD metadata is recorded in `OpenReconMetadataPEDiscrepancy`.
+- `metadata`: Auto dual/single PE deriving acquisition rows directly from `PhaseEncodingDirection` and `TotalReadoutTime` (or `EffectiveEchoSpacing * (ReconMatrixPE - 1)`).
+- `reference_single` / `metadata_single`: Force single-PE mode (skip `topup` even if reverse-PE data are present).
+
+## Diagnostics & Logging
+
+Every OpenRecon run writes a PHI-free diagnostic summary to both `/tmp/python-ismrmrd-server.log` and `OpenRecon.utr` before validation/assembly, including incoming series indices, MRD counters, geometry vectors, pixel distributions (`min/p1/p50/p99/max`), whitelisted `IceMiniHead` diffusion/PE tags, resolved phase scaling, selected PE/denoising modes, per-stage elapsed times, and output quantization ranges/clipped counts.
 
 ## Scanner Outputs
 
