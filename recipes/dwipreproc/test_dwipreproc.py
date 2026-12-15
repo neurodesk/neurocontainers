@@ -214,8 +214,139 @@ def test_reject_incomplete_phase_and_missing_pa(tmp_path: Path) -> None:
         ap_only,
     )
     imgs2, xml2 = _read_all_images(ap_only)
+    # Default pe_mode='auto' activates single-PE fallback cleanly
+    ds_single = assemble_mrd_dataset(imgs2, xml2)
+    assert ds_single.pe_mode == "single"
+    assert ds_single.pa_mag is None
+    assert ds_single.use_phase is False
+    assert "single_pe_fallback_no_pa_series" in ds_single.warnings
+    sp_paths = ds_single.write_nifti_inputs(tmp_path / "sp_mag_inputs")
+    assert "dmri" in sp_paths and "rgpm" not in sp_paths
+
+    # Explicit pe_mode='dual' still requires reverse-PE PA
     with pytest.raises(ValueError, match="reverse phase-encoding"):
-        assemble_mrd_dataset(imgs2, xml2)
+        assemble_mrd_dataset(imgs2, xml2, pe_mode="dual")
+
+    # Single-PE complex (AP mag + AP phase, no PA)
+    ap_only_cx = tmp_path / "ap_only_cx.h5"
+    convert_series_to_mrd(
+        [
+            SeriesSpec(files["ap_mag"], 53, "magnitude", "ap", files["ap_bval"], files["ap_bvec"], files["ap_json"]),
+            SeriesSpec(files["ap_ph"], 55, "phase", "ap", files["ap_bval"], files["ap_bvec"]),
+        ],
+        ap_only_cx,
+    )
+    imgs3, xml3 = _read_all_images(ap_only_cx)
+    ds_single_cx = assemble_mrd_dataset(imgs3, xml3)
+    assert ds_single_cx.pe_mode == "single"
+    assert ds_single_cx.pa_mag is None
+    assert ds_single_cx.use_phase is True
+    assert ds_single_cx.ap_phase is not None and ds_single_cx.pa_phase is None
+    sp_cx_paths = ds_single_cx.write_nifti_inputs(tmp_path / "sp_cx_inputs")
+    assert "dmri_ph" in sp_cx_paths and "rgpm" not in sp_cx_paths and "rgpm_ph" not in sp_cx_paths
+
+
+def test_single_pe_unlabeled_pa_promotion_and_force_single(tmp_path: Path) -> None:
+    files = _make_dataset_files(tmp_path)
+
+    # Standalone series with no AP/PA role tokens and no PE metadata
+    unlabeled_h5 = tmp_path / "unlabeled.h5"
+    convert_series_to_mrd(
+        [
+            SeriesSpec(files["ap_mag"], 10, "magnitude", "ap", files["ap_bval"], files["ap_bvec"]),
+        ],
+        unlabeled_h5,
+    )
+    imgs, xml = _read_all_images(unlabeled_h5)
+    for im in imgs:
+        meta = ismrmrd.Meta.deserialize(im.attribute_string)
+        meta.pop("OpenReconAcquisitionRole", None)
+        meta["SeriesDescription"] = "ep2d_diff_mddw_b1000"
+        im.attribute_string = meta.serialize()
+    ds = assemble_mrd_dataset(imgs, xml)
+    assert ds.pe_mode == "single"
+    assert ds.ap_mag.series_index == 10
+
+    # Standalone PA-labeled scan gets promoted to primary slot in single-PE fallback
+    pa_only_h5 = tmp_path / "pa_only.h5"
+    convert_series_to_mrd(
+        [
+            SeriesSpec(files["ap_mag"], 20, "magnitude", "pa", files["ap_bval"], files["ap_bvec"], files["pa_json"]),
+        ],
+        pa_only_h5,
+    )
+    imgs_pa, xml_pa = _read_all_images(pa_only_h5)
+    ds_pa = assemble_mrd_dataset(imgs_pa, xml_pa)
+    assert ds_pa.pe_mode == "single"
+    assert ds_pa.ap_mag.series_index == 20
+    assert ds_pa.pa_mag is None
+
+    # Force single-PE even when both AP and PA arrive
+    dual_h5 = tmp_path / "dual.h5"
+    convert_series_to_mrd(
+        [
+            SeriesSpec(files["ap_mag"], 53, "magnitude", "ap", files["ap_bval"], files["ap_bvec"], files["ap_json"]),
+            SeriesSpec(files["pa_mag"], 54, "magnitude", "pa", files["pa_bval"], files["pa_bvec"], files["pa_json"]),
+        ],
+        dual_h5,
+    )
+    imgs_dual, xml_dual = _read_all_images(dual_h5)
+    ds_forced = assemble_mrd_dataset(imgs_dual, xml_dual, pe_mode="single")
+    assert ds_forced.pe_mode == "single"
+    assert ds_forced.ap_mag.series_index == 53
+    assert ds_forced.pa_mag is None
+
+
+def test_qsmxt_style_phase_classification_derived_filter_and_diagnostics(tmp_path: Path) -> None:
+    from dwi_mrd import classify_component_detailed, summarize_mrd_stream
+
+    files = _make_dataset_files(tmp_path)
+    cx_h5 = tmp_path / "scanner_like.h5"
+    convert_series_to_mrd(
+        [
+            SeriesSpec(files["ap_mag"], 53, "magnitude", "ap", files["ap_bval"], files["ap_bvec"], files["ap_json"]),
+            SeriesSpec(files["ap_ph"], 55, "phase", "ap", files["ap_bval"], files["ap_bvec"]),
+            SeriesSpec(files["pa_mag"], 99, "magnitude", "pa", files["pa_bval"], files["pa_bvec"], files["pa_json"]),
+        ],
+        cx_h5,
+        phase_repr="siemens",
+    )
+    imgs, xml = _read_all_images(cx_h5)
+    # Simulate Siemens scanner leaving image_type=IMTYPE_MAGNITUDE on phase with ImageTypeValue3=P / _Pha
+    # and injecting an inline derived ADC series (99).
+    for im in imgs:
+        sidx = int(im.getHead().image_series_index)
+        meta = ismrmrd.Meta.deserialize(im.attribute_string)
+        if sidx == 55:
+            head = im.getHead()
+            head.image_type = ismrmrd.IMTYPE_MAGNITUDE
+            im.setHead(head)
+            meta.pop("ComplexImageComponent", None)
+            meta.pop("ImageType", None)
+            meta["ImageTypeValue3"] = "P"
+            meta["SeriesDescription"] = "dMRI_AP_Pha"
+            im.attribute_string = meta.serialize()
+        elif sidx == 99:
+            meta["ImageType"] = "DERIVED\\PRIMARY\\DIFFUSION\\ADC"
+            meta["SeriesDescription"] = "dMRI_AP_ADC"
+            im.attribute_string = meta.serialize()
+
+    ph_img = next(im for im in imgs if int(im.getHead().image_series_index) == 55)
+    comp, reason = classify_component_detailed(ph_img, get_meta(ph_img), {})
+    assert comp == "phase"
+    assert "overriding IMTYPE_MAGNITUDE" in reason
+
+    diag_lines = summarize_mrd_stream(imgs, xml, {})
+    joined = "\n".join(diag_lines)
+    assert "series=55" in joined and "comp=phase" in joined
+    assert "series=99" in joined and "derived=ADC" in joined
+    assert "pixels=(min=" in joined
+
+    ds = assemble_mrd_dataset(imgs, xml)
+    assert ds.pe_mode == "single"
+    assert ds.use_phase is True
+    assert ds.ap_phase is not None and ds.ap_phase.phase_units_resolved == "siemens"
+    assert any("skipped_derived_series:99:ADC" in w for w in ds.warnings)
 
 
 def test_phase_normalization_avoids_double_rescale() -> None:
@@ -324,6 +455,13 @@ def test_settings_and_legacy_cli_flags() -> None:
     assert settings["senddwi"] is True
     assert settings["threads"] == 2
     assert settings["sendfa"] is True
+    assert settings["peprofile"] == "reference"
+    assert settings["pemode"] == "auto"
+
+    sp_settings = _parse_settings({"parameters": {"peprofile": "metadata_single"}})
+    assert sp_settings["peprofile"] == "metadata"
+    assert sp_settings["pemode"] == "single"
+
     assert _normalize_legacy_flags(["-dmri", "a.nii.gz", "-rgpm_ph", "b.nii.gz", "-stop", "eddy"]) == [
         "--dmri",
         "a.nii.gz",

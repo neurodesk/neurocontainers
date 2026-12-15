@@ -1,5 +1,5 @@
 name: dwipreproc
-version: 0.1.0
+version: 0.2.0
 
 tests:
   - name: CLI version and help

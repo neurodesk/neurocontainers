@@ -32,7 +32,12 @@ except ImportError:  # pragma: no cover - unit tests outside python-ismrmrd-serv
 
     constants = _FallbackConstants()
 
-from dwi_mrd import assemble_mrd_dataset
+from dwi_mrd import (
+    _format_bval_summary,
+    assemble_mrd_dataset,
+    get_meta,
+    summarize_mrd_stream,
+)
 from dwi_outputs import build_output_batches
 from dwi_pipeline import (
     DEFAULT_B0_CNF,
@@ -43,7 +48,7 @@ from dwi_pipeline import (
 )
 
 LOGGER = logging.getLogger("dwipreproc")
-VERSION = os.environ.get("OPENRECON_SOFTWARE_VERSION", "0.1.0")
+VERSION = os.environ.get("OPENRECON_SOFTWARE_VERSION", "0.2.0")
 
 
 def _parse_bool(value: Any, default: bool) -> bool:
@@ -92,9 +97,35 @@ def _parse_settings(config: Any) -> dict[str, Any]:
     else:
         eddy_seed = int(eddy_seed_raw)
 
+    raw_peprofile = str(params.get("peprofile", "reference")).strip().lower()
+    inferred_pemode = "auto"
+    if raw_peprofile == "reference_single":
+        peprofile = "reference"
+        inferred_pemode = "single"
+    elif raw_peprofile == "metadata_single":
+        peprofile = "metadata"
+        inferred_pemode = "single"
+    elif raw_peprofile == "reference_dual":
+        peprofile = "reference"
+        inferred_pemode = "dual"
+    elif raw_peprofile == "metadata_dual":
+        peprofile = "metadata"
+        inferred_pemode = "dual"
+    else:
+        peprofile = raw_peprofile
+
+    explicit_pemode = params.get("pemode", os.environ.get("DWIPREPROC_PE_MODE"))
+    pemode = (
+        str(explicit_pemode).strip().lower()
+        if explicit_pemode not in (None, "")
+        else inferred_pemode
+    )
+
     return {
         "phaseunits": str(params.get("phaseunits", "auto")).strip().lower(),
-        "peprofile": str(params.get("peprofile", "reference")).strip().lower(),
+        "peprofile": peprofile,
+        "peprofile_raw": raw_peprofile,
+        "pemode": pemode,
         "apseries": _parse_int(params.get("apseries"), -1),
         "paseries": _parse_int(params.get("paseries"), -1),
         "apphaseseries": _parse_int(params.get("apphaseseries"), -1),
@@ -114,6 +145,12 @@ def _parse_settings(config: Any) -> dict[str, Any]:
 
 
 def _send_log(connection: Any, level: Any, message: str) -> None:
+    if level == constants.MRD_LOGGING_ERROR:
+        LOGGER.error(message)
+    elif level == constants.MRD_LOGGING_WARNING:
+        LOGGER.warning(message)
+    else:
+        LOGGER.info(message)
     if hasattr(connection, "send_logging"):
         connection.send_logging(level, message)
 
@@ -124,11 +161,14 @@ def process(connection: Any, config: Any, metadata: Any) -> None:
     retain_path: Path | None = None
     try:
         settings = _parse_settings(config)
+        public_params = {
+            k: v for k, v in settings.items() if k not in ("retainworkdir",)
+        }
         _send_log(
             connection,
             constants.MRD_LOGGING_INFO,
-            f"dwipreproc runtime version={VERSION} peprofile={settings['peprofile']} "
-            f"phaseunits={settings['phaseunits']} threads={settings['threads']}",
+            f"dwipreproc runtime version={VERSION} config_type={type(config).__name__} "
+            f"settings={json.dumps(public_params, sort_keys=True)}",
         )
 
         images: list[Any] = []
@@ -147,19 +187,37 @@ def process(connection: Any, config: Any, metadata: Any) -> None:
             "apphaseseries": settings["apphaseseries"],
             "paphaseseries": settings["paphaseseries"],
         }
+
+        # Log complete PHI-free incoming MRD stream inventory BEFORE assembly/validation
+        # so scanner integration logs always capture series IDs, phase ranges, counters,
+        # geometry, and IceMiniHead diffusion tags even if an acquisition fails validation.
+        for diag_line in summarize_mrd_stream(images, metadata, series_overrides):
+            _send_log(connection, constants.MRD_LOGGING_INFO, diag_line)
+
         dataset = assemble_mrd_dataset(
             images,
             metadata,
             phase_units=settings["phaseunits"],
             series_overrides=series_overrides,
+            pe_mode=settings["pemode"],
         )
         mode = "complex" if dataset.use_phase else "magnitude"
+        pa_shape_str = str(dataset.pa_mag.voxels.shape) if dataset.pa_mag is not None else "None"
+        ap_bvecs_sample = (
+            [[round(float(x), 4) for x in dataset.ap_mag.bvecs_fsl[:, i]] for i in range(min(3, dataset.ap_mag.bvecs_fsl.shape[1]))]
+            if dataset.ap_mag.bvecs_fsl is not None
+            else []
+        )
         _send_log(
             connection,
             constants.MRD_LOGGING_INFO,
-            f"dwipreproc detected mode={mode} "
-            f"ap_shape={dataset.ap_mag.voxels.shape} pa_shape={dataset.pa_mag.voxels.shape} "
-            f"input_series={sorted(dataset.input_series_indices)}",
+            f"dwipreproc assembled mode={mode} pe_mode={dataset.pe_mode} "
+            f"ap_series={dataset.ap_mag.series_index} ap_shape={dataset.ap_mag.voxels.shape} "
+            f"ap_bvals=({_format_bval_summary(dataset.ap_mag.bvals)}) ap_bvecs_first3={ap_bvecs_sample} "
+            f"pa_series={dataset.pa_mag.series_index if dataset.pa_mag is not None else None} pa_shape={pa_shape_str} "
+            f"phase_units_resolved={dataset.ap_phase.phase_units_resolved if dataset.ap_phase is not None else 'none'} "
+            f"ap_meta_pe={dataset.ap_metadata_pe_row} pa_meta_pe={dataset.pa_metadata_pe_row} "
+            f"warnings={list(dataset.warnings)} input_series={sorted(dataset.input_series_indices)}",
         )
 
         if settings["retainworkdir"]:
@@ -177,10 +235,10 @@ def process(connection: Any, config: Any, metadata: Any) -> None:
         ap_pe_row = None
         pa_pe_row = None
         if settings["peprofile"] == "reference":
-            for label, pe_dir in (
-                ("AP", dataset.ap_mag.pe_direction),
-                ("PA", dataset.pa_mag.pe_direction),
-            ):
+            pe_checks = [("AP", dataset.ap_mag.pe_direction)]
+            if dataset.pa_mag is not None:
+                pe_checks.append(("PA", dataset.pa_mag.pe_direction))
+            for label, pe_dir in pe_checks:
                 if pe_dir is not None and not pe_dir.lower().startswith("j"):
                     raise ValueError(
                         f"peprofile='reference' assumes column (j/j-) phase encoding, but {label} "
@@ -188,7 +246,12 @@ def process(connection: Any, config: Any, metadata: Any) -> None:
                         "Use peprofile='metadata' for non-j phase-encoding axes."
                     )
         elif settings["peprofile"] == "metadata":
-            if not dataset.ap_metadata_pe_row or not dataset.pa_metadata_pe_row:
+            if not dataset.ap_metadata_pe_row:
+                raise ValueError(
+                    "peprofile='metadata' requires PhaseEncodingDirection and TotalReadoutTime "
+                    "on the primary DWI acquisition."
+                )
+            if dataset.pa_mag is not None and not dataset.pa_metadata_pe_row:
                 raise ValueError(
                     "peprofile='metadata' requires PhaseEncodingDirection and TotalReadoutTime "
                     "on both AP and PA acquisitions."
@@ -202,14 +265,15 @@ def process(connection: Any, config: Any, metadata: Any) -> None:
             dmri_path=input_paths["dmri"],
             bval_path=input_paths["bval"],
             bvec_path=input_paths["bvec"],
-            rgpm_path=input_paths["rgpm"],
-            rgpm_bval_path=input_paths["rgpm_bval"],
-            rgpm_bvec_path=input_paths["rgpm_bvec"],
+            rgpm_path=input_paths.get("rgpm"),
+            rgpm_bval_path=input_paths.get("rgpm_bval"),
+            rgpm_bvec_path=input_paths.get("rgpm_bvec"),
             dmri_ph_path=input_paths.get("dmri_ph"),
             rgpm_ph_path=input_paths.get("rgpm_ph"),
             out_dir=output_dir,
             b0_cnf_path=DEFAULT_B0_CNF,
             pe_profile=settings["peprofile"],
+            pe_mode=dataset.pe_mode,
             ap_pe_row=ap_pe_row,
             pa_pe_row=pa_pe_row,
             threads=cpu_budget(settings["threads"]),
@@ -218,12 +282,13 @@ def process(connection: Any, config: Any, metadata: Any) -> None:
 
         result = run_pipeline(
             pipe_cfg,
-            progress=lambda msg: _send_log(connection, constants.MRD_LOGGING_INFO, msg),
+            progress=(
+                lambda msg: connection.send_logging(constants.MRD_LOGGING_INFO, msg)
+                if hasattr(connection, "send_logging")
+                else None
+            ),
         )
 
-        public_params = {
-            k: v for k, v in settings.items() if k not in ("retainworkdir",)
-        }
         batches = build_output_batches(
             dataset,
             result,
@@ -237,22 +302,30 @@ def process(connection: Any, config: Any, metadata: Any) -> None:
             send_dec=settings["senddec"],
         )
         for product_name, frames in batches:
+            f0 = frames[0]
+            m0 = get_meta(f0)
+            vmin = min(int(frame.data.min()) for frame in frames)
+            vmax = max(int(frame.data.max()) for frame in frames)
             _send_log(
                 connection,
                 constants.MRD_LOGGING_INFO,
                 f"dwipreproc sending product={product_name} frames={len(frames)} "
-                f"series_index={frames[0].getHead().image_series_index}",
+                f"series_index={f0.getHead().image_series_index} dtype={f0.data.dtype} "
+                f"stored_range=[{vmin},{vmax}] slope={m0.get('RescaleSlope')} "
+                f"intercept={m0.get('RescaleIntercept')} window=({m0.get('WindowCenter')},{m0.get('WindowWidth')}) "
+                f"clipped={m0.get('OpenReconClippedVoxels')}",
             )
             connection.send_image(frames)
 
         _send_log(
             connection,
             constants.MRD_LOGGING_INFO,
-            f"dwipreproc complete mode={result.denoising_mode} timings={result.stage_timings}",
+            f"dwipreproc complete mode={result.denoising_mode} pe_mode={result.pe_mode} "
+            f"topup_applied={result.topup_applied} warnings={result.warnings} "
+            f"timings={result.stage_timings}",
         )
     except Exception:
         message = traceback.format_exc()
-        LOGGER.error(message)
         _send_log(connection, constants.MRD_LOGGING_ERROR, message)
     finally:
         if temp_dir is not None and temp_dir.exists():
@@ -327,6 +400,12 @@ def main(argv: list[str] | None = None) -> int:
         default="reference",
         help="Acquisition parameter profile (default: reference)",
     )
+    parser.add_argument(
+        "--pe-mode",
+        choices=("auto", "dual", "single"),
+        default="auto",
+        help="Phase-encoding mode: auto (dual with single-PE fallback), dual (require -rgpm), or single (skip TOPUP)",
+    )
     parser.add_argument("--ap-pe-row", default=None, help="Explicit AP acqparams row (e.g. '0 -1 0 0.0393245')")
     parser.add_argument("--pa-pe-row", default=None, help="Explicit PA acqparams row (e.g. '0 1 0 0.0393245')")
     parser.add_argument("--threads", type=int, default=4, help="Maximum processing threads (default: 4)")
@@ -381,6 +460,7 @@ def main(argv: list[str] | None = None) -> int:
         out_dir=out_dir,
         b0_cnf_path=Path(args.b0_cnf).resolve(),
         pe_profile=args.pe_profile,
+        pe_mode=args.pe_mode,
         ap_pe_row=args.ap_pe_row,
         pa_pe_row=args.pa_pe_row,
         threads=args.threads,
@@ -394,10 +474,13 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(
             {
                 "denoising_mode": res.denoising_mode,
+                "pe_mode": res.pe_mode,
+                "topup_applied": res.topup_applied,
                 "pe_profile": res.pe_profile,
                 "threads": res.threads,
                 "eddy_seed": res.eddy_seed,
                 "out_dir": str(res.out_dir),
+                "warnings": res.warnings,
                 "stage_timings": res.stage_timings,
             },
             indent=2,
