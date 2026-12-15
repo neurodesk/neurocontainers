@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "dwipreproc 0.1.0": {
+      "version": "20261214",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "diffusion imaging",
+    "image reconstruction",
+    "image registration"
+  ]
+}
