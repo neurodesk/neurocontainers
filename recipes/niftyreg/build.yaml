@@ -1,5 +1,5 @@
 name: niftyreg
-version: 2.1.2
+version: "2.1.3"
 
 copyright:
   - license: BSD-3-Clause
@@ -10,7 +10,7 @@ architectures:
   - aarch64
 
 variables:
-  upstream_version: "2.1.2"
+  upstream_version: "2.1.3"
 
 auto_update:
   method: sources
