@@ -7,6 +7,12 @@ architectures:
 copyright:
   - license: BSD-2-Clause
     url: https://github.com/cdrake/neurovue/blob/v{{ context.upstream_version }}/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/cdrake/neuroflow/blob/v{{ context.neuroflow_version }}/LICENSE-APACHE
+  - license: Apache-2.0
+    url: https://github.com/cdrake/neuroflow-spec/blob/{{ context.neuroflow_spec_commit }}/LICENSE-APACHE
+  - license: BSD-3-Clause
+    url: https://github.com/apptainer/apptainer/blob/v{{ context.apptainer_version }}/LICENSE.md
 
 variables:
   upstream_version: "0.2.14"
@@ -38,6 +44,7 @@ auto_update:
     repo: cdrake/neurovue
     asset: neurovue-web-{version}-linux-x86_64.tar.gz
     version_regex: v?(?P<version>\d+\.\d+\.\d+)
+    include_prereleases: true
     target:
       variable: upstream_version
       value: version
@@ -195,7 +202,7 @@ files:
       # runs the tool in its own Apptainer container from CVMFS.
       neurodesk_containers=/cvmfs/neurodesk.ardc.edu.au/containers
       for module in ${NEUROVUE_NEURODESK_MODULES:-fsl ants freesurfer}; do
-        dir=$(ls -d "$neurodesk_containers/${module}_"[0-9]* 2>/dev/null | sort -V | tail -n 1 || true)
+        dir=$(ls -d "$neurodesk_containers/${module}_"[0-9]* "$neurodesk_containers/${module}_v"[0-9]* 2>/dev/null | grep -v '_arm64_' | sort -V | tail -n 1 || true)
         if [ -n "$dir" ]; then PATH="$PATH:$dir"; fi
       done
       export PATH
