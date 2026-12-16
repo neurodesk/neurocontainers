@@ -1,12 +1,12 @@
 variables:
-  upstream_version: "1.11.0"
+  upstream_version: "1.12.0"
   traits_version: 6.4.3
-  libmamba_version: 1.5.8
-  vscode_version: "1.144.0"
-  vscode_sha256: "b8fbff92d8d95908990eed0acf004c980f29003725469e794ddbd017ea511a20"
+  libmamba_version: "1.5.12"
+  vscode_version: "1.151.0"
+  vscode_sha256: "052130651145c4e2d1fb95b56af56712cdba64059d3fba89025f3feb8b08cfd4"
 
 name: nipype
-version: "1.11.0"
+version: "1.12.0"
 
 copyright:
   - license: Apache-2.0

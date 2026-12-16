@@ -5,8 +5,8 @@
 # and facilitates interaction between these packages within a single workflow.
 
 name: nipype
-version: "1.11.0"
-upstream_version: "1.11.0"
+version: "1.12.0"
+upstream_version: "1.12.0"
 
 required_files:
   - dataset: ds000001
