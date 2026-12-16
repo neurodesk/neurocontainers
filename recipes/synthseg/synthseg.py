@@ -18,7 +18,6 @@ import ismrmrd
 import nibabel as nib
 import numpy as np
 import numpy.fft as fft
-import scipy.ndimage as ndi
 
 import constants
 import mrdhelper
@@ -50,9 +49,6 @@ SYNTHSEG_SEGMENT_POSTPROCESSING_CHILD_ROLE_META_KEY = "SegmentPostProcessingChil
 SYNTHSEG_SEGMENT_SOURCE_GEOMETRY_META_KEY = "SegmentSourceGeometry"
 SYNTHSEG_SEGMENT_SOURCE_IMAGE_HEADER_META_KEY = "SegmentSourceImageHeader"
 SYNTHSEG_SEGMENT_OUTPUT_GEOMETRY_META_KEY = "SegmentOutputGeometry"
-SYNTHSEG_REFORMAT_ORIENTATION_META_KEY = "SynthSegReformatOrientation"
-SYNTHSEG_REFORMAT_SLICE_INDEX_META_KEY = "SynthSegReformatSliceIndex"
-SYNTHSEG_REFORMAT_SLICE_COUNT_META_KEY = "SynthSegReformatSliceCount"
 LABEL_PRODUCTS = ("synthseg", "desikan", "glasser_approx")
 BRAINQUANT_PRODUCT = "brainquant"
 OUTPUT_PRODUCTS = LABEL_PRODUCTS + (BRAINQUANT_PRODUCT,)
@@ -115,8 +111,6 @@ OPENRECON_DEFAULTS = {
     "ssvolumes": "none",
     "ssqc": False,
     "sssegmentheader": True,
-    "ssreslicesagittal": False,
-    "ssreslicecoronal": False,
     "ssquantage": 0,
 }
 OPENRECON_DEFAULT_TEST_CONFIG = {
@@ -1483,29 +1477,17 @@ def _build_synthseg_grouping(source_parent_grouping, fallback_series_name, suffi
     return grouping
 
 
-def _build_openrecon_output_identity(source_identity, orientation=None, series_index=None, *, product="synthseg"):
+def _build_openrecon_output_identity(source_identity, series_index=None, *, product="synthseg"):
     if product not in OUTPUT_PRODUCTS:
         raise ValueError(f"Unknown output product {product!r}")
-    orientation = _first_non_empty_text(orientation).lower()
-    base_series_description = _build_synthseg_series_name(
+    series_description = _build_synthseg_series_name(
         source_identity.get("series_description", ""),
         product=product,
     )
-    base_grouping = _build_synthseg_grouping(
+    grouping = _build_synthseg_grouping(
         source_identity.get("parent_grouping", ""),
-        fallback_series_name=base_series_description,
+        fallback_series_name=series_description,
         product=product,
-    )
-    series_description = (
-        f"{base_series_description}_{orientation}"
-        if orientation
-        else base_series_description
-    )
-    grouping = f"{base_grouping}_{orientation}" if orientation else base_grouping
-    image_comment = (
-        f"{product}_{orientation}"
-        if orientation
-        else product
     )
     identity = {
         "series_description": series_description,
@@ -1513,7 +1495,7 @@ def _build_openrecon_output_identity(source_identity, orientation=None, series_i
         "grouping": grouping,
         "display_token": product,
         "type_token": product.upper(),
-        "image_comment": image_comment,
+        "image_comment": product,
     }
     if series_index is not None:
         identity["series_index"] = int(series_index)
@@ -1627,7 +1609,6 @@ def _stamp_synthseg_output_image(
     original_passthrough_identity=False,
     segment_scanner_postprocessing=True,
     segment_scanner_mip_processing=False,
-    source_geometry_header_from_output_index=False,
 ):
     source_meta = _copy_meta(_meta_from_image(source_image))
     header = image.getHead()
@@ -1636,15 +1617,11 @@ def _stamp_synthseg_output_image(
         source_image_header_identity or segment_source_geometry_identity
     )
     if source_geometry_identity:
-        if source_geometry_header_from_output_index:
-            header.image_index = int(output_index) + 1
-            header.slice = int(output_index)
-        else:
-            header.image_index = _source_geometry_header_image_index(
-                source_image,
-                output_index,
-            )
-            header.slice = _source_geometry_header_slice(source_image, output_index)
+        header.image_index = _source_geometry_header_image_index(
+            source_image,
+            output_index,
+        )
+        header.slice = _source_geometry_header_slice(source_image, output_index)
     else:
         header.image_index = int(output_index) + 1
         header.slice = int(output_index)
@@ -1953,11 +1930,36 @@ def _meta_vector(values):
     return [f"{float(value):.18f}" for value in values]
 
 
+def _source_geometry_signature(image):
+    header = image.getHead()
+    shape = np.asarray(image.data).shape
+    inplane_yx = tuple(int(value) for value in shape[-2:]) if len(shape) >= 2 else ()
+    return (
+        _header_vector(header, "position"),
+        _header_vector(header, "read_dir"),
+        _header_vector(header, "phase_dir"),
+        _header_vector(header, "slice_dir"),
+        _header_vector(header, "field_of_view"),
+        inplane_yx,
+    )
+
+
+def _source_geometry_matches(output_sig, source_sig, atol=1e-3):
+    if output_sig[5] != source_sig[5]:
+        return False
+    return all(
+        np.allclose(output_vec, source_vec, atol=atol, rtol=0.0)
+        for output_vec, source_vec in zip(output_sig[:5], source_sig[:5])
+    )
+
+
 def _validate_synthseg_output_contract(
     images,
     source_series_indices,
     source_identity,
     context,
+    *,
+    source_images=None,
 ):
     # This runs before any send. Raising here makes OpenRecon log the error and
     # close cleanly instead of partially returning images with unsafe identity.
@@ -1980,6 +1982,7 @@ def _validate_synthseg_output_contract(
     seen_sop_uids = {}
     series_identity = {}
     series_by_uid = {}
+    source_geometry_series = {}
     for index, image in enumerate(_as_image_list(images)):
         header = image.getHead()
         series_index = int(getattr(header, "image_series_index", 0))
@@ -2500,6 +2503,41 @@ def _validate_synthseg_output_contract(
                     f"image_series_index {previous_series} and {series_index}"
                 )
 
+        if (
+            keep_image_geometry == 1
+            or _is_synthseg_source_geometry_output(meta_obj)
+            or _is_synthseg_source_image_header_output(meta_obj)
+        ):
+            source_geometry_series.setdefault(series_index, []).append((index, image))
+
+    if source_images is not None:
+        # Compare each source-geometry output slice 1-to-1 against its
+        # corresponding ordered source slice's MRD header geometry and pixel
+        # shape (IceMiniHead geometry is preserved by stamping each slice from
+        # its own source image).
+        source_signatures = [
+            _source_geometry_signature(source_image)
+            for source_image in _as_image_list(source_images)
+        ]
+        expected_count = len(source_signatures)
+        for series_index, series_entries in source_geometry_series.items():
+            if len(series_entries) != expected_count:
+                errors.append(
+                    f"series {series_index}: source-geometry output has "
+                    f"{len(series_entries)} image(s), expected {expected_count} "
+                    "to match source"
+                )
+            for series_pos, (index, image) in enumerate(series_entries[:expected_count]):
+                output_sig = _source_geometry_signature(image)
+                if not _source_geometry_matches(output_sig, source_signatures[series_pos]):
+                    errors.append(
+                        f"image {index}: source-geometry output in series {series_index} "
+                        f"slice {series_pos} does not match source slice geometry "
+                        f"(position={_format_vector(output_sig[0])}, "
+                        f"fov={_format_vector(output_sig[4])}, "
+                        f"shape_yx={output_sig[5]})"
+                    )
+
     if errors:
         raise ValueError(
             f"Invalid SynthSeg output identity contract for {context}: "
@@ -2631,286 +2669,6 @@ def _main(argv=None) -> int:
     return 0
 
 
-def _square_pixel_target_shape(
-    input_shape: tuple[int, int],
-    row_spacing: float,
-    col_spacing: float,
-) -> tuple[tuple[int, int], float]:
-    target_spacing = float(min(row_spacing, col_spacing))
-    target_rows = max(
-        1,
-        int(round(input_shape[0] * float(row_spacing) / target_spacing)),
-    )
-    target_cols = max(
-        1,
-        int(round(input_shape[1] * float(col_spacing) / target_spacing)),
-    )
-    return (target_rows, target_cols), target_spacing
-
-
-def _ice_compatible_target_shape(
-    target_shape: tuple[int, int],
-    orientation: str,
-) -> tuple[int, int]:
-    """Keep reformat image dimensions acceptable to Siemens ICE orientation code."""
-    rows, cols = target_shape
-    if rows % 2 == cols % 2:
-        return target_shape
-
-    adjusted_shape = (
-        rows + (rows % 2),
-        cols + (cols % 2),
-    )
-    logging.info(
-        "Adjusted %s reformat target_shape from %s to %s so row/column "
-        "dimensions have matching parity for ICE orientation handling",
-        orientation,
-        target_shape,
-        adjusted_shape,
-    )
-    return adjusted_shape
-
-
-def _diagnostic_reformat_target_shape(
-    target_shape: tuple[int, int],
-    target_spacing: float,
-    orientation: str,
-) -> tuple[tuple[int, int], float]:
-    downsample_factor = _env_positive_float(OPENRECON_REFORMAT_DOWNSAMPLE_ENV, 1.0)
-    if downsample_factor == 1.0:
-        return target_shape, target_spacing
-
-    adjusted_shape = (
-        max(1, int(round(target_shape[0] / downsample_factor))),
-        max(1, int(round(target_shape[1] / downsample_factor))),
-    )
-    adjusted_shape = _ice_compatible_target_shape(adjusted_shape, orientation)
-    adjusted_spacing = float(target_spacing) * downsample_factor
-    logging.info(
-        "Applying diagnostic %s=%.3f for %s reformat: target_shape %s -> %s, "
-        "target_spacing %.4f -> %.4f",
-        OPENRECON_REFORMAT_DOWNSAMPLE_ENV,
-        downsample_factor,
-        orientation,
-        target_shape,
-        adjusted_shape,
-        target_spacing,
-        adjusted_spacing,
-    )
-    return adjusted_shape, adjusted_spacing
-
-
-def _resize_2d_nearest(
-    data: np.ndarray,
-    target_shape: tuple[int, int],
-) -> np.ndarray:
-    if data.shape == target_shape:
-        return np.ascontiguousarray(data)
-
-    zoom_factors = (
-        target_shape[0] / data.shape[0],
-        target_shape[1] / data.shape[1],
-    )
-    resized = ndi.zoom(data, zoom_factors, order=0, prefilter=False)
-
-    if resized.shape != target_shape:
-        corrected = np.zeros(target_shape, dtype=resized.dtype)
-        rows = min(target_shape[0], resized.shape[0])
-        cols = min(target_shape[1], resized.shape[1])
-        corrected[:rows, :cols] = resized[:rows, :cols]
-        resized = corrected
-
-    if resized.dtype != data.dtype:
-        resized = np.rint(resized).astype(data.dtype, copy=False)
-
-    return np.ascontiguousarray(resized)
-
-
-def _build_reformatted_images(
-    volume_yxz: np.ndarray,
-    head_template,
-    source_image,
-    source_identity: dict,
-    output_identity: dict,
-    voxel_size: np.ndarray,
-    fov: np.ndarray,
-    orientation: str,
-    series_index: int,
-    max_val: int,
-):
-    """Build a 2D segmentation-header MRD series for a sagittal/coronal reformat.
-
-    volume_yxz is an int16 array with shape (N_y, N_x, N_z), where the axes map
-    to the original axial phase_dir, read_dir and slice_dir respectively.
-    """
-    if orientation not in ("sagittal", "coronal"):
-        raise ValueError(f"Unsupported reformat orientation: {orientation}")
-
-    N_y, N_x, N_z = volume_yxz.shape
-    read_dir = np.asarray(head_template.read_dir, dtype=float)
-    phase_dir = np.asarray(head_template.phase_dir, dtype=float)
-    slice_dir = np.asarray(head_template.slice_dir, dtype=float)
-
-    first_position = np.asarray(head_template.position, dtype=float)
-    # Center of the 3D volume in world space (slice 0 position is the slice
-    # center, so the stack center is offset by half of the remaining slices).
-    volume_center = first_position + 0.5 * (N_z - 1) * slice_dir * float(voxel_size[2])
-
-    if orientation == "sagittal":
-        n_slices = N_x
-        new_read_dir = phase_dir
-        new_phase_dir = slice_dir
-        new_slice_dir = read_dir
-        slice_spacing = float(voxel_size[0])
-        inplane_row_spacing = float(voxel_size[2])
-        inplane_col_spacing = float(voxel_size[1])
-        inplane_input_shape = (N_z, N_y)
-        orthogonal_fov = float(fov[0])
-    else:  # coronal
-        n_slices = N_y
-        new_read_dir = read_dir
-        new_phase_dir = slice_dir
-        new_slice_dir = phase_dir
-        slice_spacing = float(voxel_size[1])
-        inplane_row_spacing = float(voxel_size[2])
-        inplane_col_spacing = float(voxel_size[0])
-        inplane_input_shape = (N_z, N_x)
-        orthogonal_fov = float(fov[1])
-
-    target_inplane_shape, target_inplane_spacing = _square_pixel_target_shape(
-        inplane_input_shape,
-        row_spacing=inplane_row_spacing,
-        col_spacing=inplane_col_spacing,
-    )
-    target_inplane_shape = _ice_compatible_target_shape(
-        target_inplane_shape,
-        orientation,
-    )
-    target_inplane_shape, target_inplane_spacing = _diagnostic_reformat_target_shape(
-        target_inplane_shape,
-        target_inplane_spacing,
-        orientation,
-    )
-    new_fov = (
-        float(target_inplane_shape[1] * target_inplane_spacing),
-        float(target_inplane_shape[0] * target_inplane_spacing),
-        orthogonal_fov,
-    )
-
-    logging.info(
-        "Building %s reformat: n_slices=%d slice_policy=2d_segmentation_header "
-        "slice_spacing=%.4f new_fov=%s series_index=%d target_shape=%s "
-        "target_spacing=%.4f",
-        orientation,
-        n_slices,
-        slice_spacing,
-        new_fov,
-        series_index,
-        target_inplane_shape,
-        target_inplane_spacing,
-    )
-
-    first_slice_position = (
-        volume_center - 0.5 * (n_slices - 1) * slice_spacing * new_slice_dir
-    )
-    outputs = []
-    for j in range(n_slices):
-        if orientation == "sagittal":
-            # volume_yxz[:, j, :] has shape (N_y, N_z) -> transpose to (N_z, N_y)
-            # so rows = Z (phase_dir), cols = Y (read_dir).
-            slice2d = np.ascontiguousarray(volume_yxz[:, j, :].T)
-        else:
-            # volume_yxz[j, :, :] has shape (N_x, N_z) -> transpose to (N_z, N_x)
-            # so rows = Z (phase_dir), cols = X (read_dir).
-            slice2d = np.ascontiguousarray(volume_yxz[j, :, :].T)
-
-        slice2d = _resize_2d_nearest(slice2d, target_inplane_shape)
-
-        mrd_image = ismrmrd.Image.from_array(
-            slice2d[np.newaxis, np.newaxis, :, :],
-            transpose=False,
-        )
-
-        generated_header = mrd_image.getHead()
-        new_header = generated_header
-        new_header.data_type = mrd_image.data_type
-        new_header.image_type = ismrmrd.IMTYPE_MAGNITUDE
-        new_header.position = tuple(
-            float(v) for v in (first_slice_position + j * slice_spacing * new_slice_dir)
-        )
-        new_header.read_dir = tuple(float(v) for v in new_read_dir)
-        new_header.phase_dir = tuple(float(v) for v in new_phase_dir)
-        new_header.slice_dir = tuple(float(v) for v in new_slice_dir)
-        new_header.field_of_view = (
-            ctypes.c_float(new_fov[0]),
-            ctypes.c_float(new_fov[1]),
-            ctypes.c_float(slice_spacing),
-        )
-        new_header.image_index = j + 1
-        new_header.image_series_index = series_index
-        new_header.slice = j
-        new_header.contrast = 0
-
-        for attr in (
-            "measurement_uid",
-            "patient_table_position",
-            "acquisition_time_stamp",
-            "physiology_time_stamp",
-            "user_int",
-            "user_float",
-        ):
-            try:
-                setattr(new_header, attr, getattr(head_template, attr))
-            except Exception:
-                pass
-        mrd_image.setHead(new_header)
-
-        extra_meta = {
-            "WindowCenter": str((max_val + 1) / 2),
-            "WindowWidth": str(max_val + 1),
-            "SynthSegOutputGeometry": SYNTHSEG_OUTPUT_GEOMETRY_2D,
-            SYNTHSEG_SEGMENT_OUTPUT_GEOMETRY_META_KEY: SYNTHSEG_OUTPUT_GEOMETRY_2D,
-            SYNTHSEG_REFORMAT_ORIENTATION_META_KEY: orientation,
-            SYNTHSEG_REFORMAT_SLICE_INDEX_META_KEY: str(j),
-            SYNTHSEG_REFORMAT_SLICE_COUNT_META_KEY: str(n_slices),
-        }
-        _stamp_synthseg_output_image(
-            mrd_image,
-            source_image,
-            output_identity,
-            source_identity,
-            series_index,
-            j,
-            source_identity.get("source_type_token", ""),
-            ["PYTHON", output_identity["type_token"], f"RESLICE_{orientation.upper()}"],
-            extra_meta=extra_meta,
-            keep_image_geometry=1,
-            patch_minihead=True,
-            data_role="Segmentation",
-            segment_source_geometry_identity=True,
-            segment_scanner_postprocessing=True,
-            source_geometry_header_from_output_index=True,
-        )
-        outputs.append(mrd_image)
-
-    logging.info(
-        "Built SynthSeg %s reformat as %d source-geometry "
-        "segmentation-header 2D image(s): series_index=%d matrix_size=%s "
-        "field_of_view=%s first_position=%s last_position=%s",
-        orientation,
-        len(outputs),
-        series_index,
-        _format_vector(outputs[0].getHead().matrix_size) if outputs else "[]",
-        _format_vector(outputs[0].getHead().field_of_view) if outputs else "[]",
-        [round(float(v), 6) for v in first_slice_position],
-        [
-            round(float(v), 6)
-            for v in (first_slice_position + (n_slices - 1) * slice_spacing * new_slice_dir)
-        ],
-    )
-    return outputs
-
-
 def _build_synthseg_segmentation_images(
     volume_yxz: np.ndarray,
     ordered_source_images,
@@ -2967,6 +2725,7 @@ def _build_synthseg_segmentation_images(
             transpose=False,
         )
         new_header = source_image.getHead()
+        new_header.matrix_size = mrd_image.getHead().matrix_size
         new_header.data_type = mrd_image.data_type
         new_header.image_type = ismrmrd.IMTYPE_MAGNITUDE
         mrd_image.setHead(new_header)
@@ -3005,7 +2764,7 @@ def _build_synthseg_segmentation_images(
         else "source-image-header"
     )
     logging.info(
-        "Built SynthSeg axial segmentation as %d %s 2D image(s): "
+        "Built SynthSeg native segmentation as %d %s 2D image(s): "
         "series_index=%d matrix_yx=%s outputgeometry=%s scanner_postprocessing=%s "
         "segmentation_header=%s",
         len(outputs),
@@ -3021,7 +2780,6 @@ def _build_synthseg_segmentation_images(
 
 OPENRECON_SEND_IMAGE_CHUNK_SIZE = 96
 OPENRECON_SEND_CHUNK_SIZE_ENV = "SYNTHSEG_OPENRECON_SEND_IMAGE_CHUNK_SIZE"
-OPENRECON_REFORMAT_DOWNSAMPLE_ENV = "SYNTHSEG_OPENRECON_REFORMAT_DOWNSAMPLE_FACTOR"
 OPENRECON_DELAY_BEFORE_SERIES_ENV = "SYNTHSEG_OPENRECON_DELAY_BEFORE_SERIES"
 
 
@@ -3184,7 +2942,7 @@ def _output_role(image):
     if _get_meta_text(meta_obj, "ImageTypeValue4") == SYNTHSEG_ORIGINAL_LABEL:
         return "original_passthrough"
     if _get_meta_int(meta_obj, "Keep_image_geometry") == 0:
-        return "segment_reformat"
+        return "explicit_volume"
     return "image"
 
 
@@ -3778,6 +3536,7 @@ def _build_original_output_images(images, config, *, series_indices=None):
         source_series_indices,
         source_identity,
         "restamped originals",
+        source_images=ordered_images,
     )
     return original_images
 
@@ -4003,14 +3762,17 @@ def process_image(images, connection, config, metadata, *, series_indices=None):
         # --qc uses the 2.0 QC label set, which mri_synthseg swaps out under --v1.
         logging.info("QC scores are reported with the SynthSeg 1.0 label set.")
 
-    reslice_sagittal = boolean_checker(
-        "ssreslicesagittal",
-        default_val=OPENRECON_DEFAULTS["ssreslicesagittal"],
-    )
-    reslice_coronal = boolean_checker(
-        "ssreslicecoronal",
-        default_val=OPENRECON_DEFAULTS["ssreslicecoronal"],
-    )
+    legacy_reformats = [
+        name
+        for name in ("ssreslicesagittal", "ssreslicecoronal")
+        if boolean_checker(name, default_val=False)
+    ]
+    if legacy_reformats:
+        logging.warning(
+            "Ignoring removed reformat option(s) %s; use scanner MPR on the native "
+            "<source>_synthseg series instead.",
+            ", ".join(legacy_reformats),
+        )
     output_geometry = SYNTHSEG_OUTPUT_GEOMETRY_2D
     brainquant_age = int(
         mrdhelper.get_json_config_param(
@@ -4086,8 +3848,7 @@ def process_image(images, connection, config, metadata, *, series_indices=None):
         "parcellation=%s fast=%s use_gpu=%s autocrop=%s crop_size=%s "
         "threads=%s volumes_csv=%s qc_csv=%s "
         "outputgeometry=%s segmentation_send_order=%s "
-        "brainquant=%s "
-        "reslice_sagittal=%s reslice_coronal=%s",
+        "brainquant=%s",
         run_name,
         model,
         [path.name for path in model_paths],
@@ -4102,8 +3863,6 @@ def process_image(images, connection, config, metadata, *, series_indices=None):
         output_geometry,
         SYNTHSEG_SEGMENT_SEND_ORDER,
         brainquant_enabled,
-        reslice_sagittal,
-        reslice_coronal,
     )
 
     def log_csv_output(label, csv_path):
@@ -4160,7 +3919,6 @@ def process_image(images, connection, config, metadata, *, series_indices=None):
 
     series_indices = itertools.chain((segmentation_series_index,), series_indices)
     segmentation_images = []
-    reformat_images = []
     for product, volume_yxz in products:
         series_index = next(series_indices)
         identity = _build_openrecon_output_identity(
@@ -4173,23 +3931,6 @@ def process_image(images, connection, config, metadata, *, series_indices=None):
         )
         imagesOut.extend(native_images)
         segmentation_images.extend(native_images)
-        if product == "glasser_approx":
-            continue
-        for orientation, enabled in (("sagittal", reslice_sagittal), ("coronal", reslice_coronal)):
-            if not enabled:
-                continue
-            series_index = next(series_indices)
-            identity = _build_openrecon_output_identity(
-                source_identity, orientation=orientation, series_index=series_index, product=product,
-            )
-            reformatted = _build_reformatted_images(
-                volume_yxz=volume_yxz, head_template=head[0], source_image=ordered_images[0],
-                source_identity=source_identity, output_identity=identity,
-                voxel_size=voxel_size, fov=fov, orientation=orientation,
-                series_index=series_index, max_val=max_val,
-            )
-            imagesOut.extend(reformatted)
-            reformat_images.extend(reformatted)
 
     if segmentation_header:
         segment_header_geometry = "2d_segment_header"
@@ -4203,13 +3944,10 @@ def process_image(images, connection, config, metadata, *, series_indices=None):
         )
     logging.info(
         "Configured outputs: original=%s segment=True "
-        "segmentheadergeometry=%s postprocessing_target=%s "
-        "reformat_sagittal=%s reformat_coronal=%s",
+        "segmentheadergeometry=%s postprocessing_target=%s",
         has_original,
         segment_header_geometry,
         postprocessing_target,
-        reslice_sagittal,
-        reslice_coronal,
     )
     logging.info("SYNTHSEG_OPENRECON_POSTPROCESSING target=%s", postprocessing_target)
     _validate_synthseg_output_contract(
@@ -4217,6 +3955,7 @@ def process_image(images, connection, config, metadata, *, series_indices=None):
         source_series_indices,
         source_identity,
         "processed image output",
+        source_images=ordered_images,
     )
 
     report_images = []
@@ -4236,6 +3975,7 @@ def process_image(images, connection, config, metadata, *, series_indices=None):
                 source_series_indices,
                 source_identity,
                 "processed image output with brain volume report",
+                source_images=ordered_images,
             )
             report_images.append(report_image)
         except Exception:
@@ -4243,10 +3983,8 @@ def process_image(images, connection, config, metadata, *, series_indices=None):
         imagesOut.extend(report_images)
 
     logging.info(
-        "Sending %d segmentation image(s), %d reformat image(s), "
-        "and %d brain volume report image(s)",
+        "Sending %d segmentation image(s) and %d brain volume report image(s)",
         len(segmentation_images),
-        len(reformat_images),
         len(report_images),
     )
 

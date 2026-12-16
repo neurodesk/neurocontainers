@@ -106,7 +106,6 @@ for header in (False, True):
         config = {'parameters': dict(
             synthseg.OPENRECON_DEFAULTS,
             ssparc=choice, sendoriginal=True, sssegmentheader=header,
-            ssreslicesagittal=True, ssreslicecoronal=True,
         )}
         before = len(inferences)
         # process() sends the originals before SynthSeg runs; together they are one series' output.
@@ -134,8 +133,7 @@ for header in (False, True):
             if product:
                 assert 'LUTFileName' not in meta
                 assert all(len(value) <= 16 for value in meta['ImageType'].split('\\'))
-                if not meta.get('SynthSegReformatOrientation'):
-                    products.setdefault(product, []).append(image)
+                products.setdefault(product, []).append(image)
         assert set(products) == expected_products, (choice, products.keys())
         reference = {
             'synthseg': 't1w_parc_base.nii.gz' if choice in ('desikan', 'both') else 't1w_seg.nii.gz',
@@ -149,7 +147,7 @@ for header in (False, True):
             np.testing.assert_array_equal(actual, wanted)
             for index, image in enumerate(stack):
                 np.testing.assert_allclose(image.getHead().position, images[-index - 1].getHead().position)
-        expected_series = 1 + 3 * (2 if 'desikan' in expected_products else 1) + int('glasser_approx' in expected_products)
+        expected_series = 1 + len(expected_products)
         assert len(all_series) == expected_series, (choice, len(all_series), expected_series)
         first_series = next(iter(all_series.values()))
         assert len(first_series) == len(images)

@@ -151,20 +151,6 @@
       "information": { "en": "Send the label map in a source-geometry 2D segmentation-header format so scanner post-processing treats it as a segmentation stream. When disabled, the label map keeps the source image header identity and post-processing stays on the original stream." }
     },
     {
-      "id": "ssreslicesagittal",
-      "label": { "en": "Sagittal reformat" },
-      "type": "boolean",
-      "default": false,
-      "information": { "en": "Send an additional sagittal 3D reformat of the label map." }
-    },
-    {
-      "id": "ssreslicecoronal",
-      "label": { "en": "Coronal reformat" },
-      "type": "boolean",
-      "default": false,
-      "information": { "en": "Send an additional coronal 3D reformat of the label map." }
-    },
-    {
       "id": "ssquantage",
       "label": { "en": "Report age (years)" },
       "type": "int",
