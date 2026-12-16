@@ -4,6 +4,8 @@ version: 0.2.0
 copyright:
   - license: MIT
     url: https://github.com/spittayapong/histo2mri/blob/v{{ context.upstream_version }}/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/BBillot/SynthSeg/blob/master/LICENSE.txt
 
 architectures:
   - x86_64
