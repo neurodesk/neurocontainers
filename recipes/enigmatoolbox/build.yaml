@@ -1,0 +1,258 @@
+name: enigmatoolbox
+version: "3.0.1"
+
+copyright:
+  - license: BSD-3-Clause
+    url: https://github.com/MICA-MNI/ENIGMA/blob/v{{ context.upstream_version }}/LICENSE
+
+architectures:
+  - x86_64
+
+domains:
+  - neuroimaging
+categories:
+  - statistics
+  - visualization
+
+variables:
+  # Upstream release version; the container label follows it.
+  upstream_version: "3.0.1"
+  base_image_digest: "sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d"
+  # setup.py at v3.0.1 pins vtk==9.3.1 and python_requires >=3.10,<3.11.
+  # The pin is upstream's, so it is not tracked by the updater: a newer VTK
+  # would be rejected by the package's own install metadata.
+  vtk_version: "9.3.1"
+  # Newest releases that still publish CPython 3.10 wheels.
+  numpy_version: "2.2.6"
+  scipy_version: "1.15.3"
+  scikit_learn_version: "1.7.2"
+  matplotlib_version: "3.10.9"
+  nibabel_version: "5.4.2"
+  nilearn_version: "0.14.1"
+  pillow_version: "12.3.0"
+  pandas_version: "2.3.3"
+
+files:
+  # Source distribution published with the GitHub release (tag v3.0.1,
+  # commit 6a044d1725135e89ca2b7e544d660435ad96bf3f). The sdist bundles the
+  # surfaces, parcellations, connectivity matrices and summary statistics
+  # that the toolbox loads at runtime.
+  - name: enigmatoolbox_sdist
+    url: https://github.com/MICA-MNI/ENIGMA/releases/download/v{{ context.upstream_version }}/enigmatoolbox-{{ context.upstream_version }}.tar.gz
+    sha256: "0dbf582ec53f4a3300301d1b99d62d428a13cc3bbc1c7e46bd5adef43184395e"
+
+auto_update:
+  method: sources
+  container_version: enigmatoolbox
+  sources:
+    - id: enigmatoolbox
+      method: github_release_asset
+      repo: MICA-MNI/ENIGMA
+      asset: enigmatoolbox-{version}.tar.gz
+      target:
+        file: enigmatoolbox_sdist
+        variables:
+          upstream_version: version
+    - id: base_image
+      dependency: true
+      method: oci_digest
+      image: python
+      tag: "3.10-slim"
+      target:
+        variable: base_image_digest
+    - id: numpy
+      dependency: true
+      method: pypi
+      package: numpy
+      version_regex: '^(?P<version>2\.2\.[0-9]+)$'
+      target:
+        variable: numpy_version
+    - id: scipy
+      dependency: true
+      method: pypi
+      package: scipy
+      version_regex: '^(?P<version>1\.15\.[0-9]+)$'
+      target:
+        variable: scipy_version
+    - id: scikit_learn
+      dependency: true
+      method: pypi
+      package: scikit-learn
+      version_regex: '^(?P<version>1\.7\.[0-9]+)$'
+      target:
+        variable: scikit_learn_version
+    - id: matplotlib
+      dependency: true
+      method: pypi
+      package: matplotlib
+      version_regex: '^(?P<version>3\.10\.[0-9]+)$'
+      target:
+        variable: matplotlib_version
+    - id: nibabel
+      dependency: true
+      method: pypi
+      package: nibabel
+      version_regex: '^(?P<version>5\.4\.[0-9]+)$'
+      target:
+        variable: nibabel_version
+    - id: nilearn
+      dependency: true
+      method: pypi
+      package: nilearn
+      version_regex: '^(?P<version>0\.14\.[0-9]+)$'
+      target:
+        variable: nilearn_version
+    - id: pillow
+      dependency: true
+      method: pypi
+      package: pillow
+      version_regex: '^(?P<version>12\.3\.[0-9]+)$'
+      target:
+        variable: pillow_version
+    - id: pandas
+      dependency: true
+      method: pypi
+      package: pandas
+      version_regex: '^(?P<version>2\.3\.[0-9]+)$'
+      target:
+        variable: pandas_version
+
+build:
+  kind: neurodocker
+  base-image: python:3.10-slim@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        # Default to a non-interactive backend; Matplotlib chooses a writable cache.
+        MPLBACKEND: Agg
+        PYTHONNOUSERSITE: "1"
+
+    # X11/Mesa runtime for the VTK wheel plus Xvfb so plot_cortical and
+    # plot_subcortical can render screenshots without a display server.
+    - install:
+        - ca-certificates
+        - libegl1
+        - libgl1
+        - libgl1-mesa-dri
+        - libglx-mesa0
+        - libice6
+        - libsm6
+        - libx11-6
+        - libxext6
+        - libxi6
+        - libxrender1
+        - libxt6
+        - xauth
+        - xvfb
+
+    - run:
+        - >-
+          python3 -m pip install --no-cache-dir --only-binary=:all:
+          vtk=={{ context.vtk_version }}
+          numpy=={{ context.numpy_version }}
+          scipy=={{ context.scipy_version }}
+          scikit-learn=={{ context.scikit_learn_version }}
+          matplotlib=={{ context.matplotlib_version }}
+          nibabel=={{ context.nibabel_version }}
+          nilearn=={{ context.nilearn_version }}
+          pillow=={{ context.pillow_version }}
+          pandas=={{ context.pandas_version }}
+        - python3 -m pip install --no-cache-dir --no-deps {{ get_file("enigmatoolbox_sdist") }}
+        - python3 -m pip check
+        - python3 -c "import enigmatoolbox, vtk; assert enigmatoolbox.__version__ == '{{ context.upstream_version }}'; assert vtk.vtkVersion.GetVTKVersion() == '{{ context.vtk_version }}'"
+        - python3 -m pip list --format=freeze > /opt/enigmatoolbox-python-packages.txt
+        - rm -rf /root/.cache
+
+    - deploy:
+        bins:
+          - python
+          - python3
+          - xvfb-run
+
+structured_readme:
+  description: |
+    The ENIGMA Toolbox is a Python library for the ENIGMA consortium's
+    multisite neuroimaging data. It bundles ENIGMA case-control summary
+    statistics, cortical and subcortical surface templates (fsaverage5,
+    fsaverage, conte69), parcellations, and HCP-derived structural and
+    functional connectivity matrices, with functions for surface mapping,
+    spin and shuffle permutation tests, hub and epicenter analyses,
+    cross-disorder comparisons, and cortical/subcortical surface rendering
+    through VTK.
+  example: |
+    xvfb-run -a python3 - <<'EOF'
+    from enigmatoolbox.datasets import load_summary_stats
+    from enigmatoolbox.utils.parcellation import parcel_to_surface
+    from enigmatoolbox.plotting import plot_cortical
+
+    sum_stats = load_summary_stats('epilepsy')
+    ct = sum_stats['CortThick_case_vs_controls_allepilepsy']
+    ct_fsa5 = parcel_to_surface(ct['d_icv'], 'aparc_fsa5')
+    plot_cortical(array_name=ct_fsa5, surface_name='fsa5', size=(800, 400),
+                  cmap='RdBu_r', color_bar=True, color_range=(-0.5, 0.5),
+                  screenshot=True, filename='epilepsy_ct.png')
+    EOF
+  documentation: https://enigma-toolbox.readthedocs.io/
+  citation: |-
+    Larivière S, Paquola C, Park B, Royer J, Wang Y, Benkarim O, Vos de Wael R, Valk SL, Thomopoulos SI, Kirschner M, Lewis LB, Evans AC, Sisodiya SM, McDonald CR, Thompson PM, Bernhardt BC. The ENIGMA Toolbox: multiscale neural contextualization of multisite neuroimaging datasets. Nature Methods. 2021;18(7):698-700. doi:10.1038/s41592-021-01186-4
+
+readme: |-
+  ----------------------------------
+  ## enigmatoolbox/{{ context.version }} ##
+
+  The ENIGMA Toolbox is a Python library for the ENIGMA consortium's
+  multisite neuroimaging data: case-control summary statistics, surface
+  templates and parcellations, HCP-derived connectivity matrices, surface
+  mapping, spin/shuffle permutation tests, hub and epicenter analyses,
+  cross-disorder comparisons, and VTK surface rendering.
+
+  This container installs the v{{ context.upstream_version }} source release from
+  https://github.com/MICA-MNI/ENIGMA/releases/tag/v{{ context.upstream_version }}
+  into Python 3.10 with VTK {{ context.vtk_version }}, the version the
+  package pins. The MATLAB toolbox is not included. The exact installed
+  Python packages are listed in `/opt/enigmatoolbox-python-packages.txt`.
+
+  Rendering uses VTK with OpenGL. There is no display inside the container,
+  so wrap scripts that call `plot_cortical`, `plot_subcortical` or
+  `plot_surf` with `xvfb-run -a` and pass `screenshot=True, filename=...`.
+  Set `enigmatoolbox.OFF_SCREEN = True` when a script should never open a
+  window. Example:
+
+  ```
+  xvfb-run -a python3 - <<'EOF'
+  from enigmatoolbox.datasets import load_summary_stats
+  from enigmatoolbox.utils.parcellation import parcel_to_surface
+  from enigmatoolbox.plotting import plot_cortical
+
+  sum_stats = load_summary_stats('epilepsy')
+  ct = sum_stats['CortThick_case_vs_controls_allepilepsy']
+  ct_fsa5 = parcel_to_surface(ct['d_icv'], 'aparc_fsa5')
+  plot_cortical(array_name=ct_fsa5, surface_name='fsa5', size=(800, 400),
+                cmap='RdBu_r', color_bar=True, color_range=(-0.5, 0.5),
+                screenshot=True, filename='epilepsy_ct.png')
+  EOF
+  ```
+
+  Data notes: the summary statistics, connectivity matrices and surfaces
+  are the files shipped in the upstream release. They derive from ENIGMA
+  working-group publications and the Human Connectome Project; cite the
+  originating studies as described at
+  https://enigma-toolbox.readthedocs.io/en/latest/pages/16.citeus/index.html.
+  `fetch_ahba()` downloads Allen Human Brain Atlas expression tables at
+  runtime and needs network access.
+
+  License: BSD-3-Clause (https://github.com/MICA-MNI/ENIGMA/blob/v{{ context.upstream_version }}/LICENSE).
+
+  Documentation: https://enigma-toolbox.readthedocs.io/
+
+  Citation: Larivière S, et al. The ENIGMA Toolbox: multiscale neural
+  contextualization of multisite neuroimaging datasets. Nature Methods.
+  2021;18(7):698-700. doi:10.1038/s41592-021-01186-4
+
+  To run container outside of this environment: ml enigmatoolbox/{{ context.version }}
+
+  ----------------------------------
+
+icon: "data:image/png;base64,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"
