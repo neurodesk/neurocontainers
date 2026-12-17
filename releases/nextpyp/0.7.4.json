@@ -1,0 +1,12 @@
+{
+  "apps": {
+    "nextpyp 0.7.4": {
+      "version": "20261217",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "cryo EM"
+  ]
+}
