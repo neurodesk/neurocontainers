@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "tiatoolbox 2.2.1": {
+      "version": "20261217",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "digital pathology",
+    "image segmentation",
+    "machine learning"
+  ]
+}
