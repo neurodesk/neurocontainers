@@ -1,5 +1,5 @@
 name: isic-cli
-version: 12.8.0
+version: "13.0.0"
 
 description: Official command-line client for searching, downloading, uploading, and curating ISIC Archive dermoscopy, clinical macro, and 3D total-body photography datasets.
 
@@ -13,7 +13,7 @@ architectures:
   - aarch64
 
 variables:
-  upstream_version: "12.8.0"
+  upstream_version: "13.0.0"
 
 auto_update:
   method: sources
