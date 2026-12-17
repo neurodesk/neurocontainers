@@ -1,5 +1,5 @@
 name: tiatoolbox
-version: 2.1.3
+version: "2.2.1"
 
 description: Code-only computational pathology toolbox for dermatopathology WSI reading, tissue masking, Macenko/Vahadane stain normalization, and tiling.
 
@@ -22,7 +22,7 @@ architectures:
   - aarch64
 
 variables:
-  upstream_version: "2.1.3"
+  upstream_version: "2.2.1"
   # Pinned official CPU-only PyTorch and torchvision wheels (avoids proprietary
   # NVIDIA CUDA wheels and satisfies tiatoolbox's torch<2.13, torchvision<0.28).
   torch_version: "2.12.1"
@@ -298,6 +298,25 @@ files:
       src = src.replace(anchor, helper + anchor, 1)
       src = src.replace(old, '    "TIATOOLBOX_HOME": _default_tiatoolbox_home(),', 1)
       init_py.write_text(src, encoding="utf-8")
+
+      # Defer `import umap` in tiatoolbox.tools.graph until _umap_reducer() is
+      # called: umap-learn 0.6 / pynndescent 0.8 eagerly JIT-compile Numba
+      # kernels on import (~40s per cold container run when NUMBA_CACHE_DIR is
+      # empty), slowing down unrelated CLI commands such as stain-norm and
+      # tissue-mask.
+      graph_py = init_py.parent / "tools" / "graph.py"
+      graph_src = graph_py.read_text(encoding="utf-8")
+      old_umap_import = "\nimport umap\n"
+      old_umap_call = "        reducer = umap.UMAP(n_components=3)\n"
+      assert graph_src.count(old_umap_import) == 1, f"Expected unique umap import in {graph_py}"
+      assert graph_src.count(old_umap_call) == 1, f"Expected unique umap.UMAP call in {graph_py}"
+      graph_src = graph_src.replace(old_umap_import, "\n", 1)
+      graph_src = graph_src.replace(
+          old_umap_call,
+          "        import umap\n\n" + old_umap_call,
+          1,
+      )
+      graph_py.write_text(graph_src, encoding="utf-8")
   - name: tiatoolbox_wrapper
     executable: true
     contents: |
