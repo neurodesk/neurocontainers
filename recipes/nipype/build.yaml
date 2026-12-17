@@ -1,7 +1,7 @@
 variables:
   upstream_version: "1.12.0"
   traits_version: 6.4.3
-  libmamba_version: "1.5.12"
+  libmamba_version: "2.3.3"
   vscode_version: "1.151.0"
   vscode_sha256: "052130651145c4e2d1fb95b56af56712cdba64059d3fba89025f3feb8b08cfd4"
 
@@ -41,7 +41,7 @@ auto_update:
       dependency: true
       method: github_tags
       repo: mamba-org/mamba
-      version_regex: '^libmambapy-(?P<version>1[.]5[.][0-9]+)$'
+      version_regex: '^(?P<version>2[.]3[.][0-9]+)$'
       target:
         variable: libmamba_version
     - id: vscode
@@ -107,10 +107,15 @@ build:
 
     - template:
         name: miniconda
-        conda_install: python=3.10 traits={{ context.traits_version }} conda-forge::libmambapy={{ context.libmamba_version }} scipy scikit-learn scikit-image jupyter nb_conda_kernels h5py seaborn numpy
+        conda_install: python=3.12 traits={{ context.traits_version }} conda-forge::libmambapy={{ context.libmamba_version }} scipy scikit-learn scikit-image jupyter nb_conda_kernels h5py seaborn numpy
         pip_install: nipype=={{ context.upstream_version }} osfclient pybids "traits=={{ context.traits_version }}"
-        version: py310_24.7.1-0
+        version: py312_26.10.0-0
         install_path: /opt/miniconda-latest
+
+    - run:
+        # Miniconda 26.10 defaults to conda-rattler-solver, which fails offline
+        # after `conda clean --all`; use the channel-consistent libmamba solver.
+        - /opt/miniconda-latest/bin/conda config --system --set solver libmamba
 
     - install:
         - xdg-utils
