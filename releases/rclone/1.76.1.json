@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "rclone 1.76.1": {
+      "version": "20261213",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "data organisation",
+    "workflows"
+  ]
+}

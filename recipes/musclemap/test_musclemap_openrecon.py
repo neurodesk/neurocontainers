@@ -13,27 +13,39 @@ WRAPPER_PATH = RECIPE_DIR / "musclemap.py"
 OPENRECON_LABEL_PATH = RECIPE_DIR / "OpenReconLabel.json"
 
 
-def _load_runtime_helpers_for_test(function_names, assignments=()):
+def _load_runtime_helpers_for_test(function_names=None, assignments=()):
     tree = ast.parse(WRAPPER_PATH.read_text())
-    helper_nodes = []
-    wanted = set(function_names)
-    wanted_assignments = set(assignments)
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            names = {
-                target.id
-                for target in node.targets
-                if isinstance(target, ast.Name)
-            }
-            if names & wanted_assignments:
-                helper_nodes.append(node)
-        elif isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in wanted:
-            helper_nodes.append(node)
+    helper_nodes = [
+        node
+        for node in tree.body
+        if isinstance(node, (ast.Assign, ast.FunctionDef, ast.ClassDef))
+    ]
 
     class FakeMrdHelper:
         @staticmethod
         def extract_minihead_string_param(minihead_text, name):
             return '{ "mrdhelper_artifact'
+
+        @staticmethod
+        def get_json_config_param(config, key, default=None, type=None):
+            if isinstance(config, str):
+                try:
+                    config = json.loads(config)
+                except Exception:
+                    return default
+            if not isinstance(config, dict):
+                return default
+            params = config.get("parameters")
+            source = params if isinstance(params, dict) else config
+            return source.get(key, default)
+
+        @staticmethod
+        def get_meta_value(meta, key):
+            return meta.get(key)
+
+        @staticmethod
+        def extract_minihead_bool_param(minihead_text, name):
+            return False
 
     class FakeMeta(dict):
         def serialize(self):
@@ -64,12 +76,21 @@ def _load_runtime_helpers_for_test(function_names, assignments=()):
             self.repetition = 5
             self.set = 6
             self.image_type = 1
+            self.measurement_uid = 1
+            self.acquisition_time_stamp = 0
 
     class FakeImage:
         def __init__(self, data):
             self.data = np.array(data, copy=True)
             self.data_type = 2
             self._head = FakeHead()
+            self.image_series_index = self._head.image_series_index
+            self.image_type = self._head.image_type
+            self.average = self._head.average
+            self.contrast = self._head.contrast
+            self.phase = self._head.phase
+            self.repetition = self._head.repetition
+            self.set = self._head.set
             self.attribute_string = "{}"
 
         @staticmethod
@@ -79,21 +100,44 @@ def _load_runtime_helpers_for_test(function_names, assignments=()):
         def setHead(self, head):
             self._head = copy.deepcopy(head)
             self.image_series_index = self._head.image_series_index
+            self.image_type = self._head.image_type
+            self.average = self._head.average
+            self.contrast = self._head.contrast
+            self.phase = self._head.phase
+            self.repetition = self._head.repetition
+            self.set = self._head.set
 
         def getHead(self):
             return self._head
 
+    class FakeAcquisition:
+        pass
+
+    class FakeWaveform:
+        pass
+
     class FakeIsmrmrd:
         Image = FakeImage
         Meta = FakeMeta
+        Acquisition = FakeAcquisition
+        Waveform = FakeWaveform
+        DATATYPE_USHORT = 1
+        DATATYPE_SHORT = 2
+        DATATYPE_FLOAT = 5
         DATATYPE_CXFLOAT = 7
         DATATYPE_CXDOUBLE = 8
         IMTYPE_COMPLEX = 2
         IMTYPE_MAGNITUDE = 1
 
+    class FakeConstants:
+        MRD_LOGGING_ERROR = "ERROR"
+
     namespace = {
         "base64": base64,
+        "constants": FakeConstants,
         "copy": copy,
+        "csv": __import__("csv"),
+        "glob": __import__("glob"),
         "ismrmrd": FakeIsmrmrd,
         "json": json,
         "logging": type(
@@ -101,6 +145,8 @@ def _load_runtime_helpers_for_test(function_names, assignments=()):
             (),
             {
                 "INFO": 20,
+                "debug": staticmethod(lambda *args, **kwargs: None),
+                "error": staticmethod(lambda *args, **kwargs: None),
                 "info": staticmethod(lambda *args, **kwargs: None),
                 "log": staticmethod(lambda *args, **kwargs: None),
                 "warning": staticmethod(lambda *args, **kwargs: None),
@@ -110,6 +156,8 @@ def _load_runtime_helpers_for_test(function_names, assignments=()):
         "np": np,
         "os": __import__("os"),
         "re": re,
+        "shutil": __import__("shutil"),
+        "subprocess": __import__("subprocess"),
         "traceback": __import__("traceback"),
         "uuid": __import__("uuid"),
     }
@@ -177,6 +225,7 @@ def test_openrecon_label_exposes_dixon_segmentation_checkboxes_with_opposed_defa
         assert parameters[parameter_id]["default"] is default
 
     assert "metricsregion" not in parameters
+    assert "segmentationcolormap" not in parameters
     assert [value["id"] for value in parameters["bodyregion"]["values"]] == [
         "wholebody",
         "abdomen",
@@ -321,12 +370,12 @@ def test_model_version_selection_uses_baked_wholebody_and_regional_versions(monk
     helpers = _load_runtime_helpers_for_test(
         ["_resolve_musclemap_model_version"],
         assignments=[
-            "muscleMapRegionalModelVersionEnv",
             "muscleMapWholebodyModelVersionEnv",
         ],
     )
     monkeypatch.setenv("MUSCLEMAP_WHOLEBODY_MODEL_VERSION", "1.4")
-    monkeypatch.setenv("MUSCLEMAP_REGIONAL_MODEL_VERSION", "0.0")
+    monkeypatch.setenv("MUSCLEMAP_ABDOMEN_MODEL_VERSION", "0.0")
+    monkeypatch.setenv("MUSCLEMAP_LEG_MODEL_VERSION", "0.0")
 
     assert helpers["_resolve_musclemap_model_version"]("wholebody") == "1.4"
     assert helpers["_resolve_musclemap_model_version"]("abdomen") == "0.0"
@@ -342,12 +391,11 @@ def test_musclemap_commands_pass_an_explicit_baked_model_version(monkeypatch):
         ],
         assignments=[
             "mmSegmentInputPath",
-            "muscleMapRegionalModelVersionEnv",
             "muscleMapWholebodyModelVersionEnv",
         ],
     )
     monkeypatch.setenv("MUSCLEMAP_WHOLEBODY_MODEL_VERSION", "1.4")
-    monkeypatch.setenv("MUSCLEMAP_REGIONAL_MODEL_VERSION", "0.0")
+    monkeypatch.setenv("MUSCLEMAP_ABDOMEN_MODEL_VERSION", "0.0")
     helpers["_mm_segment_supports_option"] = lambda *names: True
 
     segment_command = helpers["_build_mm_segment_command"]("wholebody", "auto", 50)
@@ -787,7 +835,7 @@ def test_original_restamp_preserves_source_native_geometry_and_processing_identi
     assert output_meta["SeriesDescription"] == "source_W"
     assert output_meta["SequenceDescription"] == "source_W"
     assert output_meta["ProtocolName"] == "source_W"
-    assert output_meta["SeriesNumberRangeNameUID"] == "source_group_original"
+    assert output_meta["SeriesNumberRangeNameUID"] == "source_group_original_Water"
     assert output_meta["SeriesInstanceUID"].startswith("2.25.")
     assert output_meta["SeriesInstanceUID"] != "1.2.3"
     assert output_meta["SOPInstanceUID"].startswith("2.25.")
@@ -814,7 +862,7 @@ def test_original_restamp_preserves_source_native_geometry_and_processing_identi
     assert helpers["_extract_minihead_string_value"](
         minihead,
         "SeriesNumberRangeNameUID",
-    ) == "source_group_original"
+    ) == "source_group_original_Water"
     assert helpers["_extract_minihead_string_value"](
         minihead,
         "SeriesInstanceUID",
@@ -961,9 +1009,11 @@ def test_segmentation_stamp_uses_2d_source_geometry_identity():
     assert meta["ImageTypeValue4"] == helpers["segmentSourceGeometryImageTypeValue4"]
     assert meta["Keep_image_geometry"] == "1"
     assert meta[helpers["segmentSourceGeometryMetaKey"]] == "1"
+    assert meta[helpers["segmentOutputGeometryMetaKey"]] == "2d"
     assert helpers["segmentPostProcessingMetaKey"] not in meta
-    assert meta[helpers["segmentPostProcessingChildRoleMetaKey"]] == "2"
-    assert "<CategoryEntry>2</CategoryEntry>" in meta["ExamDataRole"]
+    assert helpers["segmentPostProcessingChildRoleMetaKey"] not in meta
+    assert "ExamDataRole" not in meta
+    assert "LUTFileName" not in meta
     assert "DIXON" not in meta["ImageType"]
     assert "WATER" not in meta["ImageType"]
     assert helpers["_extract_minihead_string_value"](
@@ -984,7 +1034,7 @@ def test_segmentation_stamp_uses_2d_source_geometry_identity():
         minihead,
         "ImageTypeValue4",
     ) == [helpers["segmentSourceGeometryImageTypeValue4"]]
-    assert "<CategoryEntry>2</CategoryEntry>" in minihead
+    assert "ExamDataRole" not in minihead
     assert helpers["_extract_minihead_long_value"](minihead, "Actual3DImagePartNumber") == 0
     assert helpers["_extract_minihead_long_value"](minihead, "AnatomicalPartitionNo") == 0
     assert helpers["_extract_minihead_long_value"](minihead, "SliceNo") == 0
@@ -1106,11 +1156,12 @@ def test_metrics_report_image_matches_openreconi2iexample_explicit_volume_contra
     assert list(report_header.slice_dir) == [0.0, 0.0, 1.0]
     assert report_meta["DataRole"] == "Segmentation"
     assert report_meta["ImageProcessingHistory"] == ["PYTHON", "OPENRECON_METRICS"]
-    assert report_meta["SeriesDescription"] == "source_W_Musclemap_Metrics"
-    assert report_meta["SequenceDescription"] == "source_W_Musclemap_Metrics"
-    assert report_meta["ProtocolName"] == "source_W_Musclemap_Metrics"
-    assert report_meta["SeriesNumberRangeNameUID"] == "source_group_Musclemap_Metrics"
+    assert report_meta["SeriesDescription"] == "source_W_Musclemap_Water_Metrics"
+    assert report_meta["SequenceDescription"] == "source_W_Musclemap_Water_Metrics"
+    assert report_meta["ProtocolName"] == "source_W_Musclemap_Water_Metrics"
+    assert report_meta["SeriesNumberRangeNameUID"] == "source_group_Musclemap_Water_Metrics"
     assert report_meta["SequenceDescriptionAdditional"] == "openrecon"
+    assert report_meta["MetricsContrast"] == "Water"
     assert report_meta["ImageType"] == "DERIVED\\PRIMARY\\M\\METRICS"
     assert report_meta["ImageTypeValue4"] == "METRICS"
     assert report_meta["Keep_image_geometry"] == "0"
@@ -1747,3 +1798,678 @@ def test_build_native_ff_compose_images_falls_back_when_no_carrier_for_each_slic
         [],
         "Musclemap_Water",
     ) is None
+
+
+def _encoded_3d_dixon_minihead(
+    series_name,
+    series_uid,
+    series_group,
+    image_type_value4,
+    partition_index,
+    number_in_series,
+    *,
+    protocol_name=None,
+    include_exam_data_role=False,
+):
+    protocol_name = protocol_name or series_name
+    exam_role_line = (
+        '  <ParamString."ExamDataRole"> { "<DataRole Version=""DR2.0""><Categories><Category Name=""SequentialNumber""><CategoryEntry>99</CategoryEntry></Category></Categories></DataRole>" }\n'
+        if include_exam_data_role
+        else ""
+    )
+    minihead = (
+        "<XProtocol>\n"
+        '<ParamMap."DICOM">\n'
+        "{\n"
+        f'  <ParamString."SequenceDescription"> {{ "{series_name}" }}\n'
+        f'  <ParamString."ProtocolName"> {{ "{protocol_name}" }}\n'
+        f'  <ParamString."SeriesNumberRangeNameUID"> {{ "{series_group}" }}\n'
+        f'  <ParamString."SeriesInstanceUID"> {{ "{series_uid}" }}\n'
+        f'  <ParamString."SOPInstanceUID"> {{ "{series_uid}.{number_in_series}" }}\n'
+        f'  <ParamString."ImageType"> {{ "DERIVED\\\\PRIMARY\\\\DIXON\\\\{image_type_value4}" }}\n'
+        '  <ParamString."ImageTypeValue3"> { "DIXON" }\n'
+        '  <ParamArray."ImageTypeValue4">\n'
+        "  {\n"
+        f'    {{ "{image_type_value4}" }}\n'
+        "  }\n"
+        f"{exam_role_line}"
+        f'  <ParamLong."Actual3DImagePartNumber"> {{ {partition_index} }}\n'
+        f'  <ParamLong."Actual3DImaPartNumber"> {{ {partition_index} }}\n'
+        '  <ParamLong."SliceNo"> { 0 }\n'
+        '  <ParamLong."ProtocolSliceNumber"> { 0 }\n'
+        f'  <ParamLong."NumberInSeries"> {{ {number_in_series} }}\n'
+        "}\n"
+        '<ParamMap."CONTROL">\n'
+        "{\n"
+        f'  <ParamLong."AnatomicalPartitionNo"> {{ {partition_index} }}\n'
+        '  <ParamLong."AnatomicalSliceNo"> { 0 }\n'
+        f'  <ParamLong."ChronSliceNo"> {{ {partition_index} }}\n'
+        "}\n"
+        "</XProtocol>\n"
+    )
+    return base64.b64encode(minihead.encode("utf-8")).decode("ascii")
+
+
+def test_derived_outputs_strip_lut_filename_and_storage_contract_rejects_it():
+    helpers = _load_runtime_helpers_for_test()
+    output = helpers["FakeImage"](np.ones((1, 1, 2, 2), dtype=np.int16))
+    source_meta = helpers["FakeMeta"](
+        {
+            "SeriesDescription": "t1_vibe_dixon_tra_bh_opp",
+            "SequenceDescription": "t1_vibe_dixon_tra_bh_opp",
+            "ProtocolName": "t1_vibe_dixon_tra_bh",
+            "SeriesInstanceUID": "1.2.3",
+            "SOPInstanceUID": "1.2.3.1",
+            "SeriesNumberRangeNameUID": "t1_vibe_dixon_tra_bh_opp",
+            "ImageType": "ORIGINAL\\PRIMARY\\M\\OPP_PHASE",
+            "ImageTypeValue4": "OPP_PHASE",
+            "LUTFileName": "MicroDeltaHotMetal.pal",
+            "SegmentPostProcessing": "1",
+            "ExamDataRole": helpers["_format_exam_data_role_sequential_number"](1),
+            "IceMiniHead": _encoded_3d_dixon_minihead(
+                "t1_vibe_dixon_tra_bh_opp",
+                "1.2.3",
+                "t1_vibe_dixon_tra_bh_opp",
+                "OPP_PHASE",
+                0,
+                1,
+                include_exam_data_role=True,
+            ),
+        }
+    )
+    output_identity = {
+        "series_description": "Musclemap",
+        "sequence_description": "Musclemap",
+        "sequence_description_additional": "Opposed_Phase",
+        "grouping": "t1_vibe_dixon_tra_bh_Musclemap_Opposed_Phase",
+        "series_instance_uid": "2.25.777",
+    }
+
+    helpers["_stamp_output_image"](
+        output,
+        copy.deepcopy(output.getHead()),
+        source_meta,
+        output_identity,
+        5,
+        0,
+        "MUSCLEMAP",
+        ["OPENRECON", "MUSCLEMAP", "SEGMENT_SOURCE_GEOMETRY"],
+        image_comment="Musclemap_Opposed_Phase",
+        source_type_token="OPP_PHASE",
+        extra_meta={"LUTFileName": "MicroDeltaHotMetal.pal", "Keep_image_geometry": "1"},
+        source_geometry_segment=True,
+        scanner_postprocessing=False,
+    )
+
+    meta = helpers["FakeMeta"].deserialize(output.attribute_string)
+    minihead = helpers["_decode_ice_minihead"](meta)
+    assert "LUTFileName" not in meta
+    assert "ExamDataRole" not in meta
+    assert "ExamDataRole" not in minihead
+    assert "SegmentPostProcessing" not in meta
+    assert "SegmentPostProcessingChildRole" not in meta
+    # Added minihead params must stay inside <XProtocol>, never appended after </XProtocol>.
+    assert minihead.rstrip().endswith("</XProtocol>")
+    assert '<ParamString."SeriesDescription">' in helpers["_minihead_param_map_text"](minihead, "DICOM")
+    assert '<ParamString."SequenceDescriptionAdditional">' in helpers["_minihead_param_map_text"](minihead, "DICOM")
+
+    # Storage contract must reject any image that still carries LUTFileName.
+    meta["LUTFileName"] = "MicroDeltaHotMetal.pal"
+    output.attribute_string = meta.serialize()
+    try:
+        helpers["_validate_output_storage_contract"]([output])
+    except ValueError as exc:
+        assert "disallowed scanner LUTFileName" in str(exc)
+    else:
+        raise AssertionError("Expected storage contract to reject LUTFileName")
+
+
+def test_3d_multipartition_dixon_preserves_partitions_and_unique_passthrough_groupings():
+    helpers = _load_runtime_helpers_for_test()
+    contrasts = [
+        (1, "t1_vibe_dixon_tra_bh_opp", "1.2.840.1", "OPP_PHASE"),
+        (2, "t1_vibe_dixon_tra_bh_in", "1.2.840.2", "IN_PHASE"),
+        (3, "t1_vibe_dixon_tra_bh_F", "1.2.840.3", "FAT"),
+        (4, "t1_vibe_dixon_tra_bh_W", "1.2.840.4", "WATER"),
+    ]
+    input_images = []
+    for series_idx, desc, uid, token in contrasts:
+        for part in range(4):
+            img = helpers["FakeImage"](np.full((1, 1, 4, 4), part + 1, dtype=np.int16))
+            head = img.getHead()
+            head.image_series_index = series_idx
+            head.image_index = part + 1
+            head.slice = 0
+            head.position = [0.0, 0.0, float(part * 3.0)]
+            img.setHead(head)
+            img.attribute_string = helpers["FakeMeta"](
+                {
+                    "SeriesDescription": desc,
+                    "SequenceDescription": desc,
+                    "ProtocolName": "t1_vibe_dixon_tra_bh",
+                    "SeriesNumberRangeNameUID": desc,
+                    "SeriesInstanceUID": uid,
+                    "SOPInstanceUID": f"{uid}.{part + 1}",
+                    "ImageType": f"DERIVED\\PRIMARY\\DIXON\\{token}",
+                    "ImageTypeValue3": "DIXON",
+                    "ImageTypeValue4": token,
+                    "partition_count": "4",
+                    "Actual3DImagePartNumber": str(part),
+                    "AnatomicalPartitionNo": str(part),
+                    "SliceNo": "0",
+                    "AnatomicalSliceNo": "0",
+                    "ProtocolSliceNumber": "0",
+                    "ChronSliceNo": str(part),
+                    "NumberInSeries": str(part + 1),
+                    "IceMiniHead": _encoded_3d_dixon_minihead(
+                        desc,
+                        uid,
+                        desc,
+                        token,
+                        part,
+                        part + 1,
+                        protocol_name="t1_vibe_dixon_tra_bh",
+                    ),
+                }
+            ).serialize()
+            input_images.append(img)
+
+    allocator = helpers["_build_connection_series_allocator"](input_images)
+    restamped = helpers["_restamp_passthrough_groups"](input_images, "ORIGINAL", allocator)
+    assert len(restamped) == 16
+
+    groupings_by_series = {}
+    partitions_by_series = {}
+    for out in restamped:
+        meta = helpers["FakeMeta"].deserialize(out.attribute_string)
+        minihead = helpers["_decode_ice_minihead"](meta)
+        series_idx = out.getHead().image_series_index
+        groupings_by_series.setdefault(series_idx, set()).add(meta["SeriesNumberRangeNameUID"])
+        part_num = int(meta["Actual3DImagePartNumber"])
+        partitions_by_series.setdefault(series_idx, []).append(part_num)
+        assert int(meta["AnatomicalPartitionNo"]) == part_num
+        assert helpers["_extract_minihead_long_value"](minihead, "Actual3DImagePartNumber") == part_num
+        assert helpers["_extract_minihead_long_value"](minihead, "Actual3DImaPartNumber") == part_num
+        assert helpers["_extract_minihead_long_value"](minihead, "AnatomicalPartitionNo") == part_num
+        assert int(meta["SliceNo"]) == 0
+        assert minihead.rstrip().endswith("</XProtocol>")
+
+    # Each of the 4 Dixon contrasts must have a unique SeriesNumberRangeNameUID and preserve partitions 0..3.
+    assert len(groupings_by_series) == 4
+    all_groupings = {next(iter(g)) for g in groupings_by_series.values()}
+    assert len(all_groupings) == 4
+    for parts in partitions_by_series.values():
+        assert parts == [0, 1, 2, 3]
+
+    # Validate the entire 3D multi-partition original batch passes contract checks.
+    helpers["_log_and_validate_output_series_contract"](
+        restamped,
+        input_images,
+        context="test_3d_dixon_originals",
+    )
+
+
+def test_metrics_report_disambiguates_dixon_contrasts_when_series_description_is_empty():
+    helpers = _load_runtime_helpers_for_test()
+    source_header = helpers["FakeHead"]()
+    metrics_result = {
+        "fieldnames": ["label", "mean", "volume_ml"],
+        "rows": [{"label": "psoas_major_left", "mean": "123.4", "volume_ml": "50.2"}],
+        "method": "average",
+        "region": "abdomen",
+        "csv_path": "/tmp/input_dseg_results.csv",
+    }
+
+    series_descriptions = []
+    groupings = []
+    rendered_arrays = []
+    for index, token in enumerate(("WATER", "FAT", "IN_PHASE", "OPP_PHASE"), start=120):
+        source_meta = helpers["FakeMeta"](
+            {
+                "SequenceDescription": f"t1_vibe_dixon_{token}",
+                "ProtocolName": "t1_vibe_dixon",
+                "SeriesNumberRangeNameUID": "t1_vibe_dixon",
+                "SeriesInstanceUID": f"1.2.3.{index}",
+                "SOPInstanceUID": f"1.2.3.{index}.1",
+                "ImageType": f"DERIVED\\PRIMARY\\DIXON\\{token}",
+                "ImageTypeValue4": token,
+                "LUTFileName": "MicroDeltaHotMetal.pal",
+            }
+        )
+        # On Siemens XA60, source SeriesDescription in MRD Meta is often empty.
+        reports = helpers["_build_metrics_report_images"](
+            metrics_result=metrics_result,
+            source_headers=[source_header],
+            source_meta=[source_meta],
+            metrics_series_index=index,
+            source_series_identity={
+                "series_description": "",
+                "parent_grouping": "t1_vibe_dixon",
+                "series_instance_uid": f"1.2.3.{index}",
+            },
+            source_type_token=token,
+            metrics_comment="summary",
+            metrics_minihead_text="",
+            include_minihead_metrics=False,
+            report_spacing=1.0,
+        )
+        assert len(reports) == 1
+        meta = helpers["FakeMeta"].deserialize(reports[0].attribute_string)
+        assert "LUTFileName" not in meta
+        series_descriptions.append(meta["SeriesDescription"])
+        groupings.append(meta["SeriesNumberRangeNameUID"])
+        rendered_arrays.append(np.asarray(reports[0].data))
+
+    assert series_descriptions == [
+        "Musclemap_Water_Metrics",
+        "Musclemap_Fat_Metrics",
+        "Musclemap_In_Phase_Metrics",
+        "Musclemap_Opposed_Phase_Metrics",
+    ]
+    assert groupings == [
+        "t1_vibe_dixon_Musclemap_Water_Metrics",
+        "t1_vibe_dixon_Musclemap_Fat_Metrics",
+        "t1_vibe_dixon_Musclemap_In_Phase_Metrics",
+        "t1_vibe_dixon_Musclemap_Opposed_Phase_Metrics",
+    ]
+    # Rendered report pages differ because the contrast label is drawn in the title block.
+    assert not np.array_equal(rendered_arrays[0], rendered_arrays[1])
+    assert not np.array_equal(rendered_arrays[2], rendered_arrays[3])
+
+
+def test_dixon_input_typing_handles_multivalue_lists_5_part_imagetype_and_derived_maps():
+    helpers = _load_runtime_helpers_for_test()
+    image = helpers["FakeImage"](np.zeros((1, 2, 2), dtype=np.int16))
+    image.image_type = helpers["ismrmrd"].IMTYPE_MAGNITUDE
+
+    # Multi-value list in ImageTypeValue4 without IceMiniHead.
+    list_meta = helpers["FakeMeta"](
+        {"ImageTypeValue4": ["NORM", "OPP_PHASE", "DIS3D"]}
+    )
+    list_decision = helpers["_resolve_segmentation_input_decision"](
+        image, list_meta, {"OPPOSED_PHASE"}
+    )
+    assert list_decision["dixon_image_type"] == "OPPOSED_PHASE"
+    assert list_decision["should_process"] is True
+
+    # 5-component DICOM ImageType where contrast token is at index 4.
+    five_part_meta = helpers["FakeMeta"](
+        {"DicomImageType": "ORIGINAL\\PRIMARY\\M\\ND\\OPP_PHASE"}
+    )
+    five_part_decision = helpers["_resolve_segmentation_input_decision"](
+        image, five_part_meta, {"OPPOSED_PHASE"}
+    )
+    assert five_part_decision["dixon_image_type"] == "OPPOSED_PHASE"
+    assert five_part_decision["should_process"] is True
+
+    # Derived Dixon fraction maps (FAT_FRAC, EFF_FF, WATER_FRAC) with Value3=M or Value3=FAT_FRAC must not be segmented.
+    for derived_token in ("FAT_FRAC", "EFF_FF", "WATER_FRAC"):
+        derived_meta = helpers["FakeMeta"](
+            {"DicomImageType": f"DERIVED\\PRIMARY\\M\\{derived_token}", "ImageTypeValue4": derived_token}
+        )
+        decision = helpers["_resolve_segmentation_input_decision"](
+            image, derived_meta, {"OPPOSED_PHASE"}
+        )
+        assert decision["is_dixon"] is True
+        assert decision["should_process"] is False
+
+    value3_ff_meta = helpers["FakeMeta"](
+        {"DicomImageType": "DERIVED\\PRIMARY\\FAT_FRAC\\NORM"}
+    )
+    value3_ff_decision = helpers["_resolve_segmentation_input_decision"](
+        image, value3_ff_meta, {"OPPOSED_PHASE"}
+    )
+    assert value3_ff_decision["is_dixon"] is True
+    assert value3_ff_decision["should_process"] is False
+
+    # Non-Dixon magnitude scans (e.g. T2STAR / R2STAR / B0) should not be blocked as Dixon.
+    non_dixon_meta = helpers["FakeMeta"](
+        {"DicomImageType": "ORIGINAL\\PRIMARY\\M\\NORM", "ImageTypeValue4": "T2STAR"}
+    )
+    non_dixon_decision = helpers["_resolve_segmentation_input_decision"](
+        image, non_dixon_meta, {"OPPOSED_PHASE"}
+    )
+    assert non_dixon_decision["is_dixon"] is False
+    assert non_dixon_decision["should_process"] is True
+
+
+def test_process_streams_originals_before_segmentation_fails():
+    helpers = _load_runtime_helpers_for_test()
+    img = helpers["FakeImage"](np.ones((1, 1, 4, 4), dtype=np.int16))
+    head = img.getHead()
+    head.image_series_index = 1
+    head.image_index = 1
+    head.slice = 0
+    img.setHead(head)
+    img.attribute_string = helpers["FakeMeta"](
+        {
+            "SeriesDescription": "t1_vibe_dixon_opp",
+            "SequenceDescription": "t1_vibe_dixon_opp",
+            "ProtocolName": "t1_vibe_dixon",
+            "SeriesNumberRangeNameUID": "t1_vibe_dixon_opp",
+            "SeriesInstanceUID": "1.2.840.99",
+            "SOPInstanceUID": "1.2.840.99.1",
+            "ImageType": "DERIVED\\PRIMARY\\DIXON\\OPP_PHASE",
+            "ImageTypeValue3": "DIXON",
+            "ImageTypeValue4": "OPP_PHASE",
+            "IceMiniHead": _encoded_3d_dixon_minihead(
+                "t1_vibe_dixon_opp",
+                "1.2.840.99",
+                "t1_vibe_dixon_opp",
+                "OPP_PHASE",
+                0,
+                1,
+                protocol_name="t1_vibe_dixon",
+            ),
+        }
+    ).serialize()
+
+    class FakeConnection:
+        def __init__(self, items):
+            self._items = list(items)
+            self.sent_batches = []
+            self.errors = []
+            self.closed = False
+
+        def __iter__(self):
+            return iter(self._items)
+
+        def send_image(self, batch):
+            self.sent_batches.append(list(batch))
+
+        def send_logging(self, level, message):
+            self.errors.append((level, message))
+
+        def send_close(self):
+            self.closed = True
+
+    def failing_process_image(*args, **kwargs):
+        raise RuntimeError("simulated segmentation failure")
+
+    helpers["process_image"] = failing_process_image
+    conn = FakeConnection([img])
+    helpers["process"](conn, {"parameters": {"sendoriginal": True, "segmentopposedphase": True}}, None)
+
+    assert conn.closed is True
+    assert len(conn.errors) == 1
+    assert "simulated segmentation failure" in conn.errors[0][1]
+    # Originals must already have been sent before process_image failed.
+    assert len(conn.sent_batches) == 1
+    assert len(conn.sent_batches[0]) == 1
+    sent_meta = helpers["FakeMeta"].deserialize(conn.sent_batches[0][0].attribute_string)
+    assert sent_meta["SeriesInstanceUID"] != "1.2.840.99"
+
+
+def test_3d_inferred_partition_count_without_partition_count_meta_passes_validation():
+    helpers = _load_runtime_helpers_for_test()
+    input_images = []
+    for part in range(4):
+        img = helpers["FakeImage"](np.full((1, 1, 4, 4), part + 1, dtype=np.int16))
+        head = img.getHead()
+        head.image_series_index = 1
+        head.image_index = part + 1
+        head.slice = 0
+        head.position = [0.0, 0.0, float(part * 3.0)]
+        img.setHead(head)
+        # Deliberately omit partition_count from Meta and IceMiniHead so
+        # partition count must be inferred from observed partition indices.
+        img.attribute_string = helpers["FakeMeta"](
+            {
+                "SeriesDescription": "t1_vibe_dixon_tra_bh_opp",
+                "SequenceDescription": "t1_vibe_dixon_tra_bh_opp",
+                "ProtocolName": "t1_vibe_dixon_tra_bh",
+                "SeriesNumberRangeNameUID": "t1_vibe_dixon_tra_bh_opp",
+                "SeriesInstanceUID": "1.2.840.55",
+                "SOPInstanceUID": f"1.2.840.55.{part + 1}",
+                "ImageType": "DERIVED\\PRIMARY\\DIXON\\OPP_PHASE",
+                "ImageTypeValue3": "DIXON",
+                "ImageTypeValue4": "OPP_PHASE",
+                "Actual3DImagePartNumber": str(part),
+                "AnatomicalPartitionNo": str(part),
+                "SliceNo": "0",
+                "AnatomicalSliceNo": "0",
+                "ProtocolSliceNumber": "0",
+                "ChronSliceNo": str(part),
+                "NumberInSeries": str(part + 1),
+                "IceMiniHead": _encoded_3d_dixon_minihead(
+                    "t1_vibe_dixon_tra_bh_opp",
+                    "1.2.840.55",
+                    "t1_vibe_dixon_tra_bh_opp",
+                    "OPP_PHASE",
+                    part,
+                    part + 1,
+                    protocol_name="t1_vibe_dixon_tra_bh",
+                ),
+            }
+        ).serialize()
+        input_images.append(img)
+
+    allocator = helpers["_build_connection_series_allocator"](input_images)
+    restamped = helpers["_restamp_passthrough_groups"](input_images, "ORIGINAL", allocator)
+    assert [
+        int(helpers["FakeMeta"].deserialize(img.attribute_string)["Actual3DImagePartNumber"])
+        for img in restamped
+    ] == [0, 1, 2, 3]
+
+    # Build a matching 3D multi-partition segmentation series and validate both together.
+    seg_series_index = allocator.allocate("MUSCLEMAP")
+    seg_identity = helpers["_build_derived_series_identity"](
+        helpers["_resolve_source_series_identity"](
+            helpers["FakeMeta"].deserialize(input_images[0].attribute_string),
+            helpers["_decode_ice_minihead"](
+                helpers["FakeMeta"].deserialize(input_images[0].attribute_string)
+            ),
+        ),
+        series_description="Musclemap",
+        sequence_description="Musclemap",
+        sequence_description_additional="Opposed_Phase",
+        grouping_suffix="Musclemap_Opposed_Phase",
+        derived_series_index=seg_series_index,
+        derived_kind="segmentation",
+    )
+    seg_images = []
+    source_partition_count = helpers["_source_partition_count_hint"](input_images)
+    assert source_partition_count == 4
+    for i, src_img in enumerate(input_images):
+        seg_img = helpers["FakeImage"](np.ones((1, 1, 4, 4), dtype=np.int16))
+        seg_head = copy.deepcopy(src_img.getHead())
+        seg_storage = helpers["_original_storage_fields"](
+            src_img, i, partition_count=source_partition_count
+        )
+        seg_storage["ChronSliceNo"] = i
+        seg_storage["NumberInSeries"] = i + 1
+        helpers["_stamp_output_image"](
+            seg_img,
+            seg_head,
+            helpers["FakeMeta"].deserialize(src_img.attribute_string),
+            seg_identity,
+            seg_series_index,
+            i,
+            "MUSCLEMAP",
+            ["OPENRECON", "MUSCLEMAP", "SEGMENT_SOURCE_GEOMETRY"],
+            source_geometry_segment=True,
+            scanner_postprocessing=False,
+            slice_index=src_img.getHead().slice,
+            storage_fields=seg_storage,
+            extra_meta={"Keep_image_geometry": "1", "partition_count": str(source_partition_count)},
+        )
+        assert seg_img.getHead().slice == 0
+        seg_images.append(seg_img)
+
+    helpers["_log_and_validate_output_series_contract"](
+        restamped + seg_images,
+        input_images,
+        context="test_3d_inferred_originals_and_seg",
+    )
+
+
+def test_lut_allowed_on_original_passthrough_and_stripped_from_derived_minihead():
+    helpers = _load_runtime_helpers_for_test()
+    minihead_with_lut = (
+        "<XProtocol>\n{\n"
+        '  <ParamMap."DICOM">\n  {\n'
+        '    <ParamString."SequenceDescription"> { "t1_vibe_dixon_opp" }\n'
+        '    <ParamString."ProtocolName"> { "t1_vibe_dixon" }\n'
+        '    <ParamString."SeriesNumberRangeNameUID"> { "t1_vibe_dixon_opp" }\n'
+        '    <ParamString."SeriesInstanceUID"> { "1.2.840.77" }\n'
+        '    <ParamString."SOPInstanceUID"> { "1.2.840.77.1" }\n'
+        '    <ParamString."LUTFileName"> { "MicroDeltaHotMetal.pal" }\n'
+        '    <ParamArray."InlineBraceArray">\t{\n'
+        '      { "FOO" }\n'
+        "    }\n"
+        '    <ParamLong."Actual3DImagePartNumber"> { 0 }\n'
+        '    <ParamLong."SliceNo"> { 0 }\n'
+        '    <ParamLong."NumberInSeries"> { 1 }\n'
+        "  }\n"
+        "}\n"
+    )
+    encoded_mh = base64.b64encode(minihead_with_lut.encode("utf-8")).decode("ascii")
+    orig_img = helpers["FakeImage"](np.ones((1, 1, 4, 4), dtype=np.int16))
+    orig_head = orig_img.getHead()
+    orig_head.image_series_index = 1
+    orig_head.image_index = 1
+    orig_head.slice = 0
+    orig_img.setHead(orig_head)
+    orig_img.attribute_string = helpers["FakeMeta"](
+        {
+            "SeriesDescription": "t1_vibe_dixon_opp",
+            "SequenceDescription": "t1_vibe_dixon_opp",
+            "ProtocolName": "t1_vibe_dixon",
+            "SeriesNumberRangeNameUID": "t1_vibe_dixon_opp",
+            "SeriesInstanceUID": "1.2.840.77",
+            "SOPInstanceUID": "1.2.840.77.1",
+            "ImageType": "DERIVED\\PRIMARY\\DIXON\\OPP_PHASE",
+            "ImageTypeValue4": "OPP_PHASE",
+            "LUTFileName": "MicroDeltaHotMetal.pal",
+            "IceMiniHead": encoded_mh,
+        }
+    ).serialize()
+
+    allocator = helpers["_build_connection_series_allocator"]([orig_img])
+    restamped = helpers["_restamp_passthrough_groups"]([orig_img], "ORIGINAL", allocator)
+    # Originals carrying a source LUTFileName must NOT abort the send.
+    helpers["_log_and_validate_output_series_contract"](
+        restamped, [orig_img], context="test_original_with_lut"
+    )
+
+    # Derived segmentation from the same source (no ImageTypeValue4 array, inline
+    # brace array, no CONTROL map, no </XProtocol> closing tag, LUT in minihead)
+    # must strip LUTFileName from both Meta and IceMiniHead AND place storage
+    # ParamLongs inside <ParamMap."DICOM">, NOT inside <ParamArray."ImageTypeValue4">.
+    seg_img = helpers["FakeImage"](np.ones((1, 1, 4, 4), dtype=np.int16))
+    seg_series_index = allocator.allocate("MUSCLEMAP")
+    helpers["_stamp_output_image"](
+        seg_img,
+        copy.deepcopy(orig_head),
+        helpers["FakeMeta"].deserialize(orig_img.attribute_string),
+        {
+            "series_description": "Musclemap",
+            "sequence_description": "Musclemap",
+            "sequence_description_additional": "Opposed_Phase",
+            "grouping": "t1_vibe_dixon_Musclemap_Opposed_Phase",
+            "series_instance_uid": "2.25.888",
+        },
+        seg_series_index,
+        0,
+        "MUSCLEMAP",
+        ["OPENRECON", "MUSCLEMAP", "SEGMENT_SOURCE_GEOMETRY"],
+        source_geometry_segment=True,
+        scanner_postprocessing=False,
+    )
+    seg_meta = helpers["FakeMeta"].deserialize(seg_img.attribute_string)
+    seg_mh = helpers["_decode_ice_minihead"](seg_meta)
+    assert "LUTFileName" not in seg_meta
+    assert "LUTFileName" not in seg_mh
+    # ImageTypeValue4 array must NOT contain any ParamLong storage fields!
+    array_match = re.search(
+        r'<ParamArray\."ImageTypeValue4">\s*\{.*?\n\s*\}',
+        seg_mh,
+        flags=re.DOTALL,
+    )
+    assert array_match is not None
+    assert "ParamLong" not in array_match.group(0)
+    assert helpers["_extract_minihead_array_tokens"](seg_mh, "ImageTypeValue4") == ["MUSCLEMAP"]
+    dicom_map = helpers["_minihead_param_map_text"](seg_mh, "DICOM")
+    assert '<ParamLong."Actual3DImaPartNumber">' in dicom_map
+    assert '<ParamLong."AnatomicalPartitionNo">' in dicom_map
+    helpers["_log_and_validate_output_series_contract"](
+        restamped + [seg_img], [orig_img], context="test_original_and_seg_no_lut"
+    )
+
+    # Injecting LUTFileName into derived IceMiniHead must be caught by validator.
+    seg_meta["IceMiniHead"] = base64.b64encode(
+        (seg_mh + '\n<ParamString."LUTFileName"> { "MicroDeltaHotMetal.pal" }\n').encode("utf-8")
+    ).decode("ascii")
+    seg_img.attribute_string = seg_meta.serialize()
+    try:
+        helpers["_validate_output_storage_contract"]([seg_img])
+    except ValueError as exc:
+        assert "IceMiniHead LUTFileName" in str(exc)
+    else:
+        raise AssertionError("Expected storage contract to reject derived IceMiniHead LUTFileName")
+
+
+def test_short_dixon_tokens_format_to_full_contrast_names_for_metrics_and_seg():
+    helpers = _load_runtime_helpers_for_test()
+    assert helpers["_format_dixon_image_label"]("W") == "Water"
+    assert helpers["_format_dixon_image_label"]("F") == "Fat"
+    assert helpers["_format_dixon_image_label"]("IN") == "In_Phase"
+    assert helpers["_format_dixon_image_label"]("OPP") == "Opposed_Phase"
+    assert helpers["_format_dixon_image_label"]("OUT") == "Opposed_Phase"
+    assert helpers["_format_dixon_image_label"]("NONE") == ""
+    assert helpers["_format_dixon_image_label"]("") == ""
+
+
+def test_empty_lut_string_and_oneline_lut_array_in_minihead_do_not_corrupt_or_abort():
+    helpers = _load_runtime_helpers_for_test()
+    minihead = (
+        "<XProtocol>\n{\n"
+        '  <ParamMap."DICOM">\n  {\n'
+        '    <ParamString."SequenceDescription"> { "t1_vibe_dixon_opp" }\n'
+        '    <ParamString."ProtocolName"> { "t1_vibe_dixon" }\n'
+        '    <ParamString."SeriesNumberRangeNameUID"> { "t1_vibe_dixon_opp" }\n'
+        '    <ParamString."SeriesInstanceUID"> { "1.2.840.78" }\n'
+        '    <ParamString."SOPInstanceUID"> { "1.2.840.78.1" }\n'
+        '    <ParamString."LUTFileName">  { }\n'
+        '    <ParamArray."LUTFileName"> { { "MicroDeltaHotMetal.pal" } }\n'
+        '    <ParamLong."Actual3DImagePartNumber"> { 0 }\n'
+        '    <ParamLong."Actual3DImaPartNumber"> { 0 }\n'
+        '    <ParamLong."SliceNo"> { 0 }\n'
+        '    <ParamLong."NumberInSeries"> { 1 }\n'
+        "  }\n"
+        "}\n"
+    )
+    cleaned, changed = helpers["_strip_derived_lut_minihead"](minihead)
+    assert changed is True
+    assert "LUTFileName" not in cleaned
+    # Adjacent fields and closing braces must remain intact.
+    assert helpers["_extract_minihead_long_value"](cleaned, "Actual3DImaPartNumber") == 0
+    assert helpers["_extract_minihead_long_value"](cleaned, "NumberInSeries") == 1
+    assert cleaned.count("{") == cleaned.count("}")
+
+    # Even if an empty <ParamString."LUTFileName"> { } remains in a derived
+    # minihead, the validator only rejects a non-empty LUT value.
+    seg_img = helpers["FakeImage"](np.ones((1, 1, 4, 4), dtype=np.int16))
+    seg_img.attribute_string = helpers["FakeMeta"](
+        {
+            "SeriesInstanceUID": "2.25.901",
+            "SOPInstanceUID": "2.25.901.1",
+            "ImageTypeValue4": "MUSCLEMAP",
+            "Actual3DImagePartNumber": "0",
+            "AnatomicalPartitionNo": "0",
+            "SliceNo": "0",
+            "ChronSliceNo": "0",
+            "NumberInSeries": "1",
+            "IceMiniHead": base64.b64encode(
+                (
+                    "<XProtocol>\n{\n"
+                    '  <ParamMap."DICOM">\n  {\n'
+                    '    <ParamString."LUTFileName">  { }\n'
+                    '    <ParamLong."Actual3DImagePartNumber"> { 0 }\n'
+                    '    <ParamLong."AnatomicalPartitionNo"> { 0 }\n'
+                    "  }\n}\n"
+                ).encode("utf-8")
+            ).decode("ascii"),
+        }
+    ).serialize()
+    helpers["_validate_output_storage_contract"]([seg_img])

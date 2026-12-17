@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "aslprep 26.1.0": {
+      "version": "20261216",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "arterial spin labelling",
+    "quantitative imaging",
+    "workflows"
+  ]
+}

@@ -9,8 +9,8 @@
 # bash runs, so shell variables below avoid those names and their prefixes.
 
 name: neurovue
-version: "0.2.14"
-upstream_version: "0.2.14"
+version: "0.2.15"
+upstream_version: "0.2.15"
 
 required_files:
   - dataset: ds000001

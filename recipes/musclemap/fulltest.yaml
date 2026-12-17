@@ -73,6 +73,7 @@ tests:
       parameters = {parameter["id"]: parameter for parameter in data["parameters"]}
       assert {"sendoriginal", "segmentopposedphase", "metricsoutput"} <= parameters.keys()
       assert "metricsregion" not in parameters
+      assert "segmentationcolormap" not in parameters
       assert "forearm" in {value["id"] for value in parameters["bodyregion"]["values"]}
       readme_text = readme.read_text()
       assert "whole-body v1.4 record" in readme_text
@@ -81,9 +82,115 @@ tests:
       PY
 
   - name: MuscleMap OpenRecon module imports
-    description: Verify the OpenRecon module imports with its runtime dependencies.
+    description: Verify the OpenRecon module imports and stamps real MRD images without LUTFileName.
     script: |
-      PYTHONPATH=/opt/code/python-ismrmrd-server python -c "import musclemap, ismrmrd, nibabel, numpy; print(musclemap.muscleMapDisplayLabel)" | grep -x 'Musclemap'
+      PYTHONPATH=/opt/code/python-ismrmrd-server python - <<'PY'
+      import base64
+      import copy
+      import ismrmrd
+      import musclemap
+      import nibabel
+      import numpy as np
+
+      assert musclemap.muscleMapDisplayLabel == "Musclemap"
+      assert musclemap._format_dixon_image_label("OPP") == "Opposed_Phase"
+
+      minihead = (
+          "<XProtocol>\n{\n"
+          '  <ParamMap."DICOM">\n  {\n'
+          '    <ParamString."SequenceDescription"> { "t1_vibe_dixon_opp" }\n'
+          '    <ParamString."ProtocolName"> { "t1_vibe_dixon" }\n'
+          '    <ParamString."SeriesNumberRangeNameUID"> { "t1_vibe_dixon_opp" }\n'
+          '    <ParamString."SeriesInstanceUID"> { "1.2.840.10" }\n'
+          '    <ParamString."SOPInstanceUID"> { "1.2.840.10.1" }\n'
+          '    <ParamString."LUTFileName"> { "MicroDeltaHotMetal.pal" }\n'
+          '    <ParamLong."Actual3DImagePartNumber"> { 0 }\n'
+          '    <ParamLong."Actual3DImaPartNumber"> { 0 }\n'
+          '    <ParamLong."SliceNo"> { 0 }\n'
+          '    <ParamLong."NumberInSeries"> { 1 }\n'
+          "  }\n}\n"
+      )
+      src = ismrmrd.Image.from_array(np.ones((1, 1, 8, 8), dtype=np.int16), transpose=False)
+      head = copy.deepcopy(src.getHead())
+      head.image_series_index = 1
+      head.image_index = 1
+      head.slice = 0
+      src.setHead(head)
+      meta = ismrmrd.Meta({
+          "SeriesDescription": "t1_vibe_dixon_opp",
+          "SequenceDescription": "t1_vibe_dixon_opp",
+          "ProtocolName": "t1_vibe_dixon",
+          "SeriesNumberRangeNameUID": "t1_vibe_dixon_opp",
+          "SeriesInstanceUID": "1.2.840.10",
+          "SOPInstanceUID": "1.2.840.10.1",
+          "ImageType": "DERIVED\\PRIMARY\\DIXON\\OPP_PHASE",
+          "ImageTypeValue4": "OPP_PHASE",
+          "LUTFileName": "MicroDeltaHotMetal.pal",
+          "IceMiniHead": base64.b64encode(minihead.encode("utf-8")).decode("ascii"),
+      })
+      src.attribute_string = meta.serialize()
+
+      allocator = musclemap._build_connection_series_allocator([src])
+      originals = musclemap._restamp_passthrough_groups([src], "ORIGINAL", allocator)
+      seg_idx = allocator.allocate("MUSCLEMAP")
+      seg = ismrmrd.Image.from_array(np.ones((1, 1, 8, 8), dtype=np.int16), transpose=False)
+      musclemap._stamp_output_image(
+          seg,
+          copy.deepcopy(src.getHead()),
+          ismrmrd.Meta.deserialize(src.attribute_string),
+          {
+              "series_description": "Musclemap",
+              "sequence_description": "Musclemap",
+              "sequence_description_additional": "Opposed_Phase",
+              "grouping": "t1_vibe_dixon_Musclemap_Opposed_Phase",
+              "series_instance_uid": "2.25.12345",
+          },
+          seg_idx,
+          0,
+          "MUSCLEMAP",
+          ["OPENRECON", "MUSCLEMAP", "SEGMENT_SOURCE_GEOMETRY"],
+          source_geometry_segment=True,
+          scanner_postprocessing=False,
+      )
+      seg_meta = ismrmrd.Meta.deserialize(seg.attribute_string)
+      assert "LUTFileName" not in seg_meta
+      assert "ExamDataRole" not in seg_meta
+      assert "LUTFileName" not in musclemap._decode_ice_minihead(seg_meta)
+
+      metrics_idx = allocator.allocate("METRICS", preferred_index=musclemap.metricsSeriesIndex)
+      reports = musclemap._build_metrics_report_images(
+          metrics_result={
+              "fieldnames": ["label", "mean"],
+              "rows": [{"label": "psoas", "mean": "10.0"}],
+              "method": "average",
+              "region": "abdomen",
+              "csv_path": "/tmp/r.csv",
+          },
+          source_headers=[src.getHead()],
+          source_meta=[ismrmrd.Meta.deserialize(src.attribute_string)],
+          metrics_series_index=metrics_idx,
+          source_series_identity={
+              "series_description": "",
+              "parent_grouping": "t1_vibe_dixon",
+              "series_instance_uid": "1.2.840.10",
+          },
+          source_type_token="OPP_PHASE",
+          metrics_comment="ok",
+          metrics_minihead_text="",
+          include_minihead_metrics=False,
+          report_spacing=1.0,
+      )
+      rep_meta = ismrmrd.Meta.deserialize(reports[0].attribute_string)
+      assert rep_meta["SeriesDescription"] == "Musclemap_Opposed_Phase_Metrics"
+      assert "LUTFileName" not in rep_meta
+
+      musclemap._log_and_validate_output_series_contract(
+          originals + [seg] + reports,
+          [src],
+          context="fulltest_smoke",
+      )
+      print("Musclemap")
+      PY
 
   - name: Helper scripts render help
     description: Verify conversion helper scripts start and expose command line help

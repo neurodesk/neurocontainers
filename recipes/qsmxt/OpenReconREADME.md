@@ -89,6 +89,8 @@ For quantitative analysis, use a viewer that applies DICOM rescaling. QSM DICOM 
 
 T2* DICOM values are in milliseconds. The default window covers zero to the 95th percentile of positive fits and stays constant across slices. Scanner storage retains steps of 1 ms or finer, with values above 4095 ms saturating. Use the full-precision NIfTI output to inspect extreme fits.
 
+R2* DICOM values are in hertz (`Hz`). The default window covers zero to the 99th percentile of positive fits and stays constant across slices. Scanner storage retains steps of 1 Hz or finer, with values above 4095 Hz saturating. Use the full-precision NIfTI output to inspect extreme fits.
+
 ## Separate susceptibility sources
 
 Set **Source separation** to **R2*-QSM** or **DECOMPOSE** to add paramagnetic,

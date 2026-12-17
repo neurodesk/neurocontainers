@@ -132,6 +132,10 @@ contrast. T2* scaling uses the 99.9th percentile of positive finite fits, capped
 at 4.095 seconds to retain storage steps of 1 ms or finer. Larger values saturate
 at stored code `4095`. The default T2* window spans zero to the 95th percentile
 of positive finite fits, bounded by the scaling range and shared across slices.
+R2* scaling uses the 99.9th percentile of positive finite fits, capped at 4095 Hz
+to retain storage steps of 1 Hz or finer, with larger values saturating at stored
+code `4095`. The default R2* window spans zero to the 99th percentile of positive
+finite fits, bounded by the scaling range and shared across slices.
 The original range, scaling range, scale, inverse formula, physical display
 window, and clipped-voxel count are included in the returned metadata.
 
@@ -153,6 +157,14 @@ integer-window limitation. `QSMxTWindowDomain=ms` identifies this conversion.
 `QSMxTUnits`, the inverse display formula, and the physical window metadata
 remain in seconds, matching the source NIfTI. Scanner export clipping does not
 modify that NIfTI, and saturated DICOM pixels cannot recover the original fits.
+
+R2* DICOM values and standard window fields use hertz (`Hz`) with
+`QSMxTWindowDomain=Hz`. Its explicit integer window spans zero to the 99th
+percentile of positive finite fits across the volume (bounded by the scaling
+range), so every slice uses the same contrast, including empty edge slices.
+Scaling caps at 4095 Hz so storage retains 1 Hz or finer precision when sparse
+boundary outliers occur. Scanner export clipping does not modify the source
+NIfTI, and saturated DICOM pixels cannot recover extreme outlier fits.
 
 SWI DICOM values use scaled arbitrary units with a rescale slope of one.
 `QSMxTWindowDomain=scaled-a.u.` identifies this domain. Its explicit integer
