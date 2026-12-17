@@ -113,6 +113,8 @@ readme: |-
   BSp, measured B1, phase, and B0, then sends selected maps as
   explicit MRD volume images.
 
+  ## Outputs and Processing
+
   B1 and B0 maps are always returned. BSp and Tx phase remain configurable,
   and the computed masks are never returned. When Apply Mask is enabled, the
   MATLAB-derived magnitude mask is applied to every returned map. Mask holes

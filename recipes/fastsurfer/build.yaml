@@ -6,16 +6,11 @@ copyright:
 architectures:
   - x86_64
 structured_readme:
-  description: |-
-    FastSurfer provides a fully compatible FreeSurfer alternative for volumetric analysis (within minutes) and surface-based thickness analysis (within only around 1h run time). FastSurfer is transitioning to sub-millimeter resolution support throughout the pipeline.
-
-    The FastSurfer pipeline consists of two main parts for segmentation and surface reconstruction.
-
-    the segmentation sub-pipeline (seg) employs advanced deep learning networks for fast, accurate segmentation and volumetric calculation of the whole brain and selected substructures.
-
-    the surface sub-pipeline (recon-surf) reconstructs cortical surfaces, maps cortical labels and performs a traditional point-wise and ROI thickness analysis.
-
-    FastSurfer also has a dedicated pipeline to quantify longitudinal changes in T1-weighted MRI. FastSurfer’s longitudinal pipeline outperforms independent (cross-sectional) processing of individual MRIs across time in both FastSurfer and FreeSurfer, as well as even the longitudinal pipeline in FreeSurfer.
+  description: >-
+    FastSurfer provides a fast, FreeSurfer-compatible neuroimaging pipeline for
+    deep-learning whole-brain volumetric segmentation (seg), cortical surface
+    reconstruction and thickness analysis (recon-surf), and longitudinal T1w
+    MRI processing.
   example: |-
     # Example usage
 

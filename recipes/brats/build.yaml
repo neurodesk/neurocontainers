@@ -468,7 +468,7 @@ readme: |-
 
   Part of the BrainLesion Suite (BLS): https://github.com/BrainLesion
 
-  ### Read this first: no algorithms are bundled
+  ## Read this first: no algorithms are bundled
 
   This container is an orchestrator. It contains no model and no weights. Each
   of the 66 algorithms is a separate container published by its authors,

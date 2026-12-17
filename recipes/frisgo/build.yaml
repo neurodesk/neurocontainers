@@ -121,6 +121,11 @@ categories:
   - functional imaging
   - image reconstruction
 
+structured_readme:
+  description: >-
+    OpenRecon image-to-image Fuzzy Ripple correction for dual-polarity
+    (3D-)EPI BOLD time series using LayNii LN2_FRISGO (-tshift).
+
 readme: |-
   ----------------------------------
   ## frisgo/{{ context.version }} ##

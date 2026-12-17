@@ -91,6 +91,11 @@ domains:
 categories:
   - cryo EM
   - workflows
+structured_readme:
+  description: >-
+    Scipion is an image processing framework for cryo-electron microscopy that
+    integrates cryo-EM packages into reproducible, traceable workflows via a
+    graphical project manager or Python.
 readme: |
   ## scipion/{{ context.version }}
 

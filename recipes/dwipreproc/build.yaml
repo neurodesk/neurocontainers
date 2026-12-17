@@ -472,6 +472,8 @@ readme: |-
   and automatically switches to complex MP-PCA denoising (`mrcalc -polar` ->
   `dwidenoise` -> `mrcalc -abs`) when complete matching phase series arrive.
 
+  ## Pipeline Stages
+
   Subsequent stages run Gibbs unringing (`mrdegibbs`), susceptibility correction
   (`topup` with `b02b0_1.cnf`), eddy-current and motion correction (`eddy_cpu` +
   `eddy_quad`), ANTs N4 bias-field correction (`dwibiascorrect ants`), brain

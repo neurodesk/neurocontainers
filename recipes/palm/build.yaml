@@ -56,7 +56,9 @@ deploy:
 readme: |
   ----------------------------------
   ## palm/{{ context.version }} ##
-  PALM \u2014 Permutation Analysis of Linear Models \u2014 is a tool that allows inference using permutation methods, offering a number of features not available in other analysis software. These features currently include:
+  PALM \u2014 Permutation Analysis of Linear Models \u2014 is a tool that allows inference using permutation methods, offering a number of features not available in other analysis software.
+
+  ## Features
 
   Ability to work with volumetric and surface-based formats, including facewise data, as well as with non-imaging data;
   A range of various regression and permutation strategies;

@@ -103,6 +103,8 @@ readme: |-
   BSp, measured B1, phase, and B0, then sends selected maps as
   explicit MRD volume images.
 
+  ## Outputs and Processing
+
   Default outputs are B1, BSp, Tx phase, and B0 maps. Enable `sendmask` to also
   return the computed QC mask. The default phase scaling is the MATLAB DICOM
   conversion `phase * 2*pi/4096 - pi`. Every complete, nonconstant 3D output

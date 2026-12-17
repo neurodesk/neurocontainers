@@ -69,7 +69,7 @@ domains:
 categories:
   - cryo EM
 readme: |
-  ## cryosparc/{{ context.version }}
+  ## cryosparc/{{ context.version }} ##
 
   CryoSPARC (Structura Biotechnology) is a GPU-accelerated platform for
   single-particle cryo-EM: motion and CTF correction, particle picking,
@@ -86,7 +86,7 @@ readme: |
   CryoSPARC version. You choose the CryoSPARC release at install time; the
   default is the latest release.
 
-  ### Install once
+  ## Install once
   1. Request a licence ID: https://cryosparc.com/download
   2. Pick a writable directory with several GB free that keeps the same path in
      future sessions (not inside the container image). Run the container with

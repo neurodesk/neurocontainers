@@ -26,9 +26,14 @@ build:
 readme: |-
   ----------------------------------
   ## aslprep/{{ context.version }} ##
-  This pipeline is developed by the Satterthwaite lab at the University of Pennysilvania for use at the The Lifespan Informatics and Neuroimaging Center at the University of Pennylvannia, as well as for open-source software distribution.
 
-  ASLPrep is a Arterial Spin Labeling (ASL) data preprocessing and Cerebral Blood FLow (CBF) computation pipeline that is designed to provide an easily accessible, state-of-the-art interface that is robust to variations in scan acquisition protocols and that requires minimal user input, while providing easily interpretable and comprehensive error and output reporting. It performs basic processing steps (coregistration, normalization, unwarping, noise component extraction, segmentation, skullstripping etc.), CBF computation, denoising CBF, CBF partial volume correction and providing outputs that can be easily submitted to a variety of group level analyses, including task-based or resting-state CBF, graph theory measures, surface or volume-based statistics, etc.
+  ASLPrep is an Arterial Spin Labeling (ASL) MRI preprocessing and Cerebral Blood Flow (CBF) computation pipeline for BIDS datasets (with at least one T1w structural image), performing coregistration, normalization, distortion correction, CBF quantification, denoising, and partial volume correction.
+
+  ## Details
+
+  This pipeline is developed by the Satterthwaite lab at the University of Pennsylvania for use at the Lifespan Informatics and Neuroimaging Center (PennLINC), as well as for open-source software distribution.
+
+  ASLPrep is designed to provide an easily accessible, state-of-the-art interface that is robust to variations in scan acquisition protocols and requires minimal user input, while providing easily interpretable and comprehensive error and output reporting. It performs basic processing steps (coregistration, normalization, unwarping, noise component extraction, segmentation, skullstripping etc.), CBF computation, denoising CBF, CBF partial volume correction, and provides outputs that can be easily submitted to a variety of group-level analyses, including task-based or resting-state CBF, graph theory measures, and surface- or volume-based statistics.
 
   The input dataset is required to be in valid BIDS format, and it must include at least one T1w structural image.
 

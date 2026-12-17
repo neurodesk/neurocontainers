@@ -107,6 +107,13 @@ domains:
 categories:
   - cryo EM
 
+structured_readme:
+  description: >-
+    MotionCor3 corrects beam-induced motion in cryo-EM and cryo-ET movies on
+    NVIDIA GPUs. It is the open-source (BSD-3-Clause) successor of UCSF
+    MotionCor2, reading MRC, TIFF, and EER movies for whole-frame and patch
+    alignment, dose weighting, gain/defect correction, and CTF estimation.
+
 readme: |-
   ----------------------------------
   ## motioncor3/{{ context.version }} ##

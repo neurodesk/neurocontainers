@@ -236,7 +236,7 @@ CITATION_STOP = re.compile(
 FENCE = re.compile(r"^(\\*`){3}")
 README_TITLE = re.compile(r"^##\s+.+##\s*$")
 DESCRIPTION_STOP = re.compile(
-    r"^(##\s|```|Example|---+$|More documentation|To setup|To run|License|"
+    r"^(#{2,6}\s|```|Example|---+$|More documentation|To setup|To run|License|"
     r"Licensing|Usage)",
     re.IGNORECASE,
 )
