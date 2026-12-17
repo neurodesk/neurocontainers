@@ -1,0 +1,12 @@
+{
+  "apps": {
+    "nipype 1.12.0": {
+      "version": "20261217",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "workflows"
+  ]
+}
