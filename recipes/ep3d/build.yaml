@@ -64,7 +64,7 @@ categories:
   - image reconstruction
   - phase processing
 readme: |
-  ## ep3d/{{ context.version }}
+  ## ep3d/{{ context.version }} ##
 
   3D EPI post-processing from the NeuroContainers QSMxT 10.0.0 image.
   Motion correct, phase match, and complex average repeated single-echo magnitude
@@ -74,6 +74,8 @@ readme: |
   series per selected input pair. It preserves the first repetition's geometry
   and phase reference. It does not run QSM reconstruction or return originals.
   The QSMxT tools and models remain installed in the inherited image.
+
+  ## Details
 
   The QSMxT base is pinned by digest. Automatic updates track rebuilds of the
   QSMxT 10.0.0 image, including its installed OpenRecon and preprocessing stack.

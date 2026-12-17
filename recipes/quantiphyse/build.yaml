@@ -633,6 +633,11 @@ categories:
 - quantitative imaging
 - visualization
 - workflows
+structured_readme:
+  description: >-
+    Quantiphyse is a volumetric medical-image viewer and analysis application.
+    This recipe includes its ASL and Fabber plugins, OXASL Python extensions,
+    and a minimal FSL backend with ASL models, image utilities, BET and FLIRT.
 readme: |
   Quantiphyse is a volumetric medical-image viewer and analysis application.
   This recipe includes its ASL and Fabber plugins, OXASL Python extensions,

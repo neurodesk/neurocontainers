@@ -193,5 +193,10 @@ files:
     condition: context.options.gpu
 
 structured_readme:
+  description: >-
+    Spinal Cord Toolbox (SCT) is an open-source suite for processing spinal
+    cord MRI (NIfTI) data, including automatic cord, gray-matter, and lesion
+    segmentation, vertebral labeling, template registration, motion correction,
+    and quantitative MRI metric extraction.
   citation: |-
     De Leener B, Lévy S, Dupont SM, et al. SCT: Spinal Cord Toolbox, an open-source software for processing spinal cord MRI data. NeuroImage. 2017;145(Pt A):24-43. doi:10.1016/j.neuroimage.2016.10.009

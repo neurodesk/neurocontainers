@@ -177,6 +177,13 @@ categories:
   - functional imaging
   - quality control
 
+structured_readme:
+  description: >-
+    meica is a Rust port of tedana multi-echo independent component analysis
+    (ME-ICA) denoising for multi-echo fMRI, bundled with niimath and
+    brainchop-mindgrab for motion correction and masking without requiring
+    Python or MATLAB.
+
 readme: |-
   ----------------------------------
   ## meica-rs/{{ context.version }} ##

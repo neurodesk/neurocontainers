@@ -98,6 +98,8 @@ readme: |-
   frame is returned as a multi-slice 2D series with source geometry and slice
   positions preserved.
 
+  ## Reconstruction Details
+
   Single Freq divides one-based frames into sequential groups of
   `ARFI Block Length`. Odd groups form the noFUS set and even groups form the
   withFUS set. Multiple Freq uses

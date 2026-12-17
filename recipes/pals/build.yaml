@@ -26,15 +26,17 @@ architectures:
   - aarch64
 
 readme: |
-  ## PALS - Pipeline for Analyzing Lesions After Stroke {{ context.version }}
+  ## PALS - Pipeline for Analyzing Lesions After Stroke {{ context.version }} ##
 
   PALS is a flexible, scalable toolbox for image processing and quality analysis
   of stroke lesion MRI data. It is the preprocessing pipeline associated with the
   ATLAS v2.0 dataset (Liew et al., 2022, *Scientific Data*).
 
+  ## Build and Validation Notes
+
   ARM64 builds the same official ANTs2.4.3 from source; x86_64 keeps its existing binary archive. Native preprocessing and the exact lesion-overlap calculation are exercised in the runtime suite. Synthetic and template-based fixtures establish execution and output contracts, without establishing clinical accuracy.
 
-  ### Pipeline steps
+  ## Pipeline steps
 
   1. Reorientation to MNI standard space (FSL `fslreorient2std`)
   2. Intensity inhomogeneity correction (ANTs `N4BiasFieldCorrection`)

@@ -134,6 +134,11 @@ domains:
 categories:
   - image segmentation
   - structural imaging
+structured_readme:
+  description: >-
+    CHIMERA combines atlases into custom brain parcellations (connectomicslab's
+    brain-parcellation tool, distinct from UCSF Chimera). Includes clabtoolkit,
+    ANTs, FSL, and FreeSurfer with bundled atlas and configuration assets.
 readme: |
   CHIMERA combines atlases into custom brain parcellations. This is
   connectomicslab's brain-parcellation tool, distinct from UCSF Chimera.

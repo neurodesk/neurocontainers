@@ -306,6 +306,29 @@ Citation
     assert entry["description"] == "Demo with a toolbox preinstalled."
 
 
+def test_catalog_stops_description_at_subheadings(tmp_path) -> None:
+    write_catalog_source(
+        tmp_path,
+        """\
+readme: |
+  ----------------------------------
+  ## demo/{{ context.version }} ##
+
+  Concise summary of the tool.
+
+  ### Key Capabilities
+  - Detailed bullet that should not appear in the card description.
+
+  ### Example Usage
+  ```bash
+  demo --help
+  ```
+""",
+    )
+
+    assert catalog_entry(tmp_path)["description"] == "Concise summary of the tool."
+
+
 def test_catalog_renders_readme_templates(tmp_path) -> None:
     write_catalog_source(
         tmp_path,

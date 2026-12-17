@@ -108,29 +108,18 @@ icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABKCAYAAAAL8lK4AAAACXBI
 readme: |-
     ----------------------------------
     ## openreconexample/{{ context.version }} ##
-    Example for building an openrecon container in Neurodesk
 
-    make sure that docker is installed: https://www.docker.com/
+    OpenRecon image-in/image-out example container. It receives reconstructed 3D brain magnitude MRD image messages, runs FSL BET2 brain extraction, and returns the processed image stream, with an option to pass through copied original images first. For new image-to-image OpenRecon development, prefer `openreconi2iexample`.
 
-    make sure that neurodocker is installed:
-    ```
-    python -m pip install neurodocker
-    ```
+    ## Usage
 
-    #add it to the path, this depends on your python installation!, some examples below:
-    ```
-    export PATH=$PATH:~/.local/bin
-    export PATH=$PATH:~/.local/lib/python3.12/site-packages/bin
-    ```
+    Scanner UI parameters and runtime notes are documented in `recipes/openreconexample/OpenReconREADME.md`.
 
-    make sure the requirements are installed:
-    ```
-    pip install -r requirements.txt
-    ```
-
-    you can build this recipe with:
+    Build and inspect locally:
     ```bash
     sf-login openreconexample --architecture x86_64
     ```
+
+    To run container outside of this environment: `ml openreconexample/{{ context.version }}`
 
     ----------------------------------
