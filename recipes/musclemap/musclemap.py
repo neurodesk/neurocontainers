@@ -34,6 +34,7 @@ metricsSeriesIndex = 120
 muscleMapDisplayLabel = "Musclemap"
 muscleMapImageTypeToken = "MUSCLEMAP"
 segmentSourceGeometryMetaKey = "SegmentSourceGeometry"
+segmentOutputGeometryMetaKey = "SegmentOutputGeometry"
 segmentSourceGeometryImageTypeValue4 = muscleMapImageTypeToken
 segmentSourceGeometryImageType = (
     f"DERIVED\\PRIMARY\\SEGMENTATION\\{segmentSourceGeometryImageTypeValue4}"
@@ -60,6 +61,22 @@ sourceGroupHeaderFields = (
 singlePartitionScannerFields = (
     "Actual3DImagePartNumber",
     "AnatomicalPartitionNo",
+)
+partitionCountMetaKeys = (
+    "partition_count",
+    "PartitionCount",
+    "NoOfPartitions",
+)
+miniheadStorageFieldSpecs = (
+    ("Actual3DImagePartNumber", "DICOM", "Actual3DImagePartNumber"),
+    ("Actual3DImaPartNumber", "DICOM", "Actual3DImagePartNumber"),
+    ("NumberInSeries", "DICOM", "NumberInSeries"),
+    ("ProtocolSliceNumber", "DICOM", "ProtocolSliceNumber"),
+    ("SliceNo", "DICOM", "SliceNo"),
+    ("AnatomicalPartitionNo", "CONTROL", "AnatomicalPartitionNo"),
+    ("AnatomicalSliceNo", "CONTROL", "AnatomicalSliceNo"),
+    ("ChronSliceNo", "CONTROL", "ChronSliceNo"),
+    ("IsmrmrdSliceNo", "CONTROL", "IsmrmrdSliceNo"),
 )
 sourceParentReferenceMetaKeys = {
     "DicomEngineDimString",
@@ -148,6 +165,13 @@ composeFatFractionTokenAliases = {
     "FATFRAC",
     "FATFRACTION",
     "F_FRACTION",
+}
+dixonDerivedNonAnatomicalTokenAliases = composeFatFractionTokenAliases | {
+    "FF",
+    "EFF_FF",
+    "WATER_FRAC",
+    "WATER_FRACTION",
+    "W_FRACTION",
 }
 metricsOutputModeDefault = "all"
 metricsOutputModeAliases = {
@@ -348,7 +372,6 @@ def process(connection, config, metadata):
         )
 
         derivedSeriesAllocator = _build_connection_series_allocator(inputImagesForSeriesRegistry)
-        outputImagesForSend = []
         opre_sendoriginal = _as_config_bool(
             mrdhelper.get_json_config_param(config, 'sendoriginal', default=True, type='bool')
         )
@@ -398,13 +421,14 @@ def process(connection, config, metadata):
                 )
             return kept
 
+        passthroughOutputImages = []
         if opre_sendoriginal:
             originals_for_send = _suppress_compose_target(inputImagesForSeriesRegistry, "original")
             logging.info(
                 "Restamping %d input image(s) as source-native original passthrough output before derived MuscleMap outputs",
                 len(originals_for_send),
             )
-            outputImagesForSend.extend(
+            passthroughOutputImages.extend(
                 _restamp_passthrough_groups(
                     originals_for_send,
                     "ORIGINAL",
@@ -417,12 +441,28 @@ def process(connection, config, metadata):
                 "Restamping %d non-processed passthrough image(s) as source-native passthrough output",
                 len(passthrough_for_send),
             )
-            outputImagesForSend.extend(
+            passthroughOutputImages.extend(
                 _restamp_passthrough_groups(
                     passthrough_for_send,
                     "PASSTHROUGH",
                     derivedSeriesAllocator,
                 )
+            )
+
+        # Stream validated originals/passthrough before running MuscleMap
+        # inference so the scanner keeps them even if segmentation fails.
+        if passthroughOutputImages:
+            _log_and_validate_output_series_contract(
+                passthroughOutputImages,
+                inputImagesForSeriesRegistry,
+                context="before_passthrough_send",
+            )
+            _send_images_with_summary(
+                connection,
+                passthroughOutputImages,
+                "validated_passthrough_output",
+                sentImagesForSummary,
+                log_now=False,
             )
 
         for volume_key, imgGroup in processableImageGroups.items():
@@ -439,21 +479,20 @@ def process(connection, config, metadata):
                 derived_series_allocator=derivedSeriesAllocator,
                 compose_native_ff_carriers=composeNativeFfCarriers,
             )
-            outputImagesForSend.extend(_as_image_list(image))
-
-        if outputImagesForSend:
-            _log_and_validate_output_series_contract(
-                outputImagesForSend,
-                inputImagesForSeriesRegistry,
-                context="before_connection_send",
-            )
-            _send_images_with_summary(
-                connection,
-                outputImagesForSend,
-                "validated_connection_output",
-                sentImagesForSummary,
-                log_now=False,
-            )
+            derivedOutputImages = _as_image_list(image)
+            if derivedOutputImages:
+                _log_and_validate_output_series_contract(
+                    sentImagesForSummary + derivedOutputImages,
+                    inputImagesForSeriesRegistry,
+                    context="before_derived_send",
+                )
+                _send_images_with_summary(
+                    connection,
+                    derivedOutputImages,
+                    "validated_derived_output",
+                    sentImagesForSummary,
+                    log_now=False,
+                )
 
         processableImageGroups.clear()
 
@@ -741,9 +780,13 @@ def _canonical_dixon_image_type(value):
 
 def _resolve_dixon_image_type(meta_obj):
     minihead_text = _decode_ice_minihead(meta_obj)
+    dicom_values = _extract_dicom_image_type_values(meta_obj)
+    # Inspect all DICOM ImageType components from value 4 onward as well as
+    # every token in a multi-value ImageTypeValue4 list (e.g. ["NORM",
+    # "OPP_PHASE", "DIS3D"]).
     candidates = [
-        _get_dicom_image_type_value(meta_obj, 3),
-        _get_meta_text(meta_obj, "ImageTypeValue4"),
+        dicom_values[3:],
+        meta_obj.get("ImageTypeValue4"),
         _extract_minihead_array_tokens(minihead_text, "ImageTypeValue4"),
     ]
     for candidate in candidates:
@@ -841,7 +884,7 @@ def _is_compose_fat_fraction_image(image, meta_obj=None):
 
     Fat-Fraction is never a segmentation input, so it is intentionally absent
     from dixonImageTypeAliases. It is matched here directly off the ImageType
-    value4 token (Meta or DicomImageType) and the IceMiniHead ImageTypeValue4
+    value4+ tokens (Meta or DicomImageType) and the IceMiniHead ImageTypeValue4
     array so it can be suppressed from the original passthrough stream when the
     segmentation hijacks the FAT_FRACTION compose channel.
     """
@@ -855,7 +898,7 @@ def _is_compose_fat_fraction_image(image, meta_obj=None):
     # ImageTypeValue4 list (e.g. ["NORM", "FAT_FRAC", "DIS3D"]) is inspected,
     # not just the first one.
     candidate_tokens = [
-        _get_dicom_image_type_value(meta_obj, 3),
+        _extract_dicom_image_type_values(meta_obj)[3:],
         meta_obj.get("ImageTypeValue4"),
     ]
     candidate_tokens.extend(_extract_minihead_array_tokens(minihead_text, "ImageTypeValue4"))
@@ -866,10 +909,25 @@ def _is_compose_fat_fraction_image(image, meta_obj=None):
     return False
 
 
-def _is_dixon_scan(image_type_value3, dixon_image_type):
+def _is_dixon_derived_non_anatomical_image(meta_obj):
+    minihead_text = _decode_ice_minihead(meta_obj)
+    candidate_tokens = [
+        _extract_dicom_image_type_values(meta_obj)[2:],
+        meta_obj.get("ImageTypeValue4"),
+    ]
+    candidate_tokens.extend(_extract_minihead_array_tokens(minihead_text, "ImageTypeValue4"))
+    for candidate in candidate_tokens:
+        for text in _meta_text_values(candidate):
+            if _normalize_dixon_token_text(text) in dixonDerivedNonAnatomicalTokenAliases:
+                return True
+    return False
+
+
+def _is_dixon_scan(image_type_value3, dixon_image_type, is_dixon_derived_map=False):
     return (
         _first_non_empty_text(image_type_value3).upper() == "DIXON"
         or _canonical_dixon_image_type(dixon_image_type) != ""
+        or bool(is_dixon_derived_map)
     )
 
 
@@ -888,8 +946,13 @@ def _resolve_segmentation_input_decision(image, meta_obj, selected_dixon_image_t
         _get_meta_text(meta_obj, "ImageTypeValue4"),
     )
     dixon_image_type = _resolve_dixon_image_type(meta_obj)
+    is_dixon_derived_map = _is_dixon_derived_non_anatomical_image(meta_obj)
     is_magnitude = _is_magnitude_image(image)
-    is_dixon = _is_dixon_scan(image_type_value3, dixon_image_type)
+    is_dixon = _is_dixon_scan(
+        image_type_value3,
+        dixon_image_type,
+        is_dixon_derived_map=is_dixon_derived_map,
+    )
     is_selected_dixon = dixon_image_type in set(selected_dixon_image_types or [])
     should_process = is_magnitude and (is_selected_dixon if is_dixon else True)
 
@@ -1070,39 +1133,261 @@ def _strip_scanner_write_unsafe_meta(meta_obj):
             del meta_obj[key]
 
 
-def _set_output_storage_meta(meta_obj, output_index):
-    for key in ("Actual3DImagePartNumber", "AnatomicalPartitionNo"):
-        _set_meta_scalar(meta_obj, key, scannerPartitionIndex)
-    for key, value in (
-        ("AnatomicalSliceNo", output_index),
-        ("ChronSliceNo", output_index),
-        ("NumberInSeries", output_index + 1),
-        ("ProtocolSliceNumber", output_index),
-        ("SliceNo", output_index),
-        ("IsmrmrdSliceNo", output_index),
-    ):
-        _set_meta_scalar(meta_obj, key, value)
+def _output_position_storage_fields(output_index):
+    return {
+        "Actual3DImagePartNumber": scannerPartitionIndex,
+        "AnatomicalPartitionNo": scannerPartitionIndex,
+        "AnatomicalSliceNo": output_index,
+        "ChronSliceNo": output_index,
+        "NumberInSeries": output_index + 1,
+        "ProtocolSliceNumber": output_index,
+        "SliceNo": output_index,
+        "IsmrmrdSliceNo": output_index,
+    }
 
 
-def _patch_output_minihead_storage(minihead_text, output_index):
+def _set_output_storage_meta(meta_obj, output_index, storage_fields=None):
+    fields = storage_fields if storage_fields is not None else _output_position_storage_fields(output_index)
+    for key, value in fields.items():
+        if value is not None:
+            _set_meta_scalar(meta_obj, key, value)
+
+
+def _minihead_line_brace_delta(line, in_quote=False):
+    delta = 0
+    index = 0
+    length = len(line)
+    while index < length:
+        char = line[index]
+        if char == '"':
+            if in_quote and index + 1 < length and line[index + 1] == '"':
+                index += 2
+                continue
+            in_quote = not in_quote
+        elif not in_quote:
+            if char == "{":
+                delta += 1
+            elif char == "}":
+                delta -= 1
+        index += 1
+    return delta, in_quote
+
+
+def _minihead_param_map_line_span(minihead_text, map_name):
+    lines = minihead_text.splitlines(keepends=True)
+    map_pattern = re.compile(rf'<ParamMap\."{re.escape(map_name)}">')
+
+    for map_index, line in enumerate(lines):
+        match = map_pattern.search(line)
+        if not match:
+            continue
+
+        open_index = None
+        depth = 0
+        in_quote = False
+        after_header = line[match.end():]
+        line_delta, in_quote = _minihead_line_brace_delta(after_header, in_quote=False)
+        if line_delta > 0:
+            open_index = map_index
+            depth = line_delta
+        elif "{" in after_header:
+            # Map opened and closed on the same line; not a multi-line insertion span.
+            continue
+        else:
+            for candidate_index in range(map_index + 1, len(lines)):
+                stripped = lines[candidate_index].strip()
+                if stripped.startswith('<ParamMap."'):
+                    break
+                if not stripped.startswith("{"):
+                    if stripped:
+                        break
+                    continue
+                cand_delta, cand_in_quote = _minihead_line_brace_delta(
+                    lines[candidate_index],
+                    in_quote=False,
+                )
+                if cand_delta > 0:
+                    open_index = candidate_index
+                    depth = cand_delta
+                    in_quote = cand_in_quote
+                    break
+        if open_index is None:
+            continue
+
+        for close_index in range(open_index + 1, len(lines)):
+            line_delta, in_quote = _minihead_line_brace_delta(
+                lines[close_index],
+                in_quote=in_quote,
+            )
+            depth += line_delta
+            if depth <= 0:
+                return lines, map_index, open_index, close_index
+
+    return lines, None, None, None
+
+
+def _minihead_param_map_text(minihead_text, map_name):
+    lines, map_index, _open_index, close_index = _minihead_param_map_line_span(
+        minihead_text,
+        map_name,
+    )
+    if map_index is None:
+        return ""
+    return "".join(lines[map_index : close_index + 1])
+
+
+def _minihead_param_map_has_long_param(minihead_text, map_name, name):
+    map_text = _minihead_param_map_text(minihead_text, map_name)
+    if not map_text:
+        return False
+    return bool(re.search(rf'<ParamLong\."{re.escape(name)}">', map_text))
+
+
+def _insert_minihead_block_in_map(minihead_text, map_name, block_lines_builder):
+    lines, _map_index, open_index, close_index = _minihead_param_map_line_span(
+        minihead_text,
+        map_name,
+    )
+    if close_index is None:
+        return None
+
+    indent = ""
+    for line in lines[open_index + 1 : close_index]:
+        match = re.match(r'(\s*)<Param(?:Long|String|Array)\.', line)
+        if match:
+            indent = match.group(1)
+            break
+    if not indent:
+        indent_match = re.match(r"(\s*)", lines[open_index])
+        indent = (indent_match.group(1) if indent_match else "") + "  "
+
+    line_ending = "\r\n" if "\r\n" in minihead_text else "\n"
+    inserted = block_lines_builder(indent, line_ending)
+    lines.insert(close_index, inserted)
+    return "".join(lines)
+
+
+def _insert_minihead_string_param_in_map(minihead_text, map_name, name, literal_value):
+    updated = _insert_minihead_block_in_map(
+        minihead_text,
+        map_name,
+        lambda indent, le: f'{indent}<ParamString."{name}">\t{{ "{literal_value}" }}{le}',
+    )
+    if updated is not None:
+        return updated, True
+    if map_name != "DICOM":
+        updated = _insert_minihead_block_in_map(
+            minihead_text,
+            "DICOM",
+            lambda indent, le: f'{indent}<ParamString."{name}">\t{{ "{literal_value}" }}{le}',
+        )
+        if updated is not None:
+            return updated, True
+    appended_param = f'\n<ParamString."{name}">\t{{ "{literal_value}" }}\n'
+    return minihead_text.rstrip() + appended_param, True
+
+
+def _insert_minihead_long_param_in_map(minihead_text, map_name, name, value):
+    updated = _insert_minihead_block_in_map(
+        minihead_text,
+        map_name,
+        lambda indent, le: f'{indent}<ParamLong."{name}">{{ {int(value)} }}{le}',
+    )
+    if updated is not None:
+        return updated, True
+    if map_name != "DICOM":
+        updated = _insert_minihead_block_in_map(
+            minihead_text,
+            "DICOM",
+            lambda indent, le: f'{indent}<ParamLong."{name}">{{ {int(value)} }}{le}',
+        )
+        if updated is not None:
+            return updated, True
+    appended_param = f'\n<ParamLong."{name}">\t{{ {int(value)} }}\n'
+    return minihead_text.rstrip() + appended_param, True
+
+
+def _replace_existing_minihead_long_param(minihead_text, name, value):
+    if not minihead_text or value is None:
+        return minihead_text, False, False
+
+    value = int(value)
+    pattern = re.compile(
+        rf'(<ParamLong\."{re.escape(name)}">\s*\{{\s*)(-?\d*)?(\s*\}})'
+    )
+    matches = list(pattern.finditer(minihead_text))
+    if not matches:
+        return minihead_text, False, False
+    if all((match.group(2) or "").strip() == str(value) for match in matches):
+        return minihead_text, False, True
+    return (
+        pattern.sub(
+            lambda match: f"{match.group(1)}{value}{match.group(3)}",
+            minihead_text,
+        ),
+        True,
+        True,
+    )
+
+
+def _replace_or_insert_minihead_long_param(minihead_text, name, value, map_name=None):
+    if not minihead_text or value is None:
+        return minihead_text, False
+
+    value = int(value)
+    current_text, changed, found = _replace_existing_minihead_long_param(
+        minihead_text,
+        name,
+        value,
+    )
+    if not map_name:
+        if found:
+            return current_text, changed
+        return _insert_minihead_long_param_in_map(current_text, "DICOM", name, value)
+
+    if _minihead_param_map_has_long_param(current_text, map_name, name):
+        return current_text, changed
+    if not _minihead_param_map_text(current_text, map_name) and found:
+        return current_text, changed
+
+    current_text, did_change = _insert_minihead_long_param_in_map(
+        current_text,
+        map_name,
+        name,
+        value,
+    )
+    return current_text, changed or did_change
+
+
+def _patch_minihead_storage_fields(minihead_text, storage_fields, preserve_existing=False):
     current_text = minihead_text
     changed = False
-    for long_param_name, long_param_value in (
-        ("Actual3DImagePartNumber", scannerPartitionIndex),
-        ("AnatomicalPartitionNo", scannerPartitionIndex),
-        ("AnatomicalSliceNo", output_index),
-        ("ChronSliceNo", output_index),
-        ("NumberInSeries", output_index + 1),
-        ("ProtocolSliceNumber", output_index),
-        ("SliceNo", output_index),
-    ):
-        current_text, did_change = _replace_or_append_minihead_long_param(
-            current_text,
-            long_param_name,
-            long_param_value,
-        )
+    for minihead_name, map_name, source_field in miniheadStorageFieldSpecs:
+        value = storage_fields.get(source_field)
+        if value is None:
+            continue
+        if preserve_existing and source_field not in singlePartitionScannerFields:
+            current_text, did_change = _ensure_minihead_long_param(
+                current_text,
+                minihead_name,
+                value,
+                minimum=1 if source_field == "NumberInSeries" else None,
+                map_name=map_name,
+            )
+        else:
+            current_text, did_change = _replace_or_insert_minihead_long_param(
+                current_text,
+                minihead_name,
+                value,
+                map_name=map_name,
+            )
         changed = changed or did_change
     return current_text, changed
+
+
+def _patch_output_minihead_storage(minihead_text, output_index, storage_fields=None):
+    fields = storage_fields if storage_fields is not None else _output_position_storage_fields(output_index)
+    return _patch_minihead_storage_fields(minihead_text, fields, preserve_existing=False)
 
 
 def _format_exam_data_role_sequential_number(value):
@@ -1115,6 +1400,15 @@ def _format_exam_data_role_sequential_number(value):
         " </Categories>\n"
         "</DataRole>"
     )
+
+
+def _remove_minihead_exam_data_role(minihead_text):
+    pattern = re.compile(
+        r'^\s*<ParamString\."ExamDataRole">\s*\{\s*".*?</DataRole>"\s*\}\s*\n?',
+        flags=re.DOTALL | re.MULTILINE,
+    )
+    updated_text, count = pattern.subn("", minihead_text)
+    return updated_text, bool(count)
 
 
 def _segment_postprocessing_child_role(series_index):
@@ -1131,7 +1425,12 @@ def _clone_mrd_image(image):
     return output_image
 
 
-def _build_passthrough_output_identity(source_meta, role, output_series_index):
+def _build_passthrough_output_identity(
+    source_meta,
+    role,
+    output_series_index,
+    seen_groupings=None,
+):
     role = _first_non_empty_text(role).upper() or "PASSTHROUGH"
     source_minihead = _decode_ice_minihead(source_meta)
     source_identity = _resolve_source_series_identity(source_meta, source_minihead)
@@ -1149,9 +1448,24 @@ def _build_passthrough_output_identity(source_meta, role, output_series_index):
         _get_dicom_image_type_value(source_meta, 3),
         _extract_minihead_array_tokens(source_minihead, "ImageTypeValue4"),
     )
+    contrast_label = _format_dixon_image_label(
+        _resolve_source_dixon_image_type_token(source_meta, source_minihead)
+        or source_type_token
+    )
     suffix = role.lower()
     series_description = f"{source_series}_{suffix}" if source_series else suffix
-    grouping = f"{source_grouping}_{suffix}" if source_grouping else series_description
+    base_grouping = f"{source_grouping}_{suffix}" if source_grouping else series_description
+    # Use a station-stable contrast suffix when available so multi-station
+    # Dixon originals keep consistent SeriesNumberRangeNameUID across stations,
+    # and append output_series_index only when needed to break collisions.
+    if contrast_label:
+        grouping = f"{base_grouping}_{contrast_label}"
+    else:
+        grouping = base_grouping
+    if seen_groupings is not None and grouping in seen_groupings:
+        grouping = f"{grouping}_{int(output_series_index)}"
+    if seen_groupings is not None:
+        seen_groupings.add(grouping)
     return {
         "series_description": series_description,
         "sequence_description": series_description,
@@ -1211,6 +1525,7 @@ def _passthrough_source_groups(images):
 
 def _restamp_passthrough_groups(images, role, derived_series_allocator):
     restamped_images = []
+    seen_groupings = set()
     for group_index, group_images in enumerate(_passthrough_source_groups(images)):
         output_series_index = derived_series_allocator.allocate(role)
         logging.info(
@@ -1221,15 +1536,102 @@ def _restamp_passthrough_groups(images, role, derived_series_allocator):
             output_series_index,
         )
         restamped_images.extend(
-            _restamp_passthrough_images(group_images, role, output_series_index)
+            _restamp_passthrough_images(
+                group_images,
+                role,
+                output_series_index,
+                seen_groupings=seen_groupings,
+            )
         )
     return restamped_images
 
 
-def _original_storage_fields(source_image, output_index):
+def _source_storage_int(source_meta, minihead_text, key):
+    meta_value = _get_first_meta_int(source_meta, [key])
+    if meta_value is not None:
+        return meta_value
+    return _extract_minihead_long_value(minihead_text, key)
+
+
+def _source_partition_count_hint(images):
+    image_list = _as_image_list(images)
+    explicit_hint = None
+    observed_partitions = set()
+    for image in image_list:
+        try:
+            source_meta = ismrmrd.Meta.deserialize(image.attribute_string)
+        except Exception:
+            source_meta = ismrmrd.Meta()
+        minihead_text = _decode_ice_minihead(source_meta)
+        if explicit_hint is None:
+            for key in partitionCountMetaKeys:
+                value = _source_storage_int(source_meta, minihead_text, key)
+                if value is not None and value > 0:
+                    explicit_hint = value
+                    break
+        for part_key in (
+            "Actual3DImagePartNumber",
+            "Actual3DImaPartNumber",
+            "AnatomicalPartitionNo",
+        ):
+            part_value = _source_storage_int(source_meta, minihead_text, part_key)
+            if part_value is not None and part_value >= 0:
+                observed_partitions.add(part_value)
+                break
+
+    inferred_hint = (
+        max(observed_partitions) + 1
+        if len(image_list) > 1 and len(observed_partitions) > 1
+        else None
+    )
+    if explicit_hint is not None and inferred_hint is not None:
+        return max(explicit_hint, inferred_hint)
+    if explicit_hint is not None:
+        return explicit_hint
+    return inferred_hint
+
+
+def _source_partition_storage_index(
+    source_image,
+    fallback_slice_index,
+    partition_count=None,
+    source_meta=None,
+    minihead_text=None,
+):
+    if partition_count is None:
+        partition_count = _source_partition_count_hint([source_image])
+    if partition_count is None or partition_count <= 1:
+        return scannerPartitionIndex
+
+    if source_meta is None:
+        try:
+            source_meta = ismrmrd.Meta.deserialize(source_image.attribute_string)
+        except Exception:
+            source_meta = ismrmrd.Meta()
+    if minihead_text is None:
+        minihead_text = _decode_ice_minihead(source_meta)
+
+    for key in (
+        "Actual3DImagePartNumber",
+        "Actual3DImaPartNumber",
+        "AnatomicalPartitionNo",
+    ):
+        value = _source_storage_int(source_meta, minihead_text, key)
+        if value is not None and 0 <= value < partition_count:
+            return value
+
+    slice_index = int(fallback_slice_index)
+    if 0 <= slice_index < partition_count:
+        return slice_index
+    return scannerPartitionIndex
+
+
+def _original_storage_fields(source_image, output_index, stream_image=None, partition_count=None):
     header = source_image.getHead()
+    stream_header = (stream_image or source_image).getHead()
     header_slice = int(getattr(header, "slice", 0))
-    header_image_index = int(getattr(header, "image_index", 0))
+    slice_index = header_slice if header_slice >= 0 else output_index
+    header_image_index = int(getattr(stream_header, "image_index", 0))
     if header_image_index < 1:
         header_image_index = output_index + 1
 
@@ -1238,21 +1640,28 @@ def _original_storage_fields(source_image, output_index):
     except Exception:
         source_meta = ismrmrd.Meta()
     minihead_text = _decode_ice_minihead(source_meta)
+    partition_index = _source_partition_storage_index(
+        source_image,
+        slice_index,
+        partition_count=partition_count,
+        source_meta=source_meta,
+        minihead_text=minihead_text,
+    )
     fallbacks = {
-        "Actual3DImagePartNumber": scannerPartitionIndex,
-        "AnatomicalPartitionNo": scannerPartitionIndex,
-        "AnatomicalSliceNo": header_slice,
-        "ChronSliceNo": header_slice,
+        "Actual3DImagePartNumber": partition_index,
+        "AnatomicalPartitionNo": partition_index,
+        "AnatomicalSliceNo": slice_index,
+        "ChronSliceNo": slice_index if not (partition_count and partition_count > 1) else max(header_image_index - 1, 0),
         "NumberInSeries": header_image_index,
-        "ProtocolSliceNumber": header_slice,
-        "SliceNo": header_slice,
-        "IsmrmrdSliceNo": header_slice,
+        "ProtocolSliceNumber": slice_index,
+        "SliceNo": slice_index,
+        "IsmrmrdSliceNo": slice_index,
     }
 
     storage_fields = {}
     for key, fallback in fallbacks.items():
         if key in singlePartitionScannerFields:
-            storage_fields[key] = scannerPartitionIndex
+            storage_fields[key] = partition_index
             continue
         value = _get_first_meta_int(source_meta, [key])
         if key == "NumberInSeries" and value is not None and value < 1:
@@ -1280,11 +1689,16 @@ def _ensure_original_storage_meta(meta_obj, source_image, output_index, storage_
         _set_meta_scalar(meta_obj, key, value)
 
 
-def _ensure_minihead_long_param(minihead_text, name, value, minimum=None):
+def _ensure_minihead_long_param(minihead_text, name, value, minimum=None, map_name=None):
     current_value = _extract_minihead_long_value(minihead_text, name)
     if current_value is not None and (minimum is None or current_value >= minimum):
-        return minihead_text, False
-    return _replace_or_append_minihead_long_param(minihead_text, name, value)
+        if not map_name or not _minihead_param_map_text(minihead_text, map_name) or _minihead_param_map_has_long_param(
+            minihead_text,
+            map_name,
+            name,
+        ):
+            return minihead_text, False
+    return _replace_or_insert_minihead_long_param(minihead_text, name, value, map_name=map_name)
 
 
 def _normalize_original_meta_image_type_value3(meta_obj, minihead_text):
@@ -1321,7 +1735,7 @@ def _normalize_original_minihead_image_type_value3(minihead_text):
 
 def _remove_minihead_string_param(minihead_text, name):
     pattern = re.compile(
-        rf'^\s*<ParamString\."{re.escape(name)}">\s*\{{\s*"[^"]*"\s*\}}\s*\n?',
+        rf'^\s*<ParamString\."{re.escape(name)}">\s*\{{\s*(?:"[^"]*")?\s*\}}\s*\n?',
         flags=re.MULTILINE,
     )
     updated_text, count = pattern.subn("", minihead_text)
@@ -1329,12 +1743,42 @@ def _remove_minihead_string_param(minihead_text, name):
 
 
 def _remove_minihead_array_param(minihead_text, name):
-    pattern = re.compile(
-        rf'^\s*<ParamArray\."{re.escape(name)}">\s*\{{.*?^\s*\}}\s*\n?',
-        flags=re.DOTALL | re.MULTILINE,
-    )
-    updated_text, count = pattern.subn("", minihead_text)
-    return updated_text, bool(count)
+    lines = minihead_text.splitlines(keepends=True)
+    header_pattern = re.compile(rf'^\s*<ParamArray\."{re.escape(name)}">')
+    kept_lines = []
+    changed = False
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        match = header_pattern.search(line)
+        if not match:
+            kept_lines.append(line)
+            index += 1
+            continue
+
+        changed = True
+        after_header = line[match.end():]
+        delta, in_quote = _minihead_line_brace_delta(after_header, in_quote=False)
+        if delta == 0 and "{" in after_header:
+            index += 1
+            continue
+
+        depth = delta
+        index += 1
+        while index < len(lines) and depth == 0:
+            next_delta, in_quote = _minihead_line_brace_delta(lines[index], in_quote=in_quote)
+            depth += next_delta
+            index += 1
+            if depth == 0 and "{" in lines[index - 1]:
+                break
+        while index < len(lines) and depth > 0:
+            next_delta, in_quote = _minihead_line_brace_delta(lines[index], in_quote=in_quote)
+            depth += next_delta
+            index += 1
+
+    if not changed:
+        return minihead_text, False
+    return "".join(kept_lines), True
 
 
 def _strip_scanner_write_unsafe_minihead(minihead_text):
@@ -1346,6 +1790,12 @@ def _strip_scanner_write_unsafe_minihead(minihead_text):
         current_text, did_change = _remove_minihead_array_param(current_text, key)
         changed = changed or did_change
     return current_text, changed
+
+
+def _strip_derived_lut_minihead(minihead_text):
+    current_text, changed = _remove_minihead_string_param(minihead_text, "LUTFileName")
+    current_text, did_change = _remove_minihead_array_param(current_text, "LUTFileName")
+    return current_text, changed or did_change
 
 
 def _patch_original_ice_minihead(
@@ -1374,29 +1824,12 @@ def _patch_original_ice_minihead(
         )
         changed = changed or did_change
 
-    for param_name in (
-        "Actual3DImagePartNumber",
-        "AnatomicalPartitionNo",
-        "AnatomicalSliceNo",
-        "ChronSliceNo",
-        "NumberInSeries",
-        "ProtocolSliceNumber",
-        "SliceNo",
-    ):
-        if param_name in singlePartitionScannerFields:
-            current_text, did_change = _replace_or_append_minihead_long_param(
-                current_text,
-                param_name,
-                storage_fields.get(param_name),
-            )
-        else:
-            current_text, did_change = _ensure_minihead_long_param(
-                current_text,
-                param_name,
-                storage_fields.get(param_name),
-                minimum=1 if param_name == "NumberInSeries" else None,
-            )
-        changed = changed or did_change
+    current_text, did_change = _patch_minihead_storage_fields(
+        current_text,
+        storage_fields,
+        preserve_existing=True,
+    )
+    changed = changed or did_change
 
     return current_text, changed
 
@@ -1430,12 +1863,28 @@ def _replace_or_append_minihead_array_tokens(minihead_text, name, target_tokens)
     )
     block_match = block_pattern.search(minihead_text)
     if not block_match:
+        def _build_array(indent, le):
+            token_lines = "".join(
+                f'{indent}  {{ "{token}" }}{le}' for token in target_tokens
+            )
+            return (
+                f'{indent}<ParamArray."{name}">{le}'
+                f"{indent}{{{le}"
+                f"{token_lines}"
+                f"{indent}}}{le}"
+            )
+
+        updated = _insert_minihead_block_in_map(minihead_text, "DICOM", _build_array)
+        if updated is not None:
+            return updated, True
         token_lines = "".join(
-            f'{line_ending}\t{{ "{token}" }}' for token in target_tokens
+            f'\t{{ "{token}" }}{line_ending}' for token in target_tokens
         )
         appended_param = (
-            f'{line_ending}<ParamArray."{name}">\t{{'
-            f"{token_lines}{line_ending}}}{line_ending}"
+            f'{line_ending}<ParamArray."{name}">{line_ending}'
+            f"{{{line_ending}"
+            f"{token_lines}"
+            f"}}{line_ending}"
         )
         return minihead_text.rstrip() + appended_param, True
 
@@ -1502,8 +1951,7 @@ def _replace_or_append_minihead_raw_string_param(minihead_text, name, value):
             True,
         )
 
-    appended_param = f'\n<ParamString."{name}">\t{{ "{literal}" }}\n'
-    return minihead_text.rstrip() + appended_param, True
+    return _insert_minihead_string_param_in_map(minihead_text, "DICOM", name, literal)
 
 
 def _patch_segment_postprocessing_ice_minihead(
@@ -1519,11 +1967,14 @@ def _patch_segment_postprocessing_ice_minihead(
     exam_data_role,
     metrics_text,
     output_index,
+    storage_fields=None,
 ):
     if not minihead_text:
         return minihead_text, False
 
     current_text, changed = _strip_scanner_write_unsafe_minihead(minihead_text)
+    current_text, did_change = _strip_derived_lut_minihead(current_text)
+    changed = changed or did_change
 
     for param_name, param_value in (
         ("SeriesDescription", series_description),
@@ -1549,11 +2000,14 @@ def _patch_segment_postprocessing_ice_minihead(
         image_type_value4_tokens,
     )
     changed = changed or did_change
-    current_text, did_change = _replace_or_append_minihead_raw_string_param(
-        current_text,
-        "ExamDataRole",
-        exam_data_role,
-    )
+    if exam_data_role:
+        current_text, did_change = _replace_or_append_minihead_raw_string_param(
+            current_text,
+            "ExamDataRole",
+            exam_data_role,
+        )
+    else:
+        current_text, did_change = _remove_minihead_exam_data_role(current_text)
     changed = changed or did_change
     if metrics_text:
         current_text, did_change = _replace_or_append_minihead_string_param(
@@ -1565,6 +2019,7 @@ def _patch_segment_postprocessing_ice_minihead(
     current_text, did_change = _patch_output_minihead_storage(
         current_text,
         output_index,
+        storage_fields=storage_fields,
     )
     changed = changed or did_change
     return current_text, changed
@@ -1626,13 +2081,19 @@ def _stamp_original_image(
     output_series_index,
     output_index,
     output_identity,
+    partition_count=None,
 ):
-    storage_fields = _original_storage_fields(source_image, output_index)
     output_header = copy.deepcopy(output_image.getHead())
     output_header.image_series_index = output_series_index
     if int(getattr(output_header, "image_index", 0)) < 1:
         output_header.image_index = output_index + 1
     output_image.setHead(output_header)
+    storage_fields = _original_storage_fields(
+        source_image,
+        output_index,
+        stream_image=output_image,
+        partition_count=partition_count,
+    )
     output_image.image_series_index = output_series_index
     output_image.attribute_string = _original_passthrough_meta(
         source_image,
@@ -1644,10 +2105,16 @@ def _stamp_original_image(
     return output_image
 
 
-def _stamp_output_header(output_image, output_header, output_series_index, output_index):
+def _stamp_output_header(
+    output_image,
+    output_header,
+    output_series_index,
+    output_index,
+    slice_index=None,
+):
     output_header.image_series_index = output_series_index
     output_header.image_index = output_index + 1
-    output_header.slice = output_index
+    output_header.slice = output_index if slice_index is None else int(slice_index)
     for field in sourceGroupHeaderFields:
         setattr(output_header, field, 0)
     if output_image.data_type in (ismrmrd.DATATYPE_CXFLOAT, ismrmrd.DATATYPE_CXDOUBLE):
@@ -1675,6 +2142,8 @@ def _output_meta(
     target_image_type_value3="M",
     source_geometry_segment=False,
     postprocessing_stamp=False,
+    scanner_postprocessing=False,
+    storage_fields=None,
 ):
     source_meta = _copy_meta(source_meta)
     source_minihead = _decode_ice_minihead(source_meta)
@@ -1695,6 +2164,11 @@ def _output_meta(
 
     meta_obj = _copy_meta(source_meta)
     _strip_source_parent_refs(meta_obj)
+    # Never inherit or emit a scanner LUT palette on derived outputs: Siemens
+    # DicomWriter exports LUTFileName as Enhanced MR with PALETTE COLOR and no
+    # RGB LUT data plus a Presentation State, which View&Go cannot open.
+    if "LUTFileName" in meta_obj:
+        del meta_obj["LUTFileName"]
     sequence_description = output_identity["sequence_description"]
     series_description = output_identity["series_description"]
     series_instance_uid = output_identity["series_instance_uid"]
@@ -1720,8 +2194,9 @@ def _output_meta(
         image_type = segmentSourceGeometryImageType
         image_type_value4 = segmentSourceGeometryImageTypeValue4
         data_role = "Segmentation"
-        child_role = _segment_postprocessing_child_role(output_series_index)
-        exam_data_role = _format_exam_data_role_sequential_number(child_role)
+        if scanner_postprocessing:
+            child_role = _segment_postprocessing_child_role(output_series_index)
+            exam_data_role = _format_exam_data_role_sequential_number(child_role)
     elif postprocessing_stamp:
         image_type = segmentPostProcessingImageType
         image_type_value4 = [segmentPostProcessingImageTypeValue4]
@@ -1749,11 +2224,22 @@ def _output_meta(
     meta_obj["ImageComment"] = image_comment
     meta_obj["SequenceDescriptionAdditional"] = sequence_description_additional
     meta_obj["Keep_image_geometry"] = 1
-    _set_output_storage_meta(meta_obj, output_index)
+    _set_output_storage_meta(meta_obj, output_index, storage_fields=storage_fields)
     if source_geometry_segment:
-        meta_obj["ExamDataRole"] = exam_data_role
         _set_meta_scalar(meta_obj, segmentSourceGeometryMetaKey, 1)
-        _set_meta_scalar(meta_obj, segmentPostProcessingChildRoleMetaKey, child_role)
+        meta_obj[segmentOutputGeometryMetaKey] = "2d"
+        if segmentPostProcessingMetaKey in meta_obj:
+            del meta_obj[segmentPostProcessingMetaKey]
+        if scanner_postprocessing:
+            meta_obj["ExamDataRole"] = exam_data_role
+            _set_meta_scalar(meta_obj, segmentPostProcessingChildRoleMetaKey, child_role)
+        else:
+            for key in (
+                "ExamDataRole",
+                segmentPostProcessingChildRoleMetaKey,
+            ):
+                if key in meta_obj:
+                    del meta_obj[key]
     elif postprocessing_stamp:
         meta_obj["ExamDataRole"] = exam_data_role
         _set_meta_scalar(meta_obj, segmentPostProcessingMetaKey, 1)
@@ -1762,6 +2248,8 @@ def _output_meta(
     for key, value in (extra_meta or {}).items():
         if value is not None:
             meta_obj[key] = value
+    if "LUTFileName" in meta_obj:
+        del meta_obj["LUTFileName"]
     if source_geometry_segment or postprocessing_stamp:
         _strip_scanner_write_unsafe_meta(meta_obj)
 
@@ -1787,6 +2275,7 @@ def _output_meta(
                     exam_data_role,
                     metrics_text,
                     output_index,
+                    storage_fields=storage_fields,
                 )
             )
             storage_changed = False
@@ -1807,6 +2296,7 @@ def _output_meta(
             patched_minihead_text, storage_changed = _patch_output_minihead_storage(
                 patched_minihead_text,
                 output_index,
+                storage_fields=storage_fields,
             )
         if minihead_changed or storage_changed:
             meta_obj["IceMiniHead"] = _encode_ice_minihead(patched_minihead_text)
@@ -1823,9 +2313,21 @@ def _stamp_output_image(
     output_index,
     type_token,
     history,
+    *,
+    slice_index=None,
     **meta_kwargs,
 ):
-    _stamp_output_header(output_image, output_header, output_series_index, output_index)
+    if slice_index is None:
+        storage_fields = meta_kwargs.get("storage_fields")
+        if isinstance(storage_fields, dict):
+            slice_index = storage_fields.get("SliceNo")
+    _stamp_output_header(
+        output_image,
+        output_header,
+        output_series_index,
+        output_index,
+        slice_index=slice_index,
+    )
     output_image.attribute_string = _output_meta(
         source_meta,
         output_identity,
@@ -1838,13 +2340,24 @@ def _stamp_output_image(
     return output_image
 
 
-def _restamp_passthrough_images(images, role, output_series_index):
+def _restamp_passthrough_images(
+    images,
+    role,
+    output_series_index,
+    seen_groupings=None,
+):
     image_list = _as_image_list(images)
     if not image_list:
         return []
 
     base_meta = _copy_meta(ismrmrd.Meta.deserialize(image_list[0].attribute_string))
-    output_identity = _build_passthrough_output_identity(base_meta, role, output_series_index)
+    output_identity = _build_passthrough_output_identity(
+        base_meta,
+        role,
+        output_series_index,
+        seen_groupings=seen_groupings,
+    )
+    partition_count = _source_partition_count_hint(image_list)
     restamped_images = []
     for output_index, image in enumerate(image_list):
         output_image = _clone_mrd_image(image)
@@ -1855,6 +2368,7 @@ def _restamp_passthrough_images(images, role, output_series_index):
                 output_series_index,
                 output_index,
                 output_identity,
+                partition_count=partition_count,
             )
         )
 
@@ -1870,15 +2384,18 @@ def _format_dixon_image_label(image_type_value):
         "OPP_PHASE": "Opposed_Phase",
         "OPPOSED_PHASE": "Opposed_Phase",
     }
-    image_type_value = _first_non_empty_text(image_type_value).upper()
-    if image_type_value in label_map:
-        return label_map[image_type_value]
+    raw_value = _first_non_empty_text(image_type_value).upper()
+    canonical = _canonical_dixon_image_type(raw_value)
+    if canonical in label_map:
+        return label_map[canonical]
+    if raw_value in label_map:
+        return label_map[raw_value]
     # NONE is the standard placeholder DICOM emits for non-tissue-typed scans;
     # treat it like an empty value so the segmentation series is not named
     # "Musclemap_Segmentation_None".
-    if image_type_value in ("", "NONE"):
+    if raw_value in ("", "NONE"):
         return ""
-    return image_type_value.title().replace(" ", "_")
+    return raw_value.title().replace(" ", "_")
 
 
 def _build_segmentation_image_label(source_image_type_value):
@@ -1892,8 +2409,8 @@ def _resolve_source_dixon_image_type_token(meta_obj, minihead_text=None):
     if minihead_text is None:
         minihead_text = _decode_ice_minihead(meta_obj)
     candidates = [
-        _get_dicom_image_type_value(meta_obj, 3),
-        _get_meta_text(meta_obj, "ImageTypeValue4"),
+        _extract_dicom_image_type_values(meta_obj)[3:],
+        meta_obj.get("ImageTypeValue4"),
         _extract_minihead_array_tokens(minihead_text, "ImageTypeValue4"),
     ]
     for candidate in candidates:
@@ -1988,17 +2505,20 @@ def _replace_or_append_minihead_string_param(minihead_text, name, value):
     pattern = re.compile(
         rf'(<ParamString\."{re.escape(name)}">\s*\{{\s*)"?[^"}}]*"?(\s*\}})'
     )
-    match = pattern.search(minihead_text)
+    matches = list(pattern.finditer(minihead_text))
     replacement_value = f'"{value}"'
-    if match:
-        current_value = _extract_minihead_string_value(match.group(0), name)
-        if current_value == value:
+    if matches:
+        if all(_extract_minihead_string_value(match.group(0), name) == value for match in matches):
             return minihead_text, False
-        replacement = f"{match.group(1)}{replacement_value}{match.group(2)}"
-        return minihead_text[:match.start()] + replacement + minihead_text[match.end():], True
+        return (
+            pattern.sub(
+                lambda match: f"{match.group(1)}{replacement_value}{match.group(2)}",
+                minihead_text,
+            ),
+            True,
+        )
 
-    appended_param = f'\n<ParamString."{name}">\t{{ {replacement_value} }}\n'
-    return minihead_text.rstrip() + appended_param, True
+    return _insert_minihead_string_param_in_map(minihead_text, "DICOM", name, value)
 
 
 def _replace_minihead_array_token(minihead_text, name, source_token, target_token):
@@ -2067,7 +2587,19 @@ def _replace_or_append_minihead_array_token(minihead_text, name, source_token, t
         return current_text, False
 
     target_token = _sanitize_minihead_param_value(target_token)
-    appended_param = f'\n<ParamArray."{name}">\t{{\n\t{{ "{target_token}" }}\n}}\n'
+    updated = _insert_minihead_block_in_map(
+        current_text,
+        "DICOM",
+        lambda indent, le: (
+            f'{indent}<ParamArray."{name}">{le}'
+            f"{indent}{{{le}"
+            f'{indent}  {{ "{target_token}" }}{le}'
+            f"{indent}}}{le}"
+        ),
+    )
+    if updated is not None:
+        return updated, True
+    appended_param = f'\n<ParamArray."{name}">\n{{\n\t{{ "{target_token}" }}\n}}\n'
     return current_text.rstrip() + appended_param, True
 
 
@@ -2076,19 +2608,14 @@ def _replace_or_append_minihead_long_param(minihead_text, name, value):
         return minihead_text, False
 
     value = int(value)
-    pattern = re.compile(
-        rf'(<ParamLong\."{re.escape(name)}">\s*\{{\s*)(-?\d*)?(\s*\}})'
+    current_text, changed, found = _replace_existing_minihead_long_param(
+        minihead_text,
+        name,
+        value,
     )
-    match = pattern.search(minihead_text)
-    if match:
-        current_value = (match.group(2) or "").strip()
-        if current_value == str(value):
-            return minihead_text, False
-        replacement = f"{match.group(1)}{value}{match.group(3)}"
-        return minihead_text[:match.start()] + replacement + minihead_text[match.end():], True
-
-    appended_param = f'\n<ParamLong."{name}">\t{{ {value} }}\n'
-    return minihead_text.rstrip() + appended_param, True
+    if found:
+        return current_text, changed
+    return _insert_minihead_long_param_in_map(current_text, "DICOM", name, value)
 
 
 def _patch_ice_minihead(
@@ -2107,8 +2634,7 @@ def _patch_ice_minihead(
     if not minihead_text:
         return minihead_text, False
 
-    changed = False
-    current_text = minihead_text
+    current_text, changed = _strip_derived_lut_minihead(minihead_text)
     target_display_token = target_display_token or target_type_token
     series_description = _first_non_empty_text(series_description, parent_sequence)
 
@@ -2958,11 +3484,43 @@ def _log_and_validate_output_series_contract(output_images, input_images, contex
     _validate_output_storage_contract(validatable_images)
 
 
+def _is_derived_output_meta(meta_obj, minihead_text):
+    role = _series_contract_role(meta_obj, minihead_text).upper()
+    if role in {
+        muscleMapImageTypeToken,
+        segmentSourceGeometryImageTypeValue4.upper(),
+        "METRICS",
+    }:
+        return True
+    if _get_first_meta_int(meta_obj, [segmentSourceGeometryMetaKey]) == 1:
+        return True
+    if _get_first_meta_int(meta_obj, [composeNativeFfMarkerMetaKey]) == 1:
+        return True
+    return False
+
+
 def _validate_output_storage_contract(output_images):
     errors = []
     seen_storage_keys = {}
     seen_sop_uids = {}
-    for image_index, image in enumerate(_as_image_list(output_images)):
+    image_list = _as_image_list(output_images)
+    images_by_series = {}
+    for image in image_list:
+        try:
+            meta_obj = ismrmrd.Meta.deserialize(image.attribute_string)
+        except Exception:
+            meta_obj = ismrmrd.Meta()
+        series_uid = _get_meta_text(meta_obj, "SeriesInstanceUID")
+        if not series_uid:
+            continue
+        images_by_series.setdefault(series_uid, []).append(image)
+
+    partition_count_by_series = {
+        series_uid: _source_partition_count_hint(series_images)
+        for series_uid, series_images in images_by_series.items()
+    }
+
+    for image_index, image in enumerate(image_list):
         try:
             meta_obj = ismrmrd.Meta.deserialize(image.attribute_string)
         except Exception:
@@ -2989,16 +3547,38 @@ def _validate_output_storage_contract(output_images):
             )
             continue
 
+        if _is_derived_output_meta(meta_obj, minihead_text):
+            if _get_meta_text(meta_obj, "LUTFileName"):
+                errors.append(
+                    f"image {image_index} sets disallowed scanner LUTFileName"
+                )
+            if minihead_text and (
+                re.search(r'<ParamString\."LUTFileName">\s*\{\s*"([^"]+)"\s*\}', minihead_text)
+                or _extract_minihead_array_tokens(minihead_text, "LUTFileName")
+            ):
+                errors.append(
+                    f"image {image_index} sets disallowed scanner IceMiniHead LUTFileName"
+                )
+
+        series_partition_count = partition_count_by_series.get(series_instance_uid)
+        is_multi_partition = series_partition_count is not None and series_partition_count > 1
+        meta_partition_values = {}
         for field_name in singlePartitionScannerFields:
             meta_value = _get_first_meta_int(meta_obj, [field_name])
+            meta_partition_values[field_name] = meta_value
             if meta_value is None:
                 errors.append(
                     f"image {image_index} is missing scanner partition Meta {field_name}"
                 )
-            elif meta_value != scannerPartitionIndex:
+            elif not is_multi_partition and meta_value != scannerPartitionIndex:
                 errors.append(
                     f"image {image_index} has scanner partition Meta "
                     f"{field_name}={meta_value}, expected {scannerPartitionIndex}"
+                )
+            elif is_multi_partition and not (0 <= meta_value < series_partition_count):
+                errors.append(
+                    f"image {image_index} has out-of-range scanner partition Meta "
+                    f"{field_name}={meta_value}, expected 0..{series_partition_count - 1}"
                 )
 
             minihead_value = _extract_minihead_long_value(minihead_text, field_name)
@@ -3006,14 +3586,46 @@ def _validate_output_storage_contract(output_images):
                 errors.append(
                     f"image {image_index} is missing scanner partition IceMiniHead {field_name}"
                 )
-            elif minihead_value is not None and minihead_value != scannerPartitionIndex:
+            elif minihead_value is not None:
+                expected_value = (
+                    meta_value
+                    if is_multi_partition and meta_value is not None
+                    else scannerPartitionIndex
+                )
+                if minihead_value != expected_value:
+                    errors.append(
+                        f"image {image_index} has scanner partition IceMiniHead "
+                        f"{field_name}={minihead_value}, expected {expected_value}"
+                    )
+
+        actual_part_meta = meta_partition_values.get("Actual3DImagePartNumber")
+        anatomical_part_meta = meta_partition_values.get("AnatomicalPartitionNo")
+        if (
+            actual_part_meta is not None
+            and anatomical_part_meta is not None
+            and actual_part_meta != anatomical_part_meta
+        ):
+            errors.append(
+                f"image {image_index} has mismatched partition Meta "
+                f"Actual3DImagePartNumber={actual_part_meta} != "
+                f"AnatomicalPartitionNo={anatomical_part_meta}"
+            )
+        if minihead_text:
+            actual_ima_part = _extract_minihead_long_value(minihead_text, "Actual3DImaPartNumber")
+            expected_part = (
+                actual_part_meta
+                if is_multi_partition and actual_part_meta is not None
+                else scannerPartitionIndex
+            )
+            if actual_ima_part is not None and actual_ima_part != expected_part:
                 errors.append(
                     f"image {image_index} has scanner partition IceMiniHead "
-                    f"{field_name}={minihead_value}, expected {scannerPartitionIndex}"
+                    f"Actual3DImaPartNumber={actual_ima_part}, expected {expected_part}"
                 )
 
         storage_key = (
             series_instance_uid,
+            actual_part_meta,
             storage_values["SliceNo"],
             storage_values["ChronSliceNo"],
             storage_values["NumberInSeries"],
@@ -3704,7 +4316,7 @@ def _orient_metrics_report_page(page_array):
     return np.rot90(np.asarray(page_array), 2).copy()
 
 
-def _render_metrics_report_pages(metrics_result, width, height):
+def _render_metrics_report_pages(metrics_result, width, height, contrast_label=None):
     rows = _metrics_rows(metrics_result)
     fieldnames = _metrics_fieldnames(metrics_result)
     if not rows or not fieldnames:
@@ -3712,6 +4324,10 @@ def _render_metrics_report_pages(metrics_result, width, height):
 
     from PIL import Image, ImageDraw, ImageFont
 
+    contrast_label = _first_non_empty_text(
+        contrast_label,
+        metrics_result.get("contrast_label", ""),
+    )
     width = max(int(width), 512)
     height = max(int(height), 512)
     margin = 18
@@ -3731,6 +4347,20 @@ def _render_metrics_report_pages(metrics_result, width, height):
     pages = []
     page_number = 0
 
+    title_heading = (
+        f"MuscleMap Metrics ({contrast_label})"
+        if contrast_label
+        else "MuscleMap Metrics"
+    )
+    method_region_parts = [
+        f"Method: {metrics_result.get('method', mmMetricsMethod)}",
+        f"Region: {metrics_result.get('region', '')}",
+    ]
+    if contrast_label:
+        method_region_parts.append(f"Contrast: {contrast_label}")
+    method_region_parts.append(f"Rows: {len(rows)}")
+    method_region_line = "    ".join(method_region_parts)
+
     for row_group_index, row_group in enumerate(row_groups):
         row_start = row_group_index * rows_per_page
         for column_group_index, column_group in enumerate(column_groups):
@@ -3739,8 +4369,8 @@ def _render_metrics_report_pages(metrics_result, width, height):
             draw = ImageDraw.Draw(image)
 
             title_lines = [
-                "MuscleMap Metrics",
-                f"Method: {metrics_result.get('method', mmMetricsMethod)}    Region: {metrics_result.get('region', '')}    Rows: {len(rows)}",
+                title_heading,
+                method_region_line,
                 f"CSV: {os.path.basename(metrics_result.get('csv_path', ''))}",
                 f"Page {page_number}/{total_pages}    Rows {row_start + 1}-{row_start + len(row_group)}    Column group {column_group_index + 1}/{len(column_groups)}",
             ]
@@ -3801,8 +4431,14 @@ def _build_metrics_report_images(
     report_width = max(source_width, 768)
     report_height = max(source_height, 768)
 
+    source_contrast_label = _format_dixon_image_label(source_type_token)
     try:
-        report_pages = _render_metrics_report_pages(metrics_result, report_width, report_height)
+        report_pages = _render_metrics_report_pages(
+            metrics_result,
+            report_width,
+            report_height,
+            contrast_label=source_contrast_label,
+        )
     except Exception:
         logging.warning("Failed to render MuscleMap metrics report images:\n%s", traceback.format_exc())
         return []
@@ -3813,16 +4449,21 @@ def _build_metrics_report_images(
     # Metrics pages are synthetic scanner table images; use the same canonical
     # explicit-volume geometry as openreconi2iexample instead of source spacing.
     report_spacing = 1.0
-    report_series_description = (
-        f"{source_series_identity['series_description']}_Musclemap_Metrics"
-        if source_series_identity["series_description"]
+    metrics_suffix = (
+        f"Musclemap_{source_contrast_label}_Metrics"
+        if source_contrast_label
         else "Musclemap_Metrics"
+    )
+    report_series_description = (
+        f"{source_series_identity['series_description']}_{metrics_suffix}"
+        if source_series_identity["series_description"]
+        else metrics_suffix
     )
     report_identity = _build_derived_series_identity(
         source_series_identity,
         series_description=report_series_description,
         sequence_description=report_series_description,
-        grouping_suffix="Musclemap_Metrics",
+        grouping_suffix=metrics_suffix,
         derived_series_index=metrics_series_index,
         derived_kind="metrics",
     )
@@ -3864,6 +4505,8 @@ def _build_metrics_report_images(
         "WindowWidth": "4080",
         "MetricsRows": str(len(rows)),
     }
+    if source_contrast_label:
+        extra_meta["MetricsContrast"] = source_contrast_label
     extra_meta.update(_explicit_header_geometry_meta(report_header))
     report_image = _stamp_output_image(
         report_image,
@@ -4132,6 +4775,8 @@ def _build_native_ff_compose_images(
         # refresh the comment, and patch display names so the resulting composed
         # series is scanner-visible as MuscleMap rather than the source 2ptFF.
         meta_obj = _copy_meta(ismrmrd.Meta.deserialize(carrier.attribute_string))
+        if "LUTFileName" in meta_obj:
+            del meta_obj["LUTFileName"]
         _patch_native_ff_compose_display_identity(meta_obj, display_identity)
         _set_meta_scalar(meta_obj, composeNativeFfMarkerMetaKey, 1)
         meta_obj["Keep_image_geometry"] = 1
@@ -4180,7 +4825,7 @@ def _patch_native_ff_compose_display_identity(meta_obj, display_identity):
     if not minihead_text:
         return
 
-    changed = False
+    minihead_text, changed = _strip_derived_lut_minihead(minihead_text)
     for key, value in (
         ("SeriesDescription", series_description),
         ("SequenceDescription", sequence_description),
@@ -4220,7 +4865,11 @@ def process_image(
     segmentation_colormap = _as_config_bool(
         mrdhelper.get_json_config_param(config, 'segmentationcolormap', default=False, type='bool')
     )
-    logging.info("segmentationcolormap resolved to %s", segmentation_colormap)
+    if segmentation_colormap:
+        logging.warning(
+            "Ignoring legacy segmentationcolormap=True: scanner LUTFileName palettes "
+            "produce PALETTE COLOR Enhanced MR DICOMs without RGB LUT data that View&Go cannot open"
+        )
     compose_mode = _resolve_compose_segmentation_mode(config)
     compose_segmentation = compose_mode == "restamp"
     logging.info("composesegmentation mode resolved to %s", compose_mode)
@@ -4751,6 +5400,10 @@ def process_image(
             len(imagesOut),
         )
 
+    source_partition_count = _source_partition_count_hint(ordered_img_group)
+    is_multi_partition_source = (
+        source_partition_count is not None and source_partition_count > 1
+    )
     loop_indices = [] if native_images is not None else range(data.shape[-1])
     for iImg in loop_indices:
         # Create new MRD instance for the segmented image
@@ -4827,36 +5480,43 @@ def process_image(
         else:
             image_comment = source_image_label
 
+        if is_multi_partition_source:
+            segment_storage_fields = _original_storage_fields(
+                ordered_img_group[iImg],
+                iImg,
+                partition_count=source_partition_count,
+            )
+            segment_storage_fields["ChronSliceNo"] = iImg
+            segment_storage_fields["NumberInSeries"] = iImg + 1
+        else:
+            segment_storage_fields = _output_position_storage_fields(iImg)
+
         segmentation_extra_meta = {
             "Keep_image_geometry": "1",
             "WindowCenter": str((maxVal + 1) / 2),
             "WindowWidth": str(maxVal + 1),
-            "partition_count": "1",
-            "slice_count": str(data.shape[-1]),
             "NumberOfSlices": str(data.shape[-1]),
             "ImagesInAcquisition": str(data.shape[-1]),
             "MuscleMapSourceInputIndex": str(source_record["input_index"]),
             "MuscleMapSourceImageIndex": str(source_image_index),
             "MuscleMapSourceSlice": str(source_slice_index),
             "MuscleMapSourceProjectedPosition": f"{source_record['projected_position']:.6f}",
-            "ImageRowDir": [
-                "{:.18f}".format(oldHeader.read_dir[0]),
-                "{:.18f}".format(oldHeader.read_dir[1]),
-                "{:.18f}".format(oldHeader.read_dir[2]),
-            ],
-            "ImageColumnDir": [
-                "{:.18f}".format(oldHeader.phase_dir[0]),
-                "{:.18f}".format(oldHeader.phase_dir[1]),
-                "{:.18f}".format(oldHeader.phase_dir[2]),
-            ],
         }
-        if segmentation_colormap:
-            segmentation_extra_meta["LUTFileName"] = "MicroDeltaHotMetal.pal"
+        if is_multi_partition_source:
+            segmentation_extra_meta["partition_count"] = str(source_partition_count)
+        else:
+            segmentation_extra_meta["partition_count"] = "1"
+            segmentation_extra_meta["slice_count"] = str(data.shape[-1])
+        segmentation_extra_meta.update(_header_geometry_meta(oldHeader))
 
         if compose_segmentation:
             # Compose path: stamp as the Fat-Fraction Dixon contrast (no
             # ExamDataRole post-processing-child tag, which is precisely what
-            # excludes the default segment from the inline composer).
+            # excludes the default segment from the inline composer). Keep the
+            # scanner-validated single-partition layout for compose restamp.
+            compose_extra_meta = dict(segmentation_extra_meta)
+            compose_extra_meta["partition_count"] = "1"
+            compose_extra_meta["slice_count"] = str(data.shape[-1])
             _stamp_output_image(
                 imagesOut[iImg],
                 oldHeader,
@@ -4869,8 +5529,10 @@ def process_image(
                 image_comment=image_comment,
                 source_type_token=_source_type_value,
                 metrics_text=metrics_minihead_text if metrics_in_minihead and metrics_minihead_text else None,
-                extra_meta=segmentation_extra_meta,
+                extra_meta=compose_extra_meta,
                 target_image_type_value3=composeFatFractionTargetImageTypeValue3,
+                slice_index=iImg,
+                storage_fields=_output_position_storage_fields(iImg),
             )
         else:
             _stamp_output_image(
@@ -4887,6 +5549,9 @@ def process_image(
                 metrics_text=metrics_minihead_text if metrics_in_minihead and metrics_minihead_text else None,
                 extra_meta=segmentation_extra_meta,
                 source_geometry_segment=True,
+                scanner_postprocessing=False,
+                slice_index=source_slice_index if is_multi_partition_source else iImg,
+                storage_fields=segment_storage_fields,
             )
 
         metaXml = imagesOut[iImg].attribute_string

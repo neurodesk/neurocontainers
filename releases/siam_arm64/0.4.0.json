@@ -1,0 +1,17 @@
+{
+  "apps": {
+    "siam_arm64 0.4.0": {
+      "version": "20261216",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "structural imaging",
+    "machine learning"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "siam"
+}

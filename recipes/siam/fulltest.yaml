@@ -1,0 +1,42 @@
+name: siam
+version: 0.4.0
+upstream_version: "0.4"
+
+tests:
+  - name: SIAM launcher and model directory
+    description: Run the CLI without a home directory and check that it prepares the selected cache.
+    command: |
+      set -eu
+      work="$(mktemp -d)"
+      trap 'rm -rf "$work"' EXIT
+      env -u HOME SIAM_MODEL_DIR="$work/models" siam-pred --help
+      test -d "$work/models"
+    expected_output_contains: "Segment it all model, version ${upstream_version}"
+
+  - name: Offline NIfTI round trip
+    description: Check model 4 checkpoint support and preserve voxel labels and geometry through SIAM's image reader and writer.
+    command: |
+      HF_HUB_OFFLINE=1 python - <<'PY'
+      from pathlib import Path
+      from tempfile import TemporaryDirectory
+
+      import nibabel as nib
+      import numpy as np
+      from SIAMpred.nn_prediction import CanonicalNiftiIO, nnunet_reads_safetensors
+
+      assert nnunet_reads_safetensors()
+      with TemporaryDirectory() as tmp:
+          src = str(Path(tmp) / "input.nii.gz")
+          dst = str(Path(tmp) / "labels.nii.gz")
+          labels = np.arange(60, dtype=np.uint8).reshape(3, 4, 5)
+          affine = np.diag([-1., 1., 2., 1.])
+          nib.save(nib.Nifti1Image(labels, affine), src)
+          reader = CanonicalNiftiIO()
+          data, properties = reader.read_images([src])
+          reader.write_seg(data[0], dst, properties)
+          result = nib.load(dst)
+          np.testing.assert_array_equal(result.get_fdata(), labels)
+          np.testing.assert_allclose(result.affine, affine)
+      print("NIfTI round trip passed")
+      PY
+    expected_output_contains: "NIfTI round trip passed"

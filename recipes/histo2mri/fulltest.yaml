@@ -1,6 +1,7 @@
 name: histo2mri
-version: 0.1.0
-upstream_version: "0.1.0"
+version: 0.2.0
+upstream_version: "0.2.0"
+synthseg_model_sha256: "94412cd4ece229cee1ec21ac05d9aa6f084ea7b600303d2e598707d86a9a9b13"
 torch_x86_64_version: "2.15.0"
 torch_aarch64_version: "2.15.0"
 
@@ -35,6 +36,10 @@ tests:
     command: histo2mri bids --help
     expected_output_contains: "participant"
 
+  - name: preprocess-mri subcommand
+    command: histo2mri preprocess-mri --help
+    expected_output_contains: "--synthseg-model"
+
   - name: cleanslide launcher available
     description: The [cleanslide] extra must put the cleanslide CLI on PATH,
       since --cleanslide is offered in the container.
@@ -53,6 +58,7 @@ tests:
       python - <<'PY'
       import platform
       import torch, SimpleITK, skimage, cv2, matplotlib, histo2mri, cleanslide
+      import onnxruntime, nibabel
 
       arch = platform.machine()
       if arch == "x86_64":
@@ -63,7 +69,8 @@ tests:
           expected_ver = "${torch_aarch64_version}+cpu"
           assert torch.__version__ == expected_ver, (torch.__version__, expected_ver)
           assert torch.version.cuda is None, f"expected CPU torch on aarch64, got {torch.__version__} ({torch.version.cuda})"
-      print(f"imports ok: torch={torch.__version__} cuda={torch.version.cuda} arch={arch}")
+      print(f"imports ok: torch={torch.__version__} cuda={torch.version.cuda} arch={arch} "
+            f"onnxruntime={onnxruntime.__version__} nibabel={nibabel.__version__}")
       PY
     expected_output_contains: "imports ok:"
 
@@ -141,8 +148,8 @@ tests:
         exit 1
       fi
       test -f "$tmpdir/out/sec01_transform_grid.npz"
-      test -f "$tmpdir/out/sec01_cleanslide_qc.png"
-      test -f "$tmpdir/out/sec01_mri_on_histo_rgb.png"
+      test -f "$tmpdir/out/sec01_qc_00_cleanslide_stages.png"
+      test -f "$tmpdir/out/sec01_qc_09_mri_on_histology_rgb.png"
       python - "$tmpdir/out/sec01_transform_grid.npz" <<'PY'
       import sys, numpy as np
       data = np.load(sys.argv[1])
@@ -150,3 +157,81 @@ tests:
       print("histo2mri register ok:", sorted(data.files))
       PY
     expected_output_contains: "histo2mri register ok:"
+
+  - name: bundled SynthSeg model
+    description: The MRI preprocessing model is baked in, readable by any user
+      and set through HISTO2MRI_SYNTHSEG_MODEL, so no download is needed.
+    command: |
+      set -euo pipefail
+      test -n "${HISTO2MRI_SYNTHSEG_MODEL:-}"
+      test -r "$HISTO2MRI_SYNTHSEG_MODEL"
+      test "$(stat -c '%a' "$HISTO2MRI_SYNTHSEG_MODEL")" = "644"
+      echo "${synthseg_model_sha256}  $HISTO2MRI_SYNTHSEG_MODEL" | sha256sum -c -
+    expected_output_contains: "OK"
+
+  - name: offline preprocess-mri with unwritable home and TMPDIR
+    description: Run histo2mri preprocess-mri on CPU against a small synthetic
+      T1w head with downloads forbidden and unwritable HOME and TMPDIR,
+      asserting the prepared T1w, a non-empty SynthSeg brain mask, the sidecar
+      and the QC figure.
+    timeout: 1200
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      python - "$tmpdir/T1w.nii.gz" <<'PY'
+      import sys
+      import numpy as np
+      import SimpleITK as sitk
+
+      # Synthetic T1-like head: scalp, CSF gap, grey-matter rim, white-matter
+      # core and two ventricles, 64^3 voxels over 180 mm.
+      n, fov = 64, 180.0
+      sp = fov / n
+      c = (np.arange(n) - (n - 1) / 2) * sp
+      z, y, x = np.meshgrid(c, c, c, indexing="ij")
+      r = np.sqrt((x / 70) ** 2 + (y / 85) ** 2 + (z / 65) ** 2)
+      vol = np.zeros_like(r)
+      vol[r < 1.10] = 60.0
+      vol[r < 1.02] = 10.0
+      vol[r < 0.95] = 70.0
+      vol[r < 0.80] = 110.0
+      v = np.sqrt(((np.abs(x) - 12) / 8) ** 2 + (y / 30) ** 2 + ((z - 5) / 12) ** 2)
+      vol[v < 1] = 15.0
+      img = sitk.GetImageFromArray(vol.astype(np.float32))
+      img.SetSpacing((sp, sp, sp))
+      img.SetOrigin(tuple(-fov / 2 + sp / 2 for _ in range(3)))
+      sitk.WriteImage(img, sys.argv[1])
+      PY
+      stderr_file="$tmpdir/stderr.log"
+      stdout_file="$tmpdir/stdout.log"
+      env -u MPLCONFIGDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME HOME=/nonexistent TMPDIR=/proc/nonexistent-tmpdir \
+        HISTO2MRI_OFFLINE=1 OMP_NUM_THREADS=4 \
+        histo2mri preprocess-mri --mri "$tmpdir/T1w.nii.gz" -o "$tmpdir/out/sub-01" \
+          >"$stdout_file" 2>"$stderr_file" || {
+            cat "$stdout_file" "$stderr_file" >&2
+            exit 1
+          }
+      if grep -qi "download" "$stdout_file" "$stderr_file"; then
+        cat "$stdout_file" "$stderr_file" >&2
+        exit 1
+      fi
+      if grep -q "Matplotlib created a temporary cache directory" "$stderr_file"; then
+        cat "$stderr_file" >&2
+        exit 1
+      fi
+      test -f "$tmpdir/out/sub-01_T1w.nii.gz"
+      test -f "$tmpdir/out/sub-01_T1w.json"
+      test -f "$tmpdir/out/sub-01_qc_00_mri_preproc.png"
+      python - "$tmpdir/out/sub-01_desc-brain_mask.nii.gz" "$tmpdir/out/sub-01_T1w.json" <<'PY'
+      import json, sys
+      import nibabel as nib
+      import numpy as np
+      mask = np.asarray(nib.load(sys.argv[1]).dataobj)
+      voxels = int((mask > 0).sum())
+      assert voxels > 0, "empty SynthSeg brain mask"
+      sidecar = json.load(open(sys.argv[2]))
+      assert sidecar["GeneratedBy"][0]["Version"] == "${upstream_version}", sidecar["GeneratedBy"]
+      print(f"histo2mri preprocess-mri ok: mask voxels={voxels}")
+      PY
+    expected_output_contains: "histo2mri preprocess-mri ok:"

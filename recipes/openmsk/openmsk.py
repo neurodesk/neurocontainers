@@ -81,14 +81,20 @@ SEGMENT_SERIES_NAME = "openmsk_segmentation"
 T2MAP_SERIES_NAME = "openmsk_t2map"
 SUBREGION_SERIES_NAME = "openmsk_subregions"
 METRICS_REPORT_SERIES_NAME = "openmsk_metrics_report"
-SEGMENT_IMAGE_TYPE = f"DERIVED\\PRIMARY\\SEGMENTATION\\{SEGMENT_SERIES_NAME}"
-T2MAP_IMAGE_TYPE = f"DERIVED\\PRIMARY\\M\\{T2MAP_SERIES_NAME}"
-SUBREGION_IMAGE_TYPE = f"DERIVED\\PRIMARY\\SEGMENTATION\\{SUBREGION_SERIES_NAME}"
-METRICS_REPORT_IMAGE_TYPE = f"DERIVED\\PRIMARY\\M\\{METRICS_REPORT_SERIES_NAME}"
+# DICOM VR CS limits every ImageType component to 16 uppercase characters.
+SEGMENT_IMAGE_TYPE_VALUE4 = "OPENMSK_SEG"
+T2MAP_IMAGE_TYPE_VALUE4 = "OPENMSK_T2MAP"
+SUBREGION_IMAGE_TYPE_VALUE4 = "OPENMSK_SUBREG"
+METRICS_REPORT_IMAGE_TYPE_VALUE4 = "OPENMSK_REPORT"
+SEGMENT_IMAGE_TYPE = f"DERIVED\\PRIMARY\\SEGMENTATION\\{SEGMENT_IMAGE_TYPE_VALUE4}"
+T2MAP_IMAGE_TYPE = f"DERIVED\\PRIMARY\\M\\{T2MAP_IMAGE_TYPE_VALUE4}"
+SUBREGION_IMAGE_TYPE = f"DERIVED\\PRIMARY\\SEGMENTATION\\{SUBREGION_IMAGE_TYPE_VALUE4}"
+METRICS_REPORT_IMAGE_TYPE = f"DERIVED\\PRIMARY\\M\\{METRICS_REPORT_IMAGE_TYPE_VALUE4}"
 SCANNER_PARTITION_INDEX = 0
 SEGMENT_POSTPROCESSING_META_KEY = "SegmentPostProcessing"
 SEGMENT_POSTPROCESSING_CHILD_ROLE_META_KEY = "SegmentPostProcessingChildRole"
 SCANNER_WRITE_UNSAFE_META_KEYS = ("ImageTypeValue3",)
+DERIVED_DROP_META_KEYS = ("LUTFileName",)
 SOURCE_PARENT_REFERENCE_META_KEYS = {
     "DicomEngineDimString",
     "MFInstanceNumber",
@@ -1936,7 +1942,12 @@ def _nifti_to_mrd_images(
     else:
         if label_map:
             raise ValueError("label_map can only be applied to integer NIfTI output")
-        data_yxz = data_yxz.astype(dtype, copy=False)
+        data_yxz = np.nan_to_num(
+            data_yxz.astype(dtype, copy=False),
+            nan=0.0,
+            posinf=0.0,
+            neginf=0.0,
+        )
 
     max_value = float(np.nanmax(data_yxz)) if data_yxz.size else 1.0
     if not np.isfinite(max_value) or max_value <= 0:
@@ -1955,13 +1966,14 @@ def _nifti_to_mrd_images(
             labels[:32].tolist(),
         )
 
-    series_uid = _derived_uid(series_name, series_index)
+    series_uid = _new_dicom_uid()
     outputs = []
     for index, source_image in enumerate(source_images):
         slice_data = np.ascontiguousarray(data_yxz[:, :, index])
         output = ismrmrd.Image.from_array(slice_data, transpose=False)
         header = copy.deepcopy(source_image.getHead())
         header.data_type = output.data_type
+        header.channels = output.channels
         header.image_type = ismrmrd.IMTYPE_MAGNITUDE
         header.image_series_index = series_index
         header.image_index = index + 1
@@ -2110,7 +2122,7 @@ def _restamp_images(images, series_index, series_name, type_token, comment):
             if group_index == 0
             else EXTRA_ORIGINAL_SERIES_INDEX_START + group_index - 1
         )
-        series_uid = _derived_uid(series_name, output_series_index)
+        series_uid = _new_dicom_uid()
         source_name = _source_series_name(source_group[0]) or "<unnamed>"
         logging.info(
             "OpenMSK passthrough subseries: output_series=%d source_name=%r images=%d",
@@ -2182,6 +2194,13 @@ def _image_abs_max(data):
     return value
 
 
+def _image_type_value4(image_type, fallback):
+    parts = [part.strip() for part in str(image_type or "").split("\\") if part.strip()]
+    if len(parts) >= 4:
+        return parts[3]
+    return str(fallback)
+
+
 def _derived_meta(
     source_image,
     series_name,
@@ -2199,7 +2218,8 @@ def _derived_meta(
 ):
     meta = _copy_meta(_meta_from_image(source_image))
     _strip_source_parent_refs(meta)
-    sop_uid = _derived_uid(series_name, series_index, output_index)
+    sop_uid = _derived_uid(series_uid, series_name, series_index, output_index)
+    image_type_value4 = _image_type_value4(image_type, series_name)
 
     meta["DataRole"] = data_role
     meta["SeriesDescription"] = series_name
@@ -2210,7 +2230,7 @@ def _derived_meta(
     meta["SOPInstanceUID"] = sop_uid
     meta["ImageType"] = image_type
     meta["DicomImageType"] = image_type
-    meta["ImageTypeValue4"] = series_name
+    meta["ImageTypeValue4"] = image_type_value4
     meta["ComplexImageComponent"] = "MAGNITUDE"
     meta["ImageComments"] = comment
     meta["ImageComment"] = comment
@@ -2225,6 +2245,13 @@ def _derived_meta(
     meta["NumberOfSlices"] = str(slice_count)
     meta["ImagesInAcquisition"] = str(slice_count)
     _set_output_storage_meta(meta, output_index)
+    # Never request a scanner palette (LUTFileName), and drop any palette
+    # inherited from the source: Siemens DicomWriter then exports Enhanced MR
+    # with PALETTE COLOR but no palette lookup tables, plus a separate
+    # presentation state, which crashes View&Go when opening the series.
+    for key in DERIVED_DROP_META_KEYS:
+        if key in meta:
+            del meta[key]
     exam_data_role = None
     if source_geometry_segment:
         exam_data_role = _format_exam_data_role_sequential_number(series_index)
@@ -2234,9 +2261,15 @@ def _derived_meta(
         meta["ExamDataRole"] = exam_data_role
         if SEGMENT_POSTPROCESSING_META_KEY in meta:
             del meta[SEGMENT_POSTPROCESSING_META_KEY]
-        meta["LUTFileName"] = "MicroDeltaHotMetal.pal"
         _strip_scanner_write_unsafe_meta(meta)
     else:
+        for key in (
+            "ExamDataRole",
+            SEGMENT_POSTPROCESSING_META_KEY,
+            SEGMENT_POSTPROCESSING_CHILD_ROLE_META_KEY,
+        ):
+            if key in meta:
+                del meta[key]
         meta["ImageTypeValue3"] = "M"
     if extra_meta:
         for key, value in extra_meta.items():
@@ -2251,6 +2284,7 @@ def _derived_meta(
             series_uid,
             sop_uid,
             image_type,
+            image_type_value4=image_type_value4,
             exam_data_role=exam_data_role,
             source_geometry_segment=source_geometry_segment,
             output_index=output_index,
@@ -2274,7 +2308,7 @@ def _passthrough_meta(
 ):
     meta = _copy_meta(_meta_from_image(source_image))
     _strip_source_parent_refs(meta)
-    sop_uid = _derived_uid(series_name, series_index, output_index)
+    sop_uid = _derived_uid(series_uid, series_name, series_index, output_index)
     source_name = _source_series_name(source_image)
     fallback_name = source_name or series_name
 
@@ -2367,12 +2401,14 @@ def _patch_derived_ice_minihead(
     sop_uid,
     image_type,
     *,
+    image_type_value4=None,
     exam_data_role=None,
     source_geometry_segment,
     output_index,
 ):
     current_text = minihead_text
     changed = False
+    value4_token = image_type_value4 or _image_type_value4(image_type, series_name)
     for name, value in (
         ("SeriesDescription", series_name),
         ("SequenceDescription", series_name),
@@ -2382,6 +2418,7 @@ def _patch_derived_ice_minihead(
         ("SOPInstanceUID", sop_uid),
         ("ImageType", image_type),
         ("ComplexImageComponent", "MAGNITUDE"),
+        ("SequenceDescriptionAdditional", "openrecon"),
     ):
         current_text, did_change = _replace_or_append_minihead_string_param(
             current_text,
@@ -2393,13 +2430,16 @@ def _patch_derived_ice_minihead(
     current_text, did_change = _replace_or_append_minihead_array_tokens(
         current_text,
         "ImageTypeValue4",
-        [series_name],
+        [value4_token],
     )
     changed = changed or did_change
-    current_text, did_change = _replace_or_append_minihead_exam_data_role(
-        current_text,
-        exam_data_role,
-    )
+    if exam_data_role:
+        current_text, did_change = _replace_or_append_minihead_exam_data_role(
+            current_text,
+            exam_data_role,
+        )
+    else:
+        current_text, did_change = _remove_minihead_exam_data_role(current_text)
     changed = changed or did_change
 
     if source_geometry_segment:
@@ -2411,20 +2451,18 @@ def _patch_derived_ice_minihead(
             "M",
         )
     changed = changed or did_change
+    for key in DERIVED_DROP_META_KEYS:
+        current_text, did_change = _remove_minihead_string_param(current_text, key)
+        changed = changed or did_change
+        current_text, did_change = _remove_minihead_array_param(current_text, key)
+        changed = changed or did_change
 
-    for name, value in (
-        ("Actual3DImagePartNumber", SCANNER_PARTITION_INDEX),
-        ("AnatomicalPartitionNo", SCANNER_PARTITION_INDEX),
-        ("AnatomicalSliceNo", output_index),
-        ("ChronSliceNo", output_index),
-        ("NumberInSeries", output_index + 1),
-        ("ProtocolSliceNumber", output_index),
-        ("SliceNo", output_index),
-    ):
+    for name, map_name, value in _minihead_storage_field_specs(output_index):
         current_text, did_change = _replace_or_append_minihead_long_param(
             current_text,
             name,
             value,
+            preferred_map=map_name,
         )
         changed = changed or did_change
 
@@ -2461,22 +2499,28 @@ def _patch_passthrough_ice_minihead(
             value,
         )
         changed = changed or did_change
-    for name, value in (
-        ("Actual3DImagePartNumber", SCANNER_PARTITION_INDEX),
-        ("AnatomicalPartitionNo", SCANNER_PARTITION_INDEX),
-        ("AnatomicalSliceNo", output_index),
-        ("ChronSliceNo", output_index),
-        ("NumberInSeries", output_index + 1),
-        ("ProtocolSliceNumber", output_index),
-        ("SliceNo", output_index),
-    ):
+    for name, map_name, value in _minihead_storage_field_specs(output_index):
         current_text, did_change = _replace_or_append_minihead_long_param(
             current_text,
             name,
             value,
+            preferred_map=map_name,
         )
         changed = changed or did_change
     return current_text, changed
+
+
+def _minihead_storage_field_specs(output_index):
+    return (
+        ("Actual3DImagePartNumber", "DICOM", SCANNER_PARTITION_INDEX),
+        ("NumberInSeries", "DICOM", output_index + 1),
+        ("ProtocolSliceNumber", "DICOM", output_index),
+        ("SliceNo", "DICOM", output_index),
+        ("AnatomicalPartitionNo", "CONTROL", SCANNER_PARTITION_INDEX),
+        ("AnatomicalSliceNo", "CONTROL", output_index),
+        ("ChronSliceNo", "CONTROL", output_index),
+        ("IsmrmrdSliceNo", "CONTROL", output_index),
+    )
 
 
 def _format_exam_data_role_sequential_number(value):
@@ -2502,9 +2546,94 @@ def _strip_scanner_write_unsafe_minihead(minihead_text):
     return current_text, changed
 
 
+def _matching_brace_offset(text, open_brace_index):
+    depth = 0
+    in_string = False
+    index = open_brace_index
+    length = len(text)
+    while index < length:
+        ch = text[index]
+        if ch == '"':
+            if in_string and index + 1 < length and text[index + 1] == '"':
+                index += 2
+                continue
+            in_string = not in_string
+        elif not in_string:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return index
+        index += 1
+    return None
+
+
+def _minihead_insertion_span(minihead_text, preferred_map="DICOM"):
+    for pattern in (
+        rf'<ParamMap\."{re.escape(preferred_map)}">\s*\{{',
+        r'<ParamMap\."[^"]*">\s*\{',
+        r"<XProtocol>\s*\{",
+    ):
+        match = re.search(pattern, minihead_text)
+        if match:
+            open_index = match.end() - 1
+            close_index = _matching_brace_offset(minihead_text, open_index)
+            if close_index is not None:
+                return open_index, close_index
+    close_tag = minihead_text.rfind("</XProtocol>")
+    if close_tag != -1:
+        return None, close_tag
+    return None, None
+
+
+def _insert_minihead_param(minihead_text, entry, preferred_map="DICOM", *, indent_all_lines=True):
+    line_ending = "\r\n" if "\r\n" in minihead_text else "\n"
+    open_index, close_index = _minihead_insertion_span(
+        minihead_text,
+        preferred_map=preferred_map,
+    )
+    if close_index is None:
+        return minihead_text.rstrip() + f"{line_ending}{entry.rstrip()}{line_ending}"
+
+    indent = ""
+    if open_index is not None:
+        block = minihead_text[open_index + 1 : close_index]
+        indent_match = re.search(
+            r'^[ \t]*(?=<Param(?:Long|String|Array|Bool|Double)\.)',
+            block,
+            flags=re.MULTILINE,
+        )
+        if indent_match:
+            indent = indent_match.group(0)
+        else:
+            line_start = minihead_text.rfind("\n", 0, open_index) + 1
+            brace_indent = re.match(r"[ \t]*", minihead_text[line_start:open_index])
+            indent = (brace_indent.group(0) if brace_indent else "") + "  "
+
+    stripped_entry = entry.rstrip()
+    if indent_all_lines:
+        indented_entry = line_ending.join(
+            f"{indent}{line}" if line else ""
+            for line in stripped_entry.splitlines()
+        )
+    else:
+        indented_entry = f"{indent}{stripped_entry}"
+
+    # Insert before the closing brace's line indentation so the closing "}"
+    # keeps its original indentation.
+    insert_at = close_index
+    while insert_at > 0 and minihead_text[insert_at - 1] in (" ", "\t"):
+        insert_at -= 1
+    prefix = minihead_text[:insert_at]
+    if prefix and not prefix.endswith(("\n", "\r")):
+        prefix += line_ending
+    return f"{prefix}{indented_entry}{line_ending}{minihead_text[insert_at:]}"
+
+
 def _remove_minihead_string_param(minihead_text, name):
     pattern = re.compile(
-        rf'^\s*<ParamString\."{re.escape(name)}">\s*\{{\s*"[^"]*"\s*\}}\s*\n?',
+        rf'^[ \t]*<ParamString\."{re.escape(name)}">\s*\{{\s*(?:"[^"]*")?\s*\}}[ \t]*\r?\n?',
         flags=re.MULTILINE,
     )
     updated_text, count = pattern.subn("", minihead_text)
@@ -2513,31 +2642,52 @@ def _remove_minihead_string_param(minihead_text, name):
 
 def _remove_minihead_array_param(minihead_text, name):
     pattern = re.compile(
-        rf'^\s*<ParamArray\."{re.escape(name)}">\s*\{{.*?^\s*\}}\s*\n?',
+        rf'^[ \t]*<ParamArray\."{re.escape(name)}">\s*\{{.*?^[ \t]*\}}[ \t]*\r?\n?',
         flags=re.DOTALL | re.MULTILINE,
     )
     updated_text, count = pattern.subn("", minihead_text)
     return updated_text, bool(count)
 
 
-def _replace_or_append_minihead_string_param(minihead_text, name, value):
+def _remove_minihead_exam_data_role(minihead_text):
+    pattern = re.compile(
+        r'^[ \t]*<ParamString\."ExamDataRole">\s*\{\s*".*?</DataRole>"\s*\}[ \t]*\r?\n?',
+        flags=re.DOTALL | re.MULTILINE,
+    )
+    updated_text, count = pattern.subn("", minihead_text)
+    return updated_text, bool(count)
+
+
+def _replace_or_append_minihead_string_param(
+    minihead_text,
+    name,
+    value,
+    *,
+    preferred_map="DICOM",
+):
     value = str(value).replace('"', "'")
     pattern = re.compile(
-        rf'(<ParamString\."{re.escape(name)}">\s*\{{\s*")([^"]*)("\s*\}})'
+        rf'(<ParamString\."{re.escape(name)}">\s*\{{)\s*(?:"(?:""|[^"])*"|[^"\}}]*)\s*(\}})'
     )
     matches = list(pattern.finditer(minihead_text))
     if matches:
-        if all(match.group(2) == value for match in matches):
-            return minihead_text, False
-        return (
-            pattern.sub(
-                lambda match: f"{match.group(1)}{value}{match.group(3)}",
-                minihead_text,
-            ),
-            True,
+        updated = pattern.sub(
+            lambda match: f'{match.group(1)} "{value}" {match.group(2)}',
+            minihead_text,
         )
+        return updated, updated != minihead_text
 
-    return minihead_text.rstrip() + f'\n<ParamString."{name}">\t{{ "{value}" }}\n', True
+    if re.search(rf'<ParamString\."{re.escape(name)}">', minihead_text):
+        return minihead_text, False
+
+    return (
+        _insert_minihead_param(
+            minihead_text,
+            f'<ParamString."{name}">\t{{ "{value}" }}',
+            preferred_map=preferred_map,
+        ),
+        True,
+    )
 
 
 def _ensure_minihead_string_param(minihead_text, name, value):
@@ -2551,10 +2701,16 @@ def _ensure_minihead_string_param(minihead_text, name, value):
     return _replace_or_append_minihead_string_param(minihead_text, name, value)
 
 
-def _replace_or_append_minihead_long_param(minihead_text, name, value):
+def _replace_or_append_minihead_long_param(
+    minihead_text,
+    name,
+    value,
+    *,
+    preferred_map="DICOM",
+):
     value = str(int(value))
     pattern = re.compile(
-        rf'(<ParamLong\."{re.escape(name)}">\s*\{{\s*)(-?\d+)(\s*\}})'
+        rf'(<ParamLong\."{re.escape(name)}">\s*\{{(?:\s*<Precision>\s+\d+)?)\s*(-?\d*)\s*(\}})'
     )
     matches = list(pattern.finditer(minihead_text))
     if matches:
@@ -2562,13 +2718,23 @@ def _replace_or_append_minihead_long_param(minihead_text, name, value):
             return minihead_text, False
         return (
             pattern.sub(
-                lambda match: f"{match.group(1)}{value}{match.group(3)}",
+                lambda match: f"{match.group(1)} {value} {match.group(3)}",
                 minihead_text,
             ),
             True,
         )
 
-    return minihead_text.rstrip() + f'\n<ParamLong."{name}">\t{{ {value} }}\n', True
+    if re.search(rf'<ParamLong\."{re.escape(name)}">', minihead_text):
+        return minihead_text, False
+
+    return (
+        _insert_minihead_param(
+            minihead_text,
+            f'<ParamLong."{name}">\t{{ {value} }}',
+            preferred_map=preferred_map,
+        ),
+        True,
+    )
 
 
 def _replace_or_append_minihead_array_tokens(minihead_text, name, values):
@@ -2588,12 +2754,15 @@ def _replace_or_append_minihead_array_tokens(minihead_text, name, values):
         f"}}{line_ending}"
     )
     pattern = re.compile(
-        rf'^\s*<ParamArray\."{re.escape(name)}">\s*\{{.*?^\s*\}}\s*\n?',
+        rf'^[ \t]*<ParamArray\."{re.escape(name)}">\s*\{{.*?^[ \t]*\}}[ \t]*\r?\n?',
         flags=re.DOTALL | re.MULTILINE,
     )
     matches = list(pattern.finditer(minihead_text))
     if matches:
-        token_pattern = re.compile(r'^[ \t]*\{\s*"[^"]*"\s*\}\s*$', flags=re.MULTILINE)
+        token_pattern = re.compile(
+            r'^[ \t]*\{\s*"[^"]*"\s*\}[ \t]*(?:\r?\n|$)',
+            flags=re.MULTILINE,
+        )
 
         def replace_block(match):
             block_text = match.group(0)
@@ -2603,10 +2772,26 @@ def _replace_or_append_minihead_array_tokens(minihead_text, name, values):
                 or "<Default>" not in block_text
             ):
                 return array_text
-            if token_pattern.search(block_text):
-                return token_pattern.sub(lambda _match: token_lines.rstrip(), block_text)
+            block_text = re.sub(
+                r"(<DefaultSize>\s*)\d+",
+                rf"\g<1>{len(values)}",
+                block_text,
+            )
+            token_matches = list(token_pattern.finditer(block_text))
+            if token_matches:
+                indent_match = re.match(r"^[ \t]*", token_matches[0].group(0))
+                token_indent = indent_match.group(0) if indent_match else "    "
+                replacement_tokens = "".join(
+                    f'{token_indent}{{ "{value}" }}{line_ending}'
+                    for value in values
+                )
+                return (
+                    block_text[: token_matches[0].start()]
+                    + replacement_tokens
+                    + block_text[token_matches[-1].end() :]
+                )
 
-            close_matches = list(re.finditer(r'^[ \t]*\}\s*$', block_text, flags=re.MULTILINE))
+            close_matches = list(re.finditer(r'^[ \t]*\}[ \t]*$', block_text, flags=re.MULTILINE))
             if not close_matches:
                 return array_text
             close_match = close_matches[-1]
@@ -2619,7 +2804,7 @@ def _replace_or_append_minihead_array_tokens(minihead_text, name, values):
         updated_text = pattern.sub(replace_block, minihead_text)
         return updated_text, updated_text != minihead_text
 
-    return minihead_text.rstrip() + "\n" + array_text, True
+    return _insert_minihead_param(minihead_text, array_text), True
 
 
 def _replace_or_append_minihead_exam_data_role(minihead_text, exam_data_role):
@@ -2628,22 +2813,26 @@ def _replace_or_append_minihead_exam_data_role(minihead_text, exam_data_role):
 
     literal = str(exam_data_role).replace('"', '""')
     pattern = re.compile(
-        r'(<ParamString\."ExamDataRole">\s*\{\s*")(.*?</DataRole>)("\s*\})',
+        r'(<ParamString\."ExamDataRole">\s*\{)\s*(?:"(?:""|[^"])*"|[^"\}]*)\s*(\})',
         flags=re.DOTALL,
     )
     matches = list(pattern.finditer(minihead_text))
     if matches:
-        if all(match.group(2).replace('""', '"') == exam_data_role for match in matches):
-            return minihead_text, False
-        return (
-            pattern.sub(
-                lambda match: f"{match.group(1)}{literal}{match.group(3)}",
-                minihead_text,
-            ),
-            True,
+        updated = pattern.sub(
+            lambda match: f'{match.group(1)} "{literal}" {match.group(2)}',
+            minihead_text,
         )
+        return updated, updated != minihead_text
 
-    return minihead_text.rstrip() + f'\n<ParamString."ExamDataRole">\t{{ "{literal}" }}\n', True
+    return (
+        _insert_minihead_param(
+            minihead_text,
+            f'<ParamString."ExamDataRole">\t{{ "{literal}" }}',
+            preferred_map="DICOM",
+            indent_all_lines=False,
+        ),
+        True,
+    )
 
 
 def _copy_meta(meta_obj):
@@ -2731,6 +2920,10 @@ def _explicit_header_geometry_meta(header):
             f"{value:.18f}" for value in _header_vector(header, "position")
         ],
     }
+
+
+def _new_dicom_uid():
+    return f"2.25.{uuid.uuid4().int}"
 
 
 def _derived_uid(*parts):
@@ -3009,10 +3202,7 @@ def _build_metrics_report_images(metrics_outputs, source_images, metrics_comment
     output.image_series_index = METRICS_REPORT_SERIES_INDEX
     output.image_index = 1
 
-    series_uid = _derived_uid(
-        METRICS_REPORT_SERIES_NAME,
-        METRICS_REPORT_SERIES_INDEX,
-    )
+    series_uid = _new_dicom_uid()
     report_meta = _derived_meta(
         source_images[0],
         METRICS_REPORT_SERIES_NAME,

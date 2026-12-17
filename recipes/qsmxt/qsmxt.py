@@ -157,6 +157,10 @@ T2STAR_SCALE_MIN_POSITIVE_VOXELS = 100
 T2STAR_WINDOW_PERCENTILE = 95.0
 T2STAR_DICOM_MS_PER_SECOND = 1000.0
 T2STAR_MAX_SCALE_INPUT_SECONDS = SCANNER_DISPLAY_MAX / T2STAR_DICOM_MS_PER_SECOND
+R2STAR_SCALE_PERCENTILE = 99.9
+R2STAR_SCALE_MIN_POSITIVE_VOXELS = 100
+R2STAR_WINDOW_PERCENTILE = 99.0
+R2STAR_MAX_SCALE_INPUT_HZ = float(SCANNER_DISPLAY_MAX)
 SWI_WINDOW_PERCENTILE = 99.0
 QSM_WINDOW_LOW_PERCENTILE = 1.0
 QSM_WINDOW_HIGH_PERCENTILE = 99.0
@@ -2899,6 +2903,7 @@ def _output_meta(
     meta["QSMxTWindowDomain"] = {
         **{output: "ppb" for output in SUSCEPTIBILITY_OUTPUTS},
         "t2star": "ms",
+        "r2star": "Hz",
         "segmentation": "label",
         **{output: "scaled-a.u." for output in SWI_LIKE_OUTPUTS},
     }.get(output_id, "physical")
@@ -2922,7 +2927,7 @@ def _output_meta(
         # center = width / 2 maps every integer label 0..max_label distinctly.
         meta["WindowCenter"] = _format_display_number(physical_center)
         meta["WindowWidth"] = str(max(1, int(np.rint(physical_width))))
-    elif output_id in SUSCEPTIBILITY_OUTPUTS | SWI_LIKE_OUTPUTS | {"t2star"}:
+    elif output_id in SUSCEPTIBILITY_OUTPUTS | SWI_LIKE_OUTPUTS | {"t2star", "r2star"}:
         meta["WindowCenter"] = str(
             int(np.rint(physical_center * dicom_value_scale))
         )
@@ -3040,7 +3045,7 @@ def _validate_output_images(output_images, input_images):
         if _meta_text(meta, "RescaleType") != "US":
             errors.append(f"image {index} RescaleType is not US")
 
-        if output_id in SUSCEPTIBILITY_OUTPUTS | SWI_LIKE_OUTPUTS | {"t2star", "segmentation"}:
+        if output_id in SUSCEPTIBILITY_OUTPUTS | SWI_LIKE_OUTPUTS | {"t2star", "r2star", "segmentation"}:
             window_center = _meta_float(meta, "WindowCenter")
             window_width = _meta_float(meta, "WindowWidth")
             physical_window_center = _meta_float(
@@ -3620,17 +3625,26 @@ def _scanner_display_volume(data, output_id, units):
 
 
 def _scanner_display_scale_range(values, output_id, input_min, input_max):
-    if output_id != "t2star":
+    if output_id == "t2star":
+        # Keep at least 1 ms storage precision even when the fit tail is not sparse.
+        cap = T2STAR_MAX_SCALE_INPUT_SECONDS
+        percentile = T2STAR_SCALE_PERCENTILE
+        min_positive = T2STAR_SCALE_MIN_POSITIVE_VOXELS
+    elif output_id == "r2star":
+        # Keep at least 1 Hz storage precision even when boundary fits spike.
+        cap = R2STAR_MAX_SCALE_INPUT_HZ
+        percentile = R2STAR_SCALE_PERCENTILE
+        min_positive = R2STAR_SCALE_MIN_POSITIVE_VOXELS
+    else:
         return input_min, input_max
 
-    # Keep at least 1 ms storage precision even when the fit tail is not sparse.
-    input_max = min(max(0.0, input_max), T2STAR_MAX_SCALE_INPUT_SECONDS)
+    input_max = min(max(0.0, input_max), cap)
     finite_positive = values[np.isfinite(values) & (values > 0.0)]
-    if finite_positive.size < T2STAR_SCALE_MIN_POSITIVE_VOXELS:
+    if finite_positive.size < min_positive:
         return 0.0, input_max
 
     robust_max = float(
-        np.percentile(finite_positive, T2STAR_SCALE_PERCENTILE, method="lower")
+        np.percentile(finite_positive, percentile, method="lower")
     )
     if robust_max <= 0.0 or not np.isfinite(robust_max):
         return 0.0, input_max
@@ -3643,10 +3657,15 @@ def _scanner_display_window_range(
     scale_input_min,
     scale_input_max,
 ):
-    if output_id == "t2star":
+    if output_id in {"t2star", "r2star"}:
+        percentile = (
+            T2STAR_WINDOW_PERCENTILE
+            if output_id == "t2star"
+            else R2STAR_WINDOW_PERCENTILE
+        )
         finite_positive = values[np.isfinite(values) & (values > 0.0)]
         if finite_positive.size:
-            high = float(np.percentile(finite_positive, T2STAR_WINDOW_PERCENTILE))
+            high = float(np.percentile(finite_positive, percentile))
             return 0.0, min(high, scale_input_max)
         return 0.0, scale_input_max
     if output_id in SWI_LIKE_OUTPUTS:
