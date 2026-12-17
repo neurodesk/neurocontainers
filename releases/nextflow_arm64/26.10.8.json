@@ -1,0 +1,16 @@
+{
+  "apps": {
+    "nextflow_arm64 26.10.8": {
+      "version": "20261212",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "workflows",
+    "programming"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "nextflow"
+}

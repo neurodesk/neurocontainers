@@ -25,6 +25,7 @@ variables:
   matlab_products: >-
     Bioinformatics_Toolbox
     Computer_Vision_Toolbox
+    Curve_Fitting_Toolbox
     Deep_Learning_Toolbox
     Deep_Learning_Toolbox_Converter_for_ONNX_Model_Format
     Image_Processing_Toolbox

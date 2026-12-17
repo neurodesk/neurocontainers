@@ -1,5 +1,5 @@
 name: isic-cli
-version: 12.8.0
+version: "13.0.0"
 
 description: Official command-line client for searching, downloading, uploading, and curating ISIC Archive dermoscopy, clinical macro, and 3D total-body photography datasets.
 
@@ -7,13 +7,20 @@ copyright:
   - license: Apache-2.0
     name: ISIC CLI license
     url: https://github.com/ImageMarkup/isic-cli/blob/v{{ context.upstream_version }}/LICENSE
+  - license: Apache-2.0
+    name: Resonant CLI OAuth client license
+    url: https://github.com/kitware-resonant/resonant-cli-oauth-client/blob/{{ context.resonant_oauth_commit }}/LICENSE
 
 architectures:
   - x86_64
   - aarch64
 
 variables:
-  upstream_version: "12.8.0"
+  upstream_version: "13.0.0"
+  # Pinned to the exact rev in isic-cli 13.0.0's [tool.uv.sources] because
+  # resonant-cli-oauth-client 1.x is not yet published on PyPI.
+  resonant_oauth_commit: "787342f22d471ccd695d70bbaae55cb0ac0fd057"
+  resonant_oauth_sha256: "47ff0676dbd229a747467fc739c075d55cd2e445466fed227236929ef85fc88a"
 
 auto_update:
   method: sources
@@ -25,6 +32,19 @@ auto_update:
       target:
         variable: upstream_version
         fulltest_variable: upstream_version
+    - id: resonant-cli-oauth-client
+      dependency: true
+      method: github_commit
+      repo: kitware-resonant/resonant-cli-oauth-client
+      ref: HEAD
+      target:
+        variable: resonant_oauth_commit
+    - id: resonant-cli-oauth-client-archive
+      dependency: true
+      method: http_digest
+      url: https://github.com/kitware-resonant/resonant-cli-oauth-client/archive/{{ context.resonant_oauth_commit }}.tar.gz
+      target:
+        variable: resonant_oauth_sha256
 
 build:
   kind: neurodocker
@@ -45,8 +65,12 @@ build:
 
     - run:
         - python3 -m venv /opt/isic-cli
+        # Install resonant-cli-oauth-client from the GitHub archive pinned by
+        # isic-cli's [tool.uv.sources] (not yet published to PyPI); hatch-vcs
+        # needs a pretend version when building from a git archive tarball.
+        - SETUPTOOLS_SCM_PRETEND_VERSION=1.0.0 /opt/isic-cli/bin/python -m pip install --no-cache-dir {{ get_file("resonant_oauth_tar") }}
         # Pin retryable-requests<1.0 and django-s3-file-field-client<2.0 because
-        # retryable-requests 1.0.0 made base_url keyword-only, breaking isic-cli 12.8.0.
+        # retryable-requests 1.0.0 made base_url keyword-only, breaking isic-cli.
         - /opt/isic-cli/bin/python -m pip install --no-cache-dir "isic-cli=={{ context.upstream_version }}" "django-s3-file-field-client==1.1.0" "retryable-requests==0.1.2"
         - /opt/isic-cli/bin/python -m pip check
         - mkdir -p /opt/isic-cli/wrappers /opt/isic-cli/share/licenses
@@ -56,6 +80,9 @@ build:
         - rm -rf /root/.cache/pip
 
 files:
+  - name: resonant_oauth_tar
+    url: https://github.com/kitware-resonant/resonant-cli-oauth-client/archive/{{ context.resonant_oauth_commit }}.tar.gz
+    sha256: "{{ context.resonant_oauth_sha256 }}"
   - name: isic_wrapper
     executable: true
     contents: |

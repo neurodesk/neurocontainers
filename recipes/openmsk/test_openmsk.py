@@ -174,6 +174,8 @@ def test_segment_meta_patches_scanner_visible_minihead_identity():
     assert first(meta, "SeriesNumberRangeNameUID") == "openmsk_segmentation_101"
     assert first(meta, "SOPInstanceUID") != "1.2.3.4"
     assert first(meta, "ImageTypeValue3") is None
+    assert first(meta, "ImageTypeValue4") == openmsk.SEGMENT_IMAGE_TYPE_VALUE4
+    assert first(meta, "LUTFileName") is None
     assert first(meta, "SegmentSourceGeometry") == "1"
     assert first(meta, "SegmentOutputGeometry") == "2d"
     assert first(meta, "SegmentPostProcessingChildRole") == str(openmsk.SEGMENT_SERIES_INDEX)
@@ -184,12 +186,239 @@ def test_segment_meta_patches_scanner_visible_minihead_identity():
     assert '<ParamString."SeriesNumberRangeNameUID">\t{ "openmsk_segmentation_101" }' in minihead
     assert '<ParamString."SOPInstanceUID">\t{ "1.2.3.4" }' not in minihead
     assert "ImageTypeValue3" not in minihead
+    assert "LUTFileName" not in minihead
     assert '<ParamString."ExamDataRole">' in minihead
     assert exam_role_number(openmsk.SEGMENT_SERIES_INDEX) in minihead
     assert '<Default> <ParamString."">{ }' in minihead
-    assert '    { "openmsk_segmentation" }' in minihead
-    assert '    "openmsk_segmentation"' not in minihead
+    assert f'    {{ "{openmsk.SEGMENT_IMAGE_TYPE_VALUE4}" }}' in minihead
+    assert f'    "{openmsk.SEGMENT_IMAGE_TYPE_VALUE4}"' not in minihead
     assert '<ParamLong."SliceNo">\t{ 2 }' in minihead
+
+
+def test_derived_segment_and_subregion_drop_palette_and_keep_cs_image_type(tmp_path):
+    source = make_source_image_with_minihead()
+    source_meta = ismrmrd.Meta.deserialize(source.attribute_string)
+    source_meta["LUTFileName"] = "MicroDeltaHotMetal.pal"
+    minihead = decoded_minihead(source_meta) + '<ParamString."LUTFileName">\t{ "MicroDeltaHotMetal.pal" }\n'
+    source_meta["IceMiniHead"] = base64.b64encode(minihead.encode("utf-8")).decode("ascii")
+    source.attribute_string = source_meta.serialize()
+
+    label_xyz = np.array(
+        [
+            [0, 1, 2, 3],
+            [4, 5, 6, 7],
+            [8, 9, 0, 0],
+            [0, 0, 0, 0],
+        ],
+        dtype=np.int16,
+    )[:, :, None]
+    label_path = tmp_path / "openmsk_rss_all-labels.nii.gz"
+    nib.save(nib.Nifti1Image(label_xyz, np.eye(4)), label_path)
+
+    for series_index, series_name, image_type, value4 in (
+        (
+            openmsk.SEGMENT_SERIES_INDEX,
+            openmsk.SEGMENT_SERIES_NAME,
+            openmsk.SEGMENT_IMAGE_TYPE,
+            openmsk.SEGMENT_IMAGE_TYPE_VALUE4,
+        ),
+        (
+            openmsk.SUBREGION_SERIES_INDEX,
+            openmsk.SUBREGION_SERIES_NAME,
+            openmsk.SUBREGION_IMAGE_TYPE,
+            openmsk.SUBREGION_IMAGE_TYPE_VALUE4,
+        ),
+    ):
+        outputs = openmsk._nifti_to_mrd_images(
+            label_path,
+            [source],
+            series_index,
+            series_name,
+            image_type,
+            data_role="Segmentation",
+            dtype=np.int16,
+            comment="OpenMSK labels",
+            source_geometry_segment=True,
+        )
+        meta = ismrmrd.Meta.deserialize(outputs[0].attribute_string)
+        patched_minihead = decoded_minihead(meta)
+
+        assert "LUTFileName" not in meta
+        assert "LUTFileName" not in patched_minihead
+        assert "ImageTypeValue3" not in meta
+        assert "ImageTypeValue3" not in patched_minihead
+        assert first(meta, "ImageType") == image_type
+        assert first(meta, "ImageTypeValue4") == value4
+        parts = first(meta, "ImageType").split("\\")
+        assert len(parts) == 4
+        for part in parts:
+            assert 1 <= len(part) <= 16
+            assert part == part.upper()
+
+    for image_type in (
+        openmsk.SEGMENT_IMAGE_TYPE,
+        openmsk.SUBREGION_IMAGE_TYPE,
+        openmsk.T2MAP_IMAGE_TYPE,
+        openmsk.METRICS_REPORT_IMAGE_TYPE,
+    ):
+        parts = image_type.split("\\")
+        assert len(parts) == 4
+        assert all(1 <= len(part) <= 16 and part == part.upper() for part in parts)
+
+
+def test_xprotocol_minihead_inserts_exam_data_role_inside_dicom_param_map():
+    source = make_image()
+    xprotocol_minihead = (
+        "<XProtocol>\r\n"
+        "{\r\n"
+        '  <ParamMap."DICOM">\r\n'
+        "  {\r\n"
+        '    <ParamLong."NumberInSeries">{ <Precision> 1 8 }\r\n'
+        '    <ParamLong."SliceNo">{  }\r\n'
+        '    <ParamString."SeriesDescription">{  }\r\n'
+        '    <ParamString."ExamDataRole">{  }\r\n'
+        '    <ParamString."ImageTypeValue3">{ "M" }\r\n'
+        '    <ParamString."LUTFileName">{ "MicroDeltaHotMetal.pal" }\r\n'
+        '    <ParamString."SOPInstanceUID">{ "1.2.826.0.1.99" }\r\n'
+        '    <ParamArray."ImageTypeValue4">\r\n'
+        "    {\r\n"
+        "      <DefaultSize> 2\r\n"
+        "      <MaxSize> 2147483647\r\n"
+        '      <Default> <ParamString."">{ }\r\n'
+        '      { "NORM" }\r\n'
+        '      { "DIS2D" }\r\n'
+        "    }\r\n"
+        "  }\r\n"
+        '  <ParamMap."CONTROL">\r\n'
+        "  {\r\n"
+        '    <ParamString."SeriesInstanceUID">{ "1.2.826.0.1.1" }\r\n'
+        "  }\r\n"
+        "}\r\n"
+    )
+    meta_in = ismrmrd.Meta()
+    meta_in["IceMiniHead"] = base64.b64encode(xprotocol_minihead.encode("utf-8")).decode("ascii")
+    source.attribute_string = meta_in.serialize()
+
+    meta_out = openmsk._derived_meta(
+        source,
+        openmsk.SEGMENT_SERIES_NAME,
+        "2.25.999",
+        openmsk.SEGMENT_SERIES_INDEX,
+        0,
+        openmsk.SEGMENT_IMAGE_TYPE,
+        "Segmentation",
+        "OpenMSK segmentation",
+        9,
+        source_geometry_segment=True,
+        slice_count=80,
+    )
+    patched = decoded_minihead(meta_out)
+    assert patched.rstrip().endswith("}")
+    dicom_start = patched.index('<ParamMap."DICOM">')
+    control_start = patched.index('<ParamMap."CONTROL">')
+    dicom_block = patched[dicom_start:control_start]
+    control_block = patched[control_start:]
+
+    assert '<ParamString."ExamDataRole">' in dicom_block
+    assert patched.count('<ParamString."ExamDataRole">') == 1
+    assert exam_role_number(openmsk.SEGMENT_SERIES_INDEX) in dicom_block
+    assert '<ParamString."SeriesDescription">{ "openmsk_segmentation" }' in dicom_block
+    assert '<ParamString."SequenceDescriptionAdditional">\t{ "openrecon" }' in dicom_block
+    assert '<ParamLong."NumberInSeries">{ <Precision> 1 1 }' in dicom_block
+    assert patched.count('<ParamLong."NumberInSeries">') == 1
+    assert '<ParamLong."SliceNo">{ 0 }' in dicom_block
+    assert patched.count('<ParamLong."SliceNo">') == 1
+    assert "<DefaultSize> 1\r\n" in dicom_block
+    assert dicom_block.count(f'{{ "{openmsk.SEGMENT_IMAGE_TYPE_VALUE4}" }}\r\n') == 1
+    assert '"NORM"' not in dicom_block and '"DIS2D"' not in dicom_block
+    for control_field in (
+        "AnatomicalPartitionNo",
+        "AnatomicalSliceNo",
+        "ChronSliceNo",
+        "IsmrmrdSliceNo",
+    ):
+        assert f'<ParamLong."{control_field}">' in control_block
+        assert f'<ParamLong."{control_field}">' not in dicom_block
+    assert "ImageTypeValue3" not in patched
+    assert "LUTFileName" not in patched
+
+
+def test_t2map_sanitizes_nonfinite_voxels_and_preserves_magnitude_value3(tmp_path):
+    source = make_source_image_with_minihead()
+    t2_xyz = np.array(
+        [
+            [35.0, np.nan, np.inf, -np.inf],
+            [40.0, 0.0, 25.0, 50.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0],
+        ],
+        dtype=np.float32,
+    )[:, :, None]
+    t2_path = tmp_path / "openmsk_rss_t2map.nii.gz"
+    nib.save(nib.Nifti1Image(t2_xyz, np.eye(4)), t2_path)
+
+    outputs = openmsk._nifti_to_mrd_images(
+        t2_path,
+        [source],
+        openmsk.T2MAP_SERIES_INDEX,
+        openmsk.T2MAP_SERIES_NAME,
+        openmsk.T2MAP_IMAGE_TYPE,
+        data_role="Image",
+        dtype=np.float32,
+        comment="OpenMSK T2 map",
+        source_geometry_segment=False,
+    )
+    pixels = np.asarray(outputs[0].data)
+    meta = ismrmrd.Meta.deserialize(outputs[0].attribute_string)
+    assert np.all(np.isfinite(pixels))
+    assert float(np.max(pixels)) == 50.0
+    assert "LUTFileName" not in meta
+    assert first(meta, "ImageTypeValue3") == "M"
+    assert first(meta, "ImageTypeValue4") == openmsk.T2MAP_IMAGE_TYPE_VALUE4
+
+
+def test_derived_and_passthrough_series_mint_unique_uids_per_run(tmp_path):
+    source = make_image()
+    label_path = tmp_path / "openmsk_rss_all-labels.nii.gz"
+    nib.save(nib.Nifti1Image(np.ones((4, 4, 1), dtype=np.int16), np.eye(4)), label_path)
+
+    run1 = openmsk._nifti_to_mrd_images(
+        label_path,
+        [source],
+        openmsk.SEGMENT_SERIES_INDEX,
+        openmsk.SEGMENT_SERIES_NAME,
+        openmsk.SEGMENT_IMAGE_TYPE,
+        data_role="Segmentation",
+        dtype=np.int16,
+        comment="OpenMSK segmentation",
+        source_geometry_segment=True,
+    )
+    run2 = openmsk._nifti_to_mrd_images(
+        label_path,
+        [source],
+        openmsk.SEGMENT_SERIES_INDEX,
+        openmsk.SEGMENT_SERIES_NAME,
+        openmsk.SEGMENT_IMAGE_TYPE,
+        data_role="Segmentation",
+        dtype=np.int16,
+        comment="OpenMSK segmentation",
+        source_geometry_segment=True,
+    )
+    meta1 = ismrmrd.Meta.deserialize(run1[0].attribute_string)
+    meta2 = ismrmrd.Meta.deserialize(run2[0].attribute_string)
+    assert first(meta1, "SeriesInstanceUID") != first(meta2, "SeriesInstanceUID")
+    assert first(meta1, "SOPInstanceUID") != first(meta2, "SOPInstanceUID")
+
+    pass1 = openmsk._restamp_images(
+        [source], openmsk.ORIGINAL_SERIES_INDEX, "openmsk_original", "ORIGINAL", "OpenMSK original"
+    )
+    pass2 = openmsk._restamp_images(
+        [source], openmsk.ORIGINAL_SERIES_INDEX, "openmsk_original", "ORIGINAL", "OpenMSK original"
+    )
+    pmeta1 = ismrmrd.Meta.deserialize(pass1[0].attribute_string)
+    pmeta2 = ismrmrd.Meta.deserialize(pass2[0].attribute_string)
+    assert first(pmeta1, "SeriesInstanceUID") != first(pmeta2, "SeriesInstanceUID")
+    assert first(pmeta1, "SOPInstanceUID") != first(pmeta2, "SOPInstanceUID")
 
 
 def test_original_passthrough_preserves_source_identity_and_valid_paramarray():

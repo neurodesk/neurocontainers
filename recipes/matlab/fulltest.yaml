@@ -17,11 +17,11 @@
 #   - Parallel Computing Toolbox
 #   - Computer Vision Toolbox
 #   - Bioinformatics Toolbox
+#   - Curve Fitting Toolbox
 #   - Text Analytics Toolbox
 #
 # Not included in this build:
 #   - Optimization Toolbox (optim)
-#   - Curve Fitting Toolbox (curvefit)
 #   - Symbolic Math Toolbox (symbolic)
 #   - Control System Toolbox (control)
 #   - No standalone runtime/ directory (MCR not bundled separately)
@@ -198,9 +198,9 @@ tests:
     expected_exit_code: 0
 
   - name: Curve Fitting Toolbox
-    description: Curve Fitting Toolbox not included in this container build
-    command: test ! -d ${matlab_root}/toolbox/curvefit && echo "curvefit toolbox not present (expected)"
-    expected_output_contains: "curvefit toolbox not present (expected)"
+    description: Check Curve Fitting Toolbox installation
+    command: test -d ${matlab_root}/toolbox/curvefit && echo "curvefit toolbox OK"
+    expected_output_contains: "curvefit toolbox OK"
     expected_exit_code: 0
 
   - name: Symbolic Math Toolbox
@@ -372,6 +372,12 @@ tests:
     description: Check linear model fitting function (Statistics Toolbox)
     command: find ${matlab_root}/toolbox/stats -name "fitlm.m" -type f 2>/dev/null | head -1 | xargs -I{} test -f {} && echo "fitlm.m OK"
     expected_output_contains: "fitlm.m OK"
+    expected_exit_code: 0
+
+  - name: fit.m exists
+    description: Check curve fitting function (Curve Fitting Toolbox)
+    command: find ${matlab_root}/toolbox/curvefit -name "fit.m" -type f 2>/dev/null | head -1 | xargs -I{} test -f {} && echo "fit.m OK"
+    expected_output_contains: "fit.m OK"
     expected_exit_code: 0
 
   - name: kmeans.m exists

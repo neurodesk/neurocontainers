@@ -1,6 +1,6 @@
 name: isic-cli
-version: 12.8.0
-upstream_version: "12.8.0"
+version: "13.0.0"
+upstream_version: "13.0.0"
 
 tests:
   - name: isic wrapper available on PATH

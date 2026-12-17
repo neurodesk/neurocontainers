@@ -1,0 +1,131 @@
+name: deepprep
+version: 25.1.1
+
+tests:
+  - name: launcher available and version/help do not pollute HOME
+    description: Verify deepprep is on PATH, reports version and help, and does not write into HOME on metadata queries.
+    command: |
+      set -euo pipefail
+      command -v deepprep
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      writable_home="$tmpdir/home"
+      mkdir -p "$writable_home"
+
+      ver_out="$(HOME="$writable_home" deepprep --version)"
+      echo "$ver_out"
+      test "$ver_out" = "DeepPrep ${version}"
+      test ! -e "$writable_home/.nextflow"
+      test ! -e "$writable_home/.cache"
+
+      help_out="$(HOME="$writable_home" deepprep --help)"
+      echo "$help_out" | head -n 5
+      echo "$help_out" | grep -q "DeepPrep args:"
+    expected_output_contains: "DeepPrep ${version}"
+
+  - name: environment, FreeSurfer license, and relocated runtime assets
+    description: Verify DeepPrep version env, bundled FreeSurfer license, model weights, and assets relocated out of /home.
+    command: |
+      set -euo pipefail
+      test "${DEEPPREP_VERSION}" = "${version}"
+      test -r /opt/freesurfer/license.txt
+      test "${FS_LICENSE}" = "/opt/freesurfer/license.txt"
+      test -x /opt/DeepPrep/deepprep/deepprep.sh
+      test -f /opt/DeepPrep/deepprep/nextflow/deepprep.nf
+      test -d /opt/model/FastCSR
+      test -d /opt/model/SUGAR
+      test -d /opt/model/SynthMorph
+      test -d /opt/deepprep-assets/nextflow
+      test -d /opt/deepprep-assets/templateflow
+      test -d /opt/deepprep-assets/neuromaps-data
+      test ! -d /home/deepprep/.nextflow
+      test ! -d /home/deepprep/.cache/templateflow
+      test ! -d /home/deepprep/neuromaps-data
+      echo "assets ok: DEEPPREP_VERSION=${DEEPPREP_VERSION}"
+    expected_output_contains: "assets ok: DEEPPREP_VERSION=${version}"
+
+  - name: offline templateflow and neuromaps caches without HOME
+    description: Verify pre-fetched TemplateFlow and Neuromaps assets resolve from /opt/deepprep-assets when HOME is unwritable/unavailable.
+    command: |
+      set -euo pipefail
+      HOME=/proc/nonexistent-home python3 - <<'PY'
+      import os
+      import templateflow.api as tflow
+      from neuromaps.datasets.utils import get_data_dir
+
+      tf_home = os.environ.get("TEMPLATEFLOW_HOME", "")
+      nm_data = os.environ.get("NEUROMAPS_DATA", "")
+      assert tf_home == "/opt/deepprep-assets/templateflow", tf_home
+      assert nm_data == "/opt/deepprep-assets/neuromaps-data", nm_data
+      assert get_data_dir() == nm_data, get_data_dir()
+
+      t1 = tflow.get("MNI152NLin6Asym", desc=None, resolution=2, suffix="T1w", extension="nii.gz")
+      assert t1 and os.path.isfile(str(t1)), f"missing MNI152NLin6Asym T1w: {t1}"
+      assert str(t1).startswith(tf_home), str(t1)
+
+      mni09 = tflow.get("MNI152NLin2009cAsym", desc=None, resolution=2, suffix="T1w", extension="nii.gz")
+      assert mni09 and os.path.isfile(str(mni09)), f"missing MNI152NLin2009cAsym T1w: {mni09}"
+      assert str(mni09).startswith(tf_home), str(mni09)
+
+      print("caches ok:", t1)
+      PY
+    expected_output_contains: "caches ok: /opt/deepprep-assets/templateflow/"
+
+  - name: offline Nextflow seeding with unwritable HOME and TMPDIR
+    description: Verify the deepprep wrapper seeds a writable NXF_HOME from /opt/deepprep-assets/nextflow and Nextflow runs offline.
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      nxf_dir="$tmpdir/nxf_home"
+
+      # Trigger wrapper seeding path (invalid arg count fails fast after seeding NXF_HOME)
+      set +e
+      env -u NXF_HOME \
+        HOME=/proc/nonexistent-home \
+        TMPDIR=/proc/nonexistent-tmpdir \
+        DEEPPREP_CACHE_DIR="$tmpdir/cache" \
+        deepprep arg1 arg2 >/dev/null 2>&1
+      rc=$?
+      set -e
+      test "$rc" -ne 0
+      test -d "$tmpdir/cache/nextflow"
+      test -n "$(ls -A "$tmpdir/cache/nextflow")"
+
+      # Run nextflow offline against the seeded NXF_HOME
+      NXF_HOME="$tmpdir/cache/nextflow" NXF_OFFLINE=true nextflow -version
+    expected_output_contains: "N E X T F L O W"
+
+  - name: bundled neuroimaging and deep learning tools smoke test
+    description: Verify Python DL dependencies and bundled FreeSurfer (with license), FSL, ANTs, AFNI, Workbench, and Redis binaries work on a synthetic NIfTI volume.
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+
+      python3 - "$tmpdir" <<'PY'
+      import os, sys
+      import numpy as np
+      import nibabel as nib
+      import torch
+      import streamlit
+
+      assert torch.version.cuda is not None, f"expected CUDA torch, got {torch.__version__}"
+      data = np.zeros((16, 16, 16), dtype=np.float32)
+      data[4:12, 4:12, 4:12] = 100.0
+      img = nib.Nifti1Image(data, np.eye(4))
+      out_path = os.path.join(sys.argv[1], "synth_t1w.nii.gz")
+      nib.save(img, out_path)
+      print(f"python stack ok: torch={torch.__version__} cuda={torch.version.cuda}")
+      PY
+
+      mri_info "$tmpdir/synth_t1w.nii.gz" | grep -q "dimensions: 16 x 16 x 16"
+      mri_convert "$tmpdir/synth_t1w.nii.gz" "$tmpdir/synth_t1w.mgz" >/dev/null
+      test -s "$tmpdir/synth_t1w.mgz"
+      fslinfo "$tmpdir/synth_t1w.nii.gz" | grep -q "dim1"
+      command -v 3dTshift 3dvolreg 3dAutomask 3dUnifize >/dev/null
+      N4BiasFieldCorrection --version >/dev/null 2>&1 || N4BiasFieldCorrection --help 2>&1 | grep -qi "bias"
+      wb_command -version | grep -qi "Version"
+      redis-server --version | grep -qi "Redis server"
+      echo "bundled tools ok"
+    expected_output_contains: "bundled tools ok"

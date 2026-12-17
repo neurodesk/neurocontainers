@@ -63,8 +63,6 @@ segmentation is visible without manual windowing.
 | Region volumes | `ssvolumes` | choice | `none` | `none`, `log`, `report`, `report_female` or `report_male`. `log` writes per-structure volumes in mm3 to the reconstruction log as CSV. The `report` options also return the brain volume report series (research use only). `report` takes the patient sex from the header; `report_female` and `report_male` override it. Saved configs with `true` select `log`. |
 | Report QC scores | `ssqc` | boolean | `false` | Run the automated QC network and write per-structure QC scores to the reconstruction log as CSV. |
 | Segmentation header | `sssegmentheader` | boolean | `true` | Use the `openreconi2iexample` 2D segmentation-header delivery mode so scanner post-processing targets the segmentation stream. |
-| Sagittal reformat | `ssreslicesagittal` | boolean | `false` | Send a sagittal 3D reformat of each SynthSeg and Desikan label map. |
-| Coronal reformat | `ssreslicecoronal` | boolean | `false` | Send a coronal 3D reformat of each SynthSeg and Desikan label map. |
 | Report age (years) | `ssquantage` | integer | `0` | Patient age for the brain volume report. `0` computes whole years from the header birth date to the study date. Valid GUI range: 0 to 120. |
 
 The Siemens OpenRecon UI accepts at most 14 parameters, so related options
@@ -159,7 +157,7 @@ and QC CSVs, when requested, are written to the reconstruction log in full.
 Research use only. Not for diagnostic use.
 
 Set `ssvolumes` to `report`, `report_female` or `report_male` to append one
-report series, `<source>_brainquant`, after all label products and reformats. It has its own series number, grouping and UIDs.
+report series, `<source>_brainquant`, after all label products. It has its own series number, grouping and UIDs.
 The series is one grayscale image with two 1024 x 1024 pages:
 
 1. One chart per structure. Each chart shows the 5th-95th and 25th-75th
@@ -257,12 +255,16 @@ https://neurodesk.org/contact/.
 
 ## Label display and approximate Glasser parcels
 
-Derived SynthSeg label images, sagittal/coronal reformats and optional Glasser
-images are greyscale label maps, windowed over the label range. The wrapper
-preserves every integer label value. They do not request a scanner palette: with
+Derived SynthSeg label images and optional Glasser images are greyscale label
+maps on the native acquisition grid, windowed over the label range. The wrapper
+preserves every integer label value and native 3D slice geometry so orthogonal
+views can be inspected directly with scanner MPR (note that scanner MPR
+interpolation can introduce intermediate greyscale values along region
+boundaries). The label images do not request a scanner palette: with
 `LUTFileName` set, in either delivery mode, the scanner exports the labels as
 Enhanced MR with `PALETTE COLOR` but no palette data, plus a separate
-presentation state, and cannot open the series.
+presentation state, and cannot open the series. Legacy `ssreslicesagittal` and
+`ssreslicecoronal` flags in saved configs are ignored with a warning.
 SynthSeg names use `/opt/freesurfer-synthseg/FreeSurferColorLUT.txt`.
 Glasser names use `/opt/glasser/labels.txt`.
 
@@ -270,8 +272,8 @@ Choose `glasser` or `both` in the `ssparc` selector to append
 `<source>_glasser_approx` after all existing output series. The default is `none`.
 The base `<source>_synthseg` series is always returned. Choose `desikan` to add
 `<source>_desikan`, or `both` for all three label products. Each product has its
-own numeric series, grouping, and UIDs. Requested sagittal and coronal
-reformats apply to both SynthSeg and Desikan. Glasser remains on the native grid.
+own numeric series, grouping, and UIDs, and remains on the native acquisition
+grid.
 
 The CLI can save both tissue and Desikan labels from one inference:
 

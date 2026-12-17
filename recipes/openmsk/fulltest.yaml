@@ -77,6 +77,26 @@ tests:
           8: "tibia",
           9: "patella",
       }
+      source = ismrmrd.Image.from_array(numpy.ones((4, 4), dtype=numpy.uint16), transpose=False)
+      source_meta = ismrmrd.Meta()
+      source_meta["LUTFileName"] = "MicroDeltaHotMetal.pal"
+      source.attribute_string = source_meta.serialize()
+      seg_meta = openmsk._derived_meta(
+          source,
+          openmsk.SEGMENT_SERIES_NAME,
+          "2.25.1",
+          openmsk.SEGMENT_SERIES_INDEX,
+          0,
+          openmsk.SEGMENT_IMAGE_TYPE,
+          "Segmentation",
+          "OpenMSK segmentation",
+          9,
+          source_geometry_segment=True,
+          slice_count=1,
+      )
+      assert "LUTFileName" not in seg_meta
+      assert "ImageTypeValue3" not in seg_meta
+      assert seg_meta["ImageTypeValue4"] == openmsk.SEGMENT_IMAGE_TYPE_VALUE4
       PY
 
   - name: shared CUDA runtime

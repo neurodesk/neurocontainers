@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "synthseg 8.3.0": {
+      "version": "20261217",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "structural imaging",
+    "machine learning"
+  ]
+}

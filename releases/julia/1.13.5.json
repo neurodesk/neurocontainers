@@ -1,0 +1,22 @@
+{
+  "apps": {
+    "julia 1.13.5": {
+      "version": "20261211",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "vscodeGUI-julia 1.13.5": {
+      "version": "20261211",
+      "exec": "code",
+      "apptainer_args": []
+    },
+    "REPLGUI-julia 1.13.5": {
+      "version": "20261211",
+      "exec": "julia",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "programming"
+  ]
+}

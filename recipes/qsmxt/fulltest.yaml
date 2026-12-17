@@ -1,7 +1,7 @@
 name: qsmxt
-version: "13.1.0"
-upstream_version: "13.1.0"
-qsmxt_source_sha256: "6ce963834fef55cb48e3b69d7d2e2a7c54c6b2e883ce2f42f523636382c875b0"
+version: "13.2.0"
+upstream_version: "13.2.0"
+qsmxt_source_sha256: "c2c4d779b745e00a5e517a442d93af90617d3cd5068b2ea6c7a9d46a5d929067"
 rust_version: "1.100.1"
 native_build_script_sha256: 960f75a89533ad46268200e76238cf1c53039418e6e9e581cec133b95c607bac
 qsm_core_commit: "13edc2b213b37863151d729d2d00dd37773d266a"
@@ -165,7 +165,29 @@ tests:
               assert np.count_nonzero(pixels == 50) == 98
               assert np.count_nonzero(pixels == 4095) == 2
           np.testing.assert_array_equal(nib.load(result).get_fdata(), fitted)
-      print("T2 star fit, millisecond scaling, and scanner window verified")
+          r2_data = np.full((10, 10, 10), 20.0, dtype=np.float32)
+          r2_data[:, :, 0] = 0.0
+          r2_data[0, 0, 1:5] = 10000.0
+          r2_path = root / "R2starmap.nii.gz"
+          nib.save(nib.Nifti1Image(r2_data, np.eye(4)), r2_path)
+          r2_images = qsmxt._nifti_to_mrd_images(
+              r2_path, anchor, qsmxt.OUTPUT_SERIES_START + 1,
+              "QSMxT R2star", "OR_QSM_R2STAR", "r2star", "Hz",
+          )
+          qsmxt._validate_output_images(r2_images, [anchor])
+          assert len(r2_images) == 10
+          r2_windows = set()
+          for image in r2_images:
+              meta = ismrmrd.Meta.deserialize(image.attribute_string)
+              assert meta["QSMxTWindowDomain"] == "Hz"
+              assert float(meta["RescaleSlope"]) == 1.0
+              assert float(meta["RescaleIntercept"]) == 0.0
+              assert int(meta["WindowCenter"]) == 10
+              assert int(meta["WindowWidth"]) == 20
+              r2_windows.add((int(meta["WindowCenter"]), int(meta["WindowWidth"])))
+              assert int(meta["QSMxTDisplayClippedVoxels"]) == 4
+          assert len(r2_windows) == 1
+      print("T2 star and R2 star scaling and scanner windows verified")
       PYCODE
 
   - name: GRE source separation and scanner maps
