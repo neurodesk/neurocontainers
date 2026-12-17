@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "histo2mri 0.2.0": {
+      "version": "20261216",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image registration",
+    "digital pathology",
+    "bids apps"
+  ]
+}
