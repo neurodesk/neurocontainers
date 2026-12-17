@@ -67,22 +67,24 @@ build:
         - rm -rf /var/lib/apt/lists/*
         - apptainer --version
     - run:
-        - install -d /opt/nextpyp-dist/bin /opt/nextpyp-dist/workflows
+        - install -d /opt/nextpyp-dist/bin /opt/nextpyp-dist/lib /opt/nextpyp-dist/shim /opt/nextpyp-dist/workflows
         - install -m 644 {{ get_file("nextPYP.sif") }} /opt/nextpyp-dist/nextPYP.sif
         - install -m 755 {{ get_file("host-processor") }} /opt/nextpyp-dist/host-processor
-        - install -m 644 {{ get_file("nextpyp-upstream") }} /opt/nextpyp-dist/nextpyp
-        # Upstream runs the web server as an Apptainer instance. An instance
-        # needs a PID namespace and so a fresh /proc mount, which Kubernetes
-        # pods forbid. Run the image's start script with a plain exec in its
-        # own session instead; the launcher supervises and stops that process.
-        - sed -i -e 's|apptainer instance start \(.*\) nextPYP$|exec setsid apptainer exec \1 /.singularity.d/startscript|' -e '/apptainer instance stop nextPYP$/d' /opt/nextpyp-dist/nextpyp
-        - grep -q 'exec setsid apptainer exec .* /.singularity.d/startscript$' /opt/nextpyp-dist/nextpyp
-        - '! grep -q "apptainer instance" /opt/nextpyp-dist/nextpyp'
+        - install -m 755 {{ get_file("nextpyp-upstream") }} /opt/nextpyp-dist/nextpyp
+        - install -m 755 {{ get_file("nextpyp-core") }} /opt/nextpyp-dist/lib/nextpyp-core
+        # Upstream's nextpyp-core runs the web server as an Apptainer instance.
+        # An instance needs a PID namespace and so a fresh /proc mount, which
+        # Kubernetes pods forbid. Our launcher prepends /opt/nextpyp-dist/shim
+        # to PATH when calling upstream nextpyp start/stop so the shim captures
+        # the container arguments and env vars and our launcher runs the image's
+        # start script with plain `setsid /usr/bin/apptainer exec` instead.
+        - install -m 755 {{ get_file("apptainer-shim") }} /opt/nextpyp-dist/shim/apptainer
         - install -m 644 {{ get_file("spr_tutorial.toml") }} /opt/nextpyp-dist/workflows/spr_tutorial.toml
         - install -m 644 {{ get_file("tomo_tutorial.toml") }} /opt/nextpyp-dist/workflows/tomo_tutorial.toml
         - install -m 644 {{ get_file("class_tutorial.toml") }} /opt/nextpyp-dist/workflows/class_tutorial.toml
         - sed 's/@NEXTPYP_VERSION@/{{ context.nextpyp_version }}/' {{ get_file("nextpyp.sh") }} > /opt/nextpyp-dist/bin/nextpyp
         - chmod 755 /opt/nextpyp-dist/bin/nextpyp
+        - /opt/nextpyp-dist/nextpyp --help >/dev/null
         - apptainer sif list /opt/nextpyp-dist/nextPYP.sif
     - environment:
         PATH: /opt/nextpyp-dist/bin:$PATH
@@ -90,6 +92,8 @@ build:
 files:
   - name: nextpyp.sh
     filename: nextpyp.sh
+  - name: apptainer-shim
+    filename: apptainer-shim.sh
   - name: apptainer.deb
     url: https://github.com/apptainer/apptainer/releases/download/v{{ context.apptainer_version }}/apptainer_{{ context.apptainer_version }}_amd64.deb
   - name: nextPYP.sif
@@ -98,6 +102,8 @@ files:
     url: "{{ context.download_base }}/host-processor"
   - name: nextpyp-upstream
     url: "{{ context.download_base }}/nextpyp"
+  - name: nextpyp-core
+    url: "{{ context.download_base }}/lib/nextpyp-core"
   - name: spr_tutorial.toml
     url: "{{ context.download_base }}/workflows/spr_tutorial.toml"
   - name: tomo_tutorial.toml

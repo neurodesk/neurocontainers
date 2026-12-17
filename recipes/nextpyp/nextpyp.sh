@@ -261,13 +261,15 @@ cmd_install() {
   note "next: export NEXTPYP_DIR=$dir; nextpyp start; open $(web_url "$dir")"
 }
 
-# Puts this container's upstream files where upstream's script expects them in
+# Puts this container's upstream files where upstream's CLI expects them in
 # the installation directory and confines Apptainer state to that directory.
 prepare_runtime() { #(dir)
   local dir=$1
   install -m 755 "$DIST/nextpyp" "$dir/nextpyp"
+  ln -sfn "$DIST/lib" "$dir/lib"
   ln -sfn "$DIST/nextPYP.sif" "$dir/nextPYP.sif"
-  ln -sfn "$DIST/host-processor" "$dir/nextpyp-host-processor"
+  ln -sfn "$DIST/host-processor" "$dir/host-processor"
+  rm -f "$dir/nextpyp-host-processor"
   export APPTAINER_CONFIGDIR="$dir/local/apptainer"
   mkdir -p "$APPTAINER_CONFIGDIR"
   # Binds of an outer Neurodesk container need not exist for the inner one.
@@ -331,8 +333,8 @@ stop_services() { #(dir)
       sleep 1
     done
   fi
-  rm -f "$dir/$PIDFILE"
-  (cd "$dir" && ./nextpyp stop) >/dev/null 2>&1 || true
+  rm -f "$dir/$PIDFILE" "$dir/local/nextpyp.launch.sh"
+  (cd "$dir" && NP_HERE="$dir" PATH="$DIST/shim:$PATH" ./nextpyp stop) >/dev/null 2>&1 || true
 }
 
 # The services are children of this command. When the container is a SIF file
@@ -341,9 +343,21 @@ stop_services() { #(dir)
 # stops nextPYP when it is interrupted. The services run in their own session,
 # so Ctrl-C reaches only this command, which then stops them in order.
 run_foreground() { #(dir, url)
-  local dir=$1 url=$2 log="$1/local/logs/start" pid
+  local dir=$1 url=$2 log="$1/local/logs/start" launch="$1/local/nextpyp.launch.sh" pid
   trap 'trap "" INT TERM HUP; note "stopping nextPYP"; stop_services "$dir"; exit 0' INT TERM HUP
-  (cd "$dir" && exec ./nextpyp start) >"$log" 2>&1 &
+  rm -f "$launch"
+  if ! (cd "$dir" && NP_HERE="$dir" PATH="$DIST/shim:$PATH" NEXTPYP_LAUNCH_FILE="$launch" \
+        ./nextpyp start) >"$log" 2>&1; then
+    cat "$log" >&2
+    stop_services "$dir"
+    exit 1
+  fi
+  if [[ ! -s "$launch" ]]; then
+    cat "$log" >&2
+    stop_services "$dir"
+    die "nextPYP did not produce a container launch command"
+  fi
+  (cd "$dir" && exec bash "$launch") >>"$log" 2>&1 &
   pid=$!
   printf '%s %s\n' "$pid" "$(process_start "$pid")" >"$dir/$PIDFILE"
   if ! wait_for_web "$dir" "$url"; then
