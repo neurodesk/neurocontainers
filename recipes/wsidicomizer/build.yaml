@@ -1,5 +1,5 @@
 name: wsidicomizer
-version: 0.32.0
+version: "0.33.0"
 
 description: Convert proprietary whole-slide microscopy images (SVS, NDPI, MRXS, CZI, TIFF) to DICOM VL Whole Slide Microscopy (Supplement 145).
 
@@ -25,7 +25,7 @@ architectures:
   - aarch64
 
 variables:
-  upstream_version: "0.32.0"
+  upstream_version: "0.33.0"
   # Coordinated native-codec pins (kept together with their SHA-256 digests and
   # bundled LGPL/BSD notices so auto_update cannot drift versions and sources).
   openslide_bin_version: "4.0.1.2"
