@@ -70,12 +70,16 @@ tests:
         echo "absolute asset URL in index.html" >&2; exit 1
       fi
       # The page is revalidated, so an upgrade isn't masked by a cached index.html.
-      curl -fsS -D - -o /dev/null "$base/" | grep -qi '^cache-control: no-cache'
+      curl -fsS -D "$workspace/headers.txt" -o /dev/null "$base/"
+      grep -qi '^cache-control: no-cache' "$workspace/headers.txt"
       # The cache lives in a private per-user directory, not a shared /tmp/neurovue.
-      [ "$(stat -c %a "$HOME/.cache/neurovue")" = 700 ]
+      # Mask special bits such as inherited setgid (2700) on fsGroup/shared volumes.
+      cache_mode="$(stat -c %a "$HOME/.cache/neurovue")"
+      [ "$((8#$cache_mode & 8#777))" -eq "$((8#700))" ]
       rpc() { curl -fsS -X POST -H 'content-type: application/json' -d "{\"path\":\"$2\"}" "$base/rpc/$1"; }
+      src_real="$(realpath "$src")"
       rpc list_dir "$(dirname "$src")" | grep -q "\"name\":\"$(basename "$src")\""
-      rpc list_dir "$src" | grep -q "\"file\":\"$src\""
+      rpc list_dir "$src" | grep -q "\"file\":\"$src_real\""
       rpc open_dataset_path "$src" > "$workspace/opened.json"
       grep -q '"volumeCount":1' "$workspace/opened.json"
       curl -fsS "$base/iiif/desktop/neuro/manifest" > "$workspace/manifest.json"
