@@ -120,7 +120,6 @@ def _load_runtime_helpers_for_test(function_names, assignments=()):
         ),
         "mrdhelper": FakeMrdHelper,
         "np": np,
-        "ndi": type("FakeNdi", (), {"zoom": staticmethod(lambda *args, **kwargs: None)}),
         "os": __import__("os"),
         "Path": Path,
         "re": re,
@@ -143,32 +142,25 @@ def _load_runtime_helpers_for_test(function_names, assignments=()):
 def _helpers():
     return _load_runtime_helpers_for_test(
         [
-            "_build_reformatted_images",
             "_copy_meta",
             "_decode_ice_minihead",
             "_derived_synthseg_instance_uid",
             "_derived_synthseg_series_uid",
-            "_diagnostic_reformat_target_shape",
             "_encode_ice_minihead",
-            "_env_positive_float",
             "_extract_minihead_string_value",
             "_first_non_empty_text",
             "_format_exam_data_role_sequential_number",
             "_format_vector",
             "_get_meta_text",
-            "_ice_compatible_target_shape",
             "_meta_from_image",
-            "_resize_2d_nearest",
             "_segment_image_type_value4",
             "_set_meta_scalar",
             "_set_output_position_meta",
-            "_square_pixel_target_shape",
             "_stamp_synthseg_output_image",
             "_strip_scanner_write_unsafe_meta",
             "_strip_source_parent_refs",
         ],
         assignments=[
-            "OPENRECON_REFORMAT_DOWNSAMPLE_ENV",
             "OPENRECON_SEGMENT_SOURCE_GEOMETRY_SERIES_SUFFIX",
             "OPENRECON_SERIES_SUFFIX",
             "LABEL_PRODUCTS",
@@ -177,9 +169,6 @@ def _helpers():
             "SOURCE_PARENT_REFERENCE_META_KEYS",
             "SOURCE_PARENT_REFERENCE_META_PREFIXES",
             "SYNTHSEG_OUTPUT_GEOMETRY_2D",
-            "SYNTHSEG_REFORMAT_ORIENTATION_META_KEY",
-            "SYNTHSEG_REFORMAT_SLICE_COUNT_META_KEY",
-            "SYNTHSEG_REFORMAT_SLICE_INDEX_META_KEY",
             "SYNTHSEG_SEGMENT_OUTPUT_GEOMETRY_META_KEY",
             "SYNTHSEG_SEGMENT_POSTPROCESSING_CHILD_ROLE_META_KEY",
             "SYNTHSEG_SEGMENT_POSTPROCESSING_META_KEY",
@@ -187,7 +176,6 @@ def _helpers():
             "SYNTHSEG_SEGMENT_SOURCE_IMAGE_HEADER_META_KEY",
             "SYNTHSEG_SEGMENTATION_LABEL",
             "SYNTHSEG_SEGMENTATION_TYPE_TOKEN",
-            "LABEL_PRODUCTS",
             "SEGMENT_IMAGE_TYPE_PRODUCT_TOKENS",
         ],
     )
@@ -218,67 +206,69 @@ def _source_image(helpers):
     return image
 
 
-def test_reformat_outputs_use_2d_segmentation_header_contract():
-    helpers = _helpers()
-    source_image = _source_image(helpers)
-    source_identity = {
-        "series_description": "source_t1w",
-        "parent_grouping": "source_group",
-        "series_uid": "1.2.3",
-        "sop_uid": "1.2.3.4",
-        "source_type_token": "ND",
-    }
-    output_identity = {
-        "series_description": "source_t1w_synthseg_coronal",
-        "sequence_description": "source_t1w_synthseg_coronal",
-        "grouping": "source_group_synthseg_coronal",
-        "display_token": "synthseg",
-        "type_token": "SYNTHSEG",
-        "image_comment": "synthseg_coronal",
-        "series_uid": "2.25.999",
-    }
+@pytest.mark.parametrize("defect", ["count", "collapsed_position", "swapped", "orientation", "fov", "shape"])
+def test_validate_output_contract_rejects_non_source_geometry_claimed_as_source_geometry(
+    process_runtime, defect
+):
+    import ismrmrd
 
-    images = helpers["_build_reformatted_images"](
-        volume_yxz=np.arange(12, dtype=np.int16).reshape((3, 2, 2)),
-        head_template=source_image.getHead(),
-        source_image=source_image,
-        source_identity=source_identity,
-        output_identity=output_identity,
-        voxel_size=np.array([1.0, 1.0, 1.0]),
-        fov=np.array([2.0, 3.0, 2.0]),
-        orientation="coronal",
-        series_index=4,
-        max_val=4095,
-    )
+    helpers, sources, maps = process_runtime
+    config = {"parameters": dict(helpers["OPENRECON_DEFAULTS"], sendoriginal=False)}
+    outputs = helpers["process_image"](sources, None, config, None)
+    assert len(outputs) == len(sources) == 2
 
-    assert len(images) == 3
-    for index, image in enumerate(images):
-        head = image.getHead()
-        meta = helpers["FakeMeta"].deserialize(image.attribute_string)
+    if defect == "count":
+        extra = ismrmrd.Image.from_array(outputs[0].data.copy(), transpose=False)
+        head = outputs[0].getHead()
+        head.slice = 2
+        head.image_index = 3
+        extra.setHead(head)
+        meta = ismrmrd.Meta.deserialize(outputs[0].attribute_string)
+        meta["SOPInstanceUID"] = "2.25.999999"
+        for key, value in (
+            ("AnatomicalSliceNo", "2"),
+            ("ChronSliceNo", "2"),
+            ("NumberInSeries", "3"),
+            ("ProtocolSliceNumber", "2"),
+            ("SliceNo", "2"),
+            ("IsmrmrdSliceNo", "2"),
+        ):
+            meta[key] = value
+        extra.attribute_string = meta.serialize()
+        outputs.append(extra)
+    elif defect == "collapsed_position":
+        head = outputs[1].getHead()
+        head.position = outputs[0].getHead().position
+        outputs[1].setHead(head)
+    elif defect == "swapped":
+        head0 = outputs[0].getHead()
+        head1 = outputs[1].getHead()
+        head0.position, head1.position = tuple(head1.position), tuple(head0.position)
+        outputs[0].setHead(head0)
+        outputs[1].setHead(head1)
+    elif defect == "orientation":
+        head = outputs[1].getHead()
+        head.read_dir = (0.0, 1.0, 0.0)
+        head.phase_dir = (0.0, 0.0, 1.0)
+        head.slice_dir = (1.0, 0.0, 0.0)
+        outputs[1].setHead(head)
+    elif defect == "fov":
+        head = outputs[1].getHead()
+        head.field_of_view = (8.0, 4.0, 1.0)
+        outputs[1].setHead(head)
+    elif defect == "shape":
+        resized = ismrmrd.Image.from_array(np.zeros((1, 1, 2, 6), dtype=np.int16), transpose=False)
+        head = outputs[1].getHead()
+        head.matrix_size = (6, 2, 1)
+        resized.setHead(head)
+        resized.attribute_string = outputs[1].attribute_string
+        outputs[1] = resized
 
-        assert image.data.shape == (1, 1, 2, 2)
-        assert head.image_series_index == 4
-        assert head.image_index == index + 1
-        assert head.slice == index
-        assert "LUTFileName" not in meta
-        assert meta["DataRole"] == "Segmentation"
-        assert meta["Keep_image_geometry"] == "1"
-        assert meta["SegmentSourceGeometry"] == "1"
-        assert "SegmentSourceImageHeader" not in meta
-        assert meta["SegmentOutputGeometry"] == "2d"
-        assert meta["SynthSegReformatOrientation"] == "coronal"
-        assert meta["SynthSegReformatSliceIndex"] == str(index)
-        assert meta["SynthSegReformatSliceCount"] == "3"
-        assert meta["SegmentPostProcessingChildRole"] == "4"
-        assert "<CategoryEntry>4</CategoryEntry>" in meta["ExamDataRole"]
-        assert meta["SliceNo"] == str(index)
-        assert meta["ChronSliceNo"] == str(index)
-        assert meta["NumberInSeries"] == str(index + 1)
-        assert "ImageTypeValue3" not in meta
-        assert "partition_count" not in meta
-        assert "slice_count" not in meta
-        assert "NumberOfSlices" not in meta
-        assert "ImagesInAcquisition" not in meta
+    source_identity = {"series_description": "t1w", "parent_grouping": "t1w_group", "series_uid": "1.2.3"}
+    with pytest.raises(ValueError, match="source-geometry output"):
+        helpers["_validate_synthseg_output_contract"](
+            outputs, {1}, source_identity, "defect check", source_images=sources
+        )
 
 
 def _openrecon_helpers():
@@ -727,10 +717,9 @@ def process_runtime(monkeypatch, tmp_path):
     import types
     import ismrmrd
     import nibabel as nib
-    import scipy.ndimage as ndi
 
     helpers = _output_helpers({'process_image', '_build_original_output_images'})
-    helpers.update(ismrmrd=ismrmrd, nib=nib, ndi=ndi, logging=logging,
+    helpers.update(ismrmrd=ismrmrd, nib=nib, logging=logging,
                    shutil=shutil, traceback=traceback, debugFolder=str(tmp_path))
     helpers['mrdhelper'] = types.SimpleNamespace(
         get_json_config_param=lambda config, key, default=None, **kwargs: config['parameters'].get(key, default),
@@ -808,15 +797,14 @@ def test_process_image_returns_base_and_selected_products(process_runtime, choic
     import ismrmrd
     helpers, sources, maps = process_runtime
     config = {'parameters': dict(helpers['OPENRECON_DEFAULTS'], ssparc=choice,
-                                 sendoriginal=extras, sssegmentheader=segment_header,
-                                 ssreslicesagittal=extras, ssreslicecoronal=extras)}
+                                 sendoriginal=extras, sssegmentheader=segment_header)}
     outputs = _session_outputs(helpers, sources, config, None)
     series = {}
     for image in outputs:
         series.setdefault(image.getHead().image_series_index, []).append(image)
     metas = [ismrmrd.Meta.deserialize(images[0].attribute_string) for images in series.values()]
     native = [(images, meta) for images, meta in zip(series.values(), metas)
-              if meta.get('LabelProduct') and not meta.get('SynthSegReformatOrientation')]
+              if meta.get('LabelProduct')]
     assert [meta['LabelProduct'] for _, meta in native] == products
     for meta in metas:
         assert 'LUTFileName' not in meta
@@ -835,13 +823,28 @@ def test_process_image_returns_base_and_selected_products(process_runtime, choic
     assert len({meta['SeriesInstanceUID'] for meta in metas}) == len(series)
     assert len({ismrmrd.Meta.deserialize(image.attribute_string)['SOPInstanceUID'] for image in outputs}) == len(outputs)
     assert list(series) == list(range(2, 2 + len(series)))
+    assert len(series) == len(products) + int(extras)
     if extras:
         assert metas[0].get('LabelProduct') is None
         for source, image in zip(sources, next(iter(series.values()))):
             np.testing.assert_array_equal(source.data, image.data)
-        reformats = {(meta['LabelProduct'], meta['SynthSegReformatOrientation']) for meta in metas if meta.get('SynthSegReformatOrientation')}
-        assert reformats == {(product, orientation) for product in products if product != 'glasser_approx'
-                             for orientation in ('sagittal', 'coronal')}
+
+
+def test_legacy_reformat_flags_warn_and_emit_only_native_series(process_runtime, caplog):
+    import logging
+    helpers, sources, _ = process_runtime
+    config = {'parameters': dict(
+        helpers['OPENRECON_DEFAULTS'], ssparc='desikan', sendoriginal=True,
+        ssreslicesagittal=True, ssreslicecoronal=True,
+    )}
+    with caplog.at_level(logging.WARNING):
+        outputs = _session_outputs(helpers, sources, config, None)
+    series = _series_by_index(outputs)
+    assert [meta['SeriesDescription'] for _, meta in series.values()] == [
+        't1w_original', 't1w_synthseg', 't1w_desikan',
+    ]
+    assert 'ssreslicesagittal, ssreslicecoronal' in caplog.text
+    assert 'scanner MPR' in caplog.text
 
 
 @pytest.mark.parametrize('missing_name', ['input_synthseg.nii.gz', 'input_desikan.nii.gz'])
@@ -945,7 +948,7 @@ def test_brainquant_report_is_the_last_distinct_series(process_runtime, caplog, 
     import logging
     helpers, sources, _ = process_runtime
     config = {'parameters': dict(helpers['OPENRECON_DEFAULTS'], ssvolumes='report', ssparc='desikan',
-                                 sendoriginal=extras, ssreslicesagittal=extras)}
+                                 sendoriginal=extras)}
     with caplog.at_level(logging.INFO):
         outputs = _session_outputs(helpers, sources, config, _mrd_header())
     series = _series_by_index(outputs)
@@ -958,8 +961,7 @@ def test_brainquant_report_is_the_last_distinct_series(process_runtime, caplog, 
     assert 'LUTFileName' not in meta and 'LabelProduct' not in meta
     assert meta['Keep_image_geometry'] == '0'
     assert len({m['SeriesInstanceUID'] for _, m in series.values()}) == len(series)
-    assert [m.get('LabelProduct') for _, m in series.values() if m.get('LabelProduct')
-            and not m.get('SynthSegReformatOrientation')] == ['synthseg', 'desikan']
+    assert [m.get('LabelProduct') for _, m in series.values() if m.get('LabelProduct')] == ['synthseg', 'desikan']
     assert len(images) == 1
     pages = images[0].data[0]
     assert pages.shape[0] == 2 and pages.shape[1] >= 1024 and pages.shape[2] >= 1024
@@ -1125,7 +1127,6 @@ def test_session_keeps_output_series_unique_across_inputs(
     )
     config = {"parameters": dict(
         adapter.OPENRECON_DEFAULTS, ssparc="both", sendoriginal=send_original,
-        ssreslicesagittal=extras, ssreslicecoronal=extras,
         ssvolumes="report" if extras else "none", ssquantage=40,
     )}
 
@@ -1147,10 +1148,7 @@ def test_session_keeps_output_series_unique_across_inputs(
     if send_original:
         suffixes.append("original")
     if extras:
-        suffixes.extend([
-            "synthseg_sagittal", "synthseg_coronal",
-            "desikan_sagittal", "desikan_coronal", "brainquant",
-        ])
+        suffixes.append("brainquant")
     assert set(_sent_series(connection).values()) == {
         f"{description}_{suffix}" for description in descriptions for suffix in suffixes
     }
