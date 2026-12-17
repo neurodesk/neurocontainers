@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "isic-cli 13.0.0": {
+      "version": "20261217",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "optical imaging",
+    "data organisation"
+  ]
+}
