@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "deepprep 25.1.1": {
+      "version": "20261214",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "functional imaging",
+    "structural imaging",
+    "workflows",
+    "bids apps"
+  ]
+}

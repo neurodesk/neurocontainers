@@ -1,5 +1,5 @@
 name: nextflow
-version: 26.10.7
+version: "26.10.8"
 
 tests:
   - name: nextflow launcher available

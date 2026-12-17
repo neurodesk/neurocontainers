@@ -1,0 +1,213 @@
+name: deepprep
+version: 25.1.1
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/pBFSLab/DeepPrep/blob/main/LICENSE
+
+architectures:
+  - x86_64
+
+auto_update:
+  method: dockerhub
+  repo: pbfslab/deepprep
+  version_regex: ^(?P<version>[0-9]+\.[0-9]+\.[0-9]+)$
+
+structured_readme:
+  description: >-
+    DeepPrep is an accelerated, scalable, and robust anatomical and functional
+    MRI preprocessing pipeline powered by deep learning (FastSurfer, FastCSR,
+    SUGAR, and SynthMorph) and orchestrated with Nextflow. It provides roughly
+    a 10x speedup over conventional BIDS preprocessing pipelines while
+    supporting both volumetric and cortical surface outputs (including CIFTI).
+    This container wraps the official CUDA 11.8 image (`pbfslab/deepprep`) with
+    runtime caches relocated out of `/home` into `/opt/deepprep-assets`, a
+    `deepprep` CLI wrapper that automatically prepares a writable offline
+    Nextflow home, and the bundled NeuroDesk FreeSurfer license (which can be
+    overridden via `--fs_license_file`). Both NVIDIA GPU (`--nv`) and CPU-only
+    (`--device cpu`) execution are supported.
+  example: |-
+    # Show CLI usage
+    deepprep --help
+
+    # Run anatomical and functional preprocessing on CPU
+    deepprep /path/to/bids_dir /path/to/output_dir participant \
+      --bold_task_type rest \
+      --device cpu
+
+    # Run with NVIDIA GPU acceleration (ensure container is started with --nv)
+    deepprep /path/to/bids_dir /path/to/output_dir participant \
+      --bold_task_type rest \
+      --device auto
+
+    # Optionally supply your own FreeSurfer license
+    deepprep /path/to/bids_dir /path/to/output_dir participant \
+      --bold_task_type rest \
+      --fs_license_file /path/to/license.txt \
+      --device auto
+  documentation: https://deepprep.readthedocs.io/
+  citation: |-
+    Ren J, An N, Lin C, Zhang Y, Sun Z, Zhang W, Li S, Guo N, Cui W, Hu Q,
+    Wang W, Wu X, Wang Y, Jiang T, Satterthwaite TD, Wang D, Liu H.
+    DeepPrep: an accelerated, scalable and robust pipeline for neuroimaging
+    preprocessing empowered by deep learning. Nature Methods. 2025.
+    https://doi.org/10.1038/s41592-025-02599-1
+
+readme: |-
+  ----------------------------------
+  ## deepprep/{{ context.version }} ##
+  DeepPrep is an accelerated, scalable, and robust anatomical and functional
+  MRI preprocessing pipeline powered by deep learning (FastSurfer, FastCSR,
+  SUGAR, and SynthMorph) and Nextflow.
+
+  This container wraps `pbfslab/deepprep:{{ context.version }}` (CUDA 11.8)
+  with pre-fetched Nextflow, TemplateFlow, and Neuromaps assets relocated out
+  of `/home` into `/opt/deepprep-assets`, and bundles the NeuroDesk FreeSurfer
+  license at `/opt/freesurfer/license.txt` (override with `--fs_license_file`).
+
+  Example:
+  ```bash
+  # CPU-only execution
+  deepprep /path/to/bids_dir /path/to/output_dir participant \
+    --bold_task_type rest \
+    --device cpu
+
+  # GPU-accelerated execution (with --nv)
+  deepprep /path/to/bids_dir /path/to/output_dir participant \
+    --bold_task_type rest \
+    --device auto
+  ```
+
+  More documentation can be found here: https://deepprep.readthedocs.io/
+
+  To run applications outside of this container: ml deepprep/{{ context.version }}
+
+  Citation:
+  ```
+  Ren J, An N, Lin C, Zhang Y, Sun Z, Zhang W, Li S, Guo N, Cui W, Hu Q,
+  Wang W, Wu X, Wang Y, Jiang T, Satterthwaite TD, Wang D, Liu H.
+  DeepPrep: an accelerated, scalable and robust pipeline for neuroimaging
+  preprocessing empowered by deep learning. Nature Methods. 2025.
+  https://doi.org/10.1038/s41592-025-02599-1
+  ```
+
+  ----------------------------------
+
+files:
+  - name: license.txt
+    contents: |-
+      s.bollmann@uq.edu.au
+      53024
+       *CgH0liqb0e9g
+       FSVt2Z862iDJk
+
+  - name: deepprep-entrypoint
+    executable: true
+    contents: |-
+      #!/usr/bin/env bash
+      set -e
+
+      if [ "$#" -eq 0 ]; then
+        exec /usr/bin/env bash
+      fi
+
+      exec "$@"
+
+  - name: deepprep-wrapper
+    executable: true
+    contents: |-
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      if [ "$#" -eq 1 ]; then
+        case "$1" in
+          --version|-V)
+            echo "DeepPrep ${DEEPPREP_VERSION:-unknown}"
+            exit 0
+            ;;
+          -h|-help|--help)
+            exec /opt/DeepPrep/deepprep/deepprep.sh "$1"
+            ;;
+        esac
+      fi
+
+      is_writable_dir() {
+        local dir="$1"
+        [ -n "${dir}" ] && [ -d "${dir}" ] || return 1
+        local probe
+        probe="$(mktemp "${dir}/.writable.XXXXXX" 2>/dev/null)" || return 1
+        rm -f "${probe}"
+      }
+
+      base_tmp="/tmp"
+      if [ -n "${TMPDIR:-}" ] && is_writable_dir "${TMPDIR}"; then
+        base_tmp="${TMPDIR}"
+      fi
+      cache_root="${DEEPPREP_CACHE_DIR:-${base_tmp}/deepprep-$(id -u)}"
+
+      export TEMPLATEFLOW_HOME="${TEMPLATEFLOW_HOME:-/opt/deepprep-assets/templateflow}"
+      export NEUROMAPS_DATA="${NEUROMAPS_DATA:-/opt/deepprep-assets/neuromaps-data}"
+      export FS_LICENSE="${FS_LICENSE:-/opt/freesurfer/license.txt}"
+
+      if ! is_writable_dir "${HOME:-}"; then
+        mkdir -p "${cache_root}/home"
+        export HOME="${cache_root}/home"
+      fi
+
+      # Seed a writable NXF_HOME from the container's relocated offline Nextflow
+      # assets so Nextflow works on read-only SIF images without /home/deepprep.
+      export NXF_HOME="${NXF_HOME:-${cache_root}/nextflow}"
+      if [ -d /opt/deepprep-assets/nextflow ] && [ -z "$(ls -A "${NXF_HOME}" 2>/dev/null)" ]; then
+        mkdir -p "${NXF_HOME}"
+        cp -r /opt/deepprep-assets/nextflow/. "${NXF_HOME}/"
+        chmod -R u+w "${NXF_HOME}"
+      fi
+
+      exec /opt/DeepPrep/deepprep/deepprep.sh "$@"
+
+build:
+  kind: neurodocker
+  base-image: pbfslab/deepprep:{{ context.version }}
+  pkg-manager: apt
+  add-default-template: false
+  add-tzdata: false
+
+  directives:
+    - workdir: /opt/DeepPrep
+    - copy:
+        - license.txt
+        - /opt/freesurfer/license.txt
+    - copy:
+        - deepprep-entrypoint
+        - /usr/local/bin/deepprep-entrypoint
+    - copy:
+        - deepprep-wrapper
+        - /usr/local/bin/deepprep
+    - run:
+        - mkdir -p /opt/deepprep-assets /tmp && chmod 1777 /tmp
+        - chmod 755 /usr/local/bin/deepprep /usr/local/bin/deepprep-entrypoint && chmod 644 /opt/freesurfer/license.txt
+        - if [ -d /home/deepprep/.nextflow ]; then mv /home/deepprep/.nextflow /opt/deepprep-assets/nextflow; fi
+        - if [ -d /home/deepprep/.cache/templateflow ]; then mv /home/deepprep/.cache/templateflow /opt/deepprep-assets/templateflow; fi
+        - if [ -d /home/deepprep/neuromaps-data ]; then mv /home/deepprep/neuromaps-data /opt/deepprep-assets/neuromaps-data; fi
+        - chmod -R a+rX /opt/deepprep-assets
+    - environment:
+        FS_LICENSE: /opt/freesurfer/license.txt
+        TEMPLATEFLOW_HOME: /opt/deepprep-assets/templateflow
+        NEUROMAPS_DATA: /opt/deepprep-assets/neuromaps-data
+        PATH: /usr/local/bin:$PATH
+    - entrypoint: /usr/local/bin/deepprep-entrypoint
+
+deploy:
+  bins:
+    - deepprep
+
+domains:
+  - neuroimaging
+
+categories:
+  - functional imaging
+  - structural imaging
+  - workflows
+  - bids apps
+
+icon: data:image/png;base64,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

@@ -1,6 +1,6 @@
 name: wsidicomizer
-version: 0.32.0
-upstream_version: "0.32.0"
+version: "0.33.0"
+upstream_version: "0.33.0"
 
 tests:
   - name: wsidicomizer binary available on PATH

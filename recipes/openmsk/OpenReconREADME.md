@@ -56,6 +56,13 @@ KneePipeline's modular mesh, thickness, T2, and NSM steps use a canonical
 label scheme internally. OpenRecon converts to that scheme only after sending
 the public segmentation and converts subregion output back before returning it.
 
+Segmentation and subregion series are returned as greyscale `MONOCHROME2` label
+maps windowed over the label range, preserving every integer label value. They
+do not request a scanner palette (`LUTFileName`): as seen with SynthSeg on
+Siemens scanners, setting `LUTFileName` causes the DICOM writer to export
+Enhanced MR with `PALETTE COLOR` but no palette lookup table, plus a separate
+presentation state, which View&Go cannot open.
+
 ## Output geometry
 
 Derived series are returned as per-slice MRD images resampled onto the source

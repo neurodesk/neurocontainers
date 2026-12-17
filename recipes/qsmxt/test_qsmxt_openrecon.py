@@ -1408,6 +1408,95 @@ def test_t2star_empty_or_small_maps_have_valid_window_and_scaling(values):
     assert np.all(display[(~np.isfinite(data)) | (data <= 0)] == 0)
 
 
+def test_r2star_window_is_uniform_across_slices_including_empty_edge(tmp_path):
+    physical = np.zeros((3, 16, 16), dtype=np.float32)
+    # Slice 0 is completely empty (edge slice), slices 1-2 have realistic brain R2* in Hz.
+    physical[1] = np.linspace(15.0, 120.0, 256, dtype=np.float32).reshape(16, 16)
+    physical[2] = np.linspace(20.0, 180.0, 256, dtype=np.float32).reshape(16, 16)
+    physical[2, 0, 0] = 600.0
+    source = _image(1, 1, "gre_qsm", physical[:1])
+    path = tmp_path / "R2starmap.nii.gz"
+    nib.save(nib.Nifti1Image(np.moveaxis(physical, 0, -1), np.eye(4)), path)
+
+    images = qsmxt._nifti_to_mrd_images(
+        path, source, qsmxt.OUTPUT_SERIES_START,
+        "QSMxT R2star", "OR_QSM_R2STAR", "r2star", "Hz",
+    )
+    qsmxt._validate_output_images(images, [source])
+
+    assert len(images) == 3
+    high = float(np.percentile(physical[physical > 0], 99.0))
+    windows = []
+    for image in images:
+        meta = ismrmrd.Meta.deserialize(image.attribute_string)
+        center, width = int(meta["WindowCenter"]), int(meta["WindowWidth"])
+        windows.append((center, width))
+        assert meta["QSMxTWindowDomain"] == "Hz"
+        assert meta["QSMxTUnits"] == "Hz"
+        assert float(meta["RescaleIntercept"]) == 0.0
+        assert "PixelPaddingValue" not in meta
+        assert width == pytest.approx(high, abs=1)
+        assert center == pytest.approx(high / 2.0, abs=1)
+    assert len(set(windows)) == 1
+
+
+def test_scanner_display_volume_ignores_sparse_r2star_outlier_for_scaling():
+    data = np.full((10, 10, 10), 30.0, dtype=np.float32)
+    data[0, 0, 0] = 100000.0
+
+    display, meta = qsmxt._scanner_display_volume(data, "r2star", "Hz")
+
+    assert display.dtype == np.uint16
+    assert meta["scale"] == 100.0
+    assert meta["rescale_slope"] == pytest.approx(0.01)
+    assert np.all(display.reshape(-1)[1:] == 3000)
+    assert display[0, 0, 0] == 4095
+    assert meta["clipped_voxels"] == 1
+    assert meta["input_max"] == 100000.0
+
+
+def test_r2star_long_fit_tail_preserves_hz_precision_and_tissue_window():
+    tissue = np.linspace(15.0, 80.0, 9950, dtype=np.float32)
+    data = np.concatenate([tissue, np.full(50, 10000.0, dtype=np.float32)]).reshape(10, 10, 100)
+    original = data.copy()
+    display, display_meta = qsmxt._scanner_display_volume(data, "r2star", "Hz")
+    source = _image(1, 1, "gre_qsm", np.ones((1, 10, 100), dtype=np.float32))
+    meta = qsmxt._output_meta(
+        source, source.getHead(), qsmxt.OUTPUT_SERIES_START,
+        "QSMxT R2star", "OR_QSM_R2STAR", "r2star", "Hz", data,
+        Path("/tmp/r2star.nii.gz"), 0, 10, display_meta,
+        series_uid=qsmxt.new_uid(),
+    )
+
+    decoded_hz = display.reshape(-1) * float(meta["RescaleSlope"]) + float(meta["RescaleIntercept"])
+    assert float(meta["RescaleSlope"]) == pytest.approx(1.0)
+    assert np.max(np.abs(decoded_hz[:9950] - tissue)) <= 0.501
+    assert 75.0 <= float(meta["WindowWidth"]) <= 85.0
+    assert float(meta["WindowCenter"]) == round(float(meta["WindowWidth"]) / 2)
+    assert display_meta["clipped_voxels"] == 50
+    assert np.all(display.reshape(-1)[9950:] == 4095)
+    assert np.array_equal(data, original)
+
+
+@pytest.mark.parametrize("values", [[0.0], [np.nan, np.inf, -np.inf], [-1.0, 12.0]])
+def test_r2star_empty_or_small_maps_have_valid_window_and_scaling(values):
+    data = np.asarray(values, dtype=np.float32).reshape(1, 1, -1)
+    display, display_meta = qsmxt._scanner_display_volume(data, "r2star", "Hz")
+    source = _image(1, 1, "gre_qsm", np.ones_like(data))
+    meta = qsmxt._output_meta(
+        source, source.getHead(), qsmxt.OUTPUT_SERIES_START,
+        "QSMxT R2star", "OR_QSM_R2STAR", "r2star", "Hz", data,
+        Path("/tmp/r2star.nii.gz"), 0, 1, display_meta,
+        series_uid=qsmxt.new_uid(),
+    )
+    assert 0 < float(meta["RescaleSlope"]) <= 1.0
+    assert float(meta["RescaleIntercept"]) == 0.0
+    assert "PixelPaddingValue" not in meta
+    assert float(meta["WindowWidth"]) >= 1.0
+    assert meta["QSMxTWindowDomain"] == "Hz"
+    assert np.all(display[np.isfinite(data) & (data <= 0)] == 0)
+
+
 @pytest.mark.parametrize("suffix", ["part-mag_T2starw", "CombinedMagnitude", "magnitude"])
 @pytest.mark.parametrize("extension", [".nii", ".nii.gz"])
 def test_find_qsmxt_outputs_accepts_combined_magnitude_names(tmp_path, suffix, extension):

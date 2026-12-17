@@ -1,0 +1,12 @@
+{
+  "apps": {
+    "neurovue 0.2.15": {
+      "version": "20261216",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "visualization"
+  ]
+}

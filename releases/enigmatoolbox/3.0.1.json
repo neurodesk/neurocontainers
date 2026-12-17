@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "enigmatoolbox 3.0.1": {
+      "version": "20261217",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "statistics",
+    "visualization"
+  ]
+}

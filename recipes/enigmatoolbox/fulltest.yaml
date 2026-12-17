@@ -1,0 +1,137 @@
+# enigmatoolbox container test suite
+#
+# The ENIGMA Toolbox is a Python library with no launcher of its own, so the
+# suite checks the user-visible runtime contract directly: the installed
+# package and the VTK pin it requires, the datasets bundled in the release
+# (surfaces, parcellations, summary statistics, connectivity matrices), the
+# permutation module, and headless cortical/subcortical rendering through VTK
+# under Xvfb, which is how a user produces figures inside the container.
+
+name: enigmatoolbox
+version: "3.0.1"
+upstream_version: "3.0.1"
+# Pinned by upstream setup.py (vtk==9.3.1); not an independent update target.
+vtk_version: "9.3.1"
+
+default_timeout: 900
+
+test_data:
+  output_dir: test_output/enigmatoolbox
+
+setup:
+  script: |
+    #!/usr/bin/env bash
+    set -e
+    mkdir -p ${output_dir}
+
+tests:
+  - name: enigmatoolbox reports its version
+    description: Verify the installed package imports and matches the container version.
+    command: python3 -c "import enigmatoolbox; print('enigmatoolbox', enigmatoolbox.__version__)"
+    expected_output_contains: "enigmatoolbox ${upstream_version}"
+
+  - name: VTK matches the upstream pin
+    description: Verify the VTK wheel the toolbox pins is the one installed.
+    command: python3 -c "import vtk; print('vtk', vtk.vtkVersion.GetVTKVersion())"
+    expected_output_contains: "vtk ${vtk_version}"
+
+  - name: installed package list is recorded
+    description: Verify the frozen dependency list shipped in the image names the toolbox.
+    command: grep -i '^enigmatoolbox==' /opt/enigmatoolbox-python-packages.txt
+    expected_output_contains: "enigmatoolbox==${upstream_version}"
+
+  - name: bundled datasets and permutation testing
+    description: Load surfaces, parcellations, summary statistics and connectivity matrices from the release, map a parcellated map to fsaverage5, and run a short spin test.
+    command: |
+      set -euo pipefail
+      unset PYTHONPATH
+      python3 - <<'PYTHON'
+      import numpy as np
+      from enigmatoolbox.datasets import (load_conte69, load_fc, load_fsa5, load_sc,
+                                          load_subcortical, load_summary_stats)
+      from enigmatoolbox.permutation_testing import spin_test
+      from enigmatoolbox.utils.parcellation import parcel_to_surface
+
+      lh, rh = load_fsa5()
+      assert lh.n_points == 10242 and rh.n_points == 10242, (lh.n_points, rh.n_points)
+      lh69, rh69 = load_conte69()
+      assert lh69.n_points == 32492 and rh69.n_points == 32492, (lh69.n_points, rh69.n_points)
+      slh, srh = load_subcortical()
+      assert slh.n_points > 0 and srh.n_points > 0
+
+      sum_stats = load_summary_stats('epilepsy')
+      ct = sum_stats['CortThick_case_vs_controls_allepilepsy']
+      assert len(ct) == 68, len(ct)
+      sv = sum_stats['SubVol_case_vs_controls_allepilepsy']
+      assert len(sv) == 16, len(sv)
+
+      ct_fsa5 = parcel_to_surface(ct['d_icv'].to_numpy(), 'aparc_fsa5')
+      assert ct_fsa5.shape == (20484,), ct_fsa5.shape
+      assert np.isfinite(ct_fsa5).any()
+
+      sc_ctx, sc_ctx_labels, sc_sctx, sc_sctx_labels = load_sc()
+      fc_ctx, fc_ctx_labels, fc_sctx, fc_sctx_labels = load_fc()
+      assert sc_ctx.shape == (68, 68) and fc_ctx.shape == (68, 68), (sc_ctx.shape, fc_ctx.shape)
+      assert sc_sctx.shape == (14, 68) and fc_sctx.shape == (14, 68), (sc_sctx.shape, fc_sctx.shape)
+      assert len(sc_ctx_labels) == 68 and len(fc_sctx_labels) == 14
+
+      degree = np.nansum(sc_ctx, axis=0)
+      p_spin, null = spin_test(ct['d_icv'].to_numpy(), degree, surface_name='fsa5',
+                               parcellation_name='aparc', n_rot=20, type='pearson',
+                               null_dist=True)
+      assert 0.0 <= float(p_spin) <= 1.0, p_spin
+      assert len(null) == 2 * 20, len(null)
+      print('ENIGMA-DATA-OK', lh.n_points, len(ct), sc_ctx.shape, float(p_spin))
+      PYTHON
+    expected_output_contains: "ENIGMA-DATA-OK"
+
+  - name: headless cortical and subcortical rendering
+    description: Render a cortical fsaverage5 map and a subcortical map to PNG through VTK under Xvfb, then check the screenshots contain a drawn surface.
+    command: |
+      set -euo pipefail
+      unset PYTHONPATH
+      command -v xvfb-run
+      xvfb-run -a -s "-screen 0 1280x1024x24" python3 - "${output_dir}" <<'PYTHON'
+      import sys
+      from pathlib import Path
+
+      import numpy as np
+      from PIL import Image
+      from enigmatoolbox.datasets import load_summary_stats
+      from enigmatoolbox.plotting import plot_cortical, plot_subcortical
+      from enigmatoolbox.utils.parcellation import parcel_to_surface
+
+      out = Path(sys.argv[1])
+      sum_stats = load_summary_stats('epilepsy')
+      ct = sum_stats['CortThick_case_vs_controls_allepilepsy']['d_icv'].to_numpy()
+      sv = sum_stats['SubVol_case_vs_controls_allepilepsy']['d_icv'].to_numpy()
+
+      ctx_png = out / 'enigma_cortical.png'
+      sctx_png = out / 'enigma_subcortical.png'
+      plot_cortical(array_name=parcel_to_surface(ct, 'aparc_fsa5'), surface_name='fsa5',
+                    size=(800, 400), cmap='RdBu_r', color_bar=True, color_range=(-0.5, 0.5),
+                    screenshot=True, filename=str(ctx_png))
+      plot_subcortical(array_name=sv, size=(800, 400), cmap='RdBu_r', color_bar=True,
+                       color_range=(-0.5, 0.5), screenshot=True, filename=str(sctx_png))
+
+      for path in (ctx_png, sctx_png):
+          with Image.open(path) as image:
+              assert image.format == 'PNG', (path, image.format)
+              rgb = np.asarray(image.convert('RGB'), dtype=np.int16)
+          assert rgb.shape[0] >= 200 and rgb.shape[1] >= 400, (path, rgb.shape)
+          background = rgb[0, 0]
+          drawn = np.abs(rgb - background).sum(axis=2) > 30
+          fraction = drawn.mean()
+          assert fraction > 0.05, (path, fraction)
+          print(path.name, rgb.shape, f'drawn={fraction:.3f}')
+      print('ENIGMA-RENDER-OK')
+      PYTHON
+    expected_output_contains: "ENIGMA-RENDER-OK"
+    validate:
+      - output_exists: ${output_dir}/enigma_cortical.png
+      - output_exists: ${output_dir}/enigma_subcortical.png
+
+cleanup:
+  script: |
+    #!/usr/bin/env bash
+    echo "Test outputs preserved in ${output_dir}/"

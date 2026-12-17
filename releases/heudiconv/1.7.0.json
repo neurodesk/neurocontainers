@@ -1,7 +1,7 @@
 {
   "apps": {
     "heudiconv 1.7.0": {
-      "version": "20261204",
+      "version": "20261214",
       "exec": "",
       "apptainer_args": []
     }

@@ -1,7 +1,7 @@
 {
   "apps": {
     "qsmxt_arm64 13.2.0": {
-      "version": "20261211",
+      "version": "20261217",
       "exec": "",
       "apptainer_args": []
     }
