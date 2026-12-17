@@ -43,26 +43,35 @@ https://doi.org/10.3390/jimaging10110262
 
 # Scanner output handling
 
-MuscleMap buffers the incoming image stream before returning anything to the
-scanner. When `sendoriginal` is enabled, all received source images are returned
-first as source-native 2D passthrough images: source protocol, sequence,
-image-type, slice, and per-image numbering fields are preserved while
-series/storage UIDs are refreshed. Scanner partition counters such as
-`Actual3DImagePartNumber` and `AnatomicalPartitionNo` are forced to the returned
-single-partition stream (`0`) instead of copying source partition values. If
+MuscleMap drains the incoming image stream and immediately streams validated
+originals before running inference, so the scanner retains the original images
+even if segmentation fails (except Fat-Fraction images when `composesegmentation`
+is enabled, which are held back as carriers for the composed segmentation).
+When `sendoriginal` is enabled, all received source images are returned first as
+source-native passthrough images with fresh series and SOP UIDs and a distinct
+`SeriesNumberRangeNameUID` per returned contrast group. For multi-partition 3D
+acquisitions (such as 3D VIBE Dixon), source partition counters
+(`Actual3DImagePartNumber`, `Actual3DImaPartNumber`, and
+`AnatomicalPartitionNo`) are preserved instead of flattened to `0`. If
 `sendoriginal` is disabled, non-processed input images are still returned with
 the same source-native passthrough handling.
 
 MuscleMap segmentation images are sent after the source passthrough stream as
-source-geometry 2D masks with fresh series identity, fresh SOP identity,
-`SequenceDescriptionAdditional` set to the segmented source Dixon contrast,
-`Keep_image_geometry = 1`,
-`DataRole = Segmentation`, and `SegmentSourceGeometry = 1`. This matches the
-`openreconi2iexample` 2D + detach + after-originals path when
-`segmentpostprocessingstamp` is disabled. Optional metrics report output follows
-the `openreconi2iexample` metrics path: one standalone explicit-volume derived
-image, preferring `image_series_index = 120` when available, with
-`DataRole = Segmentation`, `Keep_image_geometry = 0`, and no `IceMiniHead`.
+greyscale source-geometry masks windowed over the label range, with fresh
+series and SOP identity, `SequenceDescriptionAdditional` set to the segmented
+source Dixon contrast, `Keep_image_geometry = 1`, `DataRole = Segmentation`,
+`SegmentSourceGeometry = 1`, and `SegmentOutputGeometry = 2d`. Scanner
+post-processing child metadata (`ExamDataRole`, `SegmentPostProcessingChildRole`)
+is omitted so scanner-side post-processing remains attached to the originals
+(matching `openreconi2iexample` `2d_segment_header_originals`). Segmentation
+outputs never request or inherit `LUTFileName`: setting a scanner palette causes
+Siemens DicomWriter to export Enhanced MR with `PALETTE COLOR` and no RGB LUT
+data plus a Presentation State, which View&Go cannot open. Optional metrics
+report output follows the `openreconi2iexample` metrics path: one standalone
+explicit-volume derived image per segmented contrast, preferring
+`image_series_index = 120` when available, with the Dixon contrast label in both
+the series name/grouping and the rendered report title, `DataRole = Segmentation`,
+`Keep_image_geometry = 0`, and no `IceMiniHead`.
 
 ## Composing the segmentation across stations (`composesegmentation`)
 
