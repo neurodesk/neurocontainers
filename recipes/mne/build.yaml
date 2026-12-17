@@ -13,7 +13,7 @@ architectures:
 
 variables:
   mne_version: "1.13.2"
-  vscode_version: "1.150.0"
+  vscode_version: "1.151.0"
   pipeline_commit: "afd7e7647ef3e65cb7dcf6324bfd9e04dde4a60b"
   miniconda_version: py311_25.5.1-0
   vscode_arch:
