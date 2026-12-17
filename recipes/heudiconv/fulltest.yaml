@@ -15,6 +15,8 @@
 
 name: heudiconv
 version: 1.7.0
+upstream_version: "1.7.0"
+dcm2niix_tag: "v1.0.20261029"
 
 required_files:
   - dataset: ds000001
@@ -115,7 +117,7 @@ tests:
   - name: Heudiconv version check
     description: Verify heudiconv binary runs and reports version
     command: heudiconv --version
-    expected_output_contains: "${version}"
+    expected_output_contains: "${upstream_version}"
 
   - name: Heudiconv help
     description: Display heudiconv help message
@@ -149,10 +151,18 @@ tests:
   # DCM2NIIX - VERSION AND HELP
   # ==========================================================================
   - name: dcm2niix version check
-    description: Verify dcm2niix binary runs and reports version
-    command: dcm2niix --version 2>&1
-    expected_exit_code: 3
-    expected_output_contains: "v1.0.20220720"
+    description: Verify bundled dcm2niix runs, matches pinned tag, and includes OpenJPEG and JPEG-LS codecs
+    command: |
+      set +e
+      out="$(dcm2niix --version 2>&1)"
+      rc=$?
+      set -e
+      printf '%s\n' "$out"
+      test "$rc" -eq 3
+      printf '%s\n' "$out" | grep -qi "openjpeg"
+      printf '%s\n' "$out" | grep -qi "jpeg-ls\|charls"
+    expected_exit_code: 0
+    expected_output_contains: "${dcm2niix_tag}"
 
   - name: dcm2niix help
     description: Display dcm2niix help message
@@ -623,6 +633,7 @@ tests:
       np.testing.assert_array_equal(image.affine, [[-1.5, 0, 0, 0], [0, 2, 0, -2], [0, 0, 3, 0], [0, 0, 0, 1]])
       np.testing.assert_array_equal(image.header.get_zooms(), [1.5, 2, 3])
       metadata = json.loads(images[0].with_name('sub-01_T1w.json').read_text())
+      assert metadata['ConversionSoftwareVersion'] == '${dcm2niix_tag}', metadata
       assert metadata['Modality'] == 'MR' and metadata['MagneticFieldStrength'] == 3
       assert metadata['EchoTime'] == 0.01 and metadata['RepetitionTime'] == 1
       assert 'PatientName' not in metadata and 'PatientID' not in metadata

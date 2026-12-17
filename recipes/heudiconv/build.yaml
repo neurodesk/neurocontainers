@@ -3,15 +3,38 @@ version: 1.7.0
 
 copyright:
   - license: Apache-2.0
+    name: HeuDiConv license
     url: https://github.com/nipy/heudiconv/blob/master/LICENSE
+  - license: BSD-2-Clause
+    name: dcm2niix license
+    url: https://github.com/rordenlab/dcm2niix/blob/{{ context.dcm2niix_tag }}/license.txt
 
 architectures:
   - x86_64
   - aarch64
 
+variables:
+  upstream_version: "1.7.0"
+  dcm2niix_tag: "v1.0.20261029"
+
 auto_update:
-  method: pypi
-  package: heudiconv
+  method: sources
+  container_version: heudiconv
+  sources:
+    - id: heudiconv
+      method: pypi
+      package: heudiconv
+      target:
+        variable: upstream_version
+        fulltest_variable: upstream_version
+    - id: dcm2niix
+      method: github_release
+      repo: rordenlab/dcm2niix
+      dependency: true
+      target:
+        variable: dcm2niix_tag
+        value: tag
+        fulltest_variable: dcm2niix_tag
 
 build:
   kind: neurodocker
@@ -22,14 +45,30 @@ build:
   directives:
     - environment:
         DEBIAN_FRONTEND: noninteractive
+        PATH: /opt/dcm2niix-{{ context.dcm2niix_tag }}/bin:$PATH
 
     - install:
         - ca-certificates
         - build-essential
-        - dcm2niix
+        - libopenjp2-7
+        - pigz
 
     - run:
-        - python -m pip install --no-cache-dir heudiconv=={{ context.version }}
+        - apt-get update -qq
+        - apt-get install -y -q --no-install-recommends cmake libopenjp2-7-dev
+        - mkdir -p /tmp/dcm2niix-src/build
+        - tar -xz -C /tmp/dcm2niix-src --strip-components 1 -f {{ get_file("dcm2niix_source") }}
+        - cmake -S /tmp/dcm2niix-src/console -B /tmp/dcm2niix-src/build -DCMAKE_INSTALL_PREFIX=/opt/dcm2niix-{{ context.dcm2niix_tag }} -DUSE_OPENJPEG=ON -DUSE_JPEGLS=ON
+        - cmake --build /tmp/dcm2niix-src/build -j "$(nproc)"
+        - cmake --install /tmp/dcm2niix-src/build
+        - chmod -R a+rX /opt/dcm2niix-{{ context.dcm2niix_tag }}
+        - ln -sf /opt/dcm2niix-{{ context.dcm2niix_tag }}/bin/dcm2niix /usr/local/bin/dcm2niix
+        - rm -rf /tmp/dcm2niix-src
+        - apt-get purge -y --auto-remove cmake libopenjp2-7-dev
+        - rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+
+    - run:
+        - python -m pip install --no-cache-dir heudiconv=={{ context.upstream_version }}
 
     - copy: test.sh /test.sh
 
@@ -40,7 +79,7 @@ deploy:
 readme: |
   ----------------------------------
   ## heudiconv/{{ context.version }} ##
-  heudiconv is a flexible DICOM converter for organizing brain imaging data into structured directory layouts.
+  heudiconv is a flexible DICOM converter for organizing brain imaging data into structured directory layouts. This container bundles `dcm2niix` ({{ context.dcm2niix_tag }}) with OpenJPEG and JPEG-LS support.
 
   Example:
   ```
@@ -61,6 +100,8 @@ readme: |
   ----------------------------------
 
 files:
+  - name: dcm2niix_source
+    url: https://github.com/rordenlab/dcm2niix/archive/refs/tags/{{ context.dcm2niix_tag }}.tar.gz
   - name: test.sh
     contents: heudiconv
 

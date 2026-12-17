@@ -1,6 +1,6 @@
 variables:
   install_version: "latest"
-  upstream_commit: "833acc0ecb3974aba41f6785dfe1fb04626c87bf"
+  upstream_commit: "a3540db776e219d63db3165b06ad6525ed144583"
 
 name: mrtrix3src
 version: latest

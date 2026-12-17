@@ -1,16 +1,18 @@
 name: histo2mri
-version: 0.1.0
+version: 0.2.0
 
 copyright:
   - license: MIT
     url: https://github.com/spittayapong/histo2mri/blob/v{{ context.upstream_version }}/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/BBillot/SynthSeg/blob/master/LICENSE.txt
 
 architectures:
   - x86_64
   - aarch64
 
 variables:
-  upstream_version: "0.1.0"
+  upstream_version: "0.2.0"
   torch_x86_64_version: "2.15.0"
   torch_aarch64_version: "2.15.0"
   torch_version:
@@ -19,6 +21,7 @@ variables:
         condition: arch == "x86_64"
       - value: "{{ context.torch_aarch64_version }}"
         condition: arch == "aarch64"
+  synthseg_model_sha256: "94412cd4ece229cee1ec21ac05d9aa6f084ea7b600303d2e598707d86a9a9b13"
   pytorch_wheel_channel:
     try:
       - value: cu132
@@ -36,7 +39,12 @@ structured_readme:
     with --cleanslide. Runs on CPU; on x86_64, CUDA 13.2 PyTorch is included
     so GPU acceleration is used when started with NVIDIA support and a
     compatible CUDA 13 driver (falling back to CPU otherwise; aarch64 uses CPU
-    PyTorch).
+    PyTorch). A raw T1w head scan can be prepared for registration with the
+    preprocess-mri subcommand or the --preprocess-mri flag: N4 bias
+    correction, a SynthSeg 2.0 brain mask (ONNX Runtime on CPU), masking,
+    crop and, for anisotropic voxels, isotropic resampling. The SynthSeg 2.0
+    model is included and set through HISTO2MRI_SYNTHSEG_MODEL, so no download
+    is needed at runtime.
   example: |
     # Register one section
     histo2mri register \
@@ -50,6 +58,13 @@ structured_readme:
 
     # Clean raw histology with cleanslide first, then register
     histo2mri bids /data/bids /data/derivatives/histo2mri participant --cleanslide
+
+    # Prepare a raw T1w (brain mask, crop) once and check its QC figure
+    histo2mri preprocess-mri --mri sub-01_T1w.nii.gz -o mri/sub-01
+
+    # Prepare each subject's raw T1w, then register to it
+    histo2mri bids /data/bids /data/derivatives/histo2mri participant \
+      --cleanslide --preprocess-mri
   documentation: https://github.com/spittayapong/histo2mri
   citation: |-
     Pittayapong S, Bachratá B, Erber I, Endmayr V, Menard C, Bogner W,
@@ -86,6 +101,11 @@ auto_update:
         fulltest_variable: torch_aarch64_version
 
 files:
+  # SynthSeg 2.0 model used by histo2mri's MRI preprocessing: the same file and
+  # SHA-256 as histo2mri/synthseg.py (MODEL_URL, MODEL_SHA256) at this release.
+  - name: synthseg-2.0.onnx
+    url: https://huggingface.co/datasets/neurodeskorg/webapps/resolve/356a4adbce52cf9052d61ef90b14ba263e7c25e9/synthseg/models/synthseg-2.0.onnx
+    sha256: "{{ context.synthseg_model_sha256 }}"
   - name: histo2mri-wrapper
     executable: true
     contents: |-
@@ -214,6 +234,7 @@ build:
     - environment:
         PYTHONNOUSERSITE: "1"
         MPLBACKEND: Agg
+        HISTO2MRI_SYNTHSEG_MODEL: /opt/histo2mri/models/synthseg-2.0.onnx
         PATH: /usr/local/bin:/opt/histo2mri/venv/bin:$PATH
 
     - install:
@@ -228,13 +249,21 @@ build:
     # uses CPU wheels instead of pulling CUDA libraries from PyPI.
     # The [cleanslide] extra pulls the cleanslide tag histo2mri pins in its
     # pyproject.toml, so both CLIs come from one tested pair of versions.
+    # The [mri] extra (onnxruntime, nibabel) runs the optional MRI
+    # preprocessing; the SynthSeg model it needs is baked in, checked against
+    # its SHA-256 and world-readable, so runs without a home or network work.
     - run:
         - python3 -m venv /opt/histo2mri/venv
         - /opt/histo2mri/venv/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/{{ context.pytorch_wheel_channel }} "torch=={{ context.torch_version }}+{{ context.pytorch_wheel_channel }}"
         - printf 'torch==%s+%s\n' "{{ context.torch_version }}" "{{ context.pytorch_wheel_channel }}" > /tmp/torch-constraints.txt
         - git clone --branch v{{ context.upstream_version }} --depth 1 https://github.com/spittayapong/histo2mri.git /opt/histo2mri-src
-        - /opt/histo2mri/venv/bin/pip install --no-cache-dir -c /tmp/torch-constraints.txt "/opt/histo2mri-src[cleanslide]"
+        - /opt/histo2mri/venv/bin/pip install --no-cache-dir -c /tmp/torch-constraints.txt "/opt/histo2mri-src[cleanslide,mri]"
         - /opt/histo2mri/venv/bin/pip check
+        - mkdir -p /opt/histo2mri/models
+        - cp {{ get_file("synthseg-2.0.onnx") }} /opt/histo2mri/models/synthseg-2.0.onnx
+        - echo "{{ context.synthseg_model_sha256 }}  /opt/histo2mri/models/synthseg-2.0.onnx" | sha256sum -c -
+        - chmod 0755 /opt/histo2mri/models
+        - chmod 0644 /opt/histo2mri/models/synthseg-2.0.onnx
         - install -m 0755 {{ get_file("histo2mri-wrapper") }} /usr/local/bin/histo2mri
         - ln -sf histo2mri /usr/local/bin/cleanslide
         - rm -rf /opt/histo2mri-src /tmp/torch-constraints.txt /root/.cache/pip

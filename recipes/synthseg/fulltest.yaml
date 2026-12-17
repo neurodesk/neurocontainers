@@ -409,7 +409,7 @@ tests:
     expected_output_contains: Glasser native registration ok
 
   - name: MRD stream preserves base and selected parcellation products
-    description: Exercise all choices and scanner headers with cached real maps, originals and reformats.
+    description: Exercise all choices and scanner headers with cached real maps and originals.
     command: |
       PYTHONPATH=/opt/code/python-ismrmrd-server python /opt/code/python-ismrmrd-server/verify_products.py \
         "${t1w}" ${output_dir}/synthseg
