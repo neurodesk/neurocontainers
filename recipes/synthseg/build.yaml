@@ -1,7 +1,7 @@
 name: synthseg
 # Container releases advance independently of the pinned FreeSurfer software
 # and trained weights in upstream_version.
-version: "8.2.0"
+version: "8.3.0"
 
 copyright:
   - license: other-open
@@ -40,12 +40,12 @@ variables:
   openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
-  openrecon_ismrmrd_version: "1.14.2"
-  upstream_version: 8.2.0
+  openrecon_ismrmrd_version: "1.15.0"
+  upstream_version: "8.3.0"
   freesurfer_raw_url: https://raw.githubusercontent.com/freesurfer/freesurfer/v{{ context.upstream_version }}
   freesurfer_annex_url: https://surfer.nmr.mgh.harvard.edu/pub/dist/freesurfer/repo/annex.git/annex/objects
   synthseg_home: /opt/freesurfer-synthseg
-  synthseg_1_0_url: https://raw.githubusercontent.com/freesurfer/freesurfer/v8.2.0/mri_synthseg/synthseg_1.0.h5
+  synthseg_1_0_url: "https://raw.githubusercontent.com/freesurfer/freesurfer/v8.3.0/mri_synthseg/synthseg_1.0.h5"
   synthseg_1_0_sha256: 7d2e32d298fe38dc51ea38e6a8e8fc5c665d56b63cddb409e8b199535f8b5298
   synthseg_2_0_url: https://surfer.nmr.mgh.harvard.edu/pub/dist/freesurfer/repo/annex.git/annex/objects/bee/241/SHA256E-s53079152--f190bfd742f450ef3ca2c9df9ed4d2e0232b3a74471da5e51b7770bacdf80c3e.0.h5/SHA256E-s53079152--f190bfd742f450ef3ca2c9df9ed4d2e0232b3a74471da5e51b7770bacdf80c3e.0.h5
   synthseg_2_0_sha256: f190bfd742f450ef3ca2c9df9ed4d2e0232b3a74471da5e51b7770bacdf80c3e
@@ -318,8 +318,8 @@ files:
     filename: brainquant_norms_7t_normal.json
 
   - name: mri_synthseg
-    url: "https://raw.githubusercontent.com/freesurfer/freesurfer/v8.2.0/mri_synthseg/mri_synthseg"
-    sha256: f3c182cd100721e8ae4ae4e0661b6ac3c45e80453f716d668d53ca0fe189279b
+    url: "https://raw.githubusercontent.com/freesurfer/freesurfer/v8.3.0/mri_synthseg/mri_synthseg"
+    sha256: "8195fd044b369cb8ed3981e3dcaf30b78fde045e0489f85c085eeeb40b0be1ae"
   - name: FreeSurferColorLUT
     url: "{{ context.freesurfer_raw_url }}/distribution/FreeSurferColorLUT.txt"
 
