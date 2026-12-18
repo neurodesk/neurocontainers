@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "meganorm 0.2.3": {
+      "version": "20261218",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "electrophysiology",
+    "statistics",
+    "machine learning"
+  ]
+}
