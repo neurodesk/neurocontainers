@@ -702,6 +702,52 @@ class WhiteMatterLesionsOpenReconTests(unittest.TestCase):
         self.assertEqual(connection.image_batches, [])
         self.assertIn("FLAMeS failed", connection.logs[-1][1])
 
+    def test_flames_error_prefers_fatal_error_and_names_signals(self):
+        oom_stderr = (
+            "<--- Last few GCs --->\n"
+            "FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n"
+            "----- Native stack trace -----\n"
+            " 1: 0xe40d24 node::OOMErrorHandler [/opt/flames/runtime/node]\n"
+            " 8: 0x1cc69b1 [/opt/flames/runtime/node]\n"
+        )
+        oom_message = wml._format_flames_error(-6, oom_stderr)
+        self.assertIn("SIGABRT", oom_message)
+        self.assertIn("FATAL ERROR: Ineffective mark-compacts near heap limit", oom_message)
+        self.assertNotIn("0x1cc69b1", oom_message)
+
+        sigkill_message = wml._format_flames_error(-9, "")
+        self.assertIn("SIGKILL", sigkill_message)
+        self.assertIn("no message", sigkill_message)
+
+    def test_temporary_input_nifti_is_removed_after_flames_runs(self):
+        seen_inputs = []
+        fake = FakeFlames()
+
+        def tracking_flames(input_path, output_dir, model, skull_stripped, *, use_gpu=False):
+            seen_inputs.append(input_path)
+            self.assertTrue(input_path.exists())
+            return fake(input_path, output_dir, model, skull_stripped, use_gpu=use_gpu)
+
+        connection = RecordingConnection(nifti_to_mrd_images(phantom(), oblique_affine()))
+        with mock.patch.object(wml, "run_flames", tracking_flames):
+            wml.process(connection, {"parameters": {"sendoriginal": False}}, None)
+        self.assertEqual(len(seen_inputs), 1)
+        self.assertFalse(seen_inputs[0].exists())
+        self.assertTrue((seen_inputs[0].parent / "flames").is_dir())
+
+        failed_inputs = []
+
+        def failing_flames(input_path, *args, **kwargs):
+            failed_inputs.append(input_path)
+            self.assertTrue(input_path.exists())
+            raise RuntimeError("boom")
+
+        connection2 = RecordingConnection(nifti_to_mrd_images(phantom(), oblique_affine()))
+        with mock.patch.object(wml, "run_flames", failing_flames):
+            wml.process(connection2, {"parameters": {"sendoriginal": False}}, None)
+        self.assertEqual(len(failed_inputs), 1)
+        self.assertFalse(failed_inputs[0].exists())
+
     @unittest.skipUnless(
         os.environ.get("WHITEMATTERLESIONS_TEST_FLAIR"), "no FLAIR NIfTI supplied"
     )

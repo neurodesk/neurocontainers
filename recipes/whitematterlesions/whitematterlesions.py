@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import traceback
 import uuid
@@ -88,6 +89,21 @@ def _gpu_timeout_seconds(model: str) -> float:
     return float(GPU_TIMEOUT_SECONDS.get(model, 600))
 
 
+def _format_flames_error(returncode: int, stderr: str) -> str:
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    detail = next(
+        (line for line in reversed(lines) if "fatal error:" in line.lower()),
+        lines[-1] if lines else "no message",
+    )
+    if returncode < 0:
+        try:
+            sig = signal.Signals(-returncode).name
+        except ValueError:
+            sig = f"signal {-returncode}"
+        return f"flames terminated by {sig} (status {returncode}): {detail}"
+    return f"flames exited with status {returncode}: {detail}"
+
+
 def _run_flames_command(
     command: list[str],
     input_path: Path,
@@ -102,10 +118,8 @@ def _run_flames_command(
     for line in completed.stderr.splitlines():
         logging.info("flames: %s", line)
     if completed.returncode != 0:
-        lines = completed.stderr.strip().splitlines()
         raise _FlamesCommandError(
-            f"flames exited with status {completed.returncode}: "
-            f"{lines[-1] if lines else 'no message'}",
+            _format_flames_error(completed.returncode, completed.stderr),
             returncode=completed.returncode,
         )
     stdout_lines = completed.stdout.strip().splitlines()
@@ -559,8 +573,15 @@ def lesion_metrics(mask: np.ndarray, affine: np.ndarray) -> list[LesionMetric]:
     labels, count = ndimage.label(mask, structure=np.ones((3, 3, 3)))
     if count == 0:
         return []
-    voxels = np.bincount(labels.ravel())[1:]
-    centroids = ndimage.center_of_mass(mask, labels, range(1, count + 1))
+    coords = np.nonzero(labels)
+    lesion_ids = labels[coords]
+    voxels = np.bincount(lesion_ids, minlength=count + 1)[1:]
+    centroids = np.column_stack(
+        [
+            np.bincount(lesion_ids, weights=axis, minlength=count + 1)[1:] / voxels
+            for axis in coords
+        ]
+    )
     ras = nib.affines.apply_affine(affine, centroids)
     voxel_ml = abs(np.linalg.det(affine[:3, :3])) / 1000
     return [
@@ -790,16 +811,19 @@ def process(connection, config, metadata):
         for source_series_index, ordered, volume_xyz, affine in volumes:
             run_dir = WORKSPACE / f"series-{source_series_index}-{uuid.uuid4().hex}"
             run_dir.mkdir(parents=True)
-            input_path = run_dir / "flair.nii.gz"
+            input_path = run_dir / "flair.nii"
             nifti = nib.Nifti1Image(volume_xyz, affine)
             nifti.header.set_xyzt_units(xyz="mm")
             nifti.set_qform(affine, code=1)
             nifti.set_sform(affine, code=1)
             nib.save(nifti, str(input_path))
 
-            result = run_flames(
-                input_path, run_dir / "flames", model, skull_stripped, use_gpu=use_gpu
-            )
+            try:
+                result = run_flames(
+                    input_path, run_dir / "flames", model, skull_stripped, use_gpu=use_gpu
+                )
+            finally:
+                input_path.unlink(missing_ok=True)
             execution_provider = str(result.provenance.get("executionProvider", "cpu"))
             fallback_reason = result.provenance.get("gpuFallbackReason")
             if fallback_reason:
