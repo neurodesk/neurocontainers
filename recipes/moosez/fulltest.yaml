@@ -17,27 +17,27 @@ tests:
     command: test -s /opt/moosez/share/licenses/LICENSE.txt && grep -q "Apache License" /opt/moosez/share/licenses/LICENSE.txt && echo "license ok"
     expected_output_contains: "license ok"
 
-  - name: Custom nnU-Net trainers pre-installed
-    description: Verify MOOSE custom trainers are pre-installed inside nnunetv2 and runtime check is read-only safe.
+  - name: Streaming predictor and nnU-Net v2 integration
+    description: Verify MOOSE streaming predictor and nnU-Net v2 streaming API are available without writing to HOME.
     command: |
       HOME=/sys python - <<'PYTEST'
-      from moosez.nnUNet_custom_trainer.utility import add_custom_trainers_to_local_nnunetv2
-      from nnunetv2.training.nnUNetTrainer.variants.MOOSE_custom_trainers import (
-          nnUNetTrainer_2000_epochs_DA5NoMirroring,
-      )
+      from moosez import MoosePredictor, streaming
+      from nnunetv2.imageio.reader_writer_registry import recursive_find_reader_writer_by_name
+      from nnunetv2.inference.predict_streaming import nnUNetPredictorStreaming
 
-      status = add_custom_trainers_to_local_nnunetv2()
-      assert "Custom trainer already installed" in status, status
-      assert nnUNetTrainer_2000_epochs_DA5NoMirroring is not None
-      print("custom trainers ok:", status)
+      assert hasattr(nnUNetPredictorStreaming, "initialize_from_folder_base_trainer")
+      assert recursive_find_reader_writer_by_name("SimpleITKIOWithReorient") is not None
+      assert MoosePredictor is streaming.MoosePredictor
+      print("streaming predictor ok:", MoosePredictor.__name__)
       PYTEST
-    expected_output_contains: "custom trainers ok:"
+    expected_output_contains: "streaming predictor ok:"
 
   - name: CLI help works without HOME
     description: Verify moosez --help runs cleanly with an unwritable HOME and lists clinical and preclinical models.
     command: |
       set -eu
       help_out="$(HOME=/sys moosez --help)"
+      printf '%s\n' "$help_out" | grep -q "clin_ct_anatomy"
       printf '%s\n' "$help_out" | grep -q "clin_ct_organs"
       printf '%s\n' "$help_out" | grep -q "clin_pt_fdg_brain_v1"
       printf '%s\n' "$help_out" | grep -q "preclin_mr_all"
@@ -53,6 +53,7 @@ tests:
 
       available = set(models.AVAILABLE_MODELS)
       required = {
+          "clin_ct_anatomy",
           "clin_ct_organs",
           "clin_ct_body",
           "clin_pt_fdg_brain_v1",
@@ -66,10 +67,11 @@ tests:
       PYTEST
     expected_output_contains: "models ok:"
 
-  - name: Read-only runtime caches, MOOSEZ_MODELS_DIR override, and NIfTI pipeline
-    description: Verify read-only HOME=/sys execution, private default cache, MOOSEZ_MODELS_DIR override, device check, core imports, and NIfTI image processing in a temp dir.
+  - name: Read-only runtime caches, model directory overrides, and NIfTI streaming pipeline
+    description: Verify read-only HOME=/sys execution, private default cache, MOOSE_MODELS_DIR and MOOSEZ_MODELS_DIR overrides, device check, core imports, and NIfTI streaming utilities in a temp dir.
     command: |
-      env -u MOOSEZ_MODELS_DIR -u MPLCONFIGDIR -u XDG_CACHE_HOME -u TORCH_HOME HOME=/sys python - <<'PYTEST'
+      env -u MOOSE_MODELS_DIR -u MOOSEZ_MODELS_DIR -u MPLCONFIGDIR -u XDG_CACHE_HOME -u TORCH_HOME HOME=/sys python - <<'PYTEST'
+      import inspect
       import os
       import shutil
       import stat
@@ -84,8 +86,7 @@ tests:
       import SimpleITK as sitk
       import torch
 
-      from moosez import file_utilities, image_processing, models, system
-      from moosez.nnUNet_custom_trainer.utility import add_custom_trainers_to_local_nnunetv2
+      from moosez import file_utilities, image_processing, models, streaming, system
 
       assert shutil.which("dcm2niix"), "dcm2niix not found on PATH"
 
@@ -99,37 +100,34 @@ tests:
           assert val.startswith(str(cache) + "/"), f"{env_var}={val!r}"
       assert "site-packages" not in system.MODELS_DIRECTORY_PATH, system.MODELS_DIRECTORY_PATH
       assert system.MODELS_DIRECTORY_PATH.endswith("models/nnunet_trained_models"), system.MODELS_DIRECTORY_PATH
+      assert inspect.signature(models.Model.__init__).parameters["base_directory"].default is None
 
-      # Verify MOOSEZ_MODELS_DIR override propagates cleanly to system, Model defaults,
-      # and moosez -md path logic (including when the directory already contains Dataset*).
+      # Verify MOOSEZ_MODELS_DIR (legacy normalized) and MOOSE_MODELS_DIR (upstream direct) overrides.
       with tempfile.TemporaryDirectory(prefix="moosez-test-") as tmp:
           custom_models = Path(tmp) / "custom_models"
           (custom_models / "Dataset123_Organs").mkdir(parents=True)
           expected_models = str(custom_models / "models" / "nnunet_trained_models")
-          check_code = (
-              "import inspect, os; from moosez import models, system; "
-              "default_dir = inspect.signature(models.Model.__init__).parameters['base_directory'].default; "
-              "assert system.MODELS_DIRECTORY_PATH == default_dir; "
-              "p = system.MODELS_DIRECTORY_PATH; "
-              "assert os.path.basename(p) == 'nnunet_trained_models' and os.path.basename(os.path.dirname(p)) == 'models', p; "
-              "print(p)"
-          )
+          check_code = "from moosez import system; print(system.MODELS_DIRECTORY_PATH)"
           for override_val in (
               str(custom_models),
               str(custom_models / "models"),
               expected_models,
           ):
-              env = {**os.environ, "HOME": "/sys", "MOOSEZ_MODELS_DIR": override_val}
+              env = {k: v for k, v in os.environ.items() if k != "MOOSE_MODELS_DIR"}
+              env.update({"HOME": "/sys", "MOOSEZ_MODELS_DIR": override_val})
               out = subprocess.check_output([sys.executable, "-c", check_code], env=env, text=True).strip()
               assert out == expected_models, f"{override_val}: {out} != {expected_models}"
 
-          # Verify custom trainer check and accelerator detection without writing to site-packages or HOME.
-          trainer_status = add_custom_trainers_to_local_nnunetv2()
-          assert "Custom trainer already installed" in trainer_status, trainer_status
+          env_upstream = {k: v for k, v in os.environ.items() if k != "MOOSEZ_MODELS_DIR"}
+          env_upstream.update({"HOME": "/sys", "MOOSE_MODELS_DIR": str(custom_models)})
+          out_upstream = subprocess.check_output([sys.executable, "-c", check_code], env=env_upstream, text=True).strip()
+          assert out_upstream == str(custom_models), f"MOOSE_MODELS_DIR: {out_upstream} != {custom_models}"
+
+          # Verify accelerator detection without writing to site-packages or HOME.
           accel, _ = system.check_device()
           assert accel in {"cpu", "cuda", "mps"}, accel
 
-          # Exercise NIfTI I/O, orientation, chunking, resampling, and subject directory helpers.
+          # Exercise NIfTI I/O, orientation via streaming reader/writer, cubic resampling, label utilities, and subject dirs.
           subject_dir = Path(tmp) / "sub01"
           subject_dir.mkdir()
           arr = np.zeros((16, 16, 16), dtype=np.float32)
@@ -144,22 +142,29 @@ tests:
           img = image_processing.image_read(str(nifti_path))
           orient = image_processing.image_get_orientation_code(img)
           assert len(orient) == 3, orient
-          reoriented = image_processing.image_reorient(img, "RAS")
-          assert image_processing.image_get_orientation_code(reoriented) == "RAS"
+          grid = image_processing.nifti_grid(str(nifti_path), img)
+          assert grid is not None
 
-          resampled = image_processing.ImageResampler.resample_image_SimpleITK_DASK_array(
-              reoriented, "linear", output_spacing_zyx=(2.0, 2.0, 2.0)
-          )
-          assert resampled.shape == (16, 16, 16), resampled.shape
+          case_arr, case_props = streaming.image_to_case(img, "SimpleITKIOWithReorient", orientation="RAS")
+          assert case_arr.shape == (1, 16, 16, 16), case_arr.shape
+          resampled = streaming.resample_cubic(case_arr, (8, 8, 8))
+          assert resampled.shape == (1, 8, 8, 8), resampled.shape
 
-          vol_4d = resampled[None, ...]
-          splits = image_processing.ImageChunker.determine_splits(vol_4d)
-          chunks, locs = image_processing.ImageChunker.array_to_chunks(vol_4d, splits, (0, 2, 2, 2))
-          rebuilt = image_processing.ImageChunker.chunks_to_array(chunks, locs, vol_4d.shape)
-          assert rebuilt.shape == vol_4d.shape and np.allclose(rebuilt, vol_4d)
+          seg_arr = (case_arr[0] > 50.0).astype(np.uint8)
+          slab = streaming.label_slab(seg_arr, [1], largest_component=True)
+          assert slab == (4, 12), slab
+
+          restored_img = streaming.case_to_image(seg_arr, case_props, "SimpleITKIOWithReorient")
+          counts = image_processing.label_voxel_counts(restored_img)
+          assert counts == {1: 8 * 8 * 8}, counts
+
+          out_label_path = subject_dir / "seg_out.nii.gz"
+          image_processing.write_label_map(restored_img, str(out_label_path), grid)
+          assert out_label_path.is_file()
 
           moose_dir, seg_dir, stats_dir = file_utilities.moose_folder_structure(str(subject_dir))
-          assert Path(moose_dir).is_dir() and Path(seg_dir).is_dir() and Path(stats_dir).is_dir()
+          assert Path(moose_dir).is_dir() and Path(seg_dir).is_dir()
+          assert Path(stats_dir).parent == Path(moose_dir)
 
       print(f"read-only runtime and pipeline ok: accel={accel} torch={torch.__version__} sitk={sitk.Version_VersionString()} nnunetv2={nnunetv2.__name__}")
       PYTEST

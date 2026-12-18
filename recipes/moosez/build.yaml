@@ -40,11 +40,9 @@ build:
         - python3 -m venv /opt/moosez/venv
         - /opt/moosez/venv/bin/python -m pip install --no-cache-dir --upgrade pip setuptools wheel
         - /opt/moosez/venv/bin/python -m pip install --no-cache-dir "moosez=={{ context.version }}"
-        # Pre-install MOOSE custom nnU-Net v2 trainers into site-packages at build time
-        # so runtime execution on read-only Apptainer images does not attempt writes.
-        - /opt/moosez/venv/bin/python -c "from moosez.nnUNet_custom_trainer.utility import add_custom_trainers_to_local_nnunetv2; msg = add_custom_trainers_to_local_nnunetv2(); print(msg); assert 'Custom trainer added to' in msg or 'already installed' in msg, msg"
-        - /opt/moosez/venv/bin/python -c "from nnunetv2.training.nnUNetTrainer.variants.MOOSE_custom_trainers import nnUNetTrainer_2000_epochs_DA5NoMirroring; print('Verified trainer:', nnUNetTrainer_2000_epochs_DA5NoMirroring.__name__)"
-        # Redirect MODELS_DIRECTORY_PATH away from read-only site-packages to MOOSEZ_MODELS_DIR
+        # Verify streaming predictor and nnU-Net v2 integration at build time.
+        - /opt/moosez/venv/bin/python -c "from moosez import MoosePredictor, streaming; from nnunetv2.inference.predict_streaming import nnUNetPredictorStreaming; assert hasattr(nnUNetPredictorStreaming, 'initialize_from_folder_base_trainer'); print('Verified streaming predictor:', MoosePredictor.__name__)"
+        # Redirect MODELS_DIRECTORY_PATH away from read-only site-packages to MOOSE_MODELS_DIR / MOOSEZ_MODELS_DIR
         # (falling back to a per-UID private /tmp/moosez-<uid>/models/nnunet_trained_models).
         - SYSMOD="$(/opt/moosez/venv/bin/python -c 'import pathlib, moosez.system as s; print(pathlib.Path(s.__file__))')"
         - test -f "${SYSMOD}"
@@ -78,6 +76,10 @@ files:
       def _neurocontainers_resolve_models_dir() -> str:
           import stat as _stat
           from pathlib import Path as _Path
+
+          upstream_override = os.environ.get("MOOSE_MODELS_DIR", "").strip()
+          if upstream_override:
+              return os.path.abspath(upstream_override)
 
           override = os.environ.get("MOOSEZ_MODELS_DIR", "").strip()
           if override:
@@ -174,15 +176,14 @@ structured_readme:
     moosez -d /path/to/subjects_dir -m clin_ct_organs
   documentation: |-
     This container installs `moosez` {{ context.version }} with PyTorch,
-    nnU-Net v2, SimpleITK, nibabel, and dcm2niix in `/opt/moosez/venv`, with
-    MOOSE's custom nnU-Net trainers pre-installed at build time for read-only
-    container compatibility.
+    nnU-Net v2 streaming inference, SimpleITK, nibabel, and dcm2niix in
+    `/opt/moosez/venv`.
 
     Model weights are not baked into the image and are downloaded on demand.
     By default, models and runtime caches are stored in a private per-user
-    directory `/tmp/moosez-<uid>`. Set `MOOSEZ_MODELS_DIR` to a writable
-    persistent directory to retain downloaded models across runs (both
-    `moosez -md` and inference resolve `<MOOSEZ_MODELS_DIR>/models/nnunet_trained_models`),
+    directory `/tmp/moosez-<uid>`. Set `MOOSE_MODELS_DIR` (upstream direct
+    cache path) or `MOOSEZ_MODELS_DIR` (resolves `<MOOSEZ_MODELS_DIR>/models/nnunet_trained_models`)
+    to a writable persistent directory to retain downloaded models across runs,
     or pre-fetch models with `moosez -md <model_name> -md-out <directory>`.
     For ENHANCE 1.6k training-data downloads without a writable `$HOME`, pass
     `moosez -dtd -dd <writable-directory>`.
@@ -205,12 +206,13 @@ readme: |
 
   ### Available Model Families
 
-  - **Clinical CT, PET, and MR models**: whole-body CT organ, lung, rib, muscle,
-    vertebrae, peripheral bone, cardiac, digestive, body-composition, dental,
-    face, PUMA, and ALPACA models (e.g., `clin_ct_organs`, `clin_ct_body`,
-    `clin_ct_lungs`, `clin_ct_cardiac`, `clin_ct_body_composition`,
-    `clin_ct_fast_organs`), FDG-PET brain and face models (`clin_pt_fdg_brain_v1`,
-    `clin_pt_fdg_face`), and clinical MR models (`clin_mr_FVM`).
+  - **Clinical CT, PET, and MR models**: whole-body CT anatomy (`clin_ct_anatomy`),
+    organ, lung, rib, muscle, vertebrae, peripheral bone, cardiac, digestive,
+    body-composition, dental, face, PUMA, and ALPACA models (e.g., `clin_ct_anatomy`,
+    `clin_ct_organs`, `clin_ct_body`, `clin_ct_lungs`, `clin_ct_cardiac`,
+    `clin_ct_body_composition`, `clin_ct_fast_organs`), FDG-PET brain and face
+    models (`clin_pt_fdg_brain_v1`, `clin_pt_fdg_face`), and clinical MR models
+    (`clin_mr_FVM`).
   - **Preclinical imaging models**: preclinical CT leg-muscle segmentation
     (`preclin_ct_legs`: right and left leg muscles) and preclinical whole-body
     multi-organ MR segmentation (`preclin_mr_all`: 21 anatomical structures
@@ -225,9 +227,10 @@ readme: |
   and runtime caches (`MPLCONFIGDIR`, `XDG_CACHE_HOME`, `TORCH_HOME`) to a
   private per-user directory `/tmp/moosez-<uid>` by default.
 
-  To keep downloaded model weights across sessions, set `MOOSEZ_MODELS_DIR` to
-  a writable persistent directory (both `moosez -md` and inference resolve
-  `<MOOSEZ_MODELS_DIR>/models/nnunet_trained_models`):
+  To keep downloaded model weights across sessions, set `MOOSE_MODELS_DIR`
+  (upstream direct cache directory) or `MOOSEZ_MODELS_DIR` (resolves
+  `<MOOSEZ_MODELS_DIR>/models/nnunet_trained_models`) to a writable persistent
+  directory:
 
   ```bash
   export MOOSEZ_MODELS_DIR=/path/to/persistent/moosez_models
