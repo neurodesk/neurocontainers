@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "whitematterlesions 0.6.20261218": {
+      "version": "20261218",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "machine learning"
+  ]
+}
