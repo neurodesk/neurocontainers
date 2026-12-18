@@ -1,5 +1,5 @@
 name: meganorm
-version: 0.2.2
+version: "0.2.3"
 
 description: MEGaNorm extracts EEG/MEG-derived phenotypes with MNE-Python and fits normative models over them with PCNToolkit.
 
@@ -16,8 +16,8 @@ variables:
   # Upstream requires python >= 3.12 (setup.py). Ubuntu 24.04 ships 3.12 as its
   # system python, so no conda/deadsnakes layer is needed here.
   python_package: python3.12
-  meganorm_version: "0.2.2"
-  picard_version: "0.8.2"
+  meganorm_version: "0.2.3"
+  picard_version: "0.8.3"
 
 auto_update:
   method: sources
