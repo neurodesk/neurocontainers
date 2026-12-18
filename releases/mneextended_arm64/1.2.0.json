@@ -1,7 +1,7 @@
 {
   "apps": {
     "mneextended_arm64 1.2.0": {
-      "version": "20261215",
+      "version": "20261218",
       "exec": "",
       "apptainer_args": []
     }
