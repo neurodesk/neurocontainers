@@ -1,5 +1,5 @@
 name: meganorm
-version: 0.2.2
+version: "0.2.3"
 
 description: MEGaNorm extracts EEG/MEG-derived phenotypes with MNE-Python and fits normative models over them with PCNToolkit.
 
@@ -16,8 +16,8 @@ variables:
   # Upstream requires python >= 3.12 (setup.py). Ubuntu 24.04 ships 3.12 as its
   # system python, so no conda/deadsnakes layer is needed here.
   python_package: python3.12
-  meganorm_version: "0.2.2"
-  picard_version: "0.8.2"
+  meganorm_version: "0.2.3"
+  picard_version: "0.8.3"
 
 auto_update:
   method: sources
@@ -92,7 +92,7 @@ build:
         # first use: the heavy optional stack (onnxruntime, pcntoolkit) is what
         # tends to go missing, and it is imported lazily at run time.
         - . "${MEGANORM_VENV}/bin/activate" && python -c "import importlib.metadata as md; import meganorm, mne, mne_bids, mne_icalabel, pcntoolkit, onnxruntime, picard; print('meganorm', md.version('meganorm'))"
-        # Keep the compatibility fixes still needed in 0.2.2. Runtime tests
+        # Keep the compatibility fixes still needed in 0.2.3. Runtime tests
         # check complete band definitions, usable defaults and empty-output errors.
         - . "${MEGANORM_VENV}/bin/activate" && python {{ get_file("fix_working_defaults") }}
         # Assert on the model itself, not on the patch having run: these are
@@ -134,7 +134,7 @@ build:
 files:
   - name: fix_working_defaults
     contents: |
-      """Apply the remaining container compatibility fixes for MEGaNorm 0.2.2.
+      """Apply the remaining container compatibility fixes for MEGaNorm 0.2.3.
 
       Upstream removed GEDAI, corrected the EEG flat threshold, creates output
       folders, and fits extended Infomax for ICLabel. Those older patches are no
@@ -177,10 +177,17 @@ files:
                   '        "Theta": (-2, 3),\n',
               ),
               (
-                  '    rereference_method: Literal["average", "REST", None] = "average"\n',
-                  '    rereference_method: Optional[Literal["average", "REST", "None"]] = (\n'
-                  '        "average"\n'
-                  '    )\n',
+                  '            if values.get("rereference_method", "average") not in (\n'
+                  '                "average",\n'
+                  '                "REST",\n'
+                  '                None,\n'
+                  '            ):\n',
+                  '            if values.get("rereference_method", "average") not in (\n'
+                  '                "average",\n'
+                  '                "REST",\n'
+                  '                "None",\n'
+                  '                None,\n'
+                  '            ):\n',
               ),
               (
                   '    ica_method : {"fastica", "infomax", "picard"}, default="fastica"\n',
@@ -582,7 +589,7 @@ readme: |-
 
   A run that discards every channel raises instead of writing an empty feature
   table and exiting 0. Absolute band powers and band ratios retain the natural
-  logarithmic units published in MEGaNorm 0.2.2. `rereference_method` accepts
+  logarithmic units published in MEGaNorm. `rereference_method` accepts
   JSON `null` and the string `"None"`. `meganorm.__version__` matches the
   installed package.
 
