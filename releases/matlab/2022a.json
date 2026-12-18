@@ -1,16 +1,13 @@
 {
   "apps": {
     "matlab 2022a": {
-      "version": "20231207",
-      "exec": ""
-    },
-    "matlabGUI-matlab 2022a": {
-      "version": "20231207",
-      "exec": "matlab"
+      "version": "20261218",
+      "exec": "",
+      "apptainer_args": []
     }
   },
   "categories": [
     "programming",
-    "visualization"
+    "machine learning"
   ]
 }
