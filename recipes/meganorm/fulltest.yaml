@@ -113,23 +113,26 @@ tests:
       from meganorm.utils.IO import Config
       assert Config(rereference_method=None).rereference_method is None
       assert Config(rereference_method='None').rereference_method == 'None'
+      assert Config(analysis_type='erp', which_sensor='eeg', rereference_method=('M1', 'M2')).rereference_method == ('M1', 'M2')
       print('none-accepted')
       "
     expected_output_contains: "none-accepted"
 
   - name: band powers and ratios retain the upstream logarithmic scale
-    description: Container compatibility patches must preserve the natural logarithmic units published in 0.2.2.
+    description: Container compatibility patches must preserve the natural logarithmic units and EPS floor published in 0.2.3.
     command: |
       meganorm-python -c "
       import numpy as np
-      from meganorm.src.featureExtraction import abs_canonical_power, abs_individual_power, band_power_ratio
+      from meganorm.src.featureExtraction import EPS, abs_canonical_power, abs_individual_power, band_power_ratio
       freqs = np.array([1., 2., 3., 4.])
       psd = np.array([2., 2., 4., 4.])
       assert np.isclose(abs_canonical_power(psd, freqs, 1, 2), np.log(2.))
       assert np.isclose(abs_individual_power(psd, freqs, [(1.5, 2., 1.)], {'Delta': (-0.5, 0.5)}, 'Delta'), np.log(2.))
       assert np.isclose(band_power_ratio(psd, freqs, 1, 2, 3, 4), np.log(0.5))
-      assert np.isnan(abs_canonical_power(np.zeros(4), freqs, 1, 2))
-      assert np.isnan(band_power_ratio(np.zeros(4), freqs, 1, 2, 3, 4))
+      assert np.isclose(abs_canonical_power(np.zeros(4), freqs, 1, 2), np.log(EPS))
+      assert np.isclose(band_power_ratio(np.zeros(4), freqs, 1, 2, 3, 4), 0.0)
+      assert np.isnan(abs_canonical_power(np.full(4, np.nan), freqs, 1, 2))
+      assert np.isnan(band_power_ratio(np.full(4, np.nan), freqs, 1, 2, 3, 4))
       print('log-power-ok')
       "
     expected_output_contains: "log-power-ok"
