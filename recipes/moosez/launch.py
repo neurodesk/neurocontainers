@@ -25,8 +25,11 @@ def _ensure_private_cache_dir() -> Path:
 
 
 cache_dir = None
+if not os.environ.get("MOOSE_MODELS_DIR") and not os.environ.get("MOOSEZ_MODELS_DIR"):
+    cache_dir = _ensure_private_cache_dir()
+    os.environ["MOOSEZ_MODELS_DIR"] = str(cache_dir / "models/nnunet_trained_models")
+
 for env_var, subdir in (
-    ("MOOSEZ_MODELS_DIR", "models/nnunet_trained_models"),
     ("MPLCONFIGDIR", "mpl"),
     ("XDG_CACHE_HOME", "xdg"),
     ("TORCH_HOME", "torch"),
