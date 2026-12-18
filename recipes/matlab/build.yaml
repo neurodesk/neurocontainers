@@ -1,5 +1,5 @@
 name: matlab
-version: 2026b
+version: 2022a
 
 copyright:
   - license: other-closed
@@ -36,6 +36,10 @@ variables:
     Text_Analytics_Toolbox
 
 auto_update:
+  frozen: true
+  reason: >-
+    Temporarily pinned to MATLAB R2022a to rebuild and publish matlab/2022a
+    with the Curve Fitting Toolbox; restore 2026b after release publication.
   method: dockerhub
   repo: mathworks/matlab
   version_regex: ^R(?P<version>20\d{2}[ab])$
@@ -68,7 +72,6 @@ build:
         - lua-term
         - lua5.2
         - nano
-        - openjdk-21-jre
         - sudo
         - tree
         - unzip
@@ -80,8 +83,8 @@ build:
     - user: matlab
 
     - run:
-        - cp {{ get_file("mpm") }} /tmp/mpm
-        - chmod +x /tmp/mpm
+        - sudo cp {{ get_file("mpm") }} /tmp/mpm
+        - sudo chmod +x /tmp/mpm
         - EXISTING_MATLAB_LOCATION="$(dirname "$(dirname "$(readlink -f "$(command -v matlab)")")")"
         - >-
           sudo HOME="${HOME}" /tmp/mpm install
@@ -95,16 +98,12 @@ build:
         - sudo mkdir -p "{{ context.shared_support_package_root }}"
         - sudo cp -a "${SUPPORT_PACKAGE_ROOT}/." "{{ context.shared_support_package_root }}/"
         - sudo chmod -R a+rX /opt/matlab/support-packages
-        - MATLAB_SETTINGS_ROOT="$(mktemp -d)"
         - >-
-          SETTINGS_INSTALLATIONDIR="${MATLAB_SETTINGS_ROOT}" sudo -E
-          "${EXISTING_MATLAB_LOCATION}/bin/glnxa64/sprootsettingwriter"
-          -matlabroot "${EXISTING_MATLAB_LOCATION}"
-          -sproot "{{ context.shared_support_package_root }}"
-        - test -f "${MATLAB_SETTINGS_ROOT}/matlab.mlsettings"
-        - sudo mkdir -p "{{ context.matlab_install_root }}/toolbox/local/settings"
-        - sudo install -m 0644 "${MATLAB_SETTINGS_ROOT}/matlab.mlsettings" "{{ context.matlab_install_root }}/toolbox/local/settings/matlab.mlsettings"
-        - sudo rm -rf /home/matlab/Documents/MATLAB/SupportPackages /tmp/mpm /tmp/mathworks_root.log "${MATLAB_SETTINGS_ROOT}"
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<SupportPackageRootSettings>\n   <Setting name="sproot">%s</Setting>\n</SupportPackageRootSettings>\n'
+          "{{ context.shared_support_package_root }}"
+          | sudo tee "{{ context.matlab_install_root }}/toolbox/local/supportpackagerootsetting.xml" >/dev/null
+        - sudo chmod 0644 "{{ context.matlab_install_root }}/toolbox/local/supportpackagerootsetting.xml"
+        - sudo rm -rf /home/matlab/Documents/MATLAB/SupportPackages /tmp/mpm /tmp/mathworks_root.log
 
     - user: root
 
@@ -129,7 +128,6 @@ build:
         BASH_ENV: /usr/share/module.sh
         PATH: $PATH:{{ context.matlab_install_root }}/bin
         SUPPORTPACKAGEROOT_OVERRIDE: "{{ context.shared_support_package_root }}"
-        MATLAB_JAVA: /usr/lib/jvm/java-21-openjdk-amd64
 
     - run:
         - chmod 0755 /usr/local/bin/matlab
@@ -145,7 +143,7 @@ readme: |-
   ----------------------------------
   ## matlab/R{{ context.version }} ##
 
-  MATLAB with the Deep Learning Toolbox Converter for ONNX Model Format preinstalled.
+  MATLAB with Curve Fitting Toolbox and the Deep Learning Toolbox Converter for ONNX Model Format preinstalled.
 
   Licensing:
   MATLAB is commercial software and requires a valid MathWorks license.
