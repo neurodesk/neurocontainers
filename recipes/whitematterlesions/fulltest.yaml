@@ -5,7 +5,7 @@
 # 90 s each with one fold on 8 CPU threads.
 
 name: whitematterlesions
-version: "0.5.20261119"
+version: "0.6.20261218"
 default_timeout: 1800
 
 test_data:
@@ -112,3 +112,27 @@ tests:
     expected_output_contains:
       - "scanner path against direct flames: Dice"
       - "OK"
+
+  - name: High-resolution skull-stripped 3D FLAIR fits within 2 GB V8 heap
+    description: Verify a 544x544x288 (85.2M voxel) skull-stripped input completes without V8 JavaScript heap OOM under a 2048 MB heap cap.
+    command: |
+      rm -rf "${output_dir}/highres_skullstripped" "${output_dir}/highres_skullstripped.nii" "${output_dir}/highres_skullstripped.json"
+      python3 -c "
+      import nibabel as nib
+      import numpy as np
+      vol = np.zeros((544, 544, 288), dtype=np.uint8)
+      vol[240:304, 240:304, 120:168] = 100
+      vol[260:280, 260:280, 135:155] = 200
+      img = nib.Nifti1Image(vol, np.diag([0.5, 0.5, 0.5, 1.0]))
+      nib.save(img, '${output_dir}/highres_skullstripped.nii')
+      "
+      NODE_OPTIONS=--max-old-space-size=2048 flames "${output_dir}/highres_skullstripped.nii" "${output_dir}/highres_skullstripped" --folds 1 --offline --skull-stripped 2>/dev/null > "${output_dir}/highres_skullstripped.json"
+      rm -f "${output_dir}/highres_skullstripped.nii"
+      python3 -c "
+      import json
+      report = json.load(open('${output_dir}/highres_skullstripped.json'))
+      assert report['provenance']['inputResampled']['from'] == [544, 544, 288], report['provenance']
+      assert report['count'] >= 0
+      print('highres skull-stripped ok:', report['provenance']['inputResampled'])
+      "
+    expected_output_contains: "highres skull-stripped ok:"
