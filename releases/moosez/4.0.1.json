@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "moosez 4.0.1": {
+      "version": "20261218",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "molecular imaging",
+    "preclinical imaging",
+    "image segmentation",
+    "machine learning"
+  ]
+}
