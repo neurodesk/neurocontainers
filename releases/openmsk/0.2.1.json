@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "openmsk 0.2.1": {
+      "version": "20261218",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "quantitative imaging"
+  ]
+}
