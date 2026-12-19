@@ -129,10 +129,20 @@ func TestRenderDashboardWritesStaticCSSAndStrictCSP(t *testing.T) {
 	}
 	if err := os.WriteFile(
 		filepath.Join(catalogRoot, "neuroimaging", "apps.json"),
-		[]byte(`{}`),
+		[]byte(`{"demo":{"apps":{"demo 1.0.0":{}}}}`),
 		0o644,
 	); err != nil {
 		t.Fatalf("write apps.json: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(recipesDir, "demo"), 0o755); err != nil {
+		t.Fatalf("mkdir recipe demo: %v", err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(recipesDir, "demo", "build.yaml"),
+		[]byte("name: demo\nversion: 1.0.0\n"),
+		0o644,
+	); err != nil {
+		t.Fatalf("write build.yaml: %v", err)
 	}
 
 	indexPath, err := renderDashboard(context.Background(), outDir, BuildOptions{
