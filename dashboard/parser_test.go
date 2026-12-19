@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-github/v61/github"
@@ -105,5 +108,67 @@ func TestFilterTrustedTestRunCommentsRejectsExternalAuthors(t *testing.T) {
 	trusted := filterTrustedTestRunComments(comments, issue)
 	if len(trusted) != 1 || trusted[0].GetUser().GetLogin() != botLogin {
 		t.Fatalf("expected only bot comment to be trusted, got %d", len(trusted))
+	}
+}
+
+func TestRenderDashboardWritesStaticCSSAndStrictCSP(t *testing.T) {
+	outDir := t.TempDir()
+	releasesDir := t.TempDir()
+	recipesDir := t.TempDir()
+	catalogRoot := t.TempDir()
+
+	if err := os.WriteFile(
+		filepath.Join(catalogRoot, "domains.json"),
+		[]byte(`{"domains":{"neuroimaging":{}}}`),
+		0o644,
+	); err != nil {
+		t.Fatalf("write domains.json: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(catalogRoot, "neuroimaging"), 0o755); err != nil {
+		t.Fatalf("mkdir neuroimaging: %v", err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(catalogRoot, "neuroimaging", "apps.json"),
+		[]byte(`{"demo":{"apps":{"demo 1.0.0":{}}}}`),
+		0o644,
+	); err != nil {
+		t.Fatalf("write apps.json: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(recipesDir, "demo"), 0o755); err != nil {
+		t.Fatalf("mkdir recipe demo: %v", err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(recipesDir, "demo", "build.yaml"),
+		[]byte("name: demo\nversion: 1.0.0\n"),
+		0o644,
+	); err != nil {
+		t.Fatalf("write build.yaml: %v", err)
+	}
+
+	indexPath, err := renderDashboard(context.Background(), outDir, BuildOptions{
+		SkipGitHub: true,
+		DataSources: DataSources{
+			ReleasesDir: releasesDir,
+			RecipesDir:  recipesDir,
+			CatalogRoot: catalogRoot,
+		},
+	})
+	if err != nil {
+		t.Fatalf("renderDashboard failed: %v", err)
+	}
+	htmlBytes, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatalf("read index.html: %v", err)
+	}
+	html := string(htmlBytes)
+	if strings.Contains(html, "cdn.tailwindcss.com") || strings.Contains(html, "<script") {
+		t.Fatalf("generated dashboard must not embed external CDN or script tags")
+	}
+	if !strings.Contains(html, "Content-Security-Policy") || !strings.Contains(html, `href="styles.css"`) {
+		t.Fatalf("generated dashboard missing CSP meta tag or local styles.css link")
+	}
+	cssBytes, err := os.ReadFile(filepath.Join(outDir, "styles.css"))
+	if err != nil || len(cssBytes) == 0 {
+		t.Fatalf("expected non-empty styles.css alongside index.html: %v", err)
 	}
 }

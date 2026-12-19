@@ -20,8 +20,8 @@ binaries:
     - curl
   directives:
   - run: "if [ ! -z `which node` ] ; then \\\n  echo \"node is installed, skipping its install.\" ; \\\nelse \\\n  {{ self.install_dependencies()\
-      \ }}\n  {%- if self.pkg_manager == \"apt\" %}\n    curl -SLO https://deb.nodesource.com/nsolid_setup_deb.sh\n    chmod\
+      \ }}\n  {%- if self.pkg_manager == \"apt\" %}\n    curl -fsSLO https://deb.nodesource.com/nsolid_setup_deb.sh\n    chmod\
       \ 500 nsolid_setup_deb.sh\n    ./nsolid_setup_deb.sh {{ self.node_version }}\n    {{ self.install([\"nodejs\"]) }} ;\
-      \ \\\n  {% elif self.pkg_manager == \"yum\" %}\n    curl -SLO https://rpm.nodesource.com/nsolid_setup_rpm.sh\n    chmod\
+      \ \\\n  {% elif self.pkg_manager == \"yum\" %}\n    curl -fsSLO https://rpm.nodesource.com/nsolid_setup_rpm.sh\n    chmod\
       \ 500 nsolid_setup_rpm.sh\n    ./nsolid_setup_rpm.sh {{ self.node_version }}\n    {{ self.install([\"nodejs --setopt=nodesource-nodejs.module_hotfixes=1\"\
       ]) }} ; \\\n  {% endif -%}\nfi\nnode --version\nnpm --version\nnpm install -g bids-validator@{{ self.version }}\n"

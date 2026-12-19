@@ -1,0 +1,11 @@
+# Security-sensitive build, signing, publishing, and CI paths require maintainer review.
+/.github/workflows/ @stebo85 @aswinnarayanan
+/.github/actions/ @stebo85 @aswinnarayanan
+/.github/CODEOWNERS @stebo85 @aswinnarayanan
+/.github/dependabot.yml @stebo85 @aswinnarayanan
+/SECURITY.md @stebo85 @aswinnarayanan
+/builder/ @stebo85 @aswinnarayanan
+/tools/ @stebo85 @aswinnarayanan
+/cvmfs/ @stebo85 @aswinnarayanan
+/dashboard/ @stebo85 @aswinnarayanan
+/maintenance/ @stebo85 @aswinnarayanan

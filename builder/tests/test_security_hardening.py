@@ -307,3 +307,52 @@ def test_update_bundles_zip_member_size_enforced() -> None:
         read_archive_member(
             FakeSession(), "https://example.com/archive.zip", "info.txt"
         )
+
+
+def test_icon_validation_blocks_unsafe_svg_and_oversized_payloads() -> None:
+    import base64
+    from builder.validation import validate_container_icon
+
+    def svg_uri(xml_text: str) -> str:
+        encoded = base64.b64encode(xml_text.encode("utf-8")).decode("ascii")
+        return f"data:image/svg+xml;base64,{encoded}"
+
+    # Clean SVG passes
+    validate_container_icon(
+        None,
+        None,
+        svg_uri('<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>'),
+    )
+    # Script element rejected
+    with pytest.raises(ValueError, match="forbidden element"):
+        validate_container_icon(
+            None, None, svg_uri("<svg><script>alert(1)</script></svg>")
+        )
+    # Event handler rejected
+    with pytest.raises(ValueError, match="event attribute"):
+        validate_container_icon(None, None, svg_uri('<svg onload="alert(1)"/>'))
+    # External href / SSRF rejected
+    with pytest.raises(ValueError, match="external or script reference"):
+        validate_container_icon(
+            None,
+            None,
+            svg_uri(
+                '<svg xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<image xlink:href="http://169.254.169.254/latest/meta-data/"/>'
+                "</svg>"
+            ),
+        )
+    # DOCTYPE/ENTITY rejected
+    with pytest.raises(ValueError, match="DOCTYPE"):
+        validate_container_icon(
+            None,
+            None,
+            svg_uri('<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg/>'),
+        )
+    # Unsupported MIME rejected
+    with pytest.raises(ValueError, match="not supported"):
+        validate_container_icon(None, None, "data:image/x-icon;base64,AAAB")
+    # Oversized icon rejected
+    huge = base64.b64encode(b"\x00" * (256 * 1024 + 1)).decode("ascii")
+    with pytest.raises(ValueError, match="exceeds maximum"):
+        validate_container_icon(None, None, f"data:image/png;base64,{huge}")

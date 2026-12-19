@@ -11,6 +11,7 @@ import binascii
 import math
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import List, Dict, Union, Optional, Any, Literal
 
@@ -91,7 +92,19 @@ LEGACY_CATEGORIES = CATEGORIES + [
 _jinja_env = jinja2.sandbox.ImmutableSandboxedEnvironment()
 _RECIPE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
 _RECIPE_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
-_ICON_DATA_URI_RE = re.compile(r"^data:image/[a-zA-Z0-9.+-]+;base64,(?P<data>.+)$")
+_ICON_DATA_URI_RE = re.compile(
+    r"^data:(?P<mime>image/[a-zA-Z0-9.+-]+);base64,(?P<data>.+)$"
+)
+_ALLOWED_ICON_MIMES = frozenset(
+    {"image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"}
+)
+_MAX_ICON_BYTES = 256 * 1024
+_SVG_FORBIDDEN_TAGS = frozenset(
+    {"script", "foreignobject", "iframe", "object", "embed"}
+)
+_SVG_UNSAFE_URL_RE = re.compile(
+    r"^\s*(?:javascript|vbscript|data|file|https?):", re.IGNORECASE
+)
 
 PREFETCH_SCHEMA_VERSION = 1
 PREFETCH_MODES = ("gui", "cli")
@@ -199,6 +212,34 @@ def validate_webapp_icon(instance, attribute, value):
         )
 
 
+def _validate_svg_icon(decoded: bytes) -> None:
+    try:
+        text = decoded.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("SVG icon must be valid UTF-8") from exc
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
+        raise ValueError("SVG icon must not declare DOCTYPE or XML entities")
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise ValueError(f"SVG icon is not well-formed XML: {exc}") from exc
+    root_tag = root.tag.rsplit("}", 1)[-1].lower()
+    if root_tag != "svg":
+        raise ValueError("SVG icon root element must be <svg>")
+    for element in root.iter():
+        tag = element.tag.rsplit("}", 1)[-1].lower()
+        if tag in _SVG_FORBIDDEN_TAGS:
+            raise ValueError(f"SVG icon contains forbidden element <{tag}>")
+        for attr_key, attr_val in element.attrib.items():
+            key = attr_key.rsplit("}", 1)[-1].lower()
+            if key.startswith("on"):
+                raise ValueError(f"SVG icon contains forbidden event attribute {key!r}")
+            if key in {"href", "src"} and _SVG_UNSAFE_URL_RE.match(attr_val):
+                raise ValueError(
+                    f"SVG icon contains forbidden external or script reference in {key!r}"
+                )
+
+
 def validate_container_icon(instance, attribute, value):
     """Validate container icon is an inline base64 image data URI."""
     if not isinstance(value, str) or value.strip() == "":
@@ -210,6 +251,12 @@ def validate_container_icon(instance, attribute, value):
             "icon must be a base64 image data URI such as 'data:image/png;base64,...'"
         )
 
+    mime = match.group("mime").lower()
+    if mime not in _ALLOWED_ICON_MIMES:
+        raise ValueError(
+            f"icon MIME type {mime!r} is not supported; allowed: {sorted(_ALLOWED_ICON_MIMES)}"
+        )
+
     payload = "".join(match.group("data").split())
     try:
         decoded = base64.b64decode(payload, validate=True)
@@ -218,6 +265,12 @@ def validate_container_icon(instance, attribute, value):
 
     if not decoded:
         raise ValueError("icon must decode to non-empty image data")
+    if len(decoded) > _MAX_ICON_BYTES:
+        raise ValueError(
+            f"icon decoded size {len(decoded)} exceeds maximum {_MAX_ICON_BYTES} bytes"
+        )
+    if mime == "image/svg+xml":
+        _validate_svg_icon(decoded)
 
 
 def validate_recipe_metadata(recipe_dict: Dict[str, Any]) -> None:

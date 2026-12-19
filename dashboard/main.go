@@ -21,6 +21,9 @@ import (
 //go:embed templates/*.html
 var tplFs embed.FS
 
+//go:embed static/styles.css
+var dashboardStyles []byte
+
 var templates = template.Must(template.ParseFS(tplFs, "templates/*.html"))
 
 type ContainerProgress struct {
@@ -609,6 +612,10 @@ func renderDashboard(ctx context.Context, outDir string, opts BuildOptions) (str
 
 	dest := filepath.Join(outDir, "index.html")
 	if err := os.WriteFile(dest, buf.Bytes(), 0o644); err != nil {
+		return "", err
+	}
+	stylesDest := filepath.Join(outDir, "styles.css")
+	if err := os.WriteFile(stylesDest, dashboardStyles, 0o644); err != nil {
 		return "", err
 	}
 

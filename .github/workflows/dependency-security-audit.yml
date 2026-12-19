@@ -1,0 +1,93 @@
+name: Dependency Security Audit
+
+permissions: {}
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'requirements.txt'
+      - 'maintenance/upload-requirements.txt'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'dashboard/go.mod'
+      - 'dashboard/go.sum'
+      - '.github/workflows/dependency-security-audit.yml'
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  python-audit:
+    name: Python dependency audit (pip-audit)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install pip-audit
+        run: python -m pip install 'pip-audit==2.9.0'
+      - name: Audit Python requirements
+        run: |
+          set -o pipefail
+          {
+            echo "### Python dependency audit (pip-audit)"
+            echo ""
+            echo '```text'
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          pip-audit -r requirements.txt -r maintenance/upload-requirements.txt --desc 2>&1 \
+            | tee pip-audit.txt >> "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::pip-audit reported dependency vulnerabilities (see job summary)"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pip-audit-report
+          path: pip-audit.txt
+          retention-days: 30
+
+  go-audit:
+    name: Go vulnerability audit (govulncheck)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.1'
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+      - name: Audit Go dashboard module
+        working-directory: dashboard
+        run: |
+          set -o pipefail
+          {
+            echo "### Go vulnerability audit (govulncheck)"
+            echo ""
+            echo '```text'
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          govulncheck ./... 2>&1 | tee ../govulncheck.txt >> "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::govulncheck reported Go vulnerabilities (see job summary)"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: govulncheck-report
+          path: govulncheck.txt
+          retention-days: 30
