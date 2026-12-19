@@ -1127,7 +1127,9 @@ def run_test_suite_wrapper(args: tuple) -> TestSuiteResult:
         test_names,
         releases_dir,
         container_override,
+        *extra,
     ) = args
+    allow_host_scripts = extra[0] if extra else True
     return run_test_suite(
         yaml_path,
         containers_dir,
@@ -1140,6 +1142,7 @@ def run_test_suite_wrapper(args: tuple) -> TestSuiteResult:
         test_names=test_names,
         releases_dir=releases_dir,
         container_override=container_override,
+        allow_host_scripts=allow_host_scripts,
     )
 
 
@@ -1251,6 +1254,11 @@ def main():
         type=Path,
         metavar="JSONL_FILE",
         help="Re-run only the failed tests from a previous JSONL results file",
+    )
+    parser.add_argument(
+        "--no-host-scripts",
+        action="store_true",
+        help="Refuse setup.host_script and cleanup.script host shell execution",
     )
 
     args = parser.parse_args()
@@ -1507,6 +1515,7 @@ def main():
                             else None,
                             releases_dir,
                             args.container,
+                            not args.no_host_scripts,
                         ),
                     ): yaml_path
                     for yaml_path in yaml_files
@@ -1543,6 +1552,7 @@ def main():
                 test_names=suite_test_names,
                 releases_dir=releases_dir,
                 container_override=args.container,
+                allow_host_scripts=not args.no_host_scripts,
             )
             all_results.append(result)
 

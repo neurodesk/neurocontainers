@@ -282,3 +282,96 @@ if os.environ['FAIL_OPERATION'] in sys.argv[1:3] and sys.argv[-1].endswith('.sig
             "--sif",
             "demo.simg",
         ]
+
+
+@pytest.mark.parametrize(
+    "event_name, input_runner, var_runner, expected",
+    [
+        ("push", "", "", "neurodesk-syd-arcrunner-neurocontainers"),
+        (
+            "push",
+            "",
+            "blacksmith-8vcpu-ubuntu-2404",
+            "blacksmith-8vcpu-ubuntu-2404",
+        ),
+        (
+            "push",
+            "blacksmith-8vcpu-ubuntu-2404",
+            "neurodesk-promote-pool",
+            "neurodesk-promote-pool",
+        ),
+        (
+            "workflow_dispatch",
+            "default",
+            "",
+            "neurodesk-syd-arcrunner-neurocontainers",
+        ),
+        (
+            "workflow_dispatch",
+            "default",
+            "blacksmith-8vcpu-ubuntu-2404",
+            "blacksmith-8vcpu-ubuntu-2404",
+        ),
+        (
+            "workflow_dispatch",
+            "blacksmith-8vcpu-ubuntu-2404",
+            "neurodesk-promote-pool",
+            "blacksmith-8vcpu-ubuntu-2404",
+        ),
+        (
+            "workflow_dispatch",
+            "neurodesk-syd-arcrunner-neurocontainers",
+            "blacksmith-8vcpu-ubuntu-2404",
+            "neurodesk-syd-arcrunner-neurocontainers",
+        ),
+    ],
+)
+def test_promote_runner_policy_supports_variable_override(
+    workflow, tmp_path, event_name, input_runner, var_runner, expected
+):
+    resolve = workflow["jobs"]["resolve"]
+    step = next(item for item in resolve["steps"] if item.get("id") == "runner")
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        check=True,
+        env={
+            **os.environ,
+            "EVENT_NAME": event_name,
+            "INPUT_RUNNER": input_runner,
+            "PROMOTE_RUNNER": var_runner,
+            "GITHUB_OUTPUT": str(output),
+        },
+    )
+    assert output.read_text() == f"promote_runner={expected}\n"
+    assert step["env"]["PROMOTE_RUNNER"] == "${{ vars.PROMOTE_RUNNER }}"
+    assert (
+        resolve["outputs"]["promote_runner"]
+        == "${{ steps.runner.outputs.promote_runner }}"
+    )
+    for job_name in ("signing_acceptance", "publish"):
+        assert (
+            workflow["jobs"][job_name]["runs-on"]
+            == "${{ needs.resolve.outputs.promote_runner }}"
+        )
+
+
+def test_promote_runner_policy_rejects_invalid_label(workflow, tmp_path):
+    resolve = workflow["jobs"]["resolve"]
+    step = next(item for item in resolve["steps"] if item.get("id") == "runner")
+    output = tmp_path / "output"
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "EVENT_NAME": "push",
+            "INPUT_RUNNER": "",
+            "PROMOTE_RUNNER": "bad runner; id",
+            "GITHUB_OUTPUT": str(output),
+        },
+    )
+    assert result.returncode != 0
+    assert not output.exists() or output.read_text() == ""

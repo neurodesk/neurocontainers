@@ -332,7 +332,7 @@ def _default_template_command(pkg_manager: str) -> str:
             'export ND_ENTRYPOINT="/neurodocker/startup.sh"\n'
             "if ls /etc/yum.repos.d/CentOS-* >/dev/null 2>&1; then\n"
             "    sed -i 's/mirrorlist/#mirrorlist/g' /etc/yum.repos.d/CentOS-*\n"
-            "    sed -i 's|#baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|g' /etc/yum.repos.d/CentOS-*;\n"
+            "    sed -i 's|#baseurl=http://mirror.centos.org|baseurl=https://vault.centos.org|g' /etc/yum.repos.d/CentOS-*;\n"
             "fi\n"
             "yum install -y -q \\\n"
             "    bzip2 \\\n"

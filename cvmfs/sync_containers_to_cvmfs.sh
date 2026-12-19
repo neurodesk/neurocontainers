@@ -339,18 +339,15 @@ reconcile_prefetch_bundles() {
 }
 
 LOCKFILE=~/ISRUNNING.lock
-if [[ -f $LOCKFILE ]]; then
+if ! ( set -o noclobber; printf '%s\n' "$$" > "$LOCKFILE" ) 2>/dev/null; then
     echo "there is currently a process running already."
     exit 2
-else
-    touch $LOCKFILE
-    echo "running" >> $LOCKFILE
 fi
 
 cleanup_lockfile() {
     if [[ -f "$LOCKFILE" ]]; then
         echo "[INFO] Deleting lockfile: $LOCKFILE"
-        sudo rm -f -- "$LOCKFILE"
+        rm -f -- "$LOCKFILE"
     fi
 }
 
@@ -465,6 +462,23 @@ do
             echo "[ERROR] Cannot deploy $IMAGENAME_BUILDDATE without working QEMU/binfmt support."
             mark_install_failed "$IMAGENAME_BUILDDATE"
             continue
+        fi
+
+        if [[ "${CVMFS_VERIFY_SIGNATURES:-false}" == true ]]; then
+            verify_args=(verify-release --name "$IMAGENAME_BUILDDATE")
+            if [[ -n "${CVMFS_SIGNATURE_SOURCE:-}" ]]; then
+                verify_args+=(--source "$CVMFS_SIGNATURE_SOURCE")
+            else
+                verify_args+=(--bucket "${CVMFS_SIGNATURE_BUCKET:-neurocontainers}")
+            fi
+            if [[ "${CVMFS_ALLOW_UNSIGNED_LEGACY:-false}" == true ]]; then
+                verify_args+=(--allow-unsigned)
+            fi
+            if ! python3 "$SCRIPT_DIR/verify_signature.py" "${verify_args[@]}"; then
+                echo "[ERROR] Signature verification failed for $IMAGENAME_BUILDDATE; refusing to unpack or publish."
+                mark_install_failed "$IMAGENAME_BUILDDATE"
+                continue
+            fi
         fi
 
         # Let transparent-singularity try every supported backend. A Nectar-only
