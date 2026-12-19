@@ -74,6 +74,8 @@ jobs:
           apptainer-version: 1.4.3
       - uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d # v2.4.0
         if: github.repository == 'neurodesk/neurocontainers'
+        with:
+          cache-key: cold-build-${{ matrix.container }}-${{ matrix.architecture }}
       - name: Install builder and data tooling
         run: |
           python -m pip install -e . datalad
