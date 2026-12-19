@@ -42,7 +42,9 @@ def rewrite_release_assets(text, config, repo, tag, new_version, session):
                 f"release {tag}: expected one asset for {name}, found {len(matches)}"
             )
         asset = matches[0]
-        _reject_template_delimiters(str(asset["name"]), f"release asset name for {name}")
+        _reject_template_delimiters(
+            str(asset["name"]), f"release asset name for {name}"
+        )
         url = asset["browser_download_url"]
         prefix = f"https://github.com/{repo}/releases/download/{quote(tag, safe='')}/"
         if not url.startswith(prefix):

@@ -49,7 +49,10 @@ def write_build_files(
 
     output_root.mkdir(parents=True, exist_ok=True)
     build_dir = output_root / compiled.name
-    if not build_dir.resolve().is_relative_to(output_root.resolve()) or build_dir.resolve() == output_root.resolve():
+    if (
+        not build_dir.resolve().is_relative_to(output_root.resolve())
+        or build_dir.resolve() == output_root.resolve()
+    ):
         raise ValueError(f"build directory escapes output root: {compiled.name!r}")
     if build_dir.exists() and recreate:
         shutil.rmtree(build_dir)

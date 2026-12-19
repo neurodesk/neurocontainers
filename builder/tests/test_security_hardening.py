@@ -156,9 +156,7 @@ def test_dockerfile_rejects_directive_injection() -> None:
         )
     with pytest.raises(ValueError, match="newlines"):
         render_dockerfile(
-            Definition(
-                directives=[From("ubuntu:24.04"), Entrypoint("/bin/sh\nRUN id")]
-            )
+            Definition(directives=[From("ubuntu:24.04"), Entrypoint("/bin/sh\nRUN id")])
         )
     out = render_dockerfile(
         Definition(directives=[From("ubuntu:24.04"), Copy(('a"b',), "/opt/")])
@@ -211,17 +209,15 @@ def test_registry_client_blocks_http_and_foreign_auth_realms() -> None:
 
 def test_run_tests_containment_and_host_script_policy(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unsafe dataset"):
-        prepare_required_files([{"dataset": "../evil", "files": ["a"]}], "demo", tmp_path)
+        prepare_required_files(
+            [{"dataset": "../evil", "files": ["a"]}], "demo", tmp_path
+        )
 
     fake_sif = tmp_path / "demo.sif"
     fake_sif.write_bytes(b"sif")
     suite_yaml = tmp_path / "fulltest.yaml"
     suite_yaml.write_text(
-        "name: demo\n"
-        "version: 1.0.0\n"
-        "test_data:\n"
-        "  output_dir: ../outside\n"
-        "tests: []\n"
+        "name: demo\nversion: 1.0.0\ntest_data:\n  output_dir: ../outside\ntests: []\n"
     )
     with pytest.raises(ValueError, match="escapes"):
         run_test_suite(
@@ -308,4 +304,6 @@ def test_update_bundles_zip_member_size_enforced() -> None:
             return FakeResponse()
 
     with pytest.raises(ValueError, match="bounded member"):
-        read_archive_member(FakeSession(), "https://example.com/archive.zip", "info.txt")
+        read_archive_member(
+            FakeSession(), "https://example.com/archive.zip", "info.txt"
+        )

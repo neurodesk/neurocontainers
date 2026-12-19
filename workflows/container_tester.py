@@ -497,7 +497,9 @@ class ReleaseContainerDownloader:
             cache_root = Path(self.cache_dir).resolve()
             candidate_path = (Path(self.cache_dir) / filename).resolve()
             if not candidate_path.is_relative_to(cache_root):
-                raise ValueError(f"release container path escapes cache dir: {filename!r}")
+                raise ValueError(
+                    f"release container path escapes cache dir: {filename!r}"
+                )
             image = AcquiredImage(Path(self.cache_dir) / filename)
             retained = False
             try:

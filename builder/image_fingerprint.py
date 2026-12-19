@@ -347,14 +347,18 @@ _TRUSTED_AUTH_HOSTS: dict[str, frozenset[str]] = {
 }
 
 
-def _validate_auth_realm(realm: str, registry: str, *, sending_credentials: bool) -> str:
+def _validate_auth_realm(
+    realm: str, registry: str, *, sending_credentials: bool
+) -> str:
     parsed = urllib.parse.urlsplit(realm)
     host = (parsed.hostname or "").lower()
     is_local = host in {"localhost", "127.0.0.1"}
     if parsed.scheme != "https" and not (parsed.scheme == "http" and is_local):
         raise RegistryError(f"Refusing non-HTTPS registry auth realm: {realm!r}")
     if parsed.username or parsed.password:
-        raise RegistryError(f"Refusing registry auth realm with embedded credentials: {realm!r}")
+        raise RegistryError(
+            f"Refusing registry auth realm with embedded credentials: {realm!r}"
+        )
     if not host:
         raise RegistryError(f"Registry auth realm missing hostname: {realm!r}")
     if sending_credentials and not is_local:

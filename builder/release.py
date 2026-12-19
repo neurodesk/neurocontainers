@@ -131,7 +131,9 @@ def write_github_release_outputs(name: str, version: str, data: dict[str, Any]) 
     with Path(github_output).open("a") as handle:
         handle.write(f"container_name={name}\n")
         handle.write(f"container_version={version}\n")
-        handle.write(f"release_file_content<<{delimiter}\n{release_json}\n{delimiter}\n")
+        handle.write(
+            f"release_file_content<<{delimiter}\n{release_json}\n{delimiter}\n"
+        )
 
 
 def write_release_file(

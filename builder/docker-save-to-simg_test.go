@@ -352,10 +352,11 @@ func TestCleanRelPathAndEnsureLayerParentsHandleMultipleLeadingSlashes(t *testin
 }
 
 func TestRenderRunscriptEscapesSingleQuotesInEntrypointAndCmd(t *testing.T) {
-	cfg := OCIImageConfig{}
-	cfg.Config.Entrypoint = []string{"/bin/sh", "-c", "echo 'hello'; id"}
-	cfg.Config.Cmd = []string{"arg'$(touch /tmp/pwn)"}
-	script := renderRunscript(cfg)
+	cfg := OCIContainerConfig{
+		Entrypoint: []string{"/bin/sh", "-c", "echo 'hello'; id"},
+		Cmd:        []string{"arg'$(touch /tmp/pwn)"},
+	}
+	script := renderOCIRunscript(cfg)
 	if strings.Contains(script, "OCI_ENTRYPOINT='\"/bin/sh\" \"-c\" \"echo 'hello'; id\"'") {
 		t.Fatalf("single quote broke out of OCI_ENTRYPOINT single-quoted literal:\n%s", script)
 	}

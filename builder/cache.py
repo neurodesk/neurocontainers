@@ -67,10 +67,14 @@ def link_or_copy(source: Path, destination: Path) -> None:
 _STDLIB_URLOPEN = urllib.request.urlopen
 
 
-def _is_blocked_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_private_hosts: bool) -> bool:
+def _is_blocked_ip(
+    addr: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_private_hosts: bool
+) -> bool:
     if addr.is_link_local or addr.is_multicast or addr.is_unspecified:
         return True
-    if not allow_private_hosts and (addr.is_private or addr.is_loopback or addr.is_reserved):
+    if not allow_private_hosts and (
+        addr.is_private or addr.is_loopback or addr.is_reserved
+    ):
         return True
     return False
 
@@ -91,7 +95,11 @@ def validate_remote_url(url: str, *, allow_private_hosts: bool = False) -> str:
     host = (parsed.hostname or "").strip().lower()
     if not host:
         raise DownloadError(f"download URL is missing a hostname: {url!r}")
-    if not allow_private_hosts and host in {"localhost", "localhost.localdomain", "metadata.google.internal"}:
+    if not allow_private_hosts and host in {
+        "localhost",
+        "localhost.localdomain",
+        "metadata.google.internal",
+    }:
         raise DownloadError(f"blocked download host {host!r}")
     try:
         ip = ipaddress.ip_address(host)
@@ -117,7 +125,11 @@ def _validate_resolved_host(url: str, *, allow_private_hosts: bool = False) -> N
             raise DownloadError(f"blocked download IP address {host!r}")
         return
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        infos = socket.getaddrinfo(
+            host,
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+            type=socket.SOCK_STREAM,
+        )
     except OSError:
         return
     for info in infos:
@@ -129,7 +141,9 @@ def _validate_resolved_host(url: str, *, allow_private_hosts: bool = False) -> N
         except ValueError:
             continue
         if _is_blocked_ip(resolved_ip, allow_private_hosts=allow_private_hosts):
-            raise DownloadError(f"download host {host!r} resolved to blocked IP {resolved_ip}")
+            raise DownloadError(
+                f"download host {host!r} resolved to blocked IP {resolved_ip}"
+            )
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):

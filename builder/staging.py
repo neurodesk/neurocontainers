@@ -230,9 +230,7 @@ def materialize_plan(
             if not source.is_absolute():
                 source = recipe_dir / source
             resolved_source = source.resolve()
-            if not any(
-                resolved_source.is_relative_to(root) for root in allowed_roots
-            ):
+            if not any(resolved_source.is_relative_to(root) for root in allowed_roots):
                 raise ValueError(
                     f"declared file source escapes allowed roots: {file.filename}"
                 )

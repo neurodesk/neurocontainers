@@ -428,7 +428,9 @@ def compile_recipe(
 
     allowed_top_level_roots: list[Path] = [recipe_dir.resolve()]
     if recipe_dir.resolve().parent.name == "recipes":
-        allowed_top_level_roots.append((recipe_dir.resolve().parent.parent / "macros").resolve())
+        allowed_top_level_roots.append(
+            (recipe_dir.resolve().parent.parent / "macros").resolve()
+        )
     for root in fragment_roots:
         allowed_top_level_roots.append((Path(root).resolve() / "macros").resolve())
 
@@ -690,7 +692,11 @@ def compile_recipe(
             if not isinstance(boutique_data, dict):
                 raise ValueError("Boutique directive must be a mapping")
             boutique_name = str(boutique_data.get("name", "tool"))
-            if "/" in boutique_name or "\\" in boutique_name or boutique_name in {"", ".", ".."}:
+            if (
+                "/" in boutique_name
+                or "\\" in boutique_name
+                or boutique_name in {"", ".", ".."}
+            ):
                 raise ValueError(f"unsafe boutique name: {boutique_name!r}")
             filename = validate_relative_asset_path(
                 f"{boutique_name}.json", "boutique filename"

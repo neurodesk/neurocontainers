@@ -210,13 +210,17 @@ def _resolve_within(base_dir: Path, raw_path: str | Path, label: str) -> Path:
 def _validate_relative_file_path(file_path: str) -> str:
     if not isinstance(file_path, str) or not file_path.strip():
         raise ValueError("required file path cannot be empty")
-    if file_path.startswith(("/", "-")) or "\\" in file_path or any(
-        ch in file_path for ch in ("\r", "\n", "\x00")
+    if (
+        file_path.startswith(("/", "-"))
+        or "\\" in file_path
+        or any(ch in file_path for ch in ("\r", "\n", "\x00"))
     ):
         raise ValueError(f"unsafe required file path: {file_path!r}")
     parts = [part for part in file_path.split("/") if part]
     if not parts or any(part in {".", ".."} for part in parts):
-        raise ValueError(f"required file path cannot traverse directories: {file_path!r}")
+        raise ValueError(
+            f"required file path cannot traverse directories: {file_path!r}"
+        )
     return file_path
 
 
@@ -238,7 +242,11 @@ def prepare_required_files(
 
     for entry in required_files:
         dataset = str(entry["dataset"])
-        if not _DATASET_NAME_RE.fullmatch(dataset) or dataset in {".", ".."} or ".." in dataset:
+        if (
+            not _DATASET_NAME_RE.fullmatch(dataset)
+            or dataset in {".", ".."}
+            or ".." in dataset
+        ):
             raise ValueError(f"unsafe dataset identifier: {dataset!r}")
         files = entry.get("files", [])
 
@@ -487,7 +495,9 @@ def _evaluate_file_assertions(
                     return f"{validation_type} requires a non-empty path string"
                 try:
                     path = str(
-                        _resolve_within(work_dir, expanded_path, f"{validation_type} path")
+                        _resolve_within(
+                            work_dir, expanded_path, f"{validation_type} path"
+                        )
                     )
                 except ValueError as error:
                     return str(error)
@@ -861,7 +871,9 @@ def run_test_suite(
     # In parallel mode, namespace output_dir per suite to avoid races
     if "output_dir" in variables and result_queue is not None:
         variables["output_dir"] = str(
-            _resolve_within(Path(variables["output_dir"]), suite_name, "suite output_dir")
+            _resolve_within(
+                Path(variables["output_dir"]), suite_name, "suite output_dir"
+            )
         )
 
     # Clean output directory before running suite
