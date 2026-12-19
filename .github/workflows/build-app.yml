@@ -869,7 +869,7 @@ jobs:
 
       - name: Upload simg artifact
         if: inputs.skip_simg_build != 'true'
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ env.IMAGENAME }}_${{ env.BUILDDATE }}.simg
           path: ${{ steps.base-path.outputs.base_path }}/tmp/${{ env.IMAGENAME }}_${{ env.BUILDDATE }}.simg

@@ -62,7 +62,7 @@ jobs:
           python tools/prune_candidate_artifacts.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload plan
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: candidate-prune-plan
           path: candidate-prune-plan.json

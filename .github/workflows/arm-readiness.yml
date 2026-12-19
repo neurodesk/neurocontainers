@@ -24,7 +24,7 @@ jobs:
         run: python -m workflows.arm_readiness --output arm-reports/inventory.json
       - name: Probe cohort public artifacts anonymously
         run: python -m workflows.arm_readiness --recipes dcm2niix,niimath,datalad --probe --output arm-reports/published-cohort.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: arm-readiness-${{ github.run_id }}
@@ -67,7 +67,7 @@ jobs:
               shutil.copyfile(source, directory / 'native-result.json')
           PY
           python -m workflows.arm_readiness --results native-results --output arm-reports/native-inventory.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: arm-native-readiness-${{ github.run_id }}

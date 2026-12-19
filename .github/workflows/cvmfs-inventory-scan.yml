@@ -39,7 +39,7 @@ jobs:
             --grype-version "$GRYPE_VERSION" "${args[@]}"
       - name: Retain coverage, SBOMs and vulnerability reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cvmfs-security-${{ github.run_id }}
           path: ${{ runner.temp }}/cvmfs-security/
