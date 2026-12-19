@@ -85,7 +85,7 @@ jobs:
       IMAGE_FINGERPRINT_CACHE: ${{ steps.getfingerprint.outputs.IMAGE_FINGERPRINT_CACHE }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -362,7 +362,7 @@ jobs:
           gh --version && jq --version && swift --version
 
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -798,7 +798,7 @@ jobs:
           # echo "/mnt/apptainer/bin" >> $GITHUB_PATH
 
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Install Apptainer
         uses: ./.github/actions/setup-apptainer
@@ -1042,7 +1042,7 @@ jobs:
           printf '{"data-root": "%s"}\n' "$BASE_PATH/docker" | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install registry metadata client
@@ -1169,7 +1169,7 @@ jobs:
           printf '{"data-root": "%s"}\n' "$BASE_PATH/docker" | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install registry metadata client
@@ -1266,7 +1266,7 @@ jobs:
       VERSION: ${{ needs.config.outputs.VERSION }}
       SHORT_SHA: ${{ needs.config.outputs.SHORT_SHA }}
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@v7
       with:
         token: ${{ secrets.NEURODESK_GITHUB_TOKEN_ISSUE_AUTOMATION }}
     - name: Install Builder Dependencies

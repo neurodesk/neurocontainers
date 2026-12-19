@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set compilation scratch paths
@@ -64,7 +64,7 @@ jobs:
           python3 -m builder.matlab_standalone request \
             --request "$NEURO_MATLAB_REQUEST" --workspace "$GITHUB_WORKSPACE" --output "$NEURO_MATLAB_OUTPUT"
       - name: Checkout the exact official software source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ steps.request.outputs.source_repository }}
           ref: ${{ inputs.source_ref }}
@@ -72,7 +72,7 @@ jobs:
           persist-credentials: false
       - name: Checkout the exact SPM12 source
         if: inputs.software == 'physio'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: spm/spm12
           ref: ${{ inputs.spm_ref }}
@@ -125,7 +125,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4

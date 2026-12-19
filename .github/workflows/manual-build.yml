@@ -81,7 +81,7 @@ jobs:
     outputs:
       build_matrix: ${{ steps.expand_variants.outputs.build_matrix }}
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@v7
       with:
         persist-credentials: false
     - name: Process input list of applications

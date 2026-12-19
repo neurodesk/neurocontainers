@@ -32,14 +32,14 @@ jobs:
       # Run detection from the trusted base revision. A fork cannot change the
       # policy script before it decides that the PR is recipe-only.
       - name: Checkout trusted base
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           path: trusted
           persist-credentials: false
       - name: Checkout candidate source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.event.pull_request.head.sha }}
@@ -126,14 +126,14 @@ jobs:
       # stale PR branches cannot bypass builder security fixes (Jinja sandbox,
       # path containment, digest verification).
       - name: Checkout trusted base
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           path: trusted
           persist-credentials: false
       - name: Checkout candidate source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.event.pull_request.head.sha }}
@@ -379,7 +379,7 @@ jobs:
       # unchanged. Compare against main as it is now, not the PR's base, and
       # recheck-candidate-freshness.yml reruns this job whenever main moves.
       - name: Checkout current main
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0

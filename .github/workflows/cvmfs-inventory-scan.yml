@@ -20,7 +20,7 @@ jobs:
     runs-on: ${{ vars.CVMFS_SCAN_RUNNER }}
     timeout-minutes: 360
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Scan the operator inventory
