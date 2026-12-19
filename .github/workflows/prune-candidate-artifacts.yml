@@ -60,6 +60,51 @@ jobs:
             args+=(--apply)
           fi
           python tools/prune_candidate_artifacts.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Prune stale CodeQL overlay caches
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+          KEEP_RECENT: "5"
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          apply_deletes = os.environ.get("APPLY", "false").lower() == "true"
+          keep_recent = int(os.environ.get("KEEP_RECENT", "5"))
+
+          caches = []
+          for page in range(1, 11):
+              proc = subprocess.run(
+                  ["gh", "api", f"repos/{repo}/actions/caches?key=codeql-overlay&per_page=100&page={page}&sort=last_accessed_at&direction=desc"],
+                  capture_output=True, text=True,
+              )
+              if proc.returncode != 0:
+                  print(f"::warning::Failed to list codeql-overlay caches (page {page}): {proc.stderr.strip()}", file=sys.stderr)
+                  break
+              batch = json.loads(proc.stdout or "{}").get("actions_caches", [])
+              if not batch:
+                  break
+              caches.extend(batch)
+              if len(batch) < 100:
+                  break
+
+          stale = caches[keep_recent:]
+          reclaim_mb = sum(c.get("size_in_bytes", 0) for c in stale) / 1e6
+          print(f"Found {len(caches)} codeql-overlay caches; {len(stale)} eligible for pruning ({reclaim_mb:.1f} MB), apply={apply_deletes}")
+          deleted = 0
+          if apply_deletes:
+              for c in stale:
+                  cid = c["id"]
+                  res = subprocess.run(
+                      ["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/caches/{cid}"],
+                      capture_output=True, text=True,
+                  )
+                  if res.returncode == 0:
+                      deleted += 1
+              print(f"Deleted {deleted}/{len(stale)} stale codeql-overlay caches")
+          PY
       - name: Upload plan
         if: always()
         uses: actions/upload-artifact@v7
