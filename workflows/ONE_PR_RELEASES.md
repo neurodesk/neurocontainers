@@ -269,6 +269,27 @@ This is a behavioural release projection, not a claim that rebuilding would
 produce byte-identical images; the current image still embeds the raw
 `build.yaml` and README.
 
+Restoring a recipe to a previously published version after a temporary
+historical-version pin is also classified as `source_only`
+(`restored-published-release`) when all of the following hold on the trusted
+base branch:
+
+- The recipe changes `version` away from the base version.
+- Every concrete container variant declared at head already has release
+  metadata (`releases/<container>/<version>.json`) on the base branch.
+- The most recent first-parent commit on the base branch whose `build.yaml` had
+  that `version` matches the published release metadata (either the release
+  metadata was updated at or after that commit, or only source-only changes
+  occurred between the release metadata commit and that commit).
+- The restored recipe and its shared inputs (`macros/`, `builder/templates/`)
+  have no image-affecting differences relative to that prior commit.
+
+When `fulltest.yaml` is also identical to that prior commit, `Runtime recipe
+tests` is skipped as well; editing `fulltest.yaml` relative to the prior commit
+still triggers runtime verification. Any image-affecting edit, changed shared
+input, missing variant release, or attempt to restore an older superseded build
+of the same version fails closed and requires a candidate build.
+
 Documentation may use simple context substitutions such as
 `{{ context.version }}`. More complex templates remain candidate-required because
 rendering can have side effects. Documentation inside an existing image remains

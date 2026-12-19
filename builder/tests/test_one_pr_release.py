@@ -1245,3 +1245,242 @@ def test_freshness_checks_prs_without_candidates_and_skips_mixed_prs(
     git("commit", "-am", "Also change repository code")
     freshness()
     assert "Promotion skips this PR" in capsys.readouterr().out
+
+
+def _init_restore_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str]:
+    """Create main history: published 2.0.0 -> pinned 1.0.0 (+ published 1.0.0)."""
+    monkeypatch.setattr(one_pr_release, "REPO_ROOT", tmp_path)
+    git = one_pr_release.run_git
+    git("init", "-b", "main")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "test")
+
+    recipe_dir = write_recipe(tmp_path, "demo")
+    recipe = yaml.safe_load((recipe_dir / "build.yaml").read_text())
+    recipe["version"] = "2.0.0"
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(recipe))
+    (recipe_dir / "fulltest.yaml").write_text(
+        "name: demo\nversion: 2.0.0\ntests:\n  - name: ok\n    command: 'true'\n"
+    )
+    git("add", ".")
+    git("commit", "-m", "Add demo 2.0.0")
+    published_200 = git("rev-parse", "HEAD")
+
+    (tmp_path / "releases" / "demo").mkdir(parents=True)
+    (tmp_path / "releases" / "demo" / "2.0.0.json").write_text(
+        json.dumps({"apps": {"demo 2.0.0": {"version": "20261215"}}}) + "\n"
+    )
+    git("add", ".")
+    git("commit", "-m", "Publish demo 2.0.0 release metadata")
+
+    recipe["version"] = "1.0.0"
+    recipe["build"]["base-image"] = "ubuntu:20.04"
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(recipe))
+    (recipe_dir / "fulltest.yaml").write_text(
+        "name: demo\nversion: 1.0.0\ntests:\n  - name: ok\n    command: 'true'\n"
+    )
+    (recipe_dir / "pin_helper.sh").write_text("#!/bin/sh\necho 1.0.0\n")
+    git("add", ".")
+    git("commit", "-m", "Temporarily pin demo to 1.0.0")
+
+    (tmp_path / "releases" / "demo" / "1.0.0.json").write_text(
+        json.dumps({"apps": {"demo 1.0.0": {"version": "20261218"}}}) + "\n"
+    )
+    git("add", ".")
+    git("commit", "-m", "Publish demo 1.0.0 release metadata")
+    pinned_base = git("rev-parse", "HEAD")
+    return published_200, pinned_base
+
+
+def test_detect_skips_rebuild_when_restoring_published_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published_200, base = _init_restore_repo(tmp_path, monkeypatch)
+    git = one_pr_release.run_git
+    git("checkout", "-b", "restore-200")
+    git("rm", "recipes/demo/pin_helper.sh")
+    git(
+        "checkout",
+        published_200,
+        "--",
+        "recipes/demo/build.yaml",
+        "recipes/demo/fulltest.yaml",
+    )
+    git("commit", "-m", "Restore demo 2.0.0")
+
+    outputs = {}
+    monkeypatch.setattr(one_pr_release, "write_output", outputs.update)
+    one_pr_release.command_detect(SimpleNamespace(base=base, head="HEAD"))
+
+    assert json.loads(outputs["recipes"]) == []
+    assert json.loads(outputs["runtime_recipes"]) == []
+    assert json.loads(outputs["changed_recipes"]) == ["demo"]
+    assert json.loads(outputs["source_only_recipes"]) == ["demo"]
+    plan_data = json.loads(outputs["release_plan"])
+    assert plan_data["decisions"] == [
+        {
+            "recipe": "demo",
+            "action": "source_only",
+            "reasons": ["restored-published-release"],
+        }
+    ]
+
+
+def test_detect_runs_runtime_tests_when_restored_version_edits_fulltest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published_200, base = _init_restore_repo(tmp_path, monkeypatch)
+    git = one_pr_release.run_git
+    git("checkout", "-b", "restore-200-test-edit")
+    git("rm", "recipes/demo/pin_helper.sh")
+    git("checkout", published_200, "--", "recipes/demo/build.yaml")
+    (tmp_path / "recipes/demo/fulltest.yaml").write_text(
+        "name: demo\nversion: 2.0.0\ntests:\n  - name: updated\n    command: 'true'\n"
+    )
+    git("commit", "-am", "Restore demo 2.0.0 with updated fulltest")
+
+    outputs = {}
+    monkeypatch.setattr(one_pr_release, "write_output", outputs.update)
+    one_pr_release.command_detect(SimpleNamespace(base=base, head="HEAD"))
+
+    assert json.loads(outputs["recipes"]) == []
+    assert json.loads(outputs["runtime_recipes"]) == ["demo"]
+    assert json.loads(outputs["source_only_recipes"]) == ["demo"]
+
+
+def test_restore_requires_candidate_when_build_differs_from_latest_published_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published_200, base = _init_restore_repo(tmp_path, monkeypatch)
+    git = one_pr_release.run_git
+    git("checkout", "-b", "restore-200-modified")
+    git("rm", "recipes/demo/pin_helper.sh")
+    git(
+        "checkout",
+        published_200,
+        "--",
+        "recipes/demo/build.yaml",
+        "recipes/demo/fulltest.yaml",
+    )
+    recipe = yaml.safe_load((tmp_path / "recipes/demo/build.yaml").read_text())
+    recipe["build"]["base-image"] = "ubuntu:22.04"
+    (tmp_path / "recipes/demo/build.yaml").write_text(yaml.safe_dump(recipe))
+    git("commit", "-am", "Restore demo 2.0.0 with base image change")
+
+    assert one_pr_release.release_plan(base, "HEAD").candidate_recipes == ["demo"]
+
+
+def test_restore_rejects_older_superseded_commit_of_same_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(one_pr_release, "REPO_ROOT", tmp_path)
+    git = one_pr_release.run_git
+    git("init", "-b", "main")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "test")
+
+    recipe_dir = write_recipe(tmp_path, "demo")
+    recipe = yaml.safe_load((recipe_dir / "build.yaml").read_text())
+    recipe["version"] = "2.0.0"
+    recipe["build"]["base-image"] = "ubuntu:22.04"
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(recipe))
+    git("add", ".")
+    git("commit", "-m", "Old demo 2.0.0")
+    old_200 = git("rev-parse", "HEAD")
+
+    recipe["build"]["base-image"] = "ubuntu:24.04"
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(recipe))
+    git("commit", "-am", "Updated demo 2.0.0")
+    (tmp_path / "releases/demo").mkdir(parents=True)
+    (tmp_path / "releases/demo/2.0.0.json").write_text("{}\n")
+    git("add", ".")
+    git("commit", "-m", "Publish updated demo 2.0.0")
+
+    recipe["version"] = "1.0.0"
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(recipe))
+    git("commit", "-am", "Pin demo 1.0.0")
+    base = git("rev-parse", "HEAD")
+
+    git("checkout", "-b", "restore-old-200")
+    git("checkout", old_200, "--", "recipes/demo/build.yaml")
+    git("commit", "-m", "Try to restore superseded 2.0.0")
+
+    assert one_pr_release.release_plan(base, "HEAD").candidate_recipes == ["demo"]
+
+
+def test_restore_rejects_unpublished_prior_commit_and_changed_shared_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(one_pr_release, "REPO_ROOT", tmp_path)
+    git = one_pr_release.run_git
+    git("init", "-b", "main")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "test")
+
+    (tmp_path / "macros").mkdir()
+    (tmp_path / "macros/shared.yaml").write_text("directives: []\n")
+    recipe_dir = write_recipe(tmp_path, "demo")
+    recipe = yaml.safe_load((recipe_dir / "build.yaml").read_text())
+    recipe["version"] = "2.0.0"
+    recipe["build"]["directives"] = [{"include": "macros/shared.yaml"}]
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(recipe))
+    git("add", ".")
+    git("commit", "-m", "Add demo 2.0.0 with macro")
+    published_200 = git("rev-parse", "HEAD")
+    (tmp_path / "releases/demo").mkdir(parents=True)
+    (tmp_path / "releases/demo/2.0.0.json").write_text("{}\n")
+    git("add", ".")
+    git("commit", "-m", "Publish demo 2.0.0")
+
+    # Source-only edit after release still allows restore.
+    recipe["domains"] = ["neuroimaging"]
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(recipe))
+    git("commit", "-am", "Tag domain on demo 2.0.0")
+    domain_200 = git("rev-parse", "HEAD")
+
+    # Pin to 1.0.0.
+    recipe["version"] = "1.0.0"
+    recipe["build"]["directives"] = []
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(recipe))
+    git("commit", "-am", "Pin demo 1.0.0")
+    pinned_base = git("rev-parse", "HEAD")
+
+    # Restoring domain_200 (after source-only edit) skips rebuild.
+    git("checkout", "-b", "restore-after-domain")
+    git("checkout", domain_200, "--", "recipes/demo/build.yaml")
+    git("commit", "-m", "Restore demo 2.0.0 with domain")
+    assert one_pr_release.release_plan(pinned_base, "HEAD").candidate_recipes == []
+
+    # Mutating the shared macro on main invalidates restore-without-rebuild.
+    git("checkout", "main")
+    (tmp_path / "macros/shared.yaml").write_text("directives: [{run: [changed]}]\n")
+    git("commit", "-am", "Change shared macro")
+    base_after_macro = git("rev-parse", "HEAD")
+    git("checkout", "-b", "restore-after-macro")
+    git("checkout", published_200, "--", "recipes/demo/build.yaml")
+    git("commit", "-m", "Restore demo 2.0.0 after macro changed")
+    assert one_pr_release.release_plan(base_after_macro, "HEAD").candidate_recipes == [
+        "demo"
+    ]
+
+    # An unpublished image edit to 2.0.0 after the release metadata commit fails closed.
+    git("checkout", "main")
+    (tmp_path / "macros/shared.yaml").write_text("directives: []\n")
+    git("commit", "-am", "Restore shared macro")
+    recipe["version"] = "2.0.0"
+    recipe["build"]["base-image"] = "ubuntu:22.04"
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(recipe))
+    git("commit", "-am", "Unpublished 2.0.0 image edit")
+    unpublished_200 = git("rev-parse", "HEAD")
+    recipe["version"] = "1.0.0"
+    (recipe_dir / "build.yaml").write_text(yaml.safe_dump(recipe))
+    git("commit", "-am", "Pin 1.0.0 again")
+    base_after_unpub = git("rev-parse", "HEAD")
+    git("checkout", "-b", "restore-unpublished")
+    git("checkout", unpublished_200, "--", "recipes/demo/build.yaml")
+    git("commit", "-m", "Restore unpublished 2.0.0")
+    assert one_pr_release.release_plan(base_after_unpub, "HEAD").candidate_recipes == [
+        "demo"
+    ]
