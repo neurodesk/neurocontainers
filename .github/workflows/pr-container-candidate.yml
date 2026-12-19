@@ -197,6 +197,7 @@ jobs:
         working-directory: source
         env:
           PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
           RECIPE: ${{ matrix.recipe }}
           VARIANT: ${{ matrix.variant }}
           ARCHITECTURE: ${{ matrix.architecture }}
@@ -247,6 +248,7 @@ jobs:
         working-directory: source
         env:
           PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
           RECIPE: ${{ matrix.recipe }}
           CONTAINER: ${{ matrix.container }}
           VERSION: ${{ steps.info.outputs.version }}

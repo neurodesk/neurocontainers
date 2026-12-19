@@ -58,7 +58,7 @@ jobs:
           if not match:
               raise SystemExit("No base64 encoded content found in issue body")
 
-          raw_b64 = match.group(1).strip()
+          raw_b64 = re.sub(r"\s+", "", match.group(1))
           if len(raw_b64) > MAX_COMPRESSED_BYTES * 2:
               raise SystemExit("Encoded contribution exceeds maximum size")
           compressed = base64.b64decode(raw_b64, validate=True)

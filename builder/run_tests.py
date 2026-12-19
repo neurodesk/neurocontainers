@@ -849,7 +849,15 @@ def run_test_suite(
                 script_runner = f"{runner} {rt_path}".strip()
                 script_ext = ".m"
 
-    # Get global env setup
+    # In parallel mode, namespace output_dir per suite to avoid races
+    if "output_dir" in variables and result_queue is not None:
+        variables["output_dir"] = str(
+            _resolve_within(
+                Path(variables["output_dir"]), suite_name, "suite output_dir"
+            )
+        )
+
+    # Get global env setup (after parallel output_dir namespacing so ${output_dir} matches)
     global_env_setup = config.get("env_setup")
 
     # Support env: dict format (convert to export statements)
@@ -867,14 +875,6 @@ def run_test_suite(
             global_env_setup = env_exports + "\n" + global_env_setup
         else:
             global_env_setup = env_exports
-
-    # In parallel mode, namespace output_dir per suite to avoid races
-    if "output_dir" in variables and result_queue is not None:
-        variables["output_dir"] = str(
-            _resolve_within(
-                Path(variables["output_dir"]), suite_name, "suite output_dir"
-            )
-        )
 
     # Clean output directory before running suite
     if "output_dir" in variables:

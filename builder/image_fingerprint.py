@@ -344,6 +344,7 @@ _TRUSTED_AUTH_HOSTS: dict[str, frozenset[str]] = {
     "ghcr.io": frozenset({"ghcr.io"}),
     "quay.io": frozenset({"quay.io"}),
     "mcr.microsoft.com": frozenset({"mcr.microsoft.com"}),
+    "registry.gitlab.com": frozenset({"gitlab.com", "registry.gitlab.com"}),
 }
 
 

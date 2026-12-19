@@ -46,6 +46,7 @@ jobs:
         working-directory: source
         env:
           PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
           BASE_REF: ${{ github.base_ref }}
         run: |
           # Current fulltests run against fresh images in PR container candidate.

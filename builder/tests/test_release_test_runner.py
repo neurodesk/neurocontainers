@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from workflows import release_test_runner
 from workflows.container_tester import AcquiredImage, ContainerTester
 from workflows.release_test_runner import (
     _combine_results,
@@ -381,7 +382,10 @@ def test_run_fulltest_release_uses_release_image_basename(
         [
             "uv",
             "run",
-            str(tmp_path / "builder/run_tests.py"),
+            str(
+                Path(release_test_runner.__file__).resolve().parents[1]
+                / "builder/run_tests.py"
+            ),
             str(suite_path),
             "--container",
             str(acquired[0].path),
@@ -992,7 +996,10 @@ def test_fulltest_uses_original_candidate_without_staging(
         for flag in ("-o", "--log", "--jsonl", "--work-dir"):
             assert Path(command[command.index(flag) + 1]).is_absolute()
         assert Path(command[3]).is_absolute()
-        assert Path(command[2]) == checkout / "builder/run_tests.py"
+        assert Path(command[2]) == (
+            Path(release_test_runner.__file__).resolve().parents[1]
+            / "builder/run_tests.py"
+        )
     assert source.read_bytes() == b"first image"
     assert second.read_bytes() == b"second image"
     assert list(run.output.rglob("*.simg")) == (
