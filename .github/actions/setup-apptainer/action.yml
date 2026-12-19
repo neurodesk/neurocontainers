@@ -16,7 +16,7 @@ runs:
   steps:
     - name: Set up Go for the native ARM64 build
       if: runner.os == 'Linux' && runner.arch == 'ARM64'
-      uses: actions/setup-go@v6
+      uses: actions/setup-go@v7
       with:
         go-version: '1.25.1'
         cache: false
