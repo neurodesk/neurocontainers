@@ -115,12 +115,32 @@ func TestRenderDashboardWritesStaticCSSAndStrictCSP(t *testing.T) {
 	outDir := t.TempDir()
 	releasesDir := t.TempDir()
 	recipesDir := t.TempDir()
+	catalogRoot := t.TempDir()
+
+	if err := os.WriteFile(
+		filepath.Join(catalogRoot, "domains.json"),
+		[]byte(`{"domains":{"neuroimaging":{}}}`),
+		0o644,
+	); err != nil {
+		t.Fatalf("write domains.json: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(catalogRoot, "neuroimaging"), 0o755); err != nil {
+		t.Fatalf("mkdir neuroimaging: %v", err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(catalogRoot, "neuroimaging", "apps.json"),
+		[]byte(`{}`),
+		0o644,
+	); err != nil {
+		t.Fatalf("write apps.json: %v", err)
+	}
 
 	indexPath, err := renderDashboard(context.Background(), outDir, BuildOptions{
 		SkipGitHub: true,
 		DataSources: DataSources{
 			ReleasesDir: releasesDir,
 			RecipesDir:  recipesDir,
+			CatalogRoot: catalogRoot,
 		},
 	})
 	if err != nil {
