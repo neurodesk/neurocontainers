@@ -104,7 +104,7 @@ jobs:
           echo "promote_runner=${runner}" >> "$GITHUB_OUTPUT"
       - name: Resolve trusted main event to a merged recipe PR
         id: pr
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             let pr;
@@ -166,7 +166,7 @@ jobs:
           github.event_name == 'workflow_dispatch' && !inputs.signing_acceptance &&
           steps.pr.outputs.should_promote == 'true'
         continue-on-error: true
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           PR_NUMBER: ${{ steps.pr.outputs.pr_number }}
           HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
@@ -247,7 +247,7 @@ jobs:
     steps:
       - name: Wait for the successful candidate run for the exact PR head
         id: candidate
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
           MERGE_SHA: ${{ needs.resolve.outputs.merge_sha }}
@@ -1216,7 +1216,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Update the existing container lifecycle comment
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
           AWAIT_RESULT: ${{ needs.await_candidate.result }}
