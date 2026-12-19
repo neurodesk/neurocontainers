@@ -103,7 +103,7 @@
                         Reported {{ $created.Format "2006-01-02 15:04 MST" }}.
                         {{ end }}
                         {{ if .TestRun.IssueURL }}
-                        <a href="{{ .TestRun.IssueURL }}" class="ml-2 text-indigo-600 hover:text-indigo-500">View
+                        <a href="{{ .TestRun.IssueURL }}" rel="noopener noreferrer" class="ml-2 text-indigo-600 hover:text-indigo-500">View
                             issue</a>
                         {{ end }}
                     </p>

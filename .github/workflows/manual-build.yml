@@ -1,11 +1,6 @@
 name: manual-build
 
-permissions:
-  contents: write
-  issues: write
-  pull-requests: write
-  packages: write
-  id-token: write
+permissions: {}
 
 on:
   workflow_dispatch:
@@ -81,16 +76,22 @@ jobs:
   list-apps:
     if: github.repository == 'neurodesk/neurocontainers'
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
     outputs:
       build_matrix: ${{ steps.expand_variants.outputs.build_matrix }}
     steps:
     - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
     - name: Process input list of applications
       id: process_app_list
+      env:
+        APPLICATIONS_INPUT: ${{ github.event.inputs.applications }}
       run: |
-        app_list="$(echo "${{ github.event.inputs.applications }}" | tr -d " " | jq -rcR 'split(",")')"
+        app_list="$(printf '%s' "${APPLICATIONS_INPUT}" | tr -d " " | jq -rcR 'split(",")')"
         echo "app_list=${app_list}"
-        echo "app_list=${app_list}" >> $GITHUB_OUTPUT
+        echo "app_list=${app_list}" >> "$GITHUB_OUTPUT"
     - name: Select runner
       id: select_runner
       env:
@@ -150,6 +151,12 @@ jobs:
   build-app:
     if: github.repository == 'neurodesk/neurocontainers'
     needs: list-apps
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      packages: write
+      id-token: write
     strategy:
       fail-fast: false
       matrix:

@@ -70,7 +70,7 @@ func convertDockerSave(inPath, outPath, arch string, imageIndex int) error {
 		return err
 	}
 
-	configData, err := os.ReadFile(configPath)
+	configData, err := readBoundedFile(configPath, maxMetadataFileBytes)
 	if err != nil {
 		return fmt.Errorf("read config: %w", err)
 	}
@@ -183,7 +183,7 @@ func extractDockerSave(inPath, tmp string, imageIndex int) (dockerManifestEntry,
 	if manifestPath == "" {
 		return dockerManifestEntry{}, "", nil, errors.New("docker archive missing manifest.json")
 	}
-	data, err := os.ReadFile(manifestPath)
+	data, err := readBoundedFile(manifestPath, maxMetadataFileBytes)
 	if err != nil {
 		return dockerManifestEntry{}, "", nil, err
 	}
@@ -1513,9 +1513,47 @@ func WriteFromLayerSourcesWithConfig(layers []LayerSource, outPath, arch string,
 	return nil
 }
 
+const maxMetadataFileBytes = 32 * 1024 * 1024
+
+func readBoundedFile(filePath string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("file %s exceeds maximum allowed size of %d bytes", filePath, maxBytes)
+	}
+	return data, nil
+}
+
+func pathWithinDir(rootDir, targetPath string) (string, error) {
+	absRoot, err := filepath.Abs(rootDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve root %q: %w", rootDir, err)
+	}
+	candidate := targetPath
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(absRoot, candidate)
+	}
+	absTarget, err := filepath.Abs(candidate)
+	if err != nil {
+		return "", fmt.Errorf("resolve path %q: %w", targetPath, err)
+	}
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes root %q", targetPath, absRoot)
+	}
+	return absTarget, nil
+}
+
 func readFetchResult(fetchDir string) (*fetchResult, error) {
 	resultPath := filepath.Join(fetchDir, "fetch-result.json")
-	data, err := os.ReadFile(resultPath)
+	data, err := readBoundedFile(resultPath, maxMetadataFileBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", resultPath, err)
 	}
@@ -1527,14 +1565,18 @@ func readFetchResult(fetchDir string) (*fetchResult, error) {
 		return nil, fmt.Errorf("no layers in %s", resultPath)
 	}
 
-	for i := range r.Layers {
-		p := r.Layers[i].Path
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(fetchDir, p)
-		}
-		abs, err := filepath.Abs(p)
+	if strings.TrimSpace(r.ConfigPath) != "" {
+		absCfg, err := pathWithinDir(fetchDir, r.ConfigPath)
 		if err != nil {
-			return nil, fmt.Errorf("resolve layer path %q: %w", p, err)
+			return nil, fmt.Errorf("unsafe config path %q: %w", r.ConfigPath, err)
+		}
+		r.ConfigPath = absCfg
+	}
+
+	for i := range r.Layers {
+		abs, err := pathWithinDir(fetchDir, r.Layers[i].Path)
+		if err != nil {
+			return nil, fmt.Errorf("unsafe layer path %q: %w", r.Layers[i].Path, err)
 		}
 		r.Layers[i].Path = abs
 	}
@@ -1573,6 +1615,9 @@ func buildTreeAndWriteDataFromLayers(ws *writeState, layers []LayerSource, cfg O
 			case tar.TypeDir:
 				n.kind, n.mode = nodeDirectory, n.mode|os.ModeDir
 			case tar.TypeReg, tar.TypeRegA:
+				if hdr.Size < 0 {
+					return nil, nil, fmt.Errorf("invalid negative tar entry size %d for %q", hdr.Size, rel)
+				}
 				n.kind, n.size = nodeRegular, uint64(hdr.Size)
 				n.sourceLayer, n.sourceSeq = layerIndex, entry.sequence
 			case tar.TypeSymlink:
@@ -1690,7 +1735,7 @@ func removeLayerSubtree(nodes map[string]*node, rel string, includeRoot bool) {
 }
 
 func ensureLayerParents(nodes map[string]*node, dir string, mtime time.Time) {
-	if dir == "." || dir == "" {
+	if dir == "." || dir == "" || dir == "/" {
 		return
 	}
 	ensureLayerParents(nodes, path.Dir(dir), mtime)
@@ -1971,8 +2016,8 @@ func renderOCIRunscript(cfg OCIContainerConfig) string {
 
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
-	fmt.Fprintf(&b, "OCI_ENTRYPOINT='%s'\n", ociShellWords(cfg.Entrypoint))
-	fmt.Fprintf(&b, "OCI_CMD='%s'\n\n", ociShellWords(cfg.Cmd))
+	fmt.Fprintf(&b, "OCI_ENTRYPOINT=%s\n", shellQuote(ociShellWords(cfg.Entrypoint)))
+	fmt.Fprintf(&b, "OCI_CMD=%s\n\n", shellQuote(ociShellWords(cfg.Cmd)))
 	b.WriteString(`# When SINGULARITY_NO_EVAL set, use OCI compatible behavior that does
 # not evaluate resolved CMD / ENTRYPOINT / ARGS through the shell, and
 # does not modify expected quoting behavior of args.
@@ -2012,12 +2057,13 @@ if [ -n "$SINGULARITY_NO_EVAL" ]; then
 fi
 
 # Standard Apptainer behavior evaluates CMD / ENTRYPOINT / ARGS
-# combination through shell before exec, and requires special quoting
-# due to concatenation of CMDLINE_ARGS.
+# combination through shell before exec, and requires safe quoting
+# of user-supplied arguments before evaluation.
 CMDLINE_ARGS=""
-# prepare command line arguments for evaluation
+# prepare command line arguments safely for evaluation
 for arg in "$@"; do
-        CMDLINE_ARGS="${CMDLINE_ARGS} \"$arg\""
+        escaped_arg=$(printf '%s' "$arg" | sed "s/'/'\\\\''/g")
+        CMDLINE_ARGS="${CMDLINE_ARGS} '${escaped_arg}'"
 done
 
 # ENTRYPOINT only - run entrypoint plus args
@@ -2027,28 +2073,26 @@ if [ -z "$OCI_CMD" ] && [ -n "$OCI_ENTRYPOINT" ]; then
     else
         SINGULARITY_OCI_RUN="${OCI_ENTRYPOINT}"
     fi
-fi
-
-# CMD only - run CMD or override with args
-if [ -n "$OCI_CMD" ] && [ -z "$OCI_ENTRYPOINT" ]; then
+elif [ -n "$OCI_CMD" ] && [ -z "$OCI_ENTRYPOINT" ]; then
+    # CMD only - run CMD or override with args
     if [ $# -gt 0 ]; then
         SINGULARITY_OCI_RUN="${CMDLINE_ARGS}"
     else
         SINGULARITY_OCI_RUN="${OCI_CMD}"
     fi
-fi
-
-# ENTRYPOINT and CMD - run ENTRYPOINT with CMD as default args
-# override with user provided args
-if [ $# -gt 0 ]; then
-    SINGULARITY_OCI_RUN="${OCI_ENTRYPOINT} ${CMDLINE_ARGS}"
 else
-    SINGULARITY_OCI_RUN="${OCI_ENTRYPOINT} ${OCI_CMD}"
+    # ENTRYPOINT and CMD - run ENTRYPOINT with CMD as default args
+    # override with user provided args
+    if [ $# -gt 0 ]; then
+        SINGULARITY_OCI_RUN="${OCI_ENTRYPOINT} ${CMDLINE_ARGS}"
+    else
+        SINGULARITY_OCI_RUN="${OCI_ENTRYPOINT} ${OCI_CMD}"
+    fi
 fi
 
 # Evaluate shell expressions first and set arguments accordingly,
 # then execute final command as first container process
-eval "set ${SINGULARITY_OCI_RUN}"
+eval "set -- ${SINGULARITY_OCI_RUN}"
 exec "$@"
 `)
 	return b.String()
@@ -2082,8 +2126,9 @@ func shellDoubleQuote(s string) string {
 }
 
 func renderDefinitionFile(cfg OCIImageConfig) string {
-	bootstrap := strings.TrimSpace(cfg.Bootstrap)
-	imageRef := strings.TrimSpace(cfg.ImageRef)
+	sanitizer := strings.NewReplacer("\r", "", "\n", "")
+	bootstrap := sanitizer.Replace(strings.TrimSpace(cfg.Bootstrap))
+	imageRef := sanitizer.Replace(strings.TrimSpace(cfg.ImageRef))
 	if bootstrap == "" && imageRef == "" {
 		return ""
 	}
@@ -2149,13 +2194,15 @@ func tarID(id int) uint32 {
 
 func cleanRelPath(name string) (string, error) {
 	clean := strings.TrimSpace(name)
-	clean = strings.TrimPrefix(clean, "./")
-	clean = strings.TrimPrefix(clean, "/")
+	for strings.HasPrefix(clean, "./") || strings.HasPrefix(clean, "/") {
+		clean = strings.TrimPrefix(clean, "./")
+		clean = strings.TrimLeft(clean, "/")
+	}
 	clean = path.Clean(clean)
 	if clean == "." || clean == "" {
 		return "", nil
 	}
-	if clean == ".." || strings.HasPrefix(clean, "../") {
+	if clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
 		return "", fmt.Errorf("path escapes root")
 	}
 	return clean, nil

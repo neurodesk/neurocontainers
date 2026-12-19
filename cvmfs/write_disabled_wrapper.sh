@@ -21,9 +21,13 @@ fi
 
 wrapper=$1
 docker_image_ref=$2
-cat > "$wrapper" << WRAPPER
-#!/usr/bin/env bash
-echo "$NOTICE To keep using the software please use a different version. If you absolutely need this container for reproducibility you can pull it from docker hub via the command apptainer pull docker://vnmd/$docker_image_ref" >&2
-$EXIT_LINE
-WRAPPER
+if [[ ! "$docker_image_ref" =~ ^[A-Za-z0-9._:/-]+$ ]]; then
+    echo "Invalid docker image reference: $docker_image_ref" >&2
+    exit 1
+fi
+{
+    printf '%s\n' '#!/usr/bin/env bash'
+    printf "printf '%%s\\n' '%s To keep using the software please use a different version. If you absolutely need this container for reproducibility you can pull it from docker hub via the command apptainer pull docker://vnmd/%s' >&2\n" "$NOTICE" "$docker_image_ref"
+    printf '%s\n' "$EXIT_LINE"
+} > "$wrapper"
 chmod +x "$wrapper"

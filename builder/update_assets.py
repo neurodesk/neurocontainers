@@ -7,7 +7,17 @@ from urllib.parse import quote
 import yaml
 
 
+def _reject_template_delimiters(value: str, label: str) -> None:
+    if any(marker in value for marker in ("{{", "}}", "{%", "%}", "{#", "#}")) or any(
+        ch in value for ch in ("\r", "\n", "\x00")
+    ):
+        raise ValueError(
+            f"unsafe template delimiter or control character in {label}: {value!r}"
+        )
+
+
 def rewrite_release_assets(text, config, repo, tag, new_version, session):
+    _reject_template_delimiters(str(tag), "release tag")
     patterns = config.get("assets", {})
     if not patterns:
         return text, []
@@ -32,6 +42,9 @@ def rewrite_release_assets(text, config, repo, tag, new_version, session):
                 f"release {tag}: expected one asset for {name}, found {len(matches)}"
             )
         asset = matches[0]
+        _reject_template_delimiters(
+            str(asset["name"]), f"release asset name for {name}"
+        )
         url = asset["browser_download_url"]
         prefix = f"https://github.com/{repo}/releases/download/{quote(tag, safe='')}/"
         if not url.startswith(prefix):

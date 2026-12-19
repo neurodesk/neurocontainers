@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import os
+import secrets
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -113,21 +114,35 @@ def release_data(
     return data
 
 
+def _assert_single_line_output(value: str, label: str) -> str:
+    if any(ch in value for ch in ("\r", "\n", "\x00")):
+        raise ValueError(f"{label} cannot contain newlines or NUL bytes: {value!r}")
+    return value
+
+
 def write_github_release_outputs(name: str, version: str, data: dict[str, Any]) -> None:
     github_output = os.environ.get("GITHUB_OUTPUT")
     if not github_output:
         return
+    _assert_single_line_output(name, "container_name")
+    _assert_single_line_output(version, "container_version")
     release_json = json.dumps(data, indent=2)
+    delimiter = f"EOF_{secrets.token_hex(16)}"
     with Path(github_output).open("a") as handle:
         handle.write(f"container_name={name}\n")
         handle.write(f"container_version={version}\n")
-        handle.write(f"release_file_content<<EOF\n{release_json}\nEOF\n")
+        handle.write(
+            f"release_file_content<<{delimiter}\n{release_json}\n{delimiter}\n"
+        )
 
 
 def write_release_file(
     repo_root: Path, name: str, version: str, data: dict[str, Any]
 ) -> Path:
+    releases_root = (repo_root / "releases").resolve()
     path = repo_root / "releases" / name / f"{version}.json"
+    if not path.resolve().is_relative_to(releases_root):
+        raise ValueError(f"release path escapes releases directory: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2))
     return path

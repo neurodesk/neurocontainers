@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -34,7 +34,20 @@ def validate(content: bytes, location: str) -> bytes:
     return content
 
 
+def _validate_download_url(url: str) -> str:
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" and not (
+        parsed.scheme == "http" and host in {"127.0.0.1", "localhost"}
+    ):
+        raise ValueError(f"Refusing non-HTTPS sidecar URL: {url!r}")
+    if parsed.username or parsed.password:
+        raise ValueError(f"Refusing sidecar URL with credentials: {url!r}")
+    return url
+
+
 def download(url: str) -> bytes | None:
+    _validate_download_url(url)
     try:
         with urlopen(
             Request(url, headers={"User-Agent": "neurodesk-cvmfs-sync"}), timeout=30

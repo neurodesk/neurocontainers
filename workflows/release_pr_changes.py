@@ -50,9 +50,11 @@ class DetectionResult:
         return [entry.as_dict() for entry in self.entries]
 
 
-RELEASE_PATTERN = re.compile(r"^releases/([^/]+)/([^/]+)\.json$")
-TEST_CONFIG_PATTERN = re.compile(r"^recipes/([^/]+)/fulltest\.yaml$")
-BUILD_RECIPE_PATTERN = re.compile(r"^recipes/([^/]+)/build\.yaml$")
+RELEASE_PATTERN = re.compile(
+    r"^releases/([a-z0-9][a-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._+-]*)\.json$"
+)
+TEST_CONFIG_PATTERN = re.compile(r"^recipes/([a-z0-9][a-z0-9._-]*)/fulltest\.yaml$")
+BUILD_RECIPE_PATTERN = re.compile(r"^recipes/([a-z0-9][a-z0-9._-]*)/build\.yaml$")
 BUILD_DATE_PATTERN = re.compile(r"^\d{8}$")
 RECIPE_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 

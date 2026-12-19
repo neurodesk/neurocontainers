@@ -191,6 +191,39 @@ def check_same_dimensions(path1: str, path2: str) -> tuple[bool, str]:
         return False, f"Error comparing dimensions: {e}"
 
 
+_DATASET_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _resolve_within(base_dir: Path, raw_path: str | Path, label: str) -> Path:
+    base_resolved = base_dir.resolve()
+    candidate = Path(raw_path)
+    if candidate.is_absolute():
+        resolved = candidate.resolve()
+    else:
+        resolved = (base_resolved / candidate).resolve()
+    if not resolved.is_relative_to(base_resolved):
+        raise ValueError(f"{label} escapes {base_resolved}: {raw_path}")
+    return resolved
+
+
+def _validate_relative_file_path(file_path: str) -> str:
+    if not isinstance(file_path, str) or not file_path.strip():
+        raise ValueError("required file path cannot be empty")
+    if (
+        file_path.startswith(("/", "-"))
+        or "\\" in file_path
+        or any(ch in file_path for ch in ("\r", "\n", "\x00"))
+    ):
+        raise ValueError(f"unsafe required file path: {file_path!r}")
+    parts = [part for part in file_path.split("/") if part]
+    if not parts or any(part in {".", ".."} for part in parts):
+        raise ValueError(
+            f"required file path cannot traverse directories: {file_path!r}"
+        )
+    return file_path
+
+
 def prepare_required_files(
     required_files: list[dict],
     suite_name: str,
@@ -205,13 +238,19 @@ def prepare_required_files(
     Returns the per-suite work directory.
     """
     cache_dir = work_dir / ".data_cache"
-    suite_work_dir = work_dir / suite_name
+    suite_work_dir = _resolve_within(work_dir, suite_name, "suite work directory")
 
     for entry in required_files:
-        dataset = entry["dataset"]
+        dataset = str(entry["dataset"])
+        if (
+            not _DATASET_NAME_RE.fullmatch(dataset)
+            or dataset in {".", ".."}
+            or ".." in dataset
+        ):
+            raise ValueError(f"unsafe dataset identifier: {dataset!r}")
         files = entry.get("files", [])
 
-        dataset_cache = cache_dir / dataset
+        dataset_cache = _resolve_within(cache_dir, dataset, "dataset cache path")
 
         # Ensure cache clone exists
         if not dataset_cache.exists():
@@ -236,14 +275,17 @@ def prepare_required_files(
                 )
 
         # Ensure each required file is fetched in the cache
-        for file_path in files:
-            cached_file = dataset_cache / file_path
+        for raw_file_path in files:
+            file_path = _validate_relative_file_path(str(raw_file_path))
+            cached_file = _resolve_within(
+                dataset_cache, file_path, "cached dataset file"
+            )
 
             # Check if the symlink resolves to an actual file
             if not cached_file.exists():
                 console.print(f"  [dim]Fetching {file_path}...[/]")
                 result = subprocess.run(
-                    ["datalad", "get", file_path],
+                    ["datalad", "get", "--", file_path],
                     capture_output=True,
                     text=True,
                     timeout=600,
@@ -259,7 +301,9 @@ def prepare_required_files(
             # We use copies (not hardlinks) because some tools like SPM
             # decompress .nii.gz in-place and delete the original. Copies
             # let tools freely modify/delete files without affecting the cache.
-            suite_file = suite_work_dir / dataset / file_path
+            suite_file = _resolve_within(
+                suite_work_dir / dataset, file_path, "suite dataset file"
+            )
             suite_file.parent.mkdir(parents=True, exist_ok=True)
 
             # Ensure parent dir is writable (may be read-only from prior run)
@@ -271,6 +315,10 @@ def prepare_required_files(
                 suite_file.unlink()
 
             real_path = Path(os.path.realpath(cached_file))
+            if not real_path.is_relative_to(dataset_cache.resolve()):
+                raise ValueError(
+                    f"cached file symlink escapes dataset cache: {cached_file} -> {real_path}"
+                )
             shutil.copy2(real_path, suite_file)
 
     return suite_work_dir
@@ -429,7 +477,13 @@ def _evaluate_file_assertions(
                 ]
                 if not all(value.strip() for value in expanded):
                     return "same_dimensions requires two non-empty path strings"
-                paths = [str(work_dir / value) for value in expanded]
+                try:
+                    paths = [
+                        str(_resolve_within(work_dir, value, "same_dimensions path"))
+                        for value in expanded
+                    ]
+                except ValueError as error:
+                    return str(error)
                 ok, message = check_same_dimensions(*paths)
                 if not ok:
                     return message
@@ -439,7 +493,14 @@ def _evaluate_file_assertions(
                 expanded_path = substitute_variables(argument, variables)
                 if not expanded_path.strip():
                     return f"{validation_type} requires a non-empty path string"
-                path = str(work_dir / expanded_path)
+                try:
+                    path = str(
+                        _resolve_within(
+                            work_dir, expanded_path, f"{validation_type} path"
+                        )
+                    )
+                except ValueError as error:
+                    return str(error)
                 if validation_type == "output_exists":
                     if not check_file_exists(path):
                         return f"Output file not found: {path}"
@@ -678,6 +739,7 @@ def run_test_suite(
     test_names: set[str] | None = None,
     releases_dir: Path | None = None,
     container_override: str | None = None,
+    allow_host_scripts: bool = True,
 ) -> TestSuiteResult:
     """Run all tests in a YAML file."""
     start_time = time.time()
@@ -757,8 +819,11 @@ def run_test_suite(
     test_data = config.get("test_data", {})
     for key, value in test_data.items():
         if key == "output_dir":
-            # Make output dir absolute under work_dir (not suite_data_dir)
-            variables[key] = str(work_dir / value)
+            # Make output dir absolute and strictly contained under work_dir
+            resolved_out = _resolve_within(work_dir, str(value), "test_data.output_dir")
+            if resolved_out == work_dir.resolve():
+                raise ValueError("test_data.output_dir cannot be the work_dir root")
+            variables[key] = str(resolved_out)
         else:
             # Make paths absolute — resolve against suite_data_dir so
             # hardlinked required_files are found
@@ -784,25 +849,38 @@ def run_test_suite(
                 script_runner = f"{runner} {rt_path}".strip()
                 script_ext = ".m"
 
-    # Get global env setup
+    # In parallel mode, namespace output_dir per suite to avoid races
+    if "output_dir" in variables and result_queue is not None:
+        variables["output_dir"] = str(
+            _resolve_within(
+                Path(variables["output_dir"]), suite_name, "suite output_dir"
+            )
+        )
+
+    # Get global env setup (after parallel output_dir namespacing so ${output_dir} matches)
     global_env_setup = config.get("env_setup")
 
     # Support env: dict format (convert to export statements)
     env_dict = config.get("env")
     if isinstance(env_dict, dict):
-        env_exports = "\n".join(f'export {k}="{v}"' for k, v in env_dict.items())
+        export_lines: list[str] = []
+        for k, v in env_dict.items():
+            key_str = str(k)
+            if not _ENV_NAME_RE.fullmatch(key_str):
+                raise ValueError(f"invalid env variable name in fulltest: {key_str!r}")
+            expanded_val = substitute_variables(str(v), variables)
+            export_lines.append(f"export {key_str}={shlex.quote(expanded_val)}")
+        env_exports = "\n".join(export_lines)
         if global_env_setup:
             global_env_setup = env_exports + "\n" + global_env_setup
         else:
             global_env_setup = env_exports
 
-    # In parallel mode, namespace output_dir per suite to avoid races
-    if "output_dir" in variables and result_queue is not None:
-        variables["output_dir"] = str(Path(variables["output_dir"]) / suite_name)
-
     # Clean output directory before running suite
     if "output_dir" in variables:
-        output_dir = Path(variables["output_dir"])
+        output_dir = _resolve_within(work_dir, variables["output_dir"], "output_dir")
+        if output_dir == work_dir.resolve():
+            raise ValueError("output_dir cannot resolve to work_dir root")
         if output_dir.exists():
             shutil.rmtree(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -811,6 +889,22 @@ def run_test_suite(
     setup = config.get("setup", {})
     host_script = setup.get("host_script", "")
     if host_script:
+        if not allow_host_scripts:
+            return TestSuiteResult(
+                name=suite_name,
+                container=container_name,
+                total=0,
+                failed=1,
+                results=[
+                    TestResult(
+                        name="Setup (host)",
+                        passed=False,
+                        duration=0,
+                        message="Host setup scripts are disabled by runner policy (--no-host-scripts)",
+                    )
+                ],
+                duration=time.time() - start_time,
+            )
         host_script = substitute_variables(host_script, variables)
         try:
             _run_host_script(host_script, work_dir).check_returncode()
@@ -997,7 +1091,7 @@ def run_test_suite(
     # Run cleanup script
     cleanup = config.get("cleanup", {})
     cleanup_script = cleanup.get("script", "")
-    if cleanup_script:
+    if cleanup_script and allow_host_scripts:
         cleanup_script = substitute_variables(cleanup_script, variables)
         try:
             _run_host_script(cleanup_script, work_dir)

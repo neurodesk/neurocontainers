@@ -78,3 +78,32 @@ func TestParseTestRunComments(t *testing.T) {
 		t.Fatalf("expected attached tests, got 0")
 	}
 }
+
+func TestParseTestRunSummaryHandlesEmptyValuesWithoutPanic(t *testing.T) {
+	summary := parseTestRunSummary("- Containers processed:\n- Passed:   \n- Failed: 3\n- Skipped: 1\n")
+	if summary.Failed != 3 || summary.Skipped != 1 {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+}
+
+func TestFilterTrustedTestRunCommentsRejectsExternalAuthors(t *testing.T) {
+	botLogin := "github-actions[bot]"
+	extLogin := "random-user"
+	botID := int64(41898282)
+	extID := int64(99999)
+	noneAssoc := "NONE"
+	body := "comment"
+
+	issue := &github.Issue{
+		User: &github.User{ID: &botID, Login: &botLogin},
+	}
+	comments := []*github.IssueComment{
+		{User: &github.User{ID: &botID, Login: &botLogin}, Body: &body},
+		{User: &github.User{ID: &extID, Login: &extLogin}, AuthorAssociation: &noneAssoc, Body: &body},
+	}
+
+	trusted := filterTrustedTestRunComments(comments, issue)
+	if len(trusted) != 1 || trusted[0].GetUser().GetLogin() != botLogin {
+		t.Fatalf("expected only bot comment to be trusted, got %d", len(trusted))
+	}
+}

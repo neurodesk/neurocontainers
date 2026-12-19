@@ -90,7 +90,7 @@ jobs:
         env:
           RECIPES: ${{ steps.detect.outputs.changed_recipes }}
         run: |
-          python workflows/validate_openrecon_labels.py --experimental-raw-return
+          python ../trusted/workflows/validate_openrecon_labels.py --repo-root . --experimental-raw-return
           python - <<'PY'
           import json
           import os
@@ -99,7 +99,7 @@ jobs:
 
           for recipe in json.loads(os.environ["RECIPES"]):
               subprocess.run(
-                  [sys.executable, "builder/validation.py", f"recipes/{recipe}/build.yaml", "--verbose"],
+                  [sys.executable, "../trusted/builder/validation.py", f"recipes/{recipe}/build.yaml", "--verbose"],
                   check=True,
               )
           PY
@@ -122,21 +122,32 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.detect.outputs.targets) }}
     steps:
+      # Run builder and release-planning code from the trusted base revision so
+      # stale PR branches cannot bypass builder security fixes (Jinja sandbox,
+      # path containment, digest verification).
+      - name: Checkout trusted base
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          path: trusted
+          persist-credentials: false
       - name: Checkout candidate source
         uses: actions/checkout@v5
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+          path: source
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r trusted/requirements.txt
       - name: Install test data tooling
         run: |
           # fulltest suites declare required_files: from OpenNeuro, which
@@ -155,7 +166,7 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - name: Install Apptainer
-        uses: ./.github/actions/setup-apptainer
+        uses: ./trusted/.github/actions/setup-apptainer
         with:
           apptainer-version: 1.4.3
       - name: Prepare Apptainer scratch directories
@@ -174,20 +185,25 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Inspect recipe
         id: info
+        working-directory: source
         env:
           RECIPE: ${{ matrix.recipe }}
           VARIANT: ${{ matrix.variant }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python tools/one_pr_release.py inspect \
+          python ../trusted/tools/one_pr_release.py --repo-root . inspect \
             --recipe "${RECIPE}" --variant "${VARIANT}" --head-sha "${HEAD_SHA}"
       - name: Stage and build candidate
+        working-directory: source
         env:
+          PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
           RECIPE: ${{ matrix.recipe }}
           VARIANT: ${{ matrix.variant }}
           ARCHITECTURE: ${{ matrix.architecture }}
           CONTAINER: ${{ matrix.container }}
           CANDIDATE_TAG: ${{ steps.info.outputs.candidate_tag }}
+          BUILD_DATE: ${{ steps.info.outputs.build_date }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python -m builder stage "${RECIPE}" --recreate --download \
@@ -198,7 +214,7 @@ jobs:
           mapfile -d '' -t IMAGE_CONTEXT_ARGS < "$RUNNER_TEMP/image-context-args"
           python -m builder.oci_labels recipe "recipes/${RECIPE}" \
             --architecture "${ARCHITECTURE}" --variant "${VARIANT}" \
-            --build-date '${{ steps.info.outputs.build_date }}' --revision "${HEAD_SHA}" \
+            --build-date "${BUILD_DATE}" --revision "${HEAD_SHA}" \
             --format labels > "$RUNNER_TEMP/image-label-args"
           mapfile -d '' -t IMAGE_LABEL_ARGS < "$RUNNER_TEMP/image-label-args"
           docker buildx build "build/${CONTAINER}" --load \
@@ -209,6 +225,7 @@ jobs:
             --label "GITHUB_REPOSITORY=${GITHUB_REPOSITORY}" \
             --label "GITHUB_SHA=${HEAD_SHA}"
       - name: Create immutable candidate files
+        working-directory: source
         env:
           CONTAINER: ${{ matrix.container }}
           CANDIDATE_TAG: ${{ steps.info.outputs.candidate_tag }}
@@ -220,10 +237,18 @@ jobs:
           df -h . "$APPTAINER_TMPDIR"
           time docker save "${CANDIDATE_TAG}" --output "candidate/${CONTAINER}/${DOCKER_ARCHIVE}"
           time apptainer build "candidate/${CONTAINER}/${SIF}" "docker-archive://candidate/${CONTAINER}/${DOCKER_ARCHIVE}"
+          # Lock pre-test digests outside the candidate directory before any PR
+          # test script executes, and mark the built artifacts read-only.
+          sha256sum "candidate/${CONTAINER}/${DOCKER_ARCHIVE}" "candidate/${CONTAINER}/${SIF}" \
+            > "$RUNNER_TEMP/pretest-candidate-digests.sha256"
+          chmod 0444 "candidate/${CONTAINER}/${DOCKER_ARCHIVE}" "candidate/${CONTAINER}/${SIF}"
       - name: Run deploy and fulltest checks
         id: fulltest
         continue-on-error: true
+        working-directory: source
         env:
+          PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
           RECIPE: ${{ matrix.recipe }}
           CONTAINER: ${{ matrix.container }}
           VERSION: ${{ steps.info.outputs.version }}
@@ -241,6 +266,7 @@ jobs:
       - name: Run Dive policy check
         id: dive
         continue-on-error: true
+        working-directory: source
         env:
           DOCKER_ARCHIVE: ${{ steps.info.outputs.docker_archive }}
           CONTAINER: ${{ matrix.container }}
@@ -249,14 +275,19 @@ jobs:
           status=success
           docker run --rm \
             -v "${PWD}/candidate/${CONTAINER}:/candidate:ro" \
-            -v "${PWD}/.github/.dive-ci.yml:/.dive-ci.yml:ro" \
-            wagoodman/dive:latest "docker-archive:///candidate/${DOCKER_ARCHIVE}" --ci --ci-config /.dive-ci.yml \
+            -v "${PWD}/../trusted/.github/.dive-ci.yml:/.dive-ci.yml:ro" \
+            wagoodman/dive:v0.13.1 "docker-archive:///candidate/${DOCKER_ARCHIVE}" --ci --ci-config /.dive-ci.yml \
             2>&1 | tee "candidate/${CONTAINER}/dive-report.txt" || status=failure
           # dive cannot express "judge the ratio only once the waste is worth
           # judging", so the outcome of this step is the size-aware decision.
-          python tools/one_pr_release.py dive-gate \
+          python ../trusted/tools/one_pr_release.py --repo-root . dive-gate \
             --candidate-dir "candidate/${CONTAINER}" --status "${status}"
+      - name: Verify candidate artifacts unchanged by tests
+        working-directory: source
+        run: |
+          sha256sum -c "$RUNNER_TEMP/pretest-candidate-digests.sha256"
       - name: Generate manifest and release preview
+        working-directory: source
         env:
           RECIPE: ${{ matrix.recipe }}
           VARIANT: ${{ matrix.variant }}
@@ -264,17 +295,18 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          python tools/one_pr_release.py manifest \
+          python ../trusted/tools/one_pr_release.py --repo-root . manifest \
             --recipe "${RECIPE}" --variant "${VARIANT}" --head-sha "${HEAD_SHA}" \
             --pr-number "${PR_NUMBER}" --candidate-dir "candidate/${CONTAINER}"
       - name: Generate compact approval report
         id: approval_report
         continue-on-error: true
+        working-directory: source
         env:
           CONTAINER: ${{ matrix.container }}
           DIVE_OUTCOME: ${{ steps.dive.outcome }}
         run: |
-          python tools/one_pr_release.py report \
+          python ../trusted/tools/one_pr_release.py --repo-root . report \
             --candidate-dir "candidate/${CONTAINER}" \
             --dive-status "${DIVE_OUTCOME}"
       - name: Upload compact approval report
@@ -282,7 +314,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: candidate-report-${{ matrix.container }}-${{ github.event.pull_request.head.sha }}
-          path: candidate/${{ matrix.container }}/candidate-report.json
+          path: source/candidate/${{ matrix.container }}/candidate-report.json
           retention-days: 30
           if-no-files-found: error
       - name: Upload candidate bundle
@@ -290,10 +322,10 @@ jobs:
         with:
           name: candidate-${{ matrix.container }}-${{ github.event.pull_request.head.sha }}
           path: |
-            candidate/${{ matrix.container }}/
-            !candidate/${{ matrix.container }}/test-output/fulltest-containers/**
-            !candidate/${{ matrix.container }}/test-output/fulltest-work-*/**
-            !candidate/${{ matrix.container }}/test-output/fulltest-run-*/work/**
+            source/candidate/${{ matrix.container }}/
+            !source/candidate/${{ matrix.container }}/test-output/fulltest-containers/**
+            !source/candidate/${{ matrix.container }}/test-output/fulltest-work-*/**
+            !source/candidate/${{ matrix.container }}/test-output/fulltest-run-*/work/**
           compression-level: 0
           retention-days: 30
           if-no-files-found: error

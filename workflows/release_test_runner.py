@@ -340,7 +340,7 @@ def run_fulltest_release(args: argparse.Namespace, *, run_dir: Path) -> RunOutco
             command = [
                 "uv",
                 "run",
-                str(Path(args.repo_root).absolute() / "builder/run_tests.py"),
+                str(Path(__file__).resolve().parents[1] / "builder/run_tests.py"),
                 str(suite_path),
                 "--container",
                 str(container_ref),

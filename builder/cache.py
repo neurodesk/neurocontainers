@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import ipaddress
 import os
 import re
 import shutil
+import socket
 import tempfile
 import time
 import urllib.error
@@ -62,6 +64,126 @@ def link_or_copy(source: Path, destination: Path) -> None:
         shutil.copy2(source, destination)
 
 
+_STDLIB_URLOPEN = urllib.request.urlopen
+
+
+def _is_blocked_ip(
+    addr: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_private_hosts: bool
+) -> bool:
+    if addr.is_link_local or addr.is_multicast or addr.is_unspecified:
+        return True
+    if not allow_private_hosts and (
+        addr.is_private or addr.is_loopback or addr.is_reserved
+    ):
+        return True
+    return False
+
+
+def validate_remote_url(url: str, *, allow_private_hosts: bool = False) -> str:
+    """Validate that a rendered download URL uses HTTP(S) and does not target local/metadata hosts."""
+    if not isinstance(url, str) or not url.strip():
+        raise DownloadError("download URL cannot be empty")
+    if any(ch in url for ch in ("\r", "\n", "\x00")):
+        raise DownloadError(f"download URL contains control characters: {url!r}")
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise DownloadError(
+            f"unsupported URL scheme {parsed.scheme!r} for {url!r}; only http/https are allowed"
+        )
+    if parsed.username or parsed.password:
+        raise DownloadError(f"URL credentials are not allowed: {url!r}")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise DownloadError(f"download URL is missing a hostname: {url!r}")
+    if not allow_private_hosts and host in {
+        "localhost",
+        "localhost.localdomain",
+        "metadata.google.internal",
+    }:
+        raise DownloadError(f"blocked download host {host!r}")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if _is_blocked_ip(ip, allow_private_hosts=allow_private_hosts):
+            raise DownloadError(f"blocked download IP address {host!r}")
+    return url
+
+
+def _validate_resolved_host(url: str, *, allow_private_hosts: bool = False) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if _is_blocked_ip(ip, allow_private_hosts=allow_private_hosts):
+            raise DownloadError(f"blocked download IP address {host!r}")
+        return
+    try:
+        infos = socket.getaddrinfo(
+            host,
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+            type=socket.SOCK_STREAM,
+        )
+    except OSError:
+        return
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        try:
+            resolved_ip = ipaddress.ip_address(sockaddr[0])
+        except ValueError:
+            continue
+        if _is_blocked_ip(resolved_ip, allow_private_hosts=allow_private_hosts):
+            raise DownloadError(
+                f"download host {host!r} resolved to blocked IP {resolved_ip}"
+            )
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, *, allow_private_hosts: bool = False) -> None:
+        super().__init__()
+        self._allow_private_hosts = allow_private_hosts
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        validate_remote_url(resolved, allow_private_hosts=self._allow_private_hosts)
+        _validate_resolved_host(resolved, allow_private_hosts=self._allow_private_hosts)
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def safe_urlopen(
+    request: urllib.request.Request,
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    allow_private_hosts: bool = False,
+):
+    """Open an HTTP(S) request using an opener without FileHandler/FTPHandler and safe redirects."""
+    url = request.full_url
+    validate_remote_url(url, allow_private_hosts=allow_private_hosts)
+    if urllib.request.urlopen is not _STDLIB_URLOPEN:
+        return urllib.request.urlopen(request, timeout=timeout)
+    _validate_resolved_host(url, allow_private_hosts=allow_private_hosts)
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.ProxyHandler(),
+        urllib.request.UnknownHandler(),
+        urllib.request.HTTPHandler(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        _SafeRedirectHandler(allow_private_hosts=allow_private_hosts),
+        urllib.request.HTTPErrorProcessor(),
+        urllib.request.HTTPSHandler(),
+    ):
+        opener.add_handler(handler)
+    return opener.open(request, timeout=timeout)
+
+
 class DownloadError(RuntimeError):
     pass
 
@@ -104,8 +226,9 @@ def _download_label(file_name: str | None) -> str:
 
 
 class HttpCache:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, allow_private_hosts: bool = False):
         self.root = root
+        self.allow_private_hosts = allow_private_hosts
         self.root.mkdir(parents=True, exist_ok=True)
 
     def path_for(self, url: str, *, sha256: str | None = None) -> Path:
@@ -131,6 +254,7 @@ class HttpCache:
                 return path
         if not download:
             return path
+        validate_remote_url(url, allow_private_hosts=self.allow_private_hosts)
         retries = DEFAULT_RETRIES if retry is None else max(0, retry)
         attempts = retries + 1
         last_error: BaseException | None = None
@@ -156,8 +280,10 @@ class HttpCache:
                 request = urllib.request.Request(url, headers=headers)
                 try:
                     with (
-                        urllib.request.urlopen(
-                            request, timeout=DEFAULT_TIMEOUT_SECONDS
+                        safe_urlopen(
+                            request,
+                            timeout=DEFAULT_TIMEOUT_SECONDS,
+                            allow_private_hosts=self.allow_private_hosts,
                         ) as response,
                         tmp.open("r+b") as handle,
                     ):

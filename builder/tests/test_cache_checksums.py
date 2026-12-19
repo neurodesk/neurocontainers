@@ -61,74 +61,122 @@ def test_truncated_http_body_is_not_cached(
         assert list(cache.root.iterdir()) == []
 
 
-def test_checksum_cache_keeps_distinct_contents_at_the_same_url(tmp_path: Path) -> None:
+def _mock_http_file(monkeypatch: pytest.MonkeyPatch, source: Path) -> str:
+    url = f"https://example.com/{source.name}"
+
+    class FileResponse:
+        def __init__(self, payload: bytes) -> None:
+            self._stream = io.BytesIO(payload)
+            self.headers = {"Content-Length": str(len(payload))}
+
+        def read(self, size: int = -1) -> bytes:
+            return self._stream.read(size)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda request, timeout: FileResponse(source.read_bytes()),
+    )
+    return url
+
+
+def test_http_cache_rejects_file_and_metadata_urls(tmp_path: Path) -> None:
+    source = tmp_path / "secret.bin"
+    source.write_bytes(b"secret")
+    cache = HttpCache(tmp_path / "httpcache")
+    with pytest.raises(DownloadError, match="unsupported URL scheme"):
+        cache.get(source.as_uri())
+    with pytest.raises(DownloadError, match="blocked download"):
+        cache.get("http://169.254.169.254/latest/meta-data/")
+    with pytest.raises(DownloadError, match="blocked download"):
+        cache.get("http://127.0.0.1:8080/internal")
+
+
+def test_checksum_cache_keeps_distinct_contents_at_the_same_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = tmp_path / "artifact.bin"
     source.write_bytes(b"first release")
+    url = _mock_http_file(monkeypatch, source)
     cache = HttpCache(tmp_path / "httpcache")
-    first = cache.get(source.as_uri(), sha256=digest(b"first release"))
+    first = cache.get(url, sha256=digest(b"first release"))
 
     source.write_bytes(b"second release")
-    second = cache.get(source.as_uri(), sha256=digest(b"second release"))
+    second = cache.get(url, sha256=digest(b"second release"))
 
     assert first != second
     assert first.read_bytes() == b"first release"
     assert second.read_bytes() == b"second release"
     source.unlink()
-    assert cache.get(source.as_uri(), sha256=digest(b"first release")) == first
-    assert cache.path_for(source.as_uri()) not in (first, second)
+    assert cache.get(url, sha256=digest(b"first release")) == first
+    assert cache.path_for(url) not in (first, second)
 
 
 @pytest.mark.parametrize("download", [False, True])
 def test_checksum_cache_rejects_corrupt_cached_bytes(
-    tmp_path: Path, download: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, download: bool
 ) -> None:
     source = tmp_path / "artifact.bin"
     source.write_bytes(b"release")
+    url = _mock_http_file(monkeypatch, source)
     cache = HttpCache(tmp_path / "httpcache")
     sha256 = digest(b"release")
-    cached = cache.get(source.as_uri(), sha256=sha256)
+    cached = cache.get(url, sha256=sha256)
     cached.write_bytes(b"corrupted")
 
     with pytest.raises(DownloadError, match="SHA-256 mismatch for cached"):
-        cache.get(source.as_uri(), sha256=sha256, download=download)
+        cache.get(url, sha256=sha256, download=download)
 
 
 @pytest.mark.parametrize("contents", [b"incorrect release", b""])
 def test_checksum_mismatch_never_publishes_download(
-    tmp_path: Path, contents: bytes
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contents: bytes
 ) -> None:
     source = tmp_path / "artifact.bin"
     source.write_bytes(contents)
+    url = _mock_http_file(monkeypatch, source)
     cache = HttpCache(tmp_path / "httpcache")
 
     with pytest.raises(DownloadError, match="SHA-256 mismatch") as error:
-        cache.get(source.as_uri(), sha256=digest(b"expected"), file_name="model")
+        cache.get(url, sha256=digest(b"expected"), file_name="model")
 
     assert "model" in str(error.value)
-    assert source.as_uri() in str(error.value)
+    assert url in str(error.value)
     assert list(cache.root.iterdir()) == []
 
 
-def test_checksum_can_verify_an_empty_file(tmp_path: Path) -> None:
+def test_checksum_can_verify_an_empty_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = tmp_path / "empty.bin"
     source.write_bytes(b"")
+    url = _mock_http_file(monkeypatch, source)
     cache = HttpCache(tmp_path / "httpcache")
-    cached = cache.get(source.as_uri(), sha256=digest(b""))
+    cached = cache.get(url, sha256=digest(b""))
     source.unlink()
 
-    assert cache.get(source.as_uri(), sha256=digest(b"")) == cached
+    assert cache.get(url, sha256=digest(b"")) == cached
     assert cached.read_bytes() == b""
 
 
-def test_no_checksum_preserves_existing_cache_key_and_behavior(tmp_path: Path) -> None:
+def test_no_checksum_preserves_existing_cache_key_and_behavior(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = tmp_path / "artifact.bin"
     source.write_bytes(b"first release")
+    url = _mock_http_file(monkeypatch, source)
     cache = HttpCache(tmp_path / "httpcache")
-    cached = cache.get(source.as_uri())
+    cached = cache.get(url)
     source.write_bytes(b"second release")
 
-    assert cached.name == sha256_text(source.as_uri())
-    assert cache.get(source.as_uri()).read_bytes() == b"first release"
+    assert cached.name == sha256_text(url)
+    assert cache.get(url).read_bytes() == b"first release"
 
 
 def test_concurrent_downloads_use_independent_temporary_files(
@@ -136,6 +184,7 @@ def test_concurrent_downloads_use_independent_temporary_files(
 ) -> None:
     source = tmp_path / "artifact.bin"
     source.write_bytes(b"release" * 10000)
+    url = _mock_http_file(monkeypatch, source)
     cache = HttpCache(tmp_path / "httpcache")
     ready = Barrier(2)
     temporary_files: list[str] = []
@@ -149,9 +198,7 @@ def test_concurrent_downloads_use_independent_temporary_files(
     monkeypatch.setattr("builder.cache.shutil.copyfileobj", overlapping_copy)
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [
-            executor.submit(
-                cache.get, source.as_uri(), sha256=digest(source.read_bytes())
-            )
+            executor.submit(cache.get, url, sha256=digest(source.read_bytes()))
             for _ in range(2)
         ]
         paths = [future.result(timeout=10) for future in futures]

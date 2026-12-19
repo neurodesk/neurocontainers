@@ -146,9 +146,24 @@ class GitHub:
     def __init__(self, token: str, repository: str = REPOSITORY, api: str = API):
         self.token = token
         self.repository = repository
+        self.api = api
         self.base = f"{api}/repos/{repository}"
 
+    def _validate_api_url(self, url: str) -> str:
+        from urllib.parse import urlsplit
+
+        expected = urlsplit(self.api)
+        parsed = urlsplit(url)
+        if parsed.scheme != expected.scheme or parsed.netloc != expected.netloc:
+            raise ValueError(
+                f"Refusing GitHub API request to unexpected origin: {url!r}"
+            )
+        if parsed.username or parsed.password:
+            raise ValueError(f"Refusing GitHub API URL with credentials: {url!r}")
+        return url
+
     def _request(self, method: str, url: str) -> tuple[object, str]:
+        self._validate_api_url(url)
         request = urllib.request.Request(url, method=method)
         request.add_header("Accept", "application/vnd.github+json")
         request.add_header("X-GitHub-Api-Version", "2022-11-28")
@@ -162,7 +177,11 @@ class GitHub:
 
     def _pages(self, path: str, key: str | None = None) -> Iterator[dict]:
         url: str | None = f"{self.base}{path}"
+        visited: set[str] = set()
         while url:
+            if url in visited:
+                raise ValueError(f"Pagination cycle detected for {url!r}")
+            visited.add(url)
             data, link = self._request("GET", url)
             yield from (data[key] if key else data)  # type: ignore[index]
             match = re.search(r'<([^>]+)>;\s*rel="next"', link)

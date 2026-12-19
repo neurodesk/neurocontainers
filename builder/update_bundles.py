@@ -517,7 +517,10 @@ def read_archive_member(
                 ]
                 if len(entries) != 1 or entries[0].file_size > 65536:
                     raise ValueError(f"archive requires one bounded member {member}")
-                content = package.read(entries[0])
+                with package.open(entries[0]) as stream:
+                    content = stream.read(65537)
+                if len(content) > 65536 or len(content) != entries[0].file_size:
+                    raise ValueError(f"archive member {member} exceeds bounded size")
         else:
             archive.seek(0)
             with tarfile.open(fileobj=archive, mode="r:*") as package:

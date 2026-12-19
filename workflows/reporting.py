@@ -19,6 +19,13 @@ STATUS_EMOJI = {
 LOG_TAIL_LINES = 20
 
 
+def _markdown_fence(text: str) -> str:
+    import re
+
+    runs = [len(match.group(0)) for match in re.finditer(r"`+", text)]
+    return "`" * max(3, (max(runs) + 1) if runs else 3)
+
+
 def _emit_code_block(
     lines: List[str],
     content: str,
@@ -39,10 +46,11 @@ def _emit_code_block(
             display = "\n".join(parts[-limit_lines:])
             truncated = True
 
-    lines.append(f"{indent}```")
+    fence = _markdown_fence(display)
+    lines.append(f"{indent}{fence}")
     for line in display.splitlines():
         lines.append(f"{indent}{line}")
-    lines.append(f"{indent}```")
+    lines.append(f"{indent}{fence}")
     if truncated:
         lines.append(
             f"{indent}_... showing last {limit_lines} lines out of {total_lines}_"
@@ -222,9 +230,11 @@ def build_report(data: Dict, recipe: str, version: str) -> str:
             sections.append(f"- ❌ {test.get('name', 'unnamed')}")
             stderr = test.get("stderr", "")
             if stderr:
-                sections.append("  ```")
-                sections.extend(f"  {line}" for line in stderr.rstrip().splitlines())
-                sections.append("  ```")
+                stripped = stderr.rstrip()
+                fence = _markdown_fence(stripped)
+                sections.append(f"  {fence}")
+                sections.extend(f"  {line}" for line in stripped.splitlines())
+                sections.append(f"  {fence}")
         sections.append("")
 
     if passed_tests:

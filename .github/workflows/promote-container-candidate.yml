@@ -177,7 +177,7 @@ jobs:
       - name: Checkout trusted main
         uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v6
@@ -404,7 +404,7 @@ jobs:
       - name: Install promotion dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt python-swiftclient python-keystoneclient
+          pip install -r requirements.txt -r maintenance/upload-requirements.txt
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gettext-base gh jq unzip
           if ! command -v aws >/dev/null 2>&1; then
@@ -586,7 +586,7 @@ jobs:
       - name: Checkout trusted main
         uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v6
@@ -595,7 +595,7 @@ jobs:
       - name: Install promotion dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt python-swiftclient python-keystoneclient
+          pip install -r requirements.txt -r maintenance/upload-requirements.txt
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gettext-base gh jq unzip
           if ! command -v aws >/dev/null 2>&1; then
@@ -807,11 +807,22 @@ jobs:
           rm "${oras_archive}"
           manifest="$(jq -c '.[0]' verified-manifests.json)"
           container="$(echo "${manifest}" | jq -r '.container')"
+          version="$(echo "${manifest}" | jq -r '.version')"
           sif="$(echo "${manifest}" | jq -r '.sif')"
           staging_tag="candidate-${HEAD_SHA}"
           architecture="$(echo "${manifest}" | jq -r '.architecture')"
-          ghcr_subject="ghcr.io/${GH_REGISTRY}/${container}@$(oras resolve "ghcr.io/${GH_REGISTRY}/${container}:${staging_tag}")"
-          quay_subject="quay.io/neurodesk/${container}@$(oras resolve "quay.io/neurodesk/${container}:${staging_tag}")"
+          ghcr_digest="$(oras resolve "ghcr.io/${GH_REGISTRY}/${container}:${staging_tag}")"
+          quay_digest="$(oras resolve "quay.io/neurodesk/${container}:${staging_tag}")"
+          ghcr_legacy_digest="$(oras resolve "ghcr.io/${GH_REGISTRY}/${container}_${version}:${staging_tag}")"
+          ghcr_subject="ghcr.io/${GH_REGISTRY}/${container}@${ghcr_digest}"
+          quay_subject="quay.io/neurodesk/${container}@${quay_digest}"
+          jq -n \
+            --arg container "${container}" \
+            --arg ghcr_digest "${ghcr_digest}" \
+            --arg ghcr_legacy_digest "${ghcr_legacy_digest}" \
+            --arg quay_digest "${quay_digest}" \
+            '{container: $container, ghcr_digest: $ghcr_digest, ghcr_legacy_digest: $ghcr_legacy_digest, quay_digest: $quay_digest}' \
+            > "promotion-metadata/staged-digests-${container}.json"
           python -m builder.oci_labels image "${ghcr_subject}" \
             --architecture "${architecture}" --format annotations > "$RUNNER_TEMP/sif-annotation-args"
           mapfile -d '' -t SIF_ANNOTATION_ARGS < "$RUNNER_TEMP/sif-annotation-args"
@@ -897,7 +908,7 @@ jobs:
       - name: Checkout trusted main
         uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v6
@@ -906,7 +917,7 @@ jobs:
       - name: Install finalization dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pyyaml requests python-swiftclient python-keystoneclient
+          pip install -r requirements.txt -r maintenance/upload-requirements.txt
           oras_archive="${RUNNER_TEMP}/oras_1.2.0_linux_amd64.tar.gz"
           curl -fsSL \
             https://github.com/oras-project/oras/releases/download/v1.2.0/oras_1.2.0_linux_amd64.tar.gz \
@@ -1008,11 +1019,24 @@ jobs:
             legacy="${container}_${version}"
 
             legacy_ghcr="ghcr.io/${GH_REGISTRY}/${legacy}"
-            for tag in "${build_date}" latest; do
-              retag_mandatory "${legacy_ghcr}:${staging_tag}" "${tag}"
-            done
             ghcr="ghcr.io/${GH_REGISTRY}/${container}"
-            retag_mandatory "${ghcr}:${staging_tag}" "${version}_${build_date}"
+            quay="quay.io/neurodesk/${container}"
+            digest_file="promotion-metadata/staged-digests-${container}.json"
+            legacy_ghcr_ref="${legacy_ghcr}:${staging_tag}"
+            ghcr_ref="${ghcr}:${staging_tag}"
+            quay_ref="${quay}:${staging_tag}"
+            if [ -f "${digest_file}" ]; then
+              legacy_digest="$(jq -r '.ghcr_legacy_digest // empty' "${digest_file}")"
+              ghcr_digest="$(jq -r '.ghcr_digest // empty' "${digest_file}")"
+              quay_digest="$(jq -r '.quay_digest // empty' "${digest_file}")"
+              [ -n "${legacy_digest}" ] && legacy_ghcr_ref="${legacy_ghcr}@${legacy_digest}"
+              [ -n "${ghcr_digest}" ] && ghcr_ref="${ghcr}@${ghcr_digest}"
+              [ -n "${quay_digest}" ] && quay_ref="${quay}@${quay_digest}"
+            fi
+            for tag in "${build_date}" latest; do
+              retag_mandatory "${legacy_ghcr_ref}" "${tag}"
+            done
+            retag_mandatory "${ghcr_ref}" "${version}_${build_date}"
             python -m tools.v2_registry finalize "${ghcr}" "${version}" "${build_date}" --apply
 
             for destination in \
@@ -1022,8 +1046,7 @@ jobs:
                 retag_optional "${destination}:${staging_tag}" "${tag}"
               done
             done
-            quay="quay.io/neurodesk/${container}"
-            retag_mandatory "${quay}:${staging_tag}" "${version}_${build_date}"
+            retag_mandatory "${quay_ref}" "${version}_${build_date}"
             python -m tools.v2_registry finalize "${quay}" "${version}" "${build_date}" --apply
           done
       - name: Configure AWS credentials
@@ -1065,7 +1088,7 @@ jobs:
       - name: Create fresh release token for metadata push
         if: steps.select.outputs.containers != '[]'
         id: metadata-token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
           app-id: ${{ secrets.NEUROCONTAINERS_RELEASE_APP_ID }}
           private-key: ${{ secrets.NEUROCONTAINERS_RELEASE_APP_PRIVATE_KEY }}

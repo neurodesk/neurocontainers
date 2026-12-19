@@ -51,23 +51,25 @@ jobs:
           cvmfs_public_key: ${{ github.workspace }}/cvmfs/neurodesk.ardc.edu.au.pub
           cvmfs_server_url: http://stratum0.neurodesk.cloud.edu.au/cvmfs/@fqrn@
           cvmfs_auto_update: 'no'
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@ec61189d14ec14c8efccab744f656cffd0e33f37
-        with:
-          aws-region: us-east-2
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
       - name: Install storage clients
         run: |
           set -euo pipefail
           if ! command -v rclone >/dev/null; then
-            curl -fsSL https://rclone.org/install.sh | sudo bash
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends rclone
           fi
           if ! command -v aws >/dev/null; then
             curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip \
               -o "$RUNNER_TEMP/awscliv2.zip"
             unzip -q "$RUNNER_TEMP/awscliv2.zip" -d "$RUNNER_TEMP"
             sudo "$RUNNER_TEMP/aws/install"
+            rm -rf "$RUNNER_TEMP/aws" "$RUNNER_TEMP/awscliv2.zip"
           fi
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@ec61189d14ec14c8efccab744f656cffd0e33f37
+        with:
+          aws-region: us-east-2
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
       - name: Remove old SIFs from Nectar and S3
         env:
           APPLY: ${{ github.event_name != 'workflow_dispatch' || inputs.apply }}

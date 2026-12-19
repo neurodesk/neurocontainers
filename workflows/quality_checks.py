@@ -63,7 +63,10 @@ def select(base: str | None, head: str, output: Path) -> None:
         selection = integration_selection(paths)
     with output.open("a", encoding="utf-8") as stream:
         for name, value in {**selection, "base": base, "head": head}.items():
-            stream.write(f"{name}={value}\n")
+            text = str(value)
+            if any(ch in text for ch in ("\r", "\n", "\x00")):
+                raise ValueError(f"GITHUB_OUTPUT value for {name} contains newline/NUL")
+            stream.write(f"{name}={text}\n")
 
 
 def gate_errors(needs: dict[str, dict]) -> list[str]:

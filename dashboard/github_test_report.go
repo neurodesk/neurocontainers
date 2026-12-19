@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"sort"
 	"strconv"
@@ -103,7 +104,8 @@ func loadLatestTestRunReport(ctx context.Context) (*TestRunReport, error) {
 		return nil, err
 	}
 
-	entries := parseTestRunEntries(comments)
+	trustedComments := filterTrustedTestRunComments(comments, issue)
+	entries := parseTestRunEntries(trustedComments)
 
 	var failures []TestRunEntry
 	var skipped []TestRunEntry
@@ -130,7 +132,7 @@ func loadLatestTestRunReport(ctx context.Context) (*TestRunReport, error) {
 
 	report := &TestRunReport{
 		IssueNumber: issue.GetNumber(),
-		IssueURL:    issue.GetHTMLURL(),
+		IssueURL:    validateIssueURL(issue.GetHTMLURL(), owner, repo),
 		CreatedAt:   issue.GetCreatedAt().Time,
 		Summary:     summary,
 		Entries:     entries,
@@ -141,6 +143,50 @@ func loadLatestTestRunReport(ctx context.Context) (*TestRunReport, error) {
 	}
 
 	return report, nil
+}
+
+func isTrustedTestRunAuthor(user *github.User, authorAssociation string) bool {
+	if user != nil {
+		login := strings.ToLower(strings.TrimSpace(user.GetLogin()))
+		if login == "github-actions[bot]" || login == "neurodesk-bot" {
+			return true
+		}
+	}
+	switch strings.ToUpper(strings.TrimSpace(authorAssociation)) {
+	case "OWNER", "MEMBER", "COLLABORATOR":
+		return true
+	default:
+		return false
+	}
+}
+
+func filterTrustedTestRunComments(comments []*github.IssueComment, issue *github.Issue) []*github.IssueComment {
+	var issueAuthorID int64
+	if issue != nil && issue.GetUser() != nil {
+		issueAuthorID = issue.GetUser().GetID()
+	}
+	filtered := make([]*github.IssueComment, 0, len(comments))
+	for _, comment := range comments {
+		if comment == nil {
+			continue
+		}
+		if issueAuthorID != 0 && comment.GetUser() != nil && comment.GetUser().GetID() == issueAuthorID {
+			filtered = append(filtered, comment)
+			continue
+		}
+		if isTrustedTestRunAuthor(comment.GetUser(), comment.GetAuthorAssociation()) {
+			filtered = append(filtered, comment)
+		}
+	}
+	return filtered
+}
+
+func validateIssueURL(rawURL, owner, repo string) string {
+	expectedPrefix := fmt.Sprintf("https://github.com/%s/%s/issues/", owner, repo)
+	if strings.HasPrefix(rawURL, expectedPrefix) {
+		return rawURL
+	}
+	return ""
 }
 
 func gitHubRepo() (owner string, repo string) {
@@ -163,18 +209,24 @@ func newGitHubClient(ctx context.Context) (*github.Client, error) {
 		return nil, errors.New("context is required")
 	}
 
+	baseHTTPClient := &http.Client{Timeout: 30 * time.Second}
 	token := strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
 	if token == "" {
-		return github.NewClient(nil), nil
+		return github.NewClient(baseHTTPClient), nil
 	}
 
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, baseHTTPClient)
 	ts := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})
 	tc := oauth2.NewClient(ctx, ts)
+	tc.Timeout = 30 * time.Second
 	return github.NewClient(tc), nil
 }
 
 func findLatestTestRunIssue(ctx context.Context, client *github.Client, owner, repo string) (*github.Issue, error) {
-	const titlePrefix = "Container test run"
+	const (
+		titlePrefix = "Container test run"
+		maxPages    = 10
+	)
 
 	listOpt := &github.IssueListByRepoOptions{
 		State:     "all",
@@ -185,7 +237,7 @@ func findLatestTestRunIssue(ctx context.Context, client *github.Client, owner, r
 		},
 	}
 
-	for {
+	for page := 0; page < maxPages; page++ {
 		issues, resp, err := client.Issues.ListByRepo(ctx, owner, repo, listOpt)
 		if err != nil {
 			return nil, fmt.Errorf("list issues: %w", err)
@@ -194,9 +246,13 @@ func findLatestTestRunIssue(ctx context.Context, client *github.Client, owner, r
 			if issue.IsPullRequest() {
 				continue
 			}
-			if strings.HasPrefix(issue.GetTitle(), titlePrefix) {
-				return issue, nil
+			if !strings.HasPrefix(issue.GetTitle(), titlePrefix) {
+				continue
 			}
+			if !isTrustedTestRunAuthor(issue.GetUser(), issue.GetAuthorAssociation()) {
+				continue
+			}
+			return issue, nil
 		}
 		if resp == nil || resp.NextPage == 0 {
 			break
@@ -208,12 +264,13 @@ func findLatestTestRunIssue(ctx context.Context, client *github.Client, owner, r
 }
 
 func listAllIssueComments(ctx context.Context, client *github.Client, owner, repo string, number int) ([]*github.IssueComment, error) {
+	const maxPages = 20
 	opt := &github.IssueListCommentsOptions{
 		ListOptions: github.ListOptions{PerPage: 100},
 	}
 
 	var comments []*github.IssueComment
-	for {
+	for page := 0; page < maxPages; page++ {
 		batch, resp, err := client.Issues.ListComments(ctx, owner, repo, number, opt)
 		if err != nil {
 			return nil, fmt.Errorf("list comments: %w", err)
@@ -242,7 +299,11 @@ func parseTestRunSummary(body string) TestRunSummary {
 		}
 		key := strings.TrimSpace(parts[0])
 		value := strings.TrimSpace(parts[1])
-		n, err := strconv.Atoi(strings.Fields(value)[0])
+		fields := strings.Fields(value)
+		if len(fields) == 0 {
+			continue
+		}
+		n, err := strconv.Atoi(fields[0])
 		if err != nil {
 			continue
 		}

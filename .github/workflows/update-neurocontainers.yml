@@ -1,5 +1,7 @@
 name: Update neurocontainers
 
+permissions: {}
+
 on:
   schedule:
     - cron: '17 */6 * * *'
