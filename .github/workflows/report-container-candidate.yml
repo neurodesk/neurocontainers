@@ -19,7 +19,7 @@ jobs:
       # logs remain untrusted data artifacts and are never opened here.
       - name: Download compact candidate reports
         continue-on-error: true
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}

@@ -118,11 +118,11 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install pyyaml
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: cold-build-plan
           path: cold-report
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         if: needs.verify.result != 'skipped'
         with:
