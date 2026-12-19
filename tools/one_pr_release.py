@@ -24,6 +24,7 @@ if str(SCRIPT_REPO_ROOT) not in sys.path:
 from builder.release import release_data
 from builder.release_plan import (
     RETIREMENT_MANIFEST,
+    RecipeDecision,
     ReleasePlan,
     parse_retirements,
     plan_recipe_changes,
@@ -226,7 +227,171 @@ class MixedPullRequest(RuntimeError):
     """A PR that changes recipes alongside other code, which promotion skips."""
 
 
-def release_plan(base: str, head: str) -> ReleasePlan:
+def _is_ancestor(ancestor: str, descendant: str) -> bool:
+    result = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ancestor, descendant],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def _tree_blob_oid(revision: str, path: str) -> str | None:
+    try:
+        output = run_git("ls-tree", revision, "--", path)
+    except RuntimeError:
+        return None
+    if not output:
+        return None
+    fields = output.splitlines()[0].split()
+    return fields[2] if len(fields) >= 3 else None
+
+
+def _recipe_changes_between_are_source_only(
+    recipe: str, earlier: str, later: str
+) -> bool:
+    """Return whether *recipe* has no image-affecting changes from *earlier* to *later*."""
+    earlier_recipe = load_recipe_at(earlier, recipe)
+    later_recipe = load_recipe_at(later, recipe)
+    if earlier_recipe is None or later_recipe is None:
+        return False
+    shared = SharedInputs(
+        tuple(
+            sorted(
+                set(shared_inputs_at(earlier_recipe, earlier).roots)
+                | set(shared_inputs_at(later_recipe, later).roots)
+            )
+        )
+    )
+    recipe_prefix = f"recipes/{recipe}/"
+    diff_paths = [
+        line
+        for line in run_git("diff", "--name-only", earlier, later).splitlines()
+        if line
+    ]
+    relevant = [
+        path
+        for path in diff_paths
+        if path.startswith(recipe_prefix) or shared.contains(path)
+    ]
+    if not relevant:
+        return True
+    plan = plan_recipe_changes(
+        relevant,
+        {recipe: earlier_recipe},
+        {recipe: later_recipe},
+        shared_dependencies={recipe: shared},
+    )
+    return not plan.candidate_recipes
+
+
+def _restored_published_commit(
+    recipe: str,
+    base: str,
+    head: str,
+    base_recipe: dict[str, Any] | None,
+    head_recipe: dict[str, Any] | None,
+) -> str | None:
+    """Return the trusted prior base commit when *head* restores a published release.
+
+    This handles restoring a recipe to its previously published version after a
+    temporary historical-version pin without rebuilding an identical container.
+    It fails closed unless every declared variant already has release metadata on
+    *base*, the most recent first-parent *base* commit for that version matches
+    the published release, and *head* introduces no image-affecting recipe or
+    shared-input changes relative to that commit.
+    """
+    if base_recipe is None or head_recipe is None:
+        return None
+    base_version = str(base_recipe.get("version", ""))
+    head_version = str(head_recipe.get("version", ""))
+    if (
+        not head_version
+        or head_version == base_version
+        or not VERSION_PATTERN.fullmatch(head_version)
+    ):
+        return None
+    try:
+        specs = concrete_variant_specs(head_recipe)
+        containers = [validate_recipe_identifier(str(spec["name"])) for spec in specs]
+    except (KeyError, TypeError, ValueError, RuntimeError):
+        return None
+
+    release_commits: dict[str, str] = {}
+    for container in containers:
+        release_path = f"releases/{container}/{head_version}.json"
+        if _tree_blob_oid(base, release_path) is None:
+            return None
+        try:
+            release_log = run_git(
+                "log",
+                "--first-parent",
+                "--format=%H",
+                "-n",
+                "1",
+                base,
+                "--",
+                release_path,
+            )
+        except RuntimeError:
+            return None
+        if not release_log:
+            return None
+        release_commits[container] = release_log.splitlines()[0]
+
+    try:
+        history = run_git(
+            "log",
+            "--first-parent",
+            "--format=%H",
+            base,
+            "--",
+            f"recipes/{recipe}/build.yaml",
+        ).splitlines()
+    except RuntimeError:
+        return None
+
+    prior: str | None = None
+    for commit in history:
+        try:
+            candidate = load_recipe_at(commit, recipe)
+        except RuntimeError:
+            return None
+        if candidate is not None and str(candidate.get("version", "")) == head_version:
+            prior = commit
+            break
+    if prior is None:
+        return None
+
+    for release_commit in set(release_commits.values()):
+        if _is_ancestor(prior, release_commit):
+            continue
+        if _is_ancestor(release_commit, prior):
+            try:
+                release_recipe = load_recipe_at(release_commit, recipe)
+            except RuntimeError:
+                return None
+            if (
+                release_recipe is None
+                or str(release_recipe.get("version", "")) != head_version
+                or not _recipe_changes_between_are_source_only(
+                    recipe, release_commit, prior
+                )
+            ):
+                return None
+            continue
+        return None
+
+    try:
+        if not _recipe_changes_between_are_source_only(recipe, prior, head):
+            return None
+    except RuntimeError:
+        return None
+    return prior
+
+
+def _plan_with_restores(base: str, head: str) -> tuple[ReleasePlan, dict[str, str]]:
     """Plan recipe work from Git trees using trusted, non-rendering policy."""
     paths = changed_files(base, head)
     names = recipe_names_from_paths(paths)
@@ -266,8 +431,33 @@ def release_plan(base: str, head: str) -> ReleasePlan:
         load_retirements_at(head) if consult_manifest else {},
         shared_dependencies=dependencies,
     )
+    restored: dict[str, str] = {}
+    if plan.candidate_recipes:
+        updated_decisions: list[RecipeDecision] = []
+        for decision in plan.decisions:
+            if decision.action == "candidate":
+                prior = _restored_published_commit(
+                    decision.recipe,
+                    base,
+                    head,
+                    base_recipes.get(decision.recipe),
+                    head_recipes.get(decision.recipe),
+                )
+                if prior is not None:
+                    restored[decision.recipe] = prior
+                    updated_decisions.append(
+                        RecipeDecision(
+                            decision.recipe,
+                            "source_only",
+                            ("restored-published-release",),
+                        )
+                    )
+                    continue
+            updated_decisions.append(decision)
+        if restored:
+            plan = ReleasePlan(tuple(updated_decisions))
     if not plan.candidate_recipes:
-        return plan
+        return plan, restored
 
     allowed = tuple(
         f"recipes/{recipe}/" for recipe in plan.changed_recipes + plan.retired_recipes
@@ -288,6 +478,12 @@ def release_plan(base: str, head: str) -> ReleasePlan:
     for recipe in plan.candidate_recipes:
         if not (REPO_ROOT / "recipes" / recipe / "fulltest.yaml").is_file():
             raise RuntimeError(f"recipes/{recipe}/fulltest.yaml is required")
+    return plan, restored
+
+
+def release_plan(base: str, head: str) -> ReleasePlan:
+    """Plan recipe work from Git trees using trusted, non-rendering policy."""
+    plan, _ = _plan_with_restores(base, head)
     return plan
 
 
@@ -477,14 +673,21 @@ def detect_targets(recipes: list[str]) -> list[dict[str, str]]:
 
 def command_detect(args: argparse.Namespace) -> None:
     """Implement the detect CLI command."""
-    plan = release_plan(args.base, args.head)
+    plan, restored = _plan_with_restores(args.base, args.head)
     recipes = plan.candidate_recipes
     paths = set(changed_files(args.base, args.head))
-    runtime_recipes = [
-        recipe
-        for recipe in plan.changed_recipes
-        if recipe not in recipes and f"recipes/{recipe}/fulltest.yaml" in paths
-    ]
+    runtime_recipes = []
+    for recipe in plan.changed_recipes:
+        if recipe in recipes:
+            continue
+        fulltest_path = f"recipes/{recipe}/fulltest.yaml"
+        if fulltest_path not in paths:
+            continue
+        if recipe in restored and _tree_blob_oid(
+            restored[recipe], fulltest_path
+        ) == _tree_blob_oid(args.head, fulltest_path):
+            continue
+        runtime_recipes.append(recipe)
     write_output(
         {
             "recipes": json.dumps(recipes),
