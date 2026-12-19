@@ -416,7 +416,9 @@ jobs:
 
       - name: Set up Blacksmith Docker builder
         if: ${{ inputs.skip_docker_build != 'true' && contains(inputs.runner, 'blacksmith') }}
-        uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1
+        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d # v2.4.0
+        with:
+          cache-key: build-app-${{ needs.config.outputs.CONTAINER_NAME }}-${{ needs.config.outputs.ARCHITECTURE }}
 
       - name: Debug Dockerfile
         run: cat ./build/${CONTAINER_NAME}/${DOCKERFILE}
