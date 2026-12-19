@@ -377,7 +377,7 @@ jobs:
 
       - name: Acquire skip/no-test comment lock
         if: ${{ steps.classify.outputs.update_shared_comment == 'true' }}
-        uses: softprops/turnstyle@e15e934b3f69ee283ba389ea05c8886baa656d93 # v3.2.4
+        uses: softprops/turnstyle@ec9869921df7799d5afea364f4026770f3760342 # v3.3.5
         with:
           same-branch-only: false
         env:
