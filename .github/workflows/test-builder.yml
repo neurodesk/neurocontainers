@@ -94,7 +94,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.25.1'
+          go-version: '1.26.12'
           cache-dependency-path: dashboard/go.sum
       - name: Check format, vet, and test both Go programs
         run: python3 -m workflows.quality_checks go
