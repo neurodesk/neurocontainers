@@ -181,12 +181,16 @@ download_image_once() {
 download_image() {
     local url="$1"
     local target_path="$2"
-    local temp_path="${target_path}.download.$$"
+    local temp_dir temp_path
+    mkdir -p "$(dirname "$target_path")"
+    temp_dir="$(mktemp -d "$(dirname "$target_path")/.download.XXXXXX")" || return 1
+    temp_path="${temp_dir}/$(basename "$target_path")"
 
     if run_with_retries "download ${url}" "$DOWNLOAD_RETRIES" "$DOWNLOAD_RETRY_DELAY" download_image_once "$url" "$temp_path"; then
         mv "$temp_path" "$target_path"
+        rm -rf "$temp_dir"
     else
-        rm -f "$temp_path"
+        rm -rf "$temp_dir"
         return 1
     fi
 }
@@ -221,15 +225,20 @@ build_singularity_image() {
     local image_name="$2"
     local build_date="$3"
     local target_path="$IMAGE_HOME/${image_builddate}.simg"
-    local temp_path="${target_path}.tmp.$$"
+    local temp_dir temp_path
 
     ensure_free_space
     ensure_container_runtime
 
+    mkdir -p "$IMAGE_HOME"
+    temp_dir="$(mktemp -d "${IMAGE_HOME}/.build.XXXXXX")" || return 1
+    temp_path="${temp_dir}/${image_builddate}.simg"
+
     if run_with_retries "build docker://vnmd/${image_name}:${build_date}" "$SINGULARITY_BUILD_RETRIES" "$SINGULARITY_BUILD_RETRY_DELAY" build_singularity_image_once "$temp_path" "$image_name" "$build_date"; then
         mv "$temp_path" "$target_path"
+        rm -rf "$temp_dir"
     else
-        rm -f "$temp_path"
+        rm -rf "$temp_dir"
         return 1
     fi
 }

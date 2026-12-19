@@ -356,3 +356,42 @@ def test_icon_validation_blocks_unsafe_svg_and_oversized_payloads() -> None:
     huge = base64.b64encode(b"\x00" * (256 * 1024 + 1)).decode("ascii")
     with pytest.raises(ValueError, match="exceeds maximum"):
         validate_container_icon(None, None, f"data:image/png;base64,{huge}")
+
+
+def test_run_tests_cli_no_host_scripts_flag_threads_policy(tmp_path: Path, monkeypatch):
+    from builder import run_tests
+
+    suite_file = tmp_path / "demo.yaml"
+    suite_file.write_text("name: demo\nversion: 1.0.0\ntests: []\n", encoding="utf-8")
+    captured: list[bool] = []
+
+    def fake_run_test_suite(*args, **kwargs):
+        captured.append(kwargs.get("allow_host_scripts", True))
+        return run_tests.TestSuiteResult(
+            name="demo",
+            container="demo.simg",
+            total=0,
+            passed=0,
+            failed=0,
+            skipped=0,
+            duration=0.0,
+            results=[],
+        )
+
+    monkeypatch.setattr(run_tests, "run_test_suite", fake_run_test_suite)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_tests.py",
+            str(suite_file),
+            "--work-dir",
+            str(tmp_path / "work"),
+            "--containers-dir",
+            str(tmp_path / "containers"),
+            "--no-log",
+            "--no-jsonl",
+            "--no-host-scripts",
+        ],
+    )
+    assert run_tests.main() == 0
+    assert captured == [False]

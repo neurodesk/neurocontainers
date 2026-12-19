@@ -36,10 +36,11 @@ on:
         default: 0
         type: number
       runner:
-        description: Runner pool for publishing the tested candidate
-        default: neurodesk-syd-arcrunner-neurocontainers
+        description: Runner pool for publishing the tested candidate (default uses vars.PROMOTE_RUNNER or neurodesk-syd-arcrunner-neurocontainers)
+        default: default
         type: choice
         options:
+          - default
           - neurodesk-syd-arcrunner-neurocontainers
           - blacksmith-8vcpu-ubuntu-2404
 
@@ -60,6 +61,7 @@ jobs:
     outputs:
       should_promote: ${{ steps.pr.outputs.should_promote }}
       sign_artifacts: ${{ steps.signing.outputs.sign_artifacts }}
+      promote_runner: ${{ steps.runner.outputs.promote_runner }}
       pr_number: ${{ steps.pr.outputs.pr_number }}
       head_sha: ${{ steps.pr.outputs.head_sha }}
       merge_sha: ${{ steps.pr.outputs.merge_sha }}
@@ -80,6 +82,26 @@ jobs:
           else
             echo 'sign_artifacts=false' >> "$GITHUB_OUTPUT"
           fi
+      - name: Resolve promotion runner pool
+        id: runner
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RUNNER: ${{ inputs.runner }}
+          PROMOTE_RUNNER: ${{ vars.PROMOTE_RUNNER }}
+        run: |
+          runner=""
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_RUNNER}" ] && [ "${INPUT_RUNNER}" != "default" ]; then
+            runner="${INPUT_RUNNER}"
+          elif [ -n "${PROMOTE_RUNNER}" ]; then
+            runner="${PROMOTE_RUNNER}"
+          else
+            runner="neurodesk-syd-arcrunner-neurocontainers"
+          fi
+          if ! [[ "${runner}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "::error::Invalid promotion runner label: ${runner}"
+            exit 1
+          fi
+          echo "promote_runner=${runner}" >> "$GITHUB_OUTPUT"
       - name: Resolve trusted main event to a merged recipe PR
         id: pr
         uses: actions/github-script@v7
@@ -380,7 +402,7 @@ jobs:
       github.event_name == 'workflow_dispatch' && inputs.signing_acceptance &&
       needs.resolve.outputs.should_promote == 'true' &&
       needs.resolve.outputs.recipes != '[]'
-    runs-on: ${{ inputs.runner == 'blacksmith-8vcpu-ubuntu-2404' && 'blacksmith-8vcpu-ubuntu-2404' || 'neurodesk-syd-arcrunner-neurocontainers' }}
+    runs-on: ${{ needs.resolve.outputs.promote_runner }}
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -571,7 +593,7 @@ jobs:
       inputs.staged_run_id == 0 &&
       needs.resolve.outputs.should_promote == 'true' &&
       needs.resolve.outputs.recipes != '[]'
-    runs-on: ${{ inputs.runner == 'blacksmith-8vcpu-ubuntu-2404' && 'blacksmith-8vcpu-ubuntu-2404' || 'neurodesk-syd-arcrunner-neurocontainers' }}
+    runs-on: ${{ needs.resolve.outputs.promote_runner }}
     timeout-minutes: 720
     strategy:
       fail-fast: false
