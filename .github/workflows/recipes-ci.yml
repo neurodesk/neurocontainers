@@ -194,7 +194,7 @@ jobs:
           PYTHON
       - name: Retain runtime results and failure diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: recipe-check-${{ matrix.container }}-${{ github.sha }}
           path: |

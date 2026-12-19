@@ -100,7 +100,7 @@ jobs:
           python3 -m builder.matlab_standalone package \
             --request "$NEURO_MATLAB_REQUEST" --workspace "$GITHUB_WORKSPACE" --output "$NEURO_MATLAB_OUTPUT"
       - name: Retain the validated package and provenance for review
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: matlab-standalone-candidate
           path: |
@@ -111,7 +111,7 @@ jobs:
           if-no-files-found: error
       - name: Retain diagnostics when compilation or runtime checks fail
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: matlab-standalone-diagnostics
           path: |

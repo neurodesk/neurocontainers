@@ -42,7 +42,7 @@ jobs:
         run: |
           targets=$(python -m workflows.cold_build plan --state cold-report/state.json --output cold-report/plan.json)
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cold-build-plan
           path: cold-report/
@@ -92,7 +92,7 @@ jobs:
           python -m workflows.cold_build run --target "$RUNNER_TEMP/target.json" --output "$RUNNER_TEMP/cold-result"
       - name: Retain observation and diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cold-result-${{ matrix.container }}
           path: |
@@ -132,7 +132,7 @@ jobs:
         run: |
           mkdir -p cold-observations
           python -m workflows.cold_build merge --state cold-report/state.json --observations cold-observations --plan cold-report/plan.json --output cold-report/state.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cold-build-state
           path: cold-report/

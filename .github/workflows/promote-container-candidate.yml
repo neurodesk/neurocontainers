@@ -578,7 +578,7 @@ jobs:
           printf 'Validated trusted OIDC signatures for `%s` and `%s`. S3 round trip matched `%s`.\n' \
             "${subject}" "${resolved}" "${expected}" >> "${GITHUB_STEP_SUMMARY}"
       - name: Retain signing acceptance evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: signing-acceptance-${{ steps.identity.outputs.container }}-${{ github.run_id }}
           path: signing-evidence/
@@ -891,7 +891,7 @@ jobs:
               --key "promotion-staging/${HEAD_SHA}/${container}/${file}" >/dev/null
           done
       - name: Upload trusted promotion metadata
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: promotion-metadata-${{ steps.identity.outputs.container }}-${{ needs.resolve.outputs.head_sha }}
           path: promotion-metadata/

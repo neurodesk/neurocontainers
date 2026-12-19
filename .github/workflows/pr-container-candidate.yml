@@ -311,14 +311,14 @@ jobs:
             --dive-status "${DIVE_OUTCOME}"
       - name: Upload compact approval report
         if: steps.approval_report.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: candidate-report-${{ matrix.container }}-${{ github.event.pull_request.head.sha }}
           path: source/candidate/${{ matrix.container }}/candidate-report.json
           retention-days: 30
           if-no-files-found: error
       - name: Upload candidate bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: candidate-${{ matrix.container }}-${{ github.event.pull_request.head.sha }}
           path: |

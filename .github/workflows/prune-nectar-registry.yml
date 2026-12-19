@@ -67,7 +67,7 @@ jobs:
           python tools/prune_nectar_registry.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload plan
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nectar-prune-plan
           path: nectar-prune-plan.json
