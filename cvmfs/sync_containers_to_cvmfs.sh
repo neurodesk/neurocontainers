@@ -680,10 +680,15 @@ else
 
         while IFS= read -r EXECUTABLE_NAME; do
             [[ -n "$EXECUTABLE_NAME" ]] || continue
+            # Reject traversal, path separators, or option-like names from commands.txt.
+            if [[ "$EXECUTABLE_NAME" == */* || "$EXECUTABLE_NAME" == "." || "$EXECUTABLE_NAME" == ".." || "$EXECUTABLE_NAME" == -* ]]; then
+                echo "[WARNING] Skipping unsafe command name in commands.txt: $EXECUTABLE_NAME"
+                continue
+            fi
             EXECUTABLE_PATH="$STALE_CONTAINER_PATH/$EXECUTABLE_NAME"
 
-            # Only disable top-level command wrappers generated from commands.txt.
-            if [[ ! -f "$EXECUTABLE_PATH" || ! -x "$EXECUTABLE_PATH" ]]; then
+            # Only disable regular, non-symlink top-level command wrappers generated from commands.txt.
+            if [[ -L "$EXECUTABLE_PATH" || ! -f "$EXECUTABLE_PATH" || ! -x "$EXECUTABLE_PATH" ]]; then
                 continue
             fi
 

@@ -83,14 +83,14 @@ jobs:
           python3 -m builder.matlab_standalone prepare \
             --request "$NEURO_MATLAB_REQUEST" --workspace "$GITHUB_WORKSPACE" --output "$NEURO_MATLAB_OUTPUT"
       - name: Install MATLAB and the upstream compiler dependencies
-        uses: matlab-actions/setup-matlab@v3
+        uses: matlab-actions/setup-matlab@31e8a613854930ab264642ff7484d4461689f95c # v3
         with:
           release: ${{ inputs.runtime_release }}
           products: >-
             MATLAB_Compiler Signal_Processing_Toolbox Image_Processing_Toolbox
             Statistics_and_Machine_Learning_Toolbox Optimization_Toolbox Curve_Fitting_Toolbox
       - name: Compile using the upstream entrypoint
-        uses: matlab-actions/run-command@v3
+        uses: matlab-actions/run-command@6ae2bf9f18a9a17cac2dea4f3b7c57b15ab36fde # v3
         env:
           MLM_LICENSE_TOKEN: ${{ secrets.MATLAB_BATCH_LICENSE_TOKEN }}
         with:

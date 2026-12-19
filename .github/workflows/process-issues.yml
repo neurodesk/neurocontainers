@@ -22,144 +22,163 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          persist-credentials: false
 
-      - name: Install dependencies
-        run: npm install js-yaml pako
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
 
-      - name: Parse base64 encoded deflate compressed YAML from issue body
+      - name: Install pinned dependencies
+        run: pip install -r requirements.txt
+
+      - name: Parse and validate base64 encoded deflate compressed YAML from issue body
         id: parse-yaml
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const yaml = require('js-yaml');
-            const pako = require('pako');
-            const fs = require('fs');
-            const path = require('path');
-            const issueBody = context.payload.issue.body;
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          python - <<'PY'
+          import base64
+          import os
+          import re
+          import subprocess
+          import sys
+          import unicodedata
+          import zlib
+          from pathlib import Path
 
-            // Extract base64 encoded content from issue body
-            const base64Regex = /```base64\r?\n([\s\S]*?)(?:\r?\n)?```/;
-            const match = issueBody.match(base64Regex);
+          import yaml
 
-            if (!match) {
-              core.setFailed('No base64 encoded content found in issue body');
-              return;
-            }
+          MAX_COMPRESSED_BYTES = 512 * 1024
+          MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024
 
-            try {
-              // Decode base64
-              const base64Content = match[1].trim();
-              const compressedBuffer = Buffer.from(base64Content, 'base64');
+          body = os.environ.get("ISSUE_BODY", "")
+          match = re.search(r"```base64\r?\n([\s\S]*?)(?:\r?\n)?```", body)
+          if not match:
+              raise SystemExit("No base64 encoded content found in issue body")
 
-              // Decompress using pako (deflate)
-              const decompressed = pako.inflate(compressedBuffer, { to: 'string' });
-              const yamlContent = decompressed;
+          raw_b64 = match.group(1).strip()
+          if len(raw_b64) > MAX_COMPRESSED_BYTES * 2:
+              raise SystemExit("Encoded contribution exceeds maximum size")
+          compressed = base64.b64decode(raw_b64, validate=True)
+          if len(compressed) > MAX_COMPRESSED_BYTES:
+              raise SystemExit("Compressed contribution exceeds maximum size")
 
-              // Parse YAML to validate and get name
-              const parsedYaml = yaml.load(yamlContent);
+          decompressor = zlib.decompressobj()
+          decompressed = decompressor.decompress(compressed, MAX_DECOMPRESSED_BYTES + 1)
+          if len(decompressed) > MAX_DECOMPRESSED_BYTES or decompressor.unconsumed_tail:
+              raise SystemExit("Decompressed contribution exceeds maximum size")
+          yaml_content = decompressed.decode("utf-8")
 
-              if (!parsedYaml.name) {
-                core.setFailed('YAML must contain a "name" field');
-                return;
-              }
+          parsed = yaml.safe_load(yaml_content)
+          if not isinstance(parsed, dict) or not parsed.get("name"):
+              raise SystemExit('YAML must be a mapping containing a "name" field')
 
-              // Sanitize the name: allow lowercase letters and digits only
-              const rawName = String(parsedYaml.name);
-              const normalized = rawName.normalize('NFKD').toLowerCase();
-              if (!normalized.match(/^[a-z0-9]+$/)) {
-                core.setFailed('Invalid recipe name after sanitization: must contain only lowercase letters and numbers');
-                return;
-              }
+          normalized = unicodedata.normalize("NFKD", str(parsed["name"])).lower()
+          if not re.fullmatch(r"[a-z0-9]+", normalized):
+              raise SystemExit(
+                  "Invalid recipe name after sanitization: must contain only lowercase letters and numbers"
+              )
 
-              // Ensure the path stays within the recipes directory
-              const recipesRoot = path.resolve('recipes');
-              const recipeDir = path.resolve(recipesRoot, normalized);
-              if (!recipeDir.startsWith(recipesRoot + path.sep)) {
-                core.setFailed('Recipe path escapes the recipes directory');
-                return;
-              }
+          recipes_root = Path("recipes").resolve()
+          recipe_dir = (recipes_root / normalized).resolve()
+          if not recipe_dir.is_relative_to(recipes_root) or recipe_dir == recipes_root:
+              raise SystemExit("Recipe path escapes the recipes directory")
 
-              const recipeFile = path.join(recipeDir, 'build.yaml');
-              const fileExists = fs.existsSync(recipeFile);
-              const existingContent = fileExists ? fs.readFileSync(recipeFile, 'utf8') : null;
-              const hasChanges = !fileExists || existingContent !== yamlContent;
-              const action = fileExists ? 'update' : 'add';
+          recipe_file = recipe_dir / "build.yaml"
+          file_exists = recipe_file.exists()
+          existing_content = recipe_file.read_text(encoding="utf-8") if file_exists else None
+          has_changes = (not file_exists) or (existing_content != yaml_content)
+          action = "update" if file_exists else "add"
 
-              if (hasChanges) {
-                fs.mkdirSync(recipeDir, { recursive: true });
-                fs.writeFileSync(recipeFile, yamlContent);
-              }
+          if has_changes:
+              recipe_dir.mkdir(parents=True, exist_ok=True)
+              recipe_file.write_text(yaml_content, encoding="utf-8")
+              subprocess.run(
+                  [sys.executable, "builder/validation.py", str(recipe_file)],
+                  check=True,
+              )
 
-              // Expose sanitized name and file state
-              core.setOutput('name', normalized);
-              core.setOutput('file_path', `recipes/${normalized}/build.yaml`);
-              core.setOutput('action', action);
-              core.setOutput('has_changes', String(hasChanges));
-              core.setOutput('parsed', JSON.stringify({ ...parsedYaml, name: normalized }));
-            } catch (error) {
-              core.setFailed(`Failed to process encoded content: ${error.message}`);
-            }
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+              out.write(f"name={normalized}\n")
+              out.write(f"file_path=recipes/{normalized}/build.yaml\n")
+              out.write(f"action={action}\n")
+              out.write(f"has_changes={'true' if has_changes else 'false'}\n")
+          PY
 
       - name: Create branch name
         id: create-branch
         if: steps.parse-yaml.outputs.has_changes == 'true'
+        env:
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          RECIPE_NAME: ${{ steps.parse-yaml.outputs.name }}
         run: |
           set -euo pipefail
-          BRANCH_NAME="contribution-${{ github.event.issue.number }}-${{ steps.parse-yaml.outputs.name }}"
-          # Safely write multiline or special characters to GITHUB_OUTPUT
-          {
-            echo 'branch_name<<EOF'
-            echo "$BRANCH_NAME"
-            echo 'EOF'
-          } >> "$GITHUB_OUTPUT"
+          BRANCH_NAME="contribution-${ISSUE_NUMBER}-${RECIPE_NAME}"
+          echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Create new branch
         if: steps.parse-yaml.outputs.has_changes == 'true'
+        env:
+          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git checkout -b "${{ steps.create-branch.outputs.branch_name }}"
+          git checkout -b "${BRANCH_NAME}"
 
       - name: Commit changes
         if: steps.parse-yaml.outputs.has_changes == 'true'
+        env:
+          RECIPE_ACTION: ${{ steps.parse-yaml.outputs.action }}
+          RECIPE_NAME: ${{ steps.parse-yaml.outputs.name }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_LOGIN: ${{ github.event.issue.user.login }}
+          ISSUE_USER_ID: ${{ github.event.issue.user.id }}
         run: |
           set -euo pipefail
-          git add recipes/
-          # Prepare commit message safely
-          cat > commitmsg.txt <<'EOF'
-          ${{ steps.parse-yaml.outputs.action == 'add' && 'Add' || 'Update' }} recipe for ${{ steps.parse-yaml.outputs.name }} from issue #${{ github.event.issue.number }}
-          EOF
-          AUTHOR="${{ github.event.issue.user.login }} <${{ github.event.issue.user.id }}+${{ github.event.issue.user.login }}@users.noreply.github.com>"
+          git add -- "recipes/${RECIPE_NAME}/build.yaml"
+          ACTION_LABEL="Update"
+          if [ "${RECIPE_ACTION}" = "add" ]; then
+            ACTION_LABEL="Add"
+          fi
+          printf '%s recipe for %s from issue #%s\n' "${ACTION_LABEL}" "${RECIPE_NAME}" "${ISSUE_NUMBER}" > commitmsg.txt
+          AUTHOR="${ISSUE_LOGIN} <${ISSUE_USER_ID}+${ISSUE_LOGIN}@users.noreply.github.com>"
           git commit --author="$AUTHOR" -F commitmsg.txt
+          rm -f commitmsg.txt
+
       - name: Push branch
         if: steps.parse-yaml.outputs.has_changes == 'true'
+        env:
+          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git push origin "${{ steps.create-branch.outputs.branch_name }}"
+          git_auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 | tr -d '\n')"
+          git -c http.https://github.com/.extraheader="${git_auth_header}" push origin "${BRANCH_NAME}"
 
       - name: Create pull request
         id: create-pr
         if: steps.parse-yaml.outputs.has_changes == 'true'
         uses: actions/github-script@v9
+        env:
+          RECIPE_ACTION: ${{ steps.parse-yaml.outputs.action }}
+          RECIPE_NAME: ${{ steps.parse-yaml.outputs.name }}
+          FILE_PATH: ${{ steps.parse-yaml.outputs.file_path }}
+          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
         with:
           script: |
+            const isAdd = process.env.RECIPE_ACTION === 'add';
+            const recipeName = process.env.RECIPE_NAME;
+            const filePath = process.env.FILE_PATH;
+            const issueNumber = process.env.ISSUE_NUMBER;
             const { data: pr } = await github.rest.pulls.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              title: `${{ steps.parse-yaml.outputs.action == 'add' && 'Add' || 'Update' }} recipe for ${{ steps.parse-yaml.outputs.name }}`,
-              body: `This PR was automatically generated from issue #${{ github.event.issue.number }}.
-
-              ## Summary
-              - ${{ steps.parse-yaml.outputs.action == 'add' && 'Adds new' || 'Updates existing' }} recipe for \`${{ steps.parse-yaml.outputs.name }}\`
-              - Recipe file: \`${{ steps.parse-yaml.outputs.file_path }}\`
-
-              Closes #${{ github.event.issue.number }}`,
-              head: '${{ steps.create-branch.outputs.branch_name }}',
+              title: `${isAdd ? 'Add' : 'Update'} recipe for ${recipeName}`,
+              body: `This PR was automatically generated from issue #${issueNumber}.\n\n## Summary\n- ${isAdd ? 'Adds new' : 'Updates existing'} recipe for \`${recipeName}\`\n- Recipe file: \`${filePath}\`\n\nCloses #${issueNumber}`,
+              head: process.env.BRANCH_NAME,
               base: 'main'
             });
 
@@ -169,29 +188,33 @@ jobs:
       - name: Comment on issue with PR link
         if: steps.parse-yaml.outputs.has_changes == 'true'
         uses: actions/github-script@v9
+        env:
+          RECIPE_ACTION: ${{ steps.parse-yaml.outputs.action }}
+          RECIPE_NAME: ${{ steps.parse-yaml.outputs.name }}
+          PR_NUMBER: ${{ steps.create-pr.outputs.pr_number }}
         with:
           script: |
+            const isAdd = process.env.RECIPE_ACTION === 'add';
+            const recipeName = process.env.RECIPE_NAME;
+            const prNumber = process.env.PR_NUMBER;
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,
-              body: `✅ A pull request has been automatically created for your contribution!
-
-              🔗 Pull Request: #${{ steps.create-pr.outputs.pr_number }}
-              
-              The recipe for \`${{ steps.parse-yaml.outputs.name }}\` has been ${{ steps.parse-yaml.outputs.action == 'add' && 'added' || 'updated' }} in the PR. A maintainer will review and merge it soon.
-              
-              Thank you for your contribution! 🎉`
+              body: `✅ A pull request has been automatically created for your contribution!\n\n🔗 Pull Request: #${prNumber}\n\nThe recipe for \`${recipeName}\` has been ${isAdd ? 'added' : 'updated'} in the PR. A maintainer will review and merge it soon.\n\nThank you for your contribution! 🎉`
             });
 
       - name: Comment on issue when no changes are detected
         if: steps.parse-yaml.outputs.has_changes != 'true'
         uses: actions/github-script@v9
+        env:
+          RECIPE_NAME: ${{ steps.parse-yaml.outputs.name }}
+          FILE_PATH: ${{ steps.parse-yaml.outputs.file_path }}
         with:
           script: |
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,
-              body: `ℹ️ No pull request was created because the submitted recipe for \`${{ steps.parse-yaml.outputs.name }}\` matches the current contents of \`${{ steps.parse-yaml.outputs.file_path }}\` on \`main\`.`
+              body: `ℹ️ No pull request was created because the submitted recipe for \`${process.env.RECIPE_NAME}\` matches the current contents of \`${process.env.FILE_PATH}\` on \`main\`.`
             });

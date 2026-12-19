@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -337,11 +338,46 @@ def docker_config_credentials(
     return None
 
 
+_TRUSTED_AUTH_HOSTS: dict[str, frozenset[str]] = {
+    "docker.io": frozenset({"auth.docker.io"}),
+    "registry-1.docker.io": frozenset({"auth.docker.io"}),
+    "ghcr.io": frozenset({"ghcr.io"}),
+    "quay.io": frozenset({"quay.io"}),
+    "mcr.microsoft.com": frozenset({"mcr.microsoft.com"}),
+}
+
+
+def _validate_auth_realm(realm: str, registry: str, *, sending_credentials: bool) -> str:
+    parsed = urllib.parse.urlsplit(realm)
+    host = (parsed.hostname or "").lower()
+    is_local = host in {"localhost", "127.0.0.1"}
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and is_local):
+        raise RegistryError(f"Refusing non-HTTPS registry auth realm: {realm!r}")
+    if parsed.username or parsed.password:
+        raise RegistryError(f"Refusing registry auth realm with embedded credentials: {realm!r}")
+    if not host:
+        raise RegistryError(f"Registry auth realm missing hostname: {realm!r}")
+    if sending_credentials and not is_local:
+        allowed = _TRUSTED_AUTH_HOSTS.get(registry.lower())
+        registry_host = registry.lower().split(":", 1)[0]
+        if allowed is not None:
+            if host not in allowed:
+                raise RegistryError(
+                    f"Refusing to send credentials to untrusted auth host {host!r} for {registry!r}"
+                )
+        elif host != registry_host and not host.endswith("." + registry_host):
+            raise RegistryError(
+                f"Refusing to send credentials to foreign auth host {host!r} for {registry!r}"
+            )
+    return realm
+
+
 def resolve_credentials(registry: str) -> tuple[str, str] | None:
     """Find credentials for `registry` from the environment or docker login."""
     username = os.environ.get("REGISTRY_USERNAME")
     password = os.environ.get("REGISTRY_PASSWORD")
-    if username and password:
+    scoped_host = (os.environ.get("REGISTRY_HOST") or "").strip().lower()
+    if username and password and (not scoped_host or scoped_host == registry.lower()):
         return username, password
 
     credentials = docker_config_credentials(registry)
@@ -437,6 +473,9 @@ class RegistryClient:
         realm = challenge.get("realm")
         if not realm:
             return False
+        _validate_auth_realm(
+            realm, self.registry, sending_credentials=bool(self.credentials)
+        )
         params = {
             key: challenge[key] for key in ("service", "scope") if challenge.get(key)
         }

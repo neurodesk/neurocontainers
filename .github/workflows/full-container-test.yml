@@ -218,7 +218,7 @@ jobs:
 
       - name: Login to GHCR
         if: ${{ github.event.inputs.docker_to_simg == 'true' }}
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
@@ -377,7 +377,7 @@ jobs:
 
       - name: Acquire skip/no-test comment lock
         if: ${{ steps.classify.outputs.update_shared_comment == 'true' }}
-        uses: softprops/turnstyle@v3.2.4
+        uses: softprops/turnstyle@e15e934b3f69ee283ba389ea05c8886baa656d93 # v3.2.4
         with:
           same-branch-only: false
         env:

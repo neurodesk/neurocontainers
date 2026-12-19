@@ -53,3 +53,14 @@ httpcache/
 recipes/openmsk/nnunet_cache/
 recipes/openmsk/out_seg
 recipes/openmsk/out_direct
+.venv/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+rclone.conf
+*-openrc.sh
+.aws/
+.netrc

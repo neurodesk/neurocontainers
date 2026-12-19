@@ -638,6 +638,11 @@ def inspect_recipe(
 
 def write_output(values: dict[str, str]) -> None:
     """Write values as GitHub step outputs or print them for local use."""
+    for key, value in values.items():
+        if any(ch in str(key) for ch in ("\r", "\n", "\x00", "=")):
+            raise ValueError(f"unsafe GITHUB_OUTPUT key: {key!r}")
+        if any(ch in str(value) for ch in ("\r", "\n", "\x00")):
+            raise ValueError(f"unsafe GITHUB_OUTPUT value for {key}: {value!r}")
     output = os.environ.get("GITHUB_OUTPUT")
     if not output:
         for key, value in values.items():

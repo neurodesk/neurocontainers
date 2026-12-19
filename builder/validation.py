@@ -16,6 +16,7 @@ from typing import List, Dict, Union, Optional, Any, Literal
 
 import attrs
 import jinja2
+import jinja2.sandbox
 from packaging.licenses import InvalidLicenseExpression, canonicalize_license_expression
 import yaml
 
@@ -87,7 +88,9 @@ LEGACY_CATEGORIES = CATEGORIES + [
 ]
 
 
-_jinja_env = jinja2.Environment()
+_jinja_env = jinja2.sandbox.ImmutableSandboxedEnvironment()
+_RECIPE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
+_RECIPE_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 _ICON_DATA_URI_RE = re.compile(r"^data:image/[a-zA-Z0-9.+-]+;base64,(?P<data>.+)$")
 
 PREFETCH_SCHEMA_VERSION = 1
@@ -146,6 +149,33 @@ def validate_recipe_name(instance, attribute, value):
     validate_non_empty_string(instance, attribute, value)
     if "_" in value:
         raise ValueError(f"{attribute.name} cannot contain underscores (got '{value}')")
+    if not _RECIPE_NAME_RE.fullmatch(value) or ".." in value:
+        raise ValueError(
+            f"{attribute.name} must match {_RECIPE_NAME_RE.pattern} without '..' (got '{value}')"
+        )
+
+
+def validate_recipe_version(instance, attribute, value):
+    """Validate recipe version is safe for paths, tags, and workflow outputs."""
+    validate_non_empty_string(instance, attribute, value)
+    if not _RECIPE_VERSION_RE.fullmatch(value) or ".." in value:
+        raise ValueError(
+            f"{attribute.name} must match {_RECIPE_VERSION_RE.pattern} without '..' (got '{value}')"
+        )
+
+
+def validate_relative_asset_path(value: str, label: str = "path") -> str:
+    """Validate a relative path/name with no absolute root, traversal, or control chars."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} cannot be empty")
+    if any(ch in value for ch in ("\r", "\n", "\x00", "\\")):
+        raise ValueError(f"{label} contains forbidden characters: {value!r}")
+    if value.startswith("/"):
+        raise ValueError(f"{label} must be relative: {value!r}")
+    parts = [part for part in value.split("/") if part]
+    if not parts or any(part in {".", ".."} for part in parts):
+        raise ValueError(f"{label} cannot contain traversal segments: {value!r}")
+    return value
 
 
 def validate_url(instance, attribute, value):
@@ -1132,7 +1162,7 @@ def parse_prefetch_config(raw: Any) -> PrefetchConfig:
 @attrs.define
 class ContainerRecipe:
     name: str = attrs.field(validator=validate_recipe_name)
-    version: str = attrs.field(validator=validate_non_empty_string)
+    version: str = attrs.field(validator=validate_recipe_version)
     architectures: List[str] = attrs.field(validator=attrs.validators.min_len(1))
     build: NeuroDockerBuildRecipe = attrs.field()
     variants: Optional[Dict[str, VariantConfig]] = attrs.field(default=None)

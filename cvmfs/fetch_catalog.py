@@ -5,6 +5,7 @@ import argparse
 import json
 import re
 import sys
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -22,6 +23,14 @@ DEFAULT_TIMEOUT = 30
 
 
 def _fetch_json(url: str, timeout: int = DEFAULT_TIMEOUT) -> object:
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" and not (
+        parsed.scheme == "http" and host in {"127.0.0.1", "localhost"}
+    ):
+        raise ValueError(f"Refusing non-HTTPS catalog URL: {url!r}")
+    if parsed.username or parsed.password:
+        raise ValueError(f"Refusing catalog URL with credentials: {url!r}")
     # Cloudflare rejects the default Python-urllib user agent (error 1010).
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=timeout) as response:

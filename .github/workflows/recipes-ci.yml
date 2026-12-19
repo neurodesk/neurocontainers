@@ -102,7 +102,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
       - name: Install builder from this checkout
         run: python -m pip install -e .
       - name: Install Apptainer
@@ -131,7 +131,7 @@ jobs:
             --architecture "$ARCHITECTURE" --variant "$VARIANT"
       - name: Set up Blacksmith Docker builder
         if: github.repository == 'neurodesk/neurocontainers' && (matrix.architecture == 'aarch64' || inputs.x86-runner == 'blacksmith-8vcpu-ubuntu-2404')
-        uses: useblacksmith/setup-docker-builder@v1
+        uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1
       - name: Build the selected container
         run: |
           dockerfile=$(find "build/$CONTAINER" -maxdepth 1 -name '*.Dockerfile' -print -quit)

@@ -87,8 +87,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          token: ${{ secrets.NEURODESK_GITHUB_TOKEN_ISSUE_AUTOMATION }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Bootstrap build tooling
         shell: bash
@@ -151,20 +151,25 @@ jobs:
 
       - name: Set environment variables
         id: envars
+        env:
+          INPUT_APPLICATION: ${{ inputs.application }}
+          INPUT_VARIANT: ${{ inputs.variant }}
+          INPUT_ARCHITECTURE: ${{ inputs.architecture }}
+          INPUT_SKIP_DOCKER_BUILD: ${{ inputs.skip_docker_build }}
         run: |
-          APPLICATION=${{ inputs.application }}
-          VARIANT=${{ inputs.variant }}
+          APPLICATION="${INPUT_APPLICATION}"
+          VARIANT="${INPUT_VARIANT}"
           CONTAINER_NAME="$APPLICATION"
           if [ -n "$VARIANT" ]; then
             CONTAINER_NAME="${APPLICATION}_${VARIANT}"
           fi
-          SHORT_SHA=$(git rev-parse --short $GITHUB_SHA)
+          SHORT_SHA=$(git rev-parse --short "$GITHUB_SHA")
           VERSION=$(sed -n 's/^version:[[:space:]]*//p' "recipes/${APPLICATION}/build.yaml" | head -1 | sed 's/[[:space:]]#.*$//' | tr -d "\"'")
           if [ -z "$VERSION" ]; then
             echo "Recipe version not found for $APPLICATION"
             exit 1
           fi
-          ARCHITECTURE="${{ inputs.architecture }}"
+          ARCHITECTURE="${INPUT_ARCHITECTURE}"
           IMAGE_SUFFIX=""
           RELEASE_VERSION="$VERSION"
           if [ "$ARCHITECTURE" = "aarch64" ]; then
@@ -180,31 +185,31 @@ jobs:
           BUILDDATE=$(python3 -c 'import sys; from pathlib import Path; from builder.release import build_date_for_recipe; print(build_date_for_recipe(Path.cwd(), Path("recipes") / sys.argv[1]))' "$APPLICATION")
           # Fallback to current date if git log fails (e.g., new file not yet committed)
           if [ -z "$BUILDDATE" ]; then
-            BUILDDATE=`date +%Y%m%d`
+            BUILDDATE=$(date +%Y%m%d)
           fi
-          echo "APPLICATION=$APPLICATION" >> $GITHUB_ENV
-          echo "CONTAINER_NAME=$CONTAINER_NAME" >> $GITHUB_ENV
-          echo "CONTAINER_NAME=$CONTAINER_NAME" >> $GITHUB_OUTPUT
-          echo "VARIANT=$VARIANT" >> $GITHUB_ENV
-          echo "VARIANT=$VARIANT" >> $GITHUB_OUTPUT
-          echo "IMAGENAME=$IMAGENAME" >> $GITHUB_ENV
-          echo "IMAGENAME=$IMAGENAME" >> $GITHUB_OUTPUT
-          echo "SHORT_SHA=$SHORT_SHA" >> $GITHUB_ENV
-          echo "SHORT_SHA=$SHORT_SHA" >> $GITHUB_OUTPUT
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
-          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
-          echo "ARCHITECTURE=$ARCHITECTURE" >> $GITHUB_ENV
-          echo "ARCHITECTURE=$ARCHITECTURE" >> $GITHUB_OUTPUT
-          echo "IMAGE_SUFFIX=$IMAGE_SUFFIX" >> $GITHUB_ENV
-          echo "IMAGE_SUFFIX=$IMAGE_SUFFIX" >> $GITHUB_OUTPUT
-          echo "RELEASE_VERSION=$RELEASE_VERSION" >> $GITHUB_ENV
-          echo "RELEASE_VERSION=$RELEASE_VERSION" >> $GITHUB_OUTPUT
-          echo "BUILDDATE=$BUILDDATE" >> $GITHUB_ENV
-          echo "BUILDDATE=$BUILDDATE" >> $GITHUB_OUTPUT
-          if [ "${{ inputs.skip_docker_build }}" = "true" ]; then
-            echo "IMAGETAG=latest" >> $GITHUB_OUTPUT
+          echo "APPLICATION=$APPLICATION" >> "$GITHUB_ENV"
+          echo "CONTAINER_NAME=$CONTAINER_NAME" >> "$GITHUB_ENV"
+          echo "CONTAINER_NAME=$CONTAINER_NAME" >> "$GITHUB_OUTPUT"
+          echo "VARIANT=$VARIANT" >> "$GITHUB_ENV"
+          echo "VARIANT=$VARIANT" >> "$GITHUB_OUTPUT"
+          echo "IMAGENAME=$IMAGENAME" >> "$GITHUB_ENV"
+          echo "IMAGENAME=$IMAGENAME" >> "$GITHUB_OUTPUT"
+          echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "ARCHITECTURE=$ARCHITECTURE" >> "$GITHUB_ENV"
+          echo "ARCHITECTURE=$ARCHITECTURE" >> "$GITHUB_OUTPUT"
+          echo "IMAGE_SUFFIX=$IMAGE_SUFFIX" >> "$GITHUB_ENV"
+          echo "IMAGE_SUFFIX=$IMAGE_SUFFIX" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_VERSION=$RELEASE_VERSION" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "BUILDDATE=$BUILDDATE" >> "$GITHUB_ENV"
+          echo "BUILDDATE=$BUILDDATE" >> "$GITHUB_OUTPUT"
+          if [ "${INPUT_SKIP_DOCKER_BUILD}" = "true" ]; then
+            echo "IMAGETAG=latest" >> "$GITHUB_OUTPUT"
           else
-            echo "IMAGETAG=${BUILDDATE}" >> $GITHUB_OUTPUT
+            echo "IMAGETAG=${BUILDDATE}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Generate Dockerfile and stage metadata
@@ -359,7 +364,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          token: ${{ secrets.NEURODESK_GITHUB_TOKEN_ISSUE_AUTOMATION }}
+          persist-credentials: false
 
       - name: Install builder dependencies
         run: |
@@ -411,7 +416,7 @@ jobs:
 
       - name: Set up Blacksmith Docker builder
         if: ${{ inputs.skip_docker_build != 'true' && contains(inputs.runner, 'blacksmith') }}
-        uses: useblacksmith/setup-docker-builder@v1
+        uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1
 
       - name: Debug Dockerfile
         run: cat ./build/${CONTAINER_NAME}/${DOCKERFILE}
@@ -1044,8 +1049,14 @@ jobs:
         run: python3 -m pip install requests
       - name: Install oras
         run: |
+          set -euo pipefail
+          oras_archive="${RUNNER_TEMP}/oras_1.2.0_linux_amd64.tar.gz"
           curl -fsSL https://github.com/oras-project/oras/releases/download/v1.2.0/oras_1.2.0_linux_amd64.tar.gz \
-            | sudo tar -xz -C /usr/local/bin oras
+            -o "${oras_archive}"
+          echo "5b3f1cbb86d869eee68120b9b45b9be983f3738442f87ee5f06b00edd0bab336  ${oras_archive}" \
+            | sha256sum -c -
+          sudo tar -xzf "${oras_archive}" -C /usr/local/bin oras
+          rm -f "${oras_archive}"
           oras version
 
       - name: Login to GHCR
@@ -1106,11 +1117,13 @@ jobs:
           path: /mnt/tmp/
 
       - name: Attach SIF as OCI Referrer to Quay
+        env:
+          TARGET_ARCHITECTURE: ${{ needs.config.outputs.ARCHITECTURE }}
         run: |
           set -euo pipefail
           subject="${QUAY_REPO}@$(oras resolve "${QUAY_REPO}:${VERSION}_${BUILDDATE}")"
           python3 -m builder.oci_labels image "${subject}" \
-            --architecture '${{ needs.config.outputs.ARCHITECTURE }}' \
+            --architecture "${TARGET_ARCHITECTURE}" \
             --format annotations > "$RUNNER_TEMP/sif-annotation-args"
           mapfile -d '' -t SIF_ANNOTATION_ARGS < "$RUNNER_TEMP/sif-annotation-args"
           cd /mnt/tmp   # oras path-validation needs a relative SIF path
@@ -1163,8 +1176,14 @@ jobs:
         run: python3 -m pip install requests
       - name: Install oras
         run: |
+          set -euo pipefail
+          oras_archive="${RUNNER_TEMP}/oras_1.2.0_linux_amd64.tar.gz"
           curl -fsSL https://github.com/oras-project/oras/releases/download/v1.2.0/oras_1.2.0_linux_amd64.tar.gz \
-            | sudo tar -xz -C /usr/local/bin oras
+            -o "${oras_archive}"
+          echo "5b3f1cbb86d869eee68120b9b45b9be983f3738442f87ee5f06b00edd0bab336  ${oras_archive}" \
+            | sha256sum -c -
+          sudo tar -xzf "${oras_archive}" -C /usr/local/bin oras
+          rm -f "${oras_archive}"
           oras version
 
       - name: Login to GHCR
@@ -1195,12 +1214,13 @@ jobs:
       - name: Attach SIF as OCI Referrer to GHCR
         env:
           GH_REGISTRY: ${{ secrets.GH_REGISTRY }}
+          TARGET_ARCHITECTURE: ${{ needs.config.outputs.ARCHITECTURE }}
         run: |
           set -euo pipefail
           repository="ghcr.io/${GH_REGISTRY}/${APPLICATION}"
           subject="${repository}@$(oras resolve "${repository}:${VERSION}_${BUILDDATE}")"
           python3 -m builder.oci_labels image "${subject}" \
-            --architecture '${{ needs.config.outputs.ARCHITECTURE }}' \
+            --architecture "${TARGET_ARCHITECTURE}" \
             --format annotations > "$RUNNER_TEMP/sif-annotation-args"
           mapfile -d '' -t SIF_ANNOTATION_ARGS < "$RUNNER_TEMP/sif-annotation-args"
           cd /mnt/tmp   # oras path-validation needs a relative SIF path
@@ -1339,7 +1359,7 @@ jobs:
 
         To test this container on Neurodesk (either a local installation or https://play.neurodesk.org/):
         \`\`\`bash
-        bash /neurocommand/local/fetch_and_run.sh \"${CONTAINER_NAME}\" \"${{ needs.config.outputs.VERSION }}\" \"${BUILDDATE}\"
+        bash /neurocommand/local/fetch_and_run.sh \"${CONTAINER_NAME}\" \"${VERSION}\" \"${BUILDDATE}\"
         \`\`\`
 
         Or, for testing directly with Apptainer/Singularity:

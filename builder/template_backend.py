@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import jinja2
+import jinja2.sandbox
 import yaml
 
 from .dockerfile import _install_command
@@ -13,7 +14,7 @@ from .template import rewrite_legacy_self
 
 
 _TEMPLATE_DIR = Path(__file__).with_name("templates")
-_JINJA = jinja2.Environment()
+_JINJA = jinja2.sandbox.ImmutableSandboxedEnvironment()
 _JINJA.filters["shellwords"] = shlex.split
 
 
@@ -30,7 +31,7 @@ def _apt_install_debs(urls: list[str], opts: str | None = None) -> str:
     for url in sorted(urls):
         parts.append(
             '_reproenv_tmppath="$(mktemp -t tmp.XXXXXXXXXX.deb)"\n'
-            f'curl -fsSL --retry 5 -o "${{_reproenv_tmppath}}" {url}\n'
+            f'curl -fsSL --retry 5 -o "${{_reproenv_tmppath}}" {shlex.quote(url)}\n'
             f'apt-get install --yes {opts} "${{_reproenv_tmppath}}"\n'
             'rm "${_reproenv_tmppath}"'
         )

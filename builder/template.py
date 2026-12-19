@@ -7,6 +7,7 @@ from typing import Any
 import shlex
 
 import jinja2
+import jinja2.sandbox
 
 from .staging import StagingPlan
 
@@ -113,9 +114,18 @@ def rewrite_legacy_self(source: str, environment: jinja2.Environment) -> str:
     return "".join(output)
 
 
+class _RecipeSandboxedEnvironment(jinja2.sandbox.ImmutableSandboxedEnvironment):
+    """Sandboxed Jinja2 environment that blocks dunder/private attribute access."""
+
+    def is_safe_attribute(self, obj: Any, attr: str, value: Any) -> bool:
+        if attr.startswith("_"):
+            return False
+        return super().is_safe_attribute(obj, attr, value)
+
+
 class TemplateRenderer:
     def __init__(self) -> None:
-        self.env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        self.env = _RecipeSandboxedEnvironment(undefined=jinja2.StrictUndefined)
         self.env.filters["shellwords"] = shlex.split
         self.builtin_method = None
 

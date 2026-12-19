@@ -711,9 +711,34 @@ def _package_versions(text: str, package: str) -> Iterable[str]:
             yield fields["Version"]
 
 
+_DEBIAN_VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+:~-]*$")
+_MAX_APT_INDEX_BYTES = 128 * 1024 * 1024
+
+
+def _decompress_bounded(raw: bytes, path: str) -> bytes:
+    import io
+
+    if path.endswith(".gz"):
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+            data = stream.read(_MAX_APT_INDEX_BYTES + 1)
+    elif path.endswith(".xz"):
+        decompressor = lzma.LZMADecompressor()
+        data = decompressor.decompress(raw, max_length=_MAX_APT_INDEX_BYTES + 1)
+        if not decompressor.eof:
+            raise ValueError(f"APT index exceeds {_MAX_APT_INDEX_BYTES} byte limit")
+    else:
+        data = raw
+    if len(data) > _MAX_APT_INDEX_BYTES:
+        raise ValueError(f"APT index exceeds {_MAX_APT_INDEX_BYTES} byte limit")
+    return data
+
+
 def _debian_newer(candidate: str, current: str) -> bool:
+    for value in (candidate, current):
+        if not _DEBIAN_VERSION_RE.fullmatch(value):
+            raise ValueError(f"invalid Debian version string: {value!r}")
     result = subprocess.run(
-        ["dpkg", "--compare-versions", candidate, "gt", current],
+        ["dpkg", "--compare-versions", "--", candidate, "gt", current],
         capture_output=True,
         text=True,
         timeout=10,
@@ -856,12 +881,7 @@ def _apt(config: dict, session: requests.Session) -> SourceObservation:
         response.raise_for_status()
         _https_url(getattr(response, "url", url) or url, "APT index response URL")
         try:
-            if urlsplit(url).path.endswith(".gz"):
-                data = gzip.decompress(response.content)
-            elif urlsplit(url).path.endswith(".xz"):
-                data = lzma.decompress(response.content)
-            else:
-                data = response.content
+            data = _decompress_bounded(response.content, urlsplit(url).path)
             text = data.decode("utf-8")
         except (OSError, EOFError, UnicodeDecodeError, lzma.LZMAError) as exc:
             raise ValueError(f"could not read APT index {url}: {exc}") from exc

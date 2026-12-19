@@ -12,6 +12,26 @@ from .cache import (
     normalize_sha256,
     sha256_text,
 )
+from .validation import validate_relative_asset_path
+
+
+def _ensure_within(path: Path, root: Path, label: str) -> Path:
+    resolved_root = root.resolve()
+    resolved_path = path.resolve()
+    if not resolved_path.is_relative_to(resolved_root):
+        raise ValueError(f"{label} escapes {resolved_root}: {path}")
+    return path
+
+
+def _allowed_source_roots(recipe_dir: Path) -> tuple[Path, ...]:
+    resolved_recipe = recipe_dir.resolve()
+    roots = [resolved_recipe]
+    if resolved_recipe.parent.name == "recipes":
+        roots.append((resolved_recipe.parent.parent / "macros").resolve())
+    repo_root = Path(__file__).resolve().parents[1]
+    roots.append((repo_root / "macros").resolve())
+    roots.append((repo_root / "builder" / "templates").resolve())
+    return tuple(dict.fromkeys(roots))
 
 
 @dataclass(frozen=True)
@@ -102,19 +122,16 @@ class StagingPlan:
         if name not in self.files or name in self._unavailable_files:
             raise KeyError(name)
         file = self.files[name]
-        guest = file.guest_filename or name
+        guest = validate_relative_asset_path(
+            file.guest_filename or name, "declared file guest path"
+        )
         if cache_id is None:
             return f"/.neurocontainer-cache/{guest}"
+        validate_relative_asset_path(cache_id, "cache_id")
         names = self._mount_sources.setdefault(cache_id, {})
         source = self._source_identity(file)
-        target = (
-            Path.home()
-            / ".cache"
-            / "neurocontainers"
-            / "build-context"
-            / cache_id
-            / guest
-        )
+        cache_root = Path.home() / ".cache" / "neurocontainers" / "build-context"
+        target = _ensure_within(cache_root / cache_id / guest, cache_root, "cache path")
         source_path = Path(source)
         conflicts_existing = False
         if target.exists():
@@ -192,12 +209,15 @@ def materialize_plan(
     cache_dir = build_dir / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     http_cache = HttpCache(http_cache_dir)
+    allowed_roots = _allowed_source_roots(recipe_dir)
     materialized: dict[str, Path] = {}
 
     for file in plan.files.values():
-        preferred = file.guest_filename or file.name
+        preferred = validate_relative_asset_path(
+            file.guest_filename or file.name, "staged file name"
+        )
         if file.contents is not None:
-            target = cache_dir / preferred
+            target = _ensure_within(cache_dir / preferred, cache_dir, "staged file")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.unlink(missing_ok=True)
             target.write_text(file.contents)
@@ -209,10 +229,17 @@ def materialize_plan(
             source = Path(file.filename)
             if not source.is_absolute():
                 source = recipe_dir / source
+            resolved_source = source.resolve()
+            if not any(
+                resolved_source.is_relative_to(root) for root in allowed_roots
+            ):
+                raise ValueError(
+                    f"declared file source escapes allowed roots: {file.filename}"
+                )
             if not source.exists():
                 raise FileNotFoundError(f"declared file not found: {source}")
             name = disambiguated_cache_name(cache_dir, preferred, source)
-            target = cache_dir / name
+            target = _ensure_within(cache_dir / name, cache_dir, "staged file")
             _stage_file(source, target, executable=file.executable)
             materialized[file.name] = target
             continue
@@ -226,14 +253,14 @@ def materialize_plan(
                 sha256=file.sha256,
             )
             if not source.exists():
-                target = cache_dir / preferred
+                target = _ensure_within(cache_dir / preferred, cache_dir, "staged file")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.unlink(missing_ok=True)
                 target.touch()
                 target.chmod(0o755 if file.executable else 0o644)
             else:
                 name = disambiguated_cache_name(cache_dir, preferred, source)
-                target = cache_dir / name
+                target = _ensure_within(cache_dir / name, cache_dir, "staged file")
                 _stage_file(source, target, executable=file.executable)
             materialized[file.name] = target
             continue
@@ -241,17 +268,24 @@ def materialize_plan(
         raise ValueError(f"declared file {file.name!r} has no source")
 
     for cache_id, files in plan.cache_mounts.items():
-        cache_mount_dir = cache_dir / cache_id
+        validate_relative_asset_path(cache_id, "cache_id")
+        cache_mount_dir = _ensure_within(
+            cache_dir / cache_id, cache_dir, "cache mount directory"
+        )
         cache_mount_dir.mkdir(parents=True, exist_ok=True)
         for file_name, guest_name in files.items():
+            validate_relative_asset_path(guest_name, "cache mount file")
             source = materialized.get(file_name)
             if source is None:
                 continue
-            target = cache_mount_dir / guest_name
+            target = _ensure_within(
+                cache_mount_dir / guest_name, cache_mount_dir, "cache mount file"
+            )
             link_or_copy(source, target)
 
     for source in plan.copy_sources:
-        target = build_dir / source.source
+        validate_relative_asset_path(source.source, "copy target")
+        target = _ensure_within(build_dir / source.source, build_dir, "copy target")
         if source.declared_name is not None:
             source_path = materialized.get(source.declared_name)
             if source_path is None:
@@ -261,7 +295,9 @@ def materialize_plan(
             link_or_copy(source_path, target)
             continue
 
-        source_path = recipe_dir / source.source
+        source_path = _ensure_within(
+            recipe_dir / source.source, recipe_dir, "copy source"
+        )
         if source_path.is_dir():
             if target.exists():
                 shutil.rmtree(target)
@@ -273,6 +309,7 @@ def materialize_plan(
 
 
 def declared_file_from_mapping(name: str, mapping: dict[str, object]) -> DeclaredFile:
+    validate_relative_asset_path(name, "declared file name")
     url = mapping.get("url")
     filename = mapping.get("filename")
     contents = mapping.get("contents")
@@ -284,7 +321,9 @@ def declared_file_from_mapping(name: str, mapping: dict[str, object]) -> Declare
             raise ValueError(f"declared file {name!r}: sha256 requires a URL source")
         sha256 = normalize_sha256(sha256)
     url_str = str(url) if url is not None else None
-    guest_filename = get_guest_filename(name, url_str)
+    guest_filename = validate_relative_asset_path(
+        get_guest_filename(name, url_str), "declared file guest_filename"
+    )
     return DeclaredFile(
         name=name,
         filename=str(filename) if filename is not None else None,

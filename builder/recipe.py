@@ -37,8 +37,14 @@ from .validation import (
     PREFETCH_IMAGE_PATH,
     parse_prefetch_config,
     validate_recipe_dict,
+    validate_relative_asset_path,
 )
-from .cache import DEFAULT_TIMEOUT_SECONDS, DEFAULT_USER_AGENT
+from .cache import (
+    DEFAULT_TIMEOUT_SECONDS,
+    DEFAULT_USER_AGENT,
+    DownloadError,
+    safe_urlopen,
+)
 from .config import canonical_architecture
 from .variants import select_concrete_variant
 
@@ -169,12 +175,13 @@ def _read_readme_url(url: str) -> str:
         headers={"User-Agent": DEFAULT_USER_AGENT},
     )
     try:
-        with urllib.request.urlopen(
+        with safe_urlopen(
             request,
             timeout=DEFAULT_TIMEOUT_SECONDS,
         ) as response:
             return response.read().decode("utf-8")
     except (
+        DownloadError,
         urllib.error.HTTPError,
         urllib.error.URLError,
         TimeoutError,
@@ -419,6 +426,12 @@ def compile_recipe(
     fragment_stack: list[Path] = []
     fragment_roots = include_dirs or (Path(__file__).resolve().parents[1],)
 
+    allowed_top_level_roots: list[Path] = [recipe_dir.resolve()]
+    if recipe_dir.resolve().parent.name == "recipes":
+        allowed_top_level_roots.append((recipe_dir.resolve().parent.parent / "macros").resolve())
+    for root in fragment_roots:
+        allowed_top_level_roots.append((Path(root).resolve() / "macros").resolve())
+
     def register_file(mapping: dict[str, Any]) -> None:
         if "condition" in mapping and not renderer.render_condition(
             str(mapping["condition"]), context
@@ -431,14 +444,29 @@ def compile_recipe(
             if key in rendered and rendered[key] is not None:
                 rendered[key] = renderer.render_value(rendered[key], context)
         file = declared_file_from_mapping(name, rendered)
-        if len(file_dirs) > 1 and file.filename is not None:
-            asset = file_dirs[-1] / file.filename
-            if not asset.resolve().is_relative_to(file_dirs[-1].resolve()):
-                raise ValueError(
-                    f"fragment asset escapes its directory: {file.filename}"
-                )
-            if not asset.is_file():
-                raise FileNotFoundError(f"fragment asset not found: {asset}")
+        if file.filename is not None:
+            raw_filename = Path(file.filename)
+            asset = (
+                raw_filename
+                if raw_filename.is_absolute()
+                else file_dirs[-1] / raw_filename
+            )
+            resolved_asset = asset.resolve()
+            if len(file_dirs) > 1:
+                if not resolved_asset.is_relative_to(file_dirs[-1].resolve()):
+                    raise ValueError(
+                        f"fragment asset escapes its directory: {file.filename}"
+                    )
+                if not asset.is_file():
+                    raise FileNotFoundError(f"fragment asset not found: {asset}")
+            else:
+                if not any(
+                    resolved_asset.is_relative_to(root)
+                    for root in allowed_top_level_roots
+                ):
+                    raise ValueError(
+                        f"declared file escapes recipe/macros directory: {file.filename}"
+                    )
         plan.add_file(file, relative_to=file_dirs[-1])
 
     for key, value in (recipe.get("variables") or {}).items():
@@ -549,9 +577,16 @@ def compile_recipe(
                 from_stage = copy_stages[key]
                 resolved_sources = parts[:-1]
             else:
-                resolved_sources = [
-                    plan.add_copy_source(source) for source in parts[:-1]
-                ]
+                resolved_sources = []
+                for source in parts[:-1]:
+                    if source not in plan.files or source in plan._unavailable_files:
+                        validate_relative_asset_path(source, "copy source")
+                        resolved_src = (recipe_dir / source).resolve()
+                        if not resolved_src.is_relative_to(recipe_dir.resolve()):
+                            raise ValueError(
+                                f"copy source escapes recipe directory: {source}"
+                            )
+                    resolved_sources.append(plan.add_copy_source(source))
             definition.add(Copy(tuple(resolved_sources), parts[-1], from_stage))
         elif "variables" in directive:
             values = directive["variables"]
@@ -654,7 +689,12 @@ def compile_recipe(
             boutique_data = renderer.render_value(directive["boutique"], context)
             if not isinstance(boutique_data, dict):
                 raise ValueError("Boutique directive must be a mapping")
-            filename = f"{boutique_data.get('name', 'tool')}.json"
+            boutique_name = str(boutique_data.get("name", "tool"))
+            if "/" in boutique_name or "\\" in boutique_name or boutique_name in {"", ".", ".."}:
+                raise ValueError(f"unsafe boutique name: {boutique_name!r}")
+            filename = validate_relative_asset_path(
+                f"{boutique_name}.json", "boutique filename"
+            )
             plan.add_file(
                 DeclaredFile(
                     name=filename,

@@ -150,6 +150,12 @@ def parse_args() -> argparse.Namespace:
         help="OpenRecon JSON schema path.",
     )
     parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=None,
+        help="Repository root whose recipes/ directory should be scanned when no labels are passed.",
+    )
+    parser.add_argument(
         "--experimental-raw-return",
         action="store_true",
         help="Allow research raw-return labels; stock scanner support is not implied.",
@@ -159,7 +165,10 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    labels = args.labels or find_labels()
+    recipes_dir = (
+        (args.repo_root / "recipes") if args.repo_root is not None else RECIPES_DIR
+    )
+    labels = args.labels or find_labels(recipes_dir)
     failures = validate_labels(
         labels, args.schema, experimental_raw_return=args.experimental_raw_return
     )

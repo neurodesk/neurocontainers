@@ -74,7 +74,7 @@ def test_interrupted_http_download(
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     monkeypatch.setattr("builder.cache.time.sleep", lambda delay: None)
-    cache = HttpCache(tmp_path / "cache")
+    cache = HttpCache(tmp_path / "cache", allow_private_hosts=True)
     try:
         url = f"http://127.0.0.1:{server.server_port}/weights"
         sha256 = (

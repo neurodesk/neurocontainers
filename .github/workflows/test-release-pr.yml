@@ -26,14 +26,26 @@ jobs:
       modified-releases: ${{ steps.detect.outputs.modified-releases }}
       has-changes: ${{ steps.detect.outputs.has-changes }}
     steps:
-      - name: Checkout repository
+      - name: Checkout trusted base
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          path: trusted
+          persist-credentials: false
+
+      - name: Checkout candidate repository
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          path: source
+          persist-credentials: false
 
       - name: Detect release and test-only changes
         id: detect
+        working-directory: source
         env:
+          PYTHONPATH: ${{ github.workspace }}/trusted
           BASE_REF: ${{ github.base_ref }}
         run: |
           # Current fulltests run against fresh images in PR container candidate.
@@ -71,8 +83,8 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          clean: false
           path: source
+          persist-credentials: false
 
       - name: Prepare release test workspace
         working-directory: source
@@ -92,7 +104,7 @@ jobs:
           python-version: "3.11"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
 
       - name: Install dependencies
         working-directory: source
@@ -184,21 +196,29 @@ jobs:
 
       - name: Debug matrix values
         working-directory: source
+        env:
+          RELEASE_NAME: ${{ matrix.release.name }}
+          RELEASE_RECIPE: ${{ matrix.release.recipe }}
+          RELEASE_VERSION: ${{ matrix.release.version }}
+          RELEASE_ARCHITECTURE: ${{ matrix.release.architecture }}
+          RELEASE_FILE: ${{ matrix.release.file }}
         run: |
           echo "Matrix release data:"
-          echo "Name: ${{ matrix.release.name }}"
-          echo "Recipe: ${{ matrix.release.recipe }}"
-          echo "Version: ${{ matrix.release.version }}"
-          echo "Architecture: ${{ matrix.release.architecture }}"
-          echo "File: ${{ matrix.release.file }}"
+          echo "Name: ${RELEASE_NAME}"
+          echo "Recipe: ${RELEASE_RECIPE}"
+          echo "Version: ${RELEASE_VERSION}"
+          echo "Architecture: ${RELEASE_ARCHITECTURE}"
+          echo "File: ${RELEASE_FILE}"
           echo "Current directory: $(pwd)"
-          echo "Release file exists: $([ -f '${{ matrix.release.file }}' ] && echo 'yes' || echo 'no')"
+          echo "Release file exists: $([ -f "${RELEASE_FILE}" ] && echo 'yes' || echo 'no')"
 
       - name: Find test configuration
         id: find-tests
         working-directory: source
+        env:
+          RELEASE_RECIPE: ${{ matrix.release.recipe }}
         run: |
-          RECIPE_DIR="recipes/${{ matrix.release.recipe }}"
+          RECIPE_DIR="recipes/${RELEASE_RECIPE}"
           TEST_CONFIG=""
 
           if [ -f "$RECIPE_DIR/fulltest.yaml" ]; then
@@ -225,6 +245,7 @@ jobs:
 
           IMAGE_DETAILS="$(python - "${RELEASE_FILE}" "${RECIPE}" "${VERSION}" <<'PY'
           import json
+          import re
           import sys
           from pathlib import Path
 
@@ -241,6 +262,10 @@ jobs:
               image_name = f"{recipe}_{version}"
           if not build_date:
               raise SystemExit(f"No build date found in {release_file}")
+          if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", image_name):
+              raise SystemExit(f"Invalid image name in {release_file}: {image_name!r}")
+          if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", build_date):
+              raise SystemExit(f"Invalid build date in {release_file}: {build_date!r}")
 
           print(f"{image_name.lower()} {build_date}")
           PY
@@ -373,18 +398,24 @@ jobs:
         if: always()
         uses: actions/github-script@v9
         continue-on-error: true
+        env:
+          RELEASE_NAME: ${{ matrix.release.name }}
+          RELEASE_VERSION: ${{ matrix.release.version }}
+          DIVE_STATUS: ${{ steps.dive.outputs.status }}
+          DIVE_IMAGE: ${{ steps.dive.outputs.image }}
+          DIVE_EXIT_CODE: ${{ steps.dive.outputs.exit_code }}
         with:
           script: |
             const fs = require('fs');
             const path = require('path');
 
-            const releaseName = '${{ matrix.release.name }}';
-            const releaseVersion = '${{ matrix.release.version }}';
+            const releaseName = process.env.RELEASE_NAME || '';
+            const releaseVersion = process.env.RELEASE_VERSION || '';
             const reportFile = `source/builder/test-report-${releaseName}.md`;
             const diveReportFile = `source/builder/dive-${releaseName}.txt`;
-            const diveStatus = '${{ steps.dive.outputs.status }}' || 'error';
-            const diveImage = '${{ steps.dive.outputs.image }}' || 'unresolved';
-            const diveExitCode = '${{ steps.dive.outputs.exit_code }}' || 'unknown';
+            const diveStatus = process.env.DIVE_STATUS || 'error';
+            const diveImage = process.env.DIVE_IMAGE || 'unresolved';
+            const diveExitCode = process.env.DIVE_EXIT_CODE || 'unknown';
 
             let reportContent = `## Test Results for ${releaseName}:${releaseVersion}\n\n`;
 

@@ -11,7 +11,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCleanArchiveNameRejectsAbsoluteAndTraversalPaths(t *testing.T) {
@@ -331,5 +333,44 @@ func TestLayerHardlinkRetainsTargetModeAndOwnership(t *testing.T) {
 		if n.mode.Perm() != 0751 || n.uid != 42 || n.gid != 84 {
 			t.Errorf("%s mode=%o uid=%d gid=%d", name, n.mode.Perm(), n.uid, n.gid)
 		}
+	}
+}
+
+func TestCleanRelPathAndEnsureLayerParentsHandleMultipleLeadingSlashes(t *testing.T) {
+	got, err := cleanRelPath("///etc/passwd")
+	if err != nil {
+		t.Fatalf("cleanRelPath(///etc/passwd) returned error: %v", err)
+	}
+	if got != "etc/passwd" {
+		t.Fatalf("cleanRelPath(///etc/passwd) = %q, want %q", got, "etc/passwd")
+	}
+	nodes := map[string]*node{"": {kind: nodeDirectory}}
+	ensureLayerParents(nodes, "/etc", time.Now())
+	if nodes["/etc"] == nil {
+		t.Fatalf("expected ensureLayerParents to terminate safely without recursing infinitely")
+	}
+}
+
+func TestRenderRunscriptEscapesSingleQuotesInEntrypointAndCmd(t *testing.T) {
+	cfg := OCIImageConfig{}
+	cfg.Config.Entrypoint = []string{"/bin/sh", "-c", "echo 'hello'; id"}
+	cfg.Config.Cmd = []string{"arg'$(touch /tmp/pwn)"}
+	script := renderRunscript(cfg)
+	if strings.Contains(script, "OCI_ENTRYPOINT='\"/bin/sh\" \"-c\" \"echo 'hello'; id\"'") {
+		t.Fatalf("single quote broke out of OCI_ENTRYPOINT single-quoted literal:\n%s", script)
+	}
+	if !strings.Contains(script, `eval "set -- ${SINGULARITY_OCI_RUN}"`) {
+		t.Fatalf("expected safe set -- in eval path:\n%s", script)
+	}
+}
+
+func TestReadFetchResultRejectsEscapingPaths(t *testing.T) {
+	dir := t.TempDir()
+	payload := `{"config_path": "../outside.json", "layers": [{"path": "layer.tar"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "fetch-result.json"), []byte(payload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFetchResult(dir); err == nil {
+		t.Fatalf("expected readFetchResult to reject escaping config_path")
 	}
 }

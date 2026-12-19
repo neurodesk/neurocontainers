@@ -64,7 +64,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25.1'
@@ -72,7 +72,7 @@ jobs:
       - uses: ./.github/actions/setup-apptainer
         with:
           apptainer-version: 1.4.3
-      - uses: useblacksmith/setup-docker-builder@v1
+      - uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1
         if: github.repository == 'neurodesk/neurocontainers'
       - name: Install builder and data tooling
         run: |

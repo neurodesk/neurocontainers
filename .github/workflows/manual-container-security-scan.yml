@@ -48,6 +48,8 @@ env:
   SCAN_OUTPUT_DIR: scan_results
   TEMP_DIR: temp_scan
 
+permissions: {}
+
 jobs:
   container-security-scan:
     name: Container Security Scan
@@ -56,13 +58,14 @@ jobs:
     permissions:
       contents: read
       packages: read
-      security-events: write
       actions: read
       issues: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -76,103 +79,130 @@ jobs:
           docker --version
 
       - name: Install vulnerability scanners
+        env:
+          SCANNER_TOOL: ${{ inputs.scanner_tool }}
+          ENABLE_SEMGREP: ${{ inputs.enable_semgrep }}
         run: |
-          # Install Grype
-          if [[ "${{ inputs.scanner_tool }}" == "grype" || "${{ inputs.scanner_tool }}" == "both" ]]; then
+          set -euo pipefail
+          # Install Grype (pinned release)
+          if [[ "${SCANNER_TOOL}" == "grype" || "${SCANNER_TOOL}" == "both" ]]; then
             echo "Installing Grype..."
-            curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh | sh -s -- -b /usr/local/bin
+            GRYPE_VERSION="0.92.2"
+            curl -fsSL "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz" \
+              -o "$RUNNER_TEMP/grype.tar.gz"
+            curl -fsSL "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_checksums.txt" \
+              -o "$RUNNER_TEMP/grype_checksums.txt"
+            expected_sha="$(awk '/grype_'"${GRYPE_VERSION}"'_linux_amd64\.tar\.gz$/ {print $1}' "$RUNNER_TEMP/grype_checksums.txt")"
+            test -n "${expected_sha}"
+            echo "${expected_sha}  $RUNNER_TEMP/grype.tar.gz" | sha256sum -c -
+            sudo tar -xzf "$RUNNER_TEMP/grype.tar.gz" -C /usr/local/bin grype
+            rm -f "$RUNNER_TEMP/grype.tar.gz" "$RUNNER_TEMP/grype_checksums.txt"
             grype version
           fi
 
-          # Install Trivy
-          if [[ "${{ inputs.scanner_tool }}" == "trivy" || "${{ inputs.scanner_tool }}" == "both" ]]; then
+          # Install Trivy using scoped signed-by keyring (not deprecated apt-key)
+          if [[ "${SCANNER_TOOL}" == "trivy" || "${SCANNER_TOOL}" == "both" ]]; then
             echo "Installing Trivy..."
-            wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | sudo apt-key add -
-            echo "deb https://aquasecurity.github.io/trivy-repo/deb $(lsb_release -sc) main" | sudo tee -a /etc/apt/sources.list.d/trivy.list
+            sudo install -m 0755 -d /usr/share/keyrings
+            curl -fsSL https://aquasecurity.github.io/trivy-repo/deb/public.key \
+              | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg >/dev/null
+            echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb $(lsb_release -sc) main" \
+              | sudo tee /etc/apt/sources.list.d/trivy.list >/dev/null
             sudo apt-get update
-            sudo apt-get install -y trivy
+            sudo apt-get install -y --no-install-recommends trivy
             trivy --version
           fi
 
           # Pull Semgrep Docker image if needed
-          if [[ "${{ inputs.enable_semgrep }}" == "true" ]]; then
+          if [[ "${ENABLE_SEMGREP}" == "true" ]]; then
             echo "Pulling Semgrep Docker image..."
-            docker pull returntocorp/semgrep:latest
+            docker pull returntocorp/semgrep:1.102.0
           fi
 
       - name: Create output directories
         run: |
-          mkdir -p ${{ env.SCAN_OUTPUT_DIR }}
-          mkdir -p ${{ env.TEMP_DIR }}
+          mkdir -p "${SCAN_OUTPUT_DIR}"
+          mkdir -p "${TEMP_DIR}"
 
       - name: Login to GitHub Container Registry
         if: contains(inputs.container_image, 'ghcr.io')
-        uses: docker/login-action@v4
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Pull container image
+        env:
+          CONTAINER_IMAGE: ${{ inputs.container_image }}
         run: |
-          echo "Pulling container image: ${{ inputs.container_image }}"
-          
-          if ! docker pull "${{ inputs.container_image }}"; then
-            echo "Failed to pull image: ${{ inputs.container_image }}"
+          set -euo pipefail
+          if ! [[ "${CONTAINER_IMAGE}" =~ ^[A-Za-z0-9][A-Za-z0-9._:/@-]*$ ]]; then
+            echo "::error::Invalid container image reference"
             exit 1
           fi
-
+          echo "Pulling container image: ${CONTAINER_IMAGE}"
+          if ! docker pull "${CONTAINER_IMAGE}"; then
+            echo "Failed to pull image: ${CONTAINER_IMAGE}"
+            exit 1
+          fi
           echo "Successfully pulled image"
 
       - name: Run Grype vulnerability scan
         id: grype
         if: inputs.scanner_tool == 'grype' || inputs.scanner_tool == 'both'
         continue-on-error: true
+        env:
+          CONTAINER_IMAGE: ${{ inputs.container_image }}
+          SEVERITY_THRESHOLD: ${{ inputs.severity_threshold }}
         run: |
           echo "Running Grype vulnerability scan..."
 
-          grype "${{ inputs.container_image }}" \
+          grype "${CONTAINER_IMAGE}" \
             --output json \
-            --file "${{ env.SCAN_OUTPUT_DIR }}/grype_results.json"
+            --file "${SCAN_OUTPUT_DIR}/grype_results.json"
 
-          grype "${{ inputs.container_image }}" \
+          grype "${CONTAINER_IMAGE}" \
             --output table \
-            --file "${{ env.SCAN_OUTPUT_DIR }}/grype_report.txt"
+            --file "${SCAN_OUTPUT_DIR}/grype_report.txt"
 
           # Filter by severity threshold
-          if [[ "${{ inputs.severity_threshold }}" != "low" ]]; then
-            case "${{ inputs.severity_threshold }}" in
+          if [[ "${SEVERITY_THRESHOLD}" != "low" ]]; then
+            case "${SEVERITY_THRESHOLD}" in
               "medium") severity_filter='["Medium","High","Critical"]' ;;
               "high") severity_filter='["High","Critical"]' ;;
               "critical") severity_filter='["Critical"]' ;;
               *) severity_filter='["Low","Medium","High","Critical"]' ;;
             esac
-            
+
             jq --argjson severities "$severity_filter" \
               '.matches = (.matches | map(select(.vulnerability.severity as $sev | $severities | index($sev))))' \
-              "${{ env.SCAN_OUTPUT_DIR }}/grype_results.json" > "${{ env.SCAN_OUTPUT_DIR }}/grype_filtered.json"
-            
-            mv "${{ env.SCAN_OUTPUT_DIR }}/grype_filtered.json" "${{ env.SCAN_OUTPUT_DIR }}/grype_results.json"
+              "${SCAN_OUTPUT_DIR}/grype_results.json" > "${SCAN_OUTPUT_DIR}/grype_filtered.json"
+
+            mv "${SCAN_OUTPUT_DIR}/grype_filtered.json" "${SCAN_OUTPUT_DIR}/grype_results.json"
           fi
 
           # Count vulnerabilities
-          VULN_COUNT=$(jq '.matches | length' "${{ env.SCAN_OUTPUT_DIR }}/grype_results.json")
-          echo "count=${VULN_COUNT}" >> $GITHUB_OUTPUT
-          
+          VULN_COUNT=$(jq '.matches | length' "${SCAN_OUTPUT_DIR}/grype_results.json")
+          echo "count=${VULN_COUNT}" >> "$GITHUB_OUTPUT"
+
           if [ "$VULN_COUNT" -gt 0 ]; then
-            echo "found=true" >> $GITHUB_OUTPUT
+            echo "found=true" >> "$GITHUB_OUTPUT"
           else
-            echo "found=false" >> $GITHUB_OUTPUT
+            echo "found=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Run Trivy vulnerability scan
         id: trivy
         if: inputs.scanner_tool == 'trivy' || inputs.scanner_tool == 'both'
         continue-on-error: true
+        env:
+          CONTAINER_IMAGE: ${{ inputs.container_image }}
+          SEVERITY_THRESHOLD: ${{ inputs.severity_threshold }}
         run: |
           echo "Running Trivy vulnerability scan..."
 
-          case "${{ inputs.severity_threshold }}" in
+          case "${SEVERITY_THRESHOLD}" in
             "low") TRIVY_SEVERITY="LOW,MEDIUM,HIGH,CRITICAL" ;;
             "medium") TRIVY_SEVERITY="MEDIUM,HIGH,CRITICAL" ;;
             "high") TRIVY_SEVERITY="HIGH,CRITICAL" ;;
@@ -182,45 +212,47 @@ jobs:
 
           trivy image \
             --format json \
-            --output "${{ env.SCAN_OUTPUT_DIR }}/trivy_results.json" \
+            --output "${SCAN_OUTPUT_DIR}/trivy_results.json" \
             --severity "$TRIVY_SEVERITY" \
-            "${{ inputs.container_image }}"
+            "${CONTAINER_IMAGE}"
 
           trivy image \
             --format table \
-            --output "${{ env.SCAN_OUTPUT_DIR }}/trivy_report.txt" \
+            --output "${SCAN_OUTPUT_DIR}/trivy_report.txt" \
             --severity "$TRIVY_SEVERITY" \
-            "${{ inputs.container_image }}"
+            "${CONTAINER_IMAGE}"
 
           # Count vulnerabilities
-          VULN_COUNT=$(jq '[.Results[]?.Vulnerabilities[]?] | length' "${{ env.SCAN_OUTPUT_DIR }}/trivy_results.json")
-          echo "count=${VULN_COUNT}" >> $GITHUB_OUTPUT
-          
+          VULN_COUNT=$(jq '[.Results[]?.Vulnerabilities[]?] | length' "${SCAN_OUTPUT_DIR}/trivy_results.json")
+          echo "count=${VULN_COUNT}" >> "$GITHUB_OUTPUT"
+
           if [ "$VULN_COUNT" -gt 0 ]; then
-            echo "found=true" >> $GITHUB_OUTPUT
+            echo "found=true" >> "$GITHUB_OUTPUT"
           else
-            echo "found=false" >> $GITHUB_OUTPUT
+            echo "found=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Run Semgrep static analysis
         id: semgrep
         if: inputs.enable_semgrep == true
         continue-on-error: true
+        env:
+          CONTAINER_IMAGE: ${{ inputs.container_image }}
         run: |
           set -o pipefail
           echo "Running Semgrep static analysis..."
 
-          container_id=$(docker create "${{ inputs.container_image }}")
+          container_id=$(docker create "${CONTAINER_IMAGE}")
           trap 'docker rm "$container_id" >/dev/null 2>&1 || true' EXIT
-          temp_extract_dir="${{ env.TEMP_DIR }}/container_fs"
+          temp_extract_dir="${TEMP_DIR}/container_fs"
           mkdir -p "$temp_extract_dir"
           docker export "$container_id" | tar -xf - -C "$temp_extract_dir"
 
           # Run Semgrep with exclusions for system files and common false positives
           docker run --rm \
             -v "$PWD/$temp_extract_dir":/src \
-            -v "$PWD/${{ env.SCAN_OUTPUT_DIR }}":/output \
-            returntocorp/semgrep:latest \
+            -v "$PWD/${SCAN_OUTPUT_DIR}":/output \
+            returntocorp/semgrep:1.102.0 \
             semgrep \
             --config=p/security-audit \
             --exclude=/src/etc/ \
@@ -243,14 +275,14 @@ jobs:
           rm -rf "$temp_extract_dir"
 
           # Count findings
-          if [ -f "${{ env.SCAN_OUTPUT_DIR }}/semgrep_results.json" ]; then
-            FINDING_COUNT=$(jq -e '.results | if type == "array" then length else error("missing results array") end' "${{ env.SCAN_OUTPUT_DIR }}/semgrep_results.json")
-            echo "count=${FINDING_COUNT}" >> $GITHUB_OUTPUT
-            
+          if [ -f "${SCAN_OUTPUT_DIR}/semgrep_results.json" ]; then
+            FINDING_COUNT=$(jq -e '.results | if type == "array" then length else error("missing results array") end' "${SCAN_OUTPUT_DIR}/semgrep_results.json")
+            echo "count=${FINDING_COUNT}" >> "$GITHUB_OUTPUT"
+
             if [ "$FINDING_COUNT" -gt 0 ]; then
-              echo "found=true" >> $GITHUB_OUTPUT
+              echo "found=true" >> "$GITHUB_OUTPUT"
             else
-              echo "found=false" >> $GITHUB_OUTPUT
+              echo "found=false" >> "$GITHUB_OUTPUT"
             fi
           else
             echo "Semgrep did not produce a result file" >&2
@@ -260,15 +292,14 @@ jobs:
       - name: Generate findings summary
         id: summary
         if: steps.grype.outputs.found == 'true' || steps.trivy.outputs.found == 'true' || steps.semgrep.outputs.found == 'true'
+        env:
+          FILTER_MODE: ${{ inputs.vulnerability_filter }}
+          CONTAINER_IMAGE: ${{ inputs.container_image }}
+          SCANNER_TOOL: ${{ inputs.scanner_tool }}
+          SEVERITY_THRESHOLD: ${{ inputs.severity_threshold }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SCAN_DIR: ${{ env.SCAN_OUTPUT_DIR }}
         run: |
-          # Set variables that will be used in Python script
-          FILTER_MODE="${{ inputs.vulnerability_filter }}"
-          CONTAINER_IMAGE="${{ inputs.container_image }}"
-          SCANNER_TOOL="${{ inputs.scanner_tool }}"
-          SEVERITY_THRESHOLD="${{ inputs.severity_threshold }}"
-          GITHUB_RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          SCAN_DIR="${{ env.SCAN_OUTPUT_DIR }}"
-          
           # Create Python script to generate clean summary with filtering
           cat > generate_summary.py << 'PYTHON_EOF'
           import json
@@ -433,14 +464,22 @@ jobs:
         if: steps.summary.outputs.summary_created == 'true'
         continue-on-error: true
         uses: actions/github-script@v9
+        env:
+          CONTAINER_IMAGE: ${{ inputs.container_image }}
+          GRYPE_COUNT: ${{ steps.grype.outputs.count || 0 }}
+          TRIVY_COUNT: ${{ steps.trivy.outputs.count || 0 }}
+          SEMGREP_COUNT: ${{ steps.semgrep.outputs.count || 0 }}
         with:
           script: |
             const fs = require('fs');
-            const summary = fs.readFileSync('${{ env.SCAN_OUTPUT_DIR }}/findings_summary.md', 'utf8');
-            
+            const summary = fs.readFileSync(`${process.env.SCAN_OUTPUT_DIR}/findings_summary.md`, 'utf8');
+
             // Extract container name for title
-            const containerName = '${{ inputs.container_image }}'.split('/').pop();
-            
+            const containerName = (process.env.CONTAINER_IMAGE || 'unknown').split('/').pop();
+            const grypeCount = process.env.GRYPE_COUNT || '0';
+            const trivyCount = process.env.TRIVY_COUNT || '0';
+            const semgrepCount = process.env.SEMGREP_COUNT || '0';
+
             try {
               const issue = await github.rest.issues.create({
                 owner: context.repo.owner,
@@ -449,33 +488,33 @@ jobs:
                 body: summary,
                 labels: ['security', 'vulnerability-scan', 'automated']
               });
-              
+
               console.log(`Created issue #${issue.data.number}`);
               console.log(`Issue URL: ${issue.data.html_url}`);
-              
+
               core.summary.addRaw(`### Security Scan Complete
-              
+
               Created issue [#${issue.data.number}](${issue.data.html_url}) with security findings
-              
+
               **Results:**
-              - Grype: ${{ steps.grype.outputs.count || 0 }} vulnerabilities
-              - Trivy: ${{ steps.trivy.outputs.count || 0 }} vulnerabilities  
-              - Semgrep: ${{ steps.semgrep.outputs.count || 0 }} findings
+              - Grype: ${grypeCount} vulnerabilities
+              - Trivy: ${trivyCount} vulnerabilities
+              - Semgrep: ${semgrepCount} findings
               `);
               await core.summary.write();
             } catch (error) {
               console.log('Could not create issue - Issues may be disabled in this repository');
               console.log('Error:', error.message);
-              
+
               core.summary.addRaw(`### Security Scan Complete
-              
+
               Issue creation skipped (Issues may be disabled)
-              
+
               **Results:**
-              - Grype: ${{ steps.grype.outputs.count || 0 }} vulnerabilities
-              - Trivy: ${{ steps.trivy.outputs.count || 0 }} vulnerabilities  
-              - Semgrep: ${{ steps.semgrep.outputs.count || 0 }} findings
-              
+              - Grype: ${grypeCount} vulnerabilities
+              - Trivy: ${trivyCount} vulnerabilities
+              - Semgrep: ${semgrepCount} findings
+
               **Note:** Check the artifacts for full scan results.
               `);
               await core.summary.write();
@@ -489,8 +528,10 @@ jobs:
 
       - name: No vulnerabilities found
         if: steps.grype.outcome != 'failure' && steps.trivy.outcome != 'failure' && steps.semgrep.outcome != 'failure' && steps.grype.outputs.found != 'true' && steps.trivy.outputs.found != 'true' && steps.semgrep.outputs.found != 'true'
+        env:
+          CONTAINER_IMAGE: ${{ inputs.container_image }}
         run: |
-          echo "No security vulnerabilities detected in ${{ inputs.container_image }}"
+          echo "No security vulnerabilities detected in ${CONTAINER_IMAGE}"
           echo "::notice::No security vulnerabilities found"
 
       - name: Cleanup

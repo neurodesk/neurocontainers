@@ -492,6 +492,12 @@ class ReleaseContainerDownloader:
         filenames = list(dict.fromkeys(filenames))
 
         for filename in filenames:
+            if Path(filename).name != filename or filename in {"", ".", ".."}:
+                raise ValueError(f"unsafe release container filename: {filename!r}")
+            cache_root = Path(self.cache_dir).resolve()
+            candidate_path = (Path(self.cache_dir) / filename).resolve()
+            if not candidate_path.is_relative_to(cache_root):
+                raise ValueError(f"release container path escapes cache dir: {filename!r}")
             image = AcquiredImage(Path(self.cache_dir) / filename)
             retained = False
             try:
@@ -584,10 +590,10 @@ class ReleaseContainerDownloader:
             return False
 
         # Only remove files from our cache directory to avoid accidents
-        cache_path = os.path.abspath(self.cache_dir)
-        container_abs_path = os.path.abspath(container_path)
+        cache_path = Path(self.cache_dir).resolve()
+        container_abs_path = Path(container_path).resolve()
 
-        if not container_abs_path.startswith(cache_path):
+        if not container_abs_path.is_relative_to(cache_path):
             if verbose:
                 print(f"Skipping cleanup: {container_path} is not in cache directory")
             return False
@@ -1122,6 +1128,8 @@ class ContainerTester:
 
         subprocess.run(cmd, check=True)
 
+    _ALLOWED_BUILTIN_TESTS = frozenset({"test_deploy.sh"})
+
     def _run_builtin_test(
         self,
         container_ref: str,
@@ -1129,15 +1137,28 @@ class ContainerTester:
         gpu: bool = False,
         verbose: bool = False,
     ) -> Dict[str, Any]:
-        """Run a builtin test (like test_deploy.sh or test_builder.sh)"""
-        builtin_name = test["builtin"]
+        """Run a builtin test (like test_deploy.sh)"""
+        builtin_name = str(test["builtin"])
+
+        if (
+            builtin_name not in self._ALLOWED_BUILTIN_TESTS
+            or Path(builtin_name).name != builtin_name
+        ):
+            return {
+                "name": test.get("name", builtin_name),
+                "status": "failed",
+                "stdout": "",
+                "stderr": f"Disallowed builtin test: {builtin_name}",
+                "return_code": -1,
+            }
 
         if verbose:
             print(f"Running builtin test: {builtin_name}")
 
-        # Find builtin test script
-        script_path = os.path.join(os.path.dirname(__file__), builtin_name)
-        if not os.path.exists(script_path):
+        # Find builtin test script strictly within workflows/
+        workflows_dir = Path(__file__).resolve().parent
+        script_path = (workflows_dir / builtin_name).resolve()
+        if not script_path.is_relative_to(workflows_dir) or not script_path.is_file():
             return {
                 "name": test.get("name", builtin_name),
                 "status": "failed",
@@ -1147,8 +1168,7 @@ class ContainerTester:
             }
 
         # Read the builtin test script
-        with open(script_path, "r") as f:
-            script_content = f.read()
+        script_content = script_path.read_text()
 
         try:
             proc_result = self.selected_runtime.run_test(

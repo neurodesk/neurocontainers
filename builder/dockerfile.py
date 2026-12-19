@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from .ir import (
@@ -79,10 +80,36 @@ def _install_command(
     raise ValueError(f"unsupported package manager: {pkg_manager}")
 
 
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_IMAGE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]*$")
+_PLATFORM_RE = re.compile(r"^[a-z0-9]+/[a-z0-9]+(?:/[a-z0-9]+)?$")
+_ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_USER_RE = re.compile(
+    r"^(?:[A-Za-z_][A-Za-z0-9_.-]*|[0-9]+|\$\{[A-Za-z_][A-Za-z0-9_]*\})"
+    r"(?::(?:[A-Za-z_][A-Za-z0-9_.-]*|[0-9]+|\$\{[A-Za-z_][A-Za-z0-9_]*\}))?$"
+)
+
+
+def _validate_single_line(value: str, label: str) -> str:
+    if any(ch in value for ch in ("\r", "\n", "\x00")):
+        raise ValueError(f"{label} cannot contain newlines or NUL bytes: {value!r}")
+    return value
+
+
+def _validate_user(user: str) -> str:
+    if not _USER_RE.fullmatch(user):
+        raise ValueError(f"unsafe USER directive value: {user!r}")
+    return user
+
+
 def _render_env(values: dict[str, str]) -> list[str]:
     if not values:
         return []
     keys = list(values)
+    for key in keys:
+        if not _ENV_KEY_RE.fullmatch(key):
+            raise ValueError(f"invalid ENV key: {key!r}")
+        _validate_single_line(str(values[key]), f"ENV value for {key}")
     if len(keys) == 1:
         key = keys[0]
         return [f'ENV {key}="{values[key]}"']
@@ -98,6 +125,12 @@ def render_directive(directive: Directive, pkg_manager: str = "apt") -> list[str
     if isinstance(directive, From):
         if not directive.image:
             raise ValueError("FROM image cannot be empty")
+        if not _IMAGE_REF_RE.fullmatch(directive.image):
+            raise ValueError(f"invalid FROM image reference: {directive.image!r}")
+        if directive.platform and not _PLATFORM_RE.fullmatch(directive.platform):
+            raise ValueError(f"invalid FROM platform: {directive.platform!r}")
+        if directive.alias and not _ALIAS_RE.fullmatch(directive.alias):
+            raise ValueError(f"invalid FROM alias: {directive.alias!r}")
         platform = f"--platform={directive.platform} " if directive.platform else ""
         alias = f" AS {directive.alias}" if directive.alias else ""
         return [f"FROM {platform}{directive.image}{alias}"]
@@ -116,17 +149,26 @@ def render_directive(directive: Directive, pkg_manager: str = "apt") -> list[str
     if isinstance(directive, Copy):
         if not directive.sources:
             raise ValueError("COPY requires at least one source")
-        parts = [*directive.sources, directive.destination]
+        if directive.from_stage and not _ALIAS_RE.fullmatch(directive.from_stage):
+            raise ValueError(f"invalid COPY --from stage: {directive.from_stage!r}")
+        parts = [
+            _validate_single_line(part, "COPY path")
+            for part in (*directive.sources, directive.destination)
+        ]
         prefix = (
             f"COPY --from={directive.from_stage}" if directive.from_stage else "COPY"
         )
-        return [(prefix + ' ["{}"]').format('", \\\n      "'.join(parts))]
+        encoded = ", \\\n      ".join(json.dumps(part) for part in parts)
+        return [f"{prefix} [{encoded}]"]
     if isinstance(directive, Workdir):
-        return [f"WORKDIR {directive.path}"]
+        path = _validate_single_line(directive.path, "WORKDIR")
+        return [f"WORKDIR {path}"]
     if isinstance(directive, User):
-        return [f"USER {directive.user}"]
+        user = _validate_user(directive.user)
+        return [f"USER {user}"]
     if isinstance(directive, Entrypoint):
-        return ['ENTRYPOINT ["{}"]'.format(directive.command)]
+        command = _validate_single_line(directive.command, "ENTRYPOINT")
+        return [f"ENTRYPOINT [{json.dumps(command)}]"]
     raise TypeError(f"unsupported directive: {directive!r}")
 
 
@@ -187,15 +229,16 @@ def render_dockerfile(definition: Definition) -> str:
     current_user = "root"
     for directive in definition.directives:
         if isinstance(directive, User):
+            user = _validate_user(directive.user)
             rendered = []
-            if directive.user not in created_users:
+            if user not in created_users:
                 rendered.append(
-                    f'RUN test "$(getent passwd {directive.user})" \\\n'
-                    f"    || useradd --no-user-group --create-home --shell /bin/bash {directive.user}"
+                    f'RUN test "$(getent passwd {user})" \\\n'
+                    f"    || useradd --no-user-group --create-home --shell /bin/bash {user}"
                 )
-                created_users.add(directive.user)
-            rendered.append(f"USER {directive.user}")
-            current_user = directive.user
+                created_users.add(user)
+            rendered.append(f"USER {user}")
+            current_user = user
         else:
             rendered = render_directive(directive, definition.pkg_manager)
         if rendered:

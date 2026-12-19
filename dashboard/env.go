@@ -7,8 +7,13 @@ import (
 	"strings"
 )
 
+var allowedEnvKeys = map[string]bool{
+	"GITHUB_TOKEN":            true,
+	"DASHBOARD_TEST_RUN_REPO": true,
+}
+
 // loadEnvFile reads simple KEY=VALUE lines from the provided file path and
-// exports them to the current process if they are not already present.
+// exports allowlisted keys to the current process if they are not already present.
 func loadEnvFile(path string) error {
 	file, err := os.Open(path)
 	if err != nil {
@@ -30,7 +35,7 @@ func loadEnvFile(path string) error {
 			continue
 		}
 		key := strings.TrimSpace(line[:sep])
-		if key == "" {
+		if key == "" || !allowedEnvKeys[key] {
 			continue
 		}
 		value := strings.TrimSpace(line[sep+1:])

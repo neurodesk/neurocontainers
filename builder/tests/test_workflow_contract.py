@@ -37,7 +37,8 @@ def test_manual_workflow_expands_named_variants_and_passes_identity_to_builder()
     assert "architecture: ${{ matrix.architecture }}" in manual_workflow
     assert "-m tools.variant_matrix" in manual_workflow
     assert 'VARIANT_ARGS=(--variant "$VARIANT")' in build_workflow
-    assert 'ARCHITECTURE="${{ inputs.architecture }}"' in build_workflow
+    assert 'INPUT_ARCHITECTURE: ${{ inputs.architecture }}' in build_workflow
+    assert 'ARCHITECTURE="${INPUT_ARCHITECTURE}"' in build_workflow
     assert 'CONTAINER_NAME="${APPLICATION}_${VARIANT}"' in build_workflow
 
 
@@ -244,7 +245,7 @@ def test_candidate_artifacts_and_promotion_key_off_container_identity() -> None:
         "name: candidate-${{ matrix.container }}-${{ github.event.pull_request.head.sha }}"
         in candidate_workflow
     )
-    assert "path: candidate/${{ matrix.container }}/" in candidate_workflow
+    assert "source/candidate/${{ matrix.container }}/" in candidate_workflow
     # Two variants of one recipe publish to different registry repositories,
     # while the PR head gives every staging tag a collision-free identity.
     assert 'ghcr="ghcr.io/${GH_REGISTRY}/${container}:${staging_tag}"' in publish_steps
@@ -275,7 +276,7 @@ def test_candidate_promotion_retries_mandatory_ghcr_pushes() -> None:
     assert "retag_mandatory()" in finalize_steps
     assert 'if oras tag "${source}" "${tag}"; then' in finalize_steps
     assert (
-        'retag_mandatory "${ghcr}:${staging_tag}" "${version}_${build_date}"'
+        'retag_mandatory "${ghcr_ref}" "${version}_${build_date}"'
         in finalize_steps
     )
     assert '"docker.io/${DOCKERHUB_ORG}/${legacy}"' in finalize_steps

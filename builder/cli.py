@@ -47,12 +47,17 @@ def write_build_files(
     if not readme:
         raise ValueError(f"{compiled.name}: compiled README content cannot be empty")
 
+    output_root.mkdir(parents=True, exist_ok=True)
     build_dir = output_root / compiled.name
+    if not build_dir.resolve().is_relative_to(output_root.resolve()) or build_dir.resolve() == output_root.resolve():
+        raise ValueError(f"build directory escapes output root: {compiled.name!r}")
     if build_dir.exists() and recreate:
         shutil.rmtree(build_dir)
     build_dir.mkdir(parents=True, exist_ok=True)
 
     dockerfile_path = build_dir / dockerfile_name(compiled.name, compiled.version)
+    if not dockerfile_path.resolve().is_relative_to(build_dir.resolve()):
+        raise ValueError(f"dockerfile path escapes build directory: {dockerfile_path}")
     dockerfile_path.write_text(render_dockerfile(compiled.definition))
     (build_dir / "README.md").write_text(readme + "\n")
     shutil.copy2(compiled.recipe_dir / "build.yaml", build_dir / "build.yaml")
@@ -328,8 +333,15 @@ def cmd_make(args: argparse.Namespace) -> int:
 
 
 def cmd_init(args: argparse.Namespace) -> int:
+    from .validation import _RECIPE_NAME_RE
+
+    if not _RECIPE_NAME_RE.fullmatch(args.name) or ".." in args.name:
+        raise ValueError(f"invalid recipe name: {args.name!r}")
     config = default_config()
+    recipes_root = (config.repo_root / "recipes").resolve()
     recipe_dir = config.repo_root / "recipes" / args.name
+    if not recipe_dir.resolve().is_relative_to(recipes_root):
+        raise ValueError(f"recipe path escapes recipes directory: {args.name!r}")
     recipe_dir.mkdir(parents=True, exist_ok=True)
     recipe_file = recipe_dir / "build.yaml"
     if recipe_file.exists():
