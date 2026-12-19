@@ -142,7 +142,7 @@ jobs:
             --build-context "neurocontainer-cache=build/$CONTAINER/cache" "${IMAGE_CONTEXT_ARGS[@]}"
       - name: Set up Go for image conversion
         if: inputs.run-tests
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: '1.25.1'
           cache: false
