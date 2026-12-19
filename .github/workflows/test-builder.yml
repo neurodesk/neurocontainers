@@ -164,6 +164,7 @@ jobs:
           name: recipe-checks
           path: recipe-checks.json
           if-no-files-found: warn
+          retention-days: 7
 
   code-quality:
     name: Code quality

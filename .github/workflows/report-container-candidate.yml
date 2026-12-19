@@ -10,10 +10,15 @@ permissions:
   contents: read
   pull-requests: write
 
+concurrency:
+  group: report-container-candidate-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
 jobs:
   report:
     if: ${{ github.repository == 'neurodesk/neurocontainers' && (github.event.workflow_run.event == 'pull_request') }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
       # Only the compact JSON summaries are downloaded. Candidate images and
       # logs remain untrusted data artifacts and are never opened here.
