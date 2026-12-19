@@ -28,7 +28,7 @@
 #   - No bundled Boost libraries
 
 name: matlab
-version: 2022a
+version: 2026b
 
 test_data:
   matlab_root: /opt/matlab/R${version}
@@ -123,9 +123,9 @@ tests:
     expected_exit_code: 0
 
   - name: MATLAB Java runtime
-    description: Verify the bundled MATLAB JRE is installed and executable
-    command: test -x "${matlab_root}/sys/java/jre/glnxa64/jre/bin/java" && "${matlab_root}/sys/java/jre/glnxa64/jre/bin/java" -version 2>&1
-    expected_output_contains: 'java version "1.8.'
+    description: R2026b requires an external JRE; verify the configured JVM can run
+    command: test -f "$MATLAB_JAVA/lib/server/libjvm.so" && "$MATLAB_JAVA/bin/java" -version 2>&1
+    expected_output_contains: 'openjdk version "21.'
     expected_exit_code: 0
 
   - name: Runtime directory exists
