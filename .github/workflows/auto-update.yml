@@ -41,7 +41,7 @@ jobs:
           # A PAT is used so the version-bump pull requests trigger the recipe CI
           # workflows; pull requests pushed with GITHUB_TOKEN do not.
           token: ${{ secrets.NEURODESK_GITHUB_TOKEN_ISSUE_AUTOMATION || github.token }}
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - name: Restore HTTP observation cache
