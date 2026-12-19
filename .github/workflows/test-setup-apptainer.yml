@@ -26,7 +26,7 @@ jobs:
       matrix:
         architecture: [x86_64, aarch64]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install Apptainer

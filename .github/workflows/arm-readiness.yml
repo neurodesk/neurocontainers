@@ -13,7 +13,7 @@ jobs:
     if: github.repository == 'neurodesk/neurocontainers'
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
@@ -43,7 +43,7 @@ jobs:
     if: ${{ github.repository == 'neurodesk/neurocontainers' && (always()) }}
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
