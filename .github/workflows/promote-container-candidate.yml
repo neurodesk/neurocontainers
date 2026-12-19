@@ -950,7 +950,7 @@ jobs:
           rm "${oras_archive}"
           aws --version
       - name: Download trusted promotion metadata
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           pattern: promotion-metadata-*-${{ needs.resolve.outputs.head_sha }}
           path: promotion-metadata
@@ -1180,7 +1180,7 @@ jobs:
       - name: Install OpenRecon sync dependencies
         run: pip install pyyaml
       - name: Download finalized promotion metadata
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           pattern: promotion-metadata-*-${{ needs.resolve.outputs.head_sha }}
           path: promotion-metadata
