@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-github/v61/github"
@@ -105,5 +108,37 @@ func TestFilterTrustedTestRunCommentsRejectsExternalAuthors(t *testing.T) {
 	trusted := filterTrustedTestRunComments(comments, issue)
 	if len(trusted) != 1 || trusted[0].GetUser().GetLogin() != botLogin {
 		t.Fatalf("expected only bot comment to be trusted, got %d", len(trusted))
+	}
+}
+
+func TestRenderDashboardWritesStaticCSSAndStrictCSP(t *testing.T) {
+	outDir := t.TempDir()
+	releasesDir := t.TempDir()
+	recipesDir := t.TempDir()
+
+	indexPath, err := renderDashboard(context.Background(), outDir, BuildOptions{
+		SkipGitHub: true,
+		DataSources: DataSources{
+			ReleasesDir: releasesDir,
+			RecipesDir:  recipesDir,
+		},
+	})
+	if err != nil {
+		t.Fatalf("renderDashboard failed: %v", err)
+	}
+	htmlBytes, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatalf("read index.html: %v", err)
+	}
+	html := string(htmlBytes)
+	if strings.Contains(html, "cdn.tailwindcss.com") || strings.Contains(html, "<script") {
+		t.Fatalf("generated dashboard must not embed external CDN or script tags")
+	}
+	if !strings.Contains(html, "Content-Security-Policy") || !strings.Contains(html, `href="styles.css"`) {
+		t.Fatalf("generated dashboard missing CSP meta tag or local styles.css link")
+	}
+	cssBytes, err := os.ReadFile(filepath.Join(outDir, "styles.css"))
+	if err != nil || len(cssBytes) == 0 {
+		t.Fatalf("expected non-empty styles.css alongside index.html: %v", err)
 	}
 }
