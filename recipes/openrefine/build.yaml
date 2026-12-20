@@ -15,6 +15,7 @@ domains:
   - datascience
   - dermatology
   - genomics
+  - omop
 categories:
   - data organisation
 
