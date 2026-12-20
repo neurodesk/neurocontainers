@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "ohdsihades 1.23.0": {
+      "version": "20261220",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "statistics",
+    "quality control",
+    "workflows"
+  ]
+}

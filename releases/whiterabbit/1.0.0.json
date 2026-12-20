@@ -1,0 +1,23 @@
+{
+  "apps": {
+    "whiterabbit 1.0.0": {
+      "version": "20261220",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "WhiteRabbit-whiterabbit 1.0.0": {
+      "version": "20261220",
+      "exec": "whiteRabbit",
+      "apptainer_args": []
+    },
+    "Rabbit-in-a-Hat-whiterabbit 1.0.0": {
+      "version": "20261220",
+      "exec": "rabbitInAHat",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "data organisation",
+    "quality control"
+  ]
+}

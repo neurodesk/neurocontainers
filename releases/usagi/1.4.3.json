@@ -1,0 +1,17 @@
+{
+  "apps": {
+    "usagi 1.4.3": {
+      "version": "20261220",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "Usagi-usagi 1.4.3": {
+      "version": "20261220",
+      "exec": "usagi",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "data organisation"
+  ]
+}
