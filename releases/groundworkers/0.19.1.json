@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "groundworkers 0.19.1": {
+      "version": "20261220",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "data organisation",
+    "workflows"
+  ]
+}

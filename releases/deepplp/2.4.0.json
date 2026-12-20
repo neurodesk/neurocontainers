@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "deepplp 2.4.0": {
+      "version": "20261220",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "machine learning",
+    "statistics",
+    "workflows"
+  ]
+}

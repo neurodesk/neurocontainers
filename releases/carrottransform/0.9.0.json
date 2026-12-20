@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "carrottransform 0.9.0": {
+      "version": "20261220",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "data organisation",
+    "workflows"
+  ]
+}
