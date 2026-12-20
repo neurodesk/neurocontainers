@@ -1,5 +1,5 @@
 name: petprep
-version: 0.0.10
+version: 0.1.0
 default_timeout: 120
 tests:
 - name: PETPrep wrapper uses CLI FreeSurfer subjects dir
