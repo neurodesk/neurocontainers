@@ -1,0 +1,65 @@
+name: carrottransform
+version: "0.9.0"
+
+tests:
+  - name: carrot-transform CLI and version
+    description: Verify carrot-transform runs with HOME unset and reports its installed package version.
+    command: |
+      set -euo pipefail
+      export HOME=/nonexistent
+      command -v carrot-transform
+      carrot-transform --version
+      carrot-transform run mapstream --help | head -n 5
+    expected_output_contains:
+      - "${version}"
+      - "Usage: carrot-transform run mapstream"
+
+  - name: Metadata-driven CSV to OMOP CDM TSV transformation
+    description: Transform source demographics and smoking CSV tables into standard OMOP person.tsv and observation.tsv using JSON mapping rules with HOME unset.
+    command: |
+      set -euo pipefail
+      export HOME=/nonexistent
+      WORK=$(mktemp -d /tmp/carrot-test.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+      mkdir -p "$WORK/inputs" "$WORK/out"
+
+      cat > "$WORK/inputs/demos.csv" <<'CSV'
+      pid,dob,sex
+      123,2000-10-01,m
+      456,2000-10-02,f
+      789,2000-10-03,m
+      112,2000-10-04,f
+      CSV
+
+      cat > "$WORK/inputs/smoke.csv" <<'CSV'
+      pid,date,smoke
+      123,2018-01-01,active
+      123,2018-03-01,quit
+      456,2009-01-01,never
+      CSV
+
+      cat > "$WORK/mapping.json" <<'JSON'
+      {"metadata":{"date_created":"2025-07-03T13:11:48.761146+00:00","dataset":"test_observe_smoking"},"cdm":{"person":{"FEMALE 244732":{"person_id":{"source_table":"demos.csv","source_field":"pid"},"birth_datetime":{"source_table":"demos.csv","source_field":"dob"},"gender_concept_id":{"source_table":"demos.csv","source_field":"sex","term_mapping":{"f":8532}},"gender_source_concept_id":{"source_table":"demos.csv","source_field":"sex","term_mapping":{"f":8532}},"gender_source_value":{"source_table":"demos.csv","source_field":"sex"}},"MALE 244733":{"person_id":{"source_table":"demos.csv","source_field":"pid"},"birth_datetime":{"source_table":"demos.csv","source_field":"dob"},"gender_concept_id":{"source_table":"demos.csv","source_field":"sex","term_mapping":{"m":8507}},"gender_source_concept_id":{"source_table":"demos.csv","source_field":"sex","term_mapping":{"m":8507}},"gender_source_value":{"source_table":"demos.csv","source_field":"sex"}}},"observation":{"Never smoked 244734":{"person_id":{"source_table":"smoke.csv","source_field":"pid"},"observation_datetime":{"source_table":"smoke.csv","source_field":"date"},"observation_source_concept_id":{"source_table":"smoke.csv","source_field":"smoke","term_mapping":{"never":35821355}},"observation_concept_id":{"source_table":"smoke.csv","source_field":"smoke","term_mapping":{"never":35821355}},"observation_source_value":{"source_table":"smoke.csv","source_field":"smoke"},"value_as_string":{"source_table":"smoke.csv","source_field":"smoke"}},"Currently smoking daily 244735":{"person_id":{"source_table":"smoke.csv","source_field":"pid"},"observation_datetime":{"source_table":"smoke.csv","source_field":"date"},"observation_source_concept_id":{"source_table":"smoke.csv","source_field":"smoke","term_mapping":{"active":3959110}},"observation_concept_id":{"source_table":"smoke.csv","source_field":"smoke","term_mapping":{"active":3959110}},"observation_source_value":{"source_table":"smoke.csv","source_field":"smoke"},"value_as_string":{"source_table":"smoke.csv","source_field":"smoke"}},"Quit smoking forever 244736":{"person_id":{"source_table":"smoke.csv","source_field":"pid"},"observation_datetime":{"source_table":"smoke.csv","source_field":"date"},"observation_source_concept_id":{"source_table":"smoke.csv","source_field":"smoke","term_mapping":{"quit":3957361}},"observation_concept_id":{"source_table":"smoke.csv","source_field":"smoke","term_mapping":{"quit":3957361}},"observation_source_value":{"source_table":"smoke.csv","source_field":"smoke"},"value_as_string":{"source_table":"smoke.csv","source_field":"smoke"}}}}}
+      JSON
+
+      carrot-transform run mapstream \
+        --rules-file "$WORK/mapping.json" \
+        --person demos \
+        --inputs "$WORK/inputs" \
+        --output "$WORK/out" \
+        --omop-ddl-file /opt/carrottransform/config/OMOPCDM_postgresql_5.4_ddl.sql \
+        --omop-config-file /opt/carrottransform/config/config.json
+
+      test -s "$WORK/out/person.tsv"
+      test -s "$WORK/out/observation.tsv"
+      grep -q "8507" "$WORK/out/person.tsv"
+      grep -q "8532" "$WORK/out/person.tsv"
+      grep -q "35821355" "$WORK/out/observation.tsv"
+      grep -q "3959110" "$WORK/out/observation.tsv"
+      grep -q "3957361" "$WORK/out/observation.tsv"
+      person_rows=$(( $(wc -l < "$WORK/out/person.tsv") - 1 ))
+      obs_rows=$(( $(wc -l < "$WORK/out/observation.tsv") - 1 ))
+      echo "Mapped OMOP TSV rows: person=$person_rows observation=$obs_rows"
+      test "$person_rows" -eq 4
+      test "$obs_rows" -eq 3
+    expected_output_contains: "Mapped OMOP TSV rows: person=4 observation=3"

@@ -1,0 +1,81 @@
+name: groundworkers
+version: "0.19.1"
+
+architectures:
+  - x86_64
+  - aarch64
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/AustralianCancerDataNetwork/groundworkers/blob/main/LICENSE
+
+domains:
+  - datascience
+
+categories:
+  - data organisation
+  - workflows
+
+icon: "data:image/png;base64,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"
+
+auto_update:
+  method: pypi
+  package: groundworkers
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        PATH: /opt/groundworkers-venv/bin:$PATH
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-venv
+
+    - run:
+        - python3 -m venv /opt/groundworkers-venv
+        - /opt/groundworkers-venv/bin/pip install --no-cache-dir "groundworkers[tui,duckdb,all-source]=={{ context.version }}"
+
+deploy:
+  bins:
+    - groundworkers
+    - omop-config
+
+readme: |
+  ----------------------------------
+  ## groundworkers/{{ context.version }} ##
+
+  Groundworkers (Australian Cancer Data Network / AHDEN) provides read-only
+  OMOP vocabulary lookup, concept mapping, and source planning as an MCP
+  server (stdio or streamable HTTP), REST API, TUI, or Python library, with
+  DuckDB, PostgreSQL, and document source-planning (`xlsx`, `pdf`, `docx`)
+  extras installed.
+
+  ### Usage
+
+  Set `OA_CONFIG_PATH` (so configuration does not rely on `~/.config/omop` in
+  environments where `/home` is unavailable). Pass `--config-read-only` when
+  pointing at a shared or read-only configuration file (e.g., on CVMFS) so
+  lockfiles (`<config>.lock`) and `~/.config/omop/groundworkers.env` are not
+  written:
+  ```
+  export OA_CONFIG_PATH=/path/to/omop-config.toml
+  groundworkers --config-read-only --describe
+  groundworkers --config-read-only                          # MCP over stdio
+  groundworkers --config-read-only --transport rest --host 127.0.0.1 --port 8080
+  ```
+
+  Note: The REST and streamable-HTTP transports do not provide authentication;
+  prefer stdio MCP on shared multi-user nodes, as services bound to `127.0.0.1`
+  remain reachable by other local users on the same host.
+
+  More documentation: https://github.com/AustralianCancerDataNetwork/groundworkers
+
+  To run container outside of this environment: ml groundworkers/{{ context.version }}
+
+  ----------------------------------

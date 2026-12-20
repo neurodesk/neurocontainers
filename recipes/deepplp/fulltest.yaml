@@ -1,0 +1,107 @@
+name: deepplp
+version: "2.4.0"
+deepplp_version: "2.4.0"
+r_version: "4.6.2-3.2404.0"
+torch_version: "2.16.0"
+
+tests:
+  - name: DeepPatientLevelPrediction, R, and PyTorch bridge
+    description: Verify R, DeepPatientLevelPrediction, PatientLevelPrediction, and reticulate PyTorch versions match pinned recipe metadata with HOME unset.
+    command: |
+      set -euo pipefail
+      export HOME=/nonexistent
+      test "$(dpkg-query -W -f='${Version}' r-base-core)" = "${r_version}"
+      ls /opt/deepplp/jdbc_drivers/postgresql-*.jar
+      ls /opt/deepplp/eunomia/GiBleed_5.5.sqlite
+      Rscript -e '
+        stopifnot(as.character(packageVersion("DeepPatientLevelPrediction")) == "${deepplp_version}")
+        tv <- as.character(DeepPatientLevelPrediction::torch$`__version__`)
+        cat("DeepPLP=", as.character(packageVersion("DeepPatientLevelPrediction")), " torch=", tv, "\n", sep = "")
+        stopifnot(startsWith(tv, "${torch_version}"))
+      '
+    expected_output_contains:
+      - "DeepPLP=${deepplp_version}"
+      - "torch=${torch_version}"
+
+  - name: End-to-end DeepPatientLevelPrediction PyTorch model training on real Eunomia OMOP data
+    description: Extract real patient-level covariates from Eunomia GiBleed via FeatureExtraction and train/evaluate a PyTorch ResNet through DeepPatientLevelPrediction + PatientLevelPrediction on CPU with HOME unset.
+    command: |
+      set -euo pipefail
+      export HOME=/nonexistent
+      WORK=$(mktemp -d /tmp/deepplp-test.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+      Rscript -e '
+        args <- commandArgs(TRUE)
+        work <- args[1]
+        cd <- Eunomia::getEunomiaConnectionDetails()
+        Eunomia::createCohorts(cd)
+
+        db_details <- PatientLevelPrediction::createDatabaseDetails(
+          connectionDetails = cd,
+          cdmDatabaseSchema = "main",
+          cdmDatabaseName = "Eunomia",
+          cohortDatabaseSchema = "main",
+          cohortTable = "cohort",
+          outcomeDatabaseSchema = "main",
+          outcomeTable = "cohort",
+          targetId = 4,
+          outcomeIds = 3
+        )
+        cov_settings <- FeatureExtraction::createCovariateSettings(
+          useDemographicsGender = TRUE,
+          useDemographicsAge = TRUE,
+          useConditionOccurrenceLongTerm = TRUE
+        )
+        plp_data <- PatientLevelPrediction::getPlpData(
+          databaseDetails = db_details,
+          covariateSettings = cov_settings
+        )
+        pop_settings <- PatientLevelPrediction::createStudyPopulationSettings(
+          requireTimeAtRisk = FALSE,
+          riskWindowStart = 1,
+          riskWindowEnd = 365
+        )
+        model_settings <- DeepPatientLevelPrediction::setResNet(
+          numLayers = 1,
+          sizeHidden = 16,
+          hiddenFactor = 1,
+          residualDropout = 0.0,
+          hiddenDropout = 0.0,
+          sizeEmbedding = 16,
+          estimatorSettings = DeepPatientLevelPrediction::setEstimator(
+            weightDecay = 1e-4,
+            batchSize = 64,
+            epochs = 2,
+            seed = 42,
+            device = "cpu"
+          ),
+          hyperParamSearch = "random",
+          randomSample = 1
+        )
+        res <- PatientLevelPrediction::runPlp(
+          plpData = plp_data,
+          outcomeId = 3,
+          analysisId = "deepplp_eunomia_smoke",
+          populationSettings = pop_settings,
+          splitSettings = PatientLevelPrediction::createDefaultSplitSetting(
+            testFraction = 0.25,
+            trainFraction = 0.75,
+            nfold = 2,
+            splitSeed = 42
+          ),
+          preprocessSettings = PatientLevelPrediction::createPreprocessSettings(
+            minFraction = 0.01,
+            normalize = TRUE
+          ),
+          modelSettings = model_settings,
+          logSettings = PatientLevelPrediction::createLogSettings(verbosity = "ERROR"),
+          saveDirectory = work
+        )
+        stats <- res$performanceEvaluation$evaluationStatistics
+        auroc <- as.numeric(unlist(stats$value[
+          stats$evaluation == "Test" & stats$metric == "AUROC"
+        ]))
+        cat("DeepPLP Eunomia ResNet Test AUROC:", auroc[1], "\n")
+        stopifnot(length(auroc) >= 1 && is.finite(auroc[1]))
+      ' "$WORK"
+    expected_output_contains: "DeepPLP Eunomia ResNet Test AUROC:"
