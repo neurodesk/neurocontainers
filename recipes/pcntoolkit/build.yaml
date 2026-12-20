@@ -1,5 +1,5 @@
 name: pcntoolkit
-version: "1.4.0"
+version: "1.4.1"
 epoch: 1
 architectures:
   - x86_64
@@ -36,7 +36,7 @@ structured_readme:
     Protocol update: The Normative Modelling Paradigm for Computational Psychiatry. 
     bioRxiv [Preprint]. https://doi.org/10.64898/2026.02.17.706268.
 variables:
-  upstream_version: "1.4.0"
+  upstream_version: "1.4.1"
 
 auto_update:
   method: sources
@@ -100,8 +100,8 @@ files:
   - name: python.sh
     filename: python.sh
   - name: tutorial_archive
-    url: "https://codeload.github.com/predictive-clinical-neuroscience/PCNtoolkit/tar.gz/refs/tags/v1.4.0"
-    sha256: "cee8899d7a72ea607218321f821f55de653d84493e4c2edb3c5ae6b2602f39e4"
+    url: "https://codeload.github.com/predictive-clinical-neuroscience/PCNtoolkit/tar.gz/refs/tags/v1.4.1"
+    sha256: "e22d42d108cad0113cb3c03ae2fabe97fd46dda28827d831cc98a05297ed8bcc"
   - name: tutorials.md
     filename: tutorials.md
   - name: offline_blr.py
