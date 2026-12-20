@@ -394,6 +394,7 @@ jobs:
             source/builder/fulltest-run-*/fulltest-suite-${{ matrix.release.name }}.yaml
             source/builder/dive-${{ matrix.release.name }}.txt
             source/builder/dive-status-${{ matrix.release.name }}.txt
+          retention-days: 7
 
       - name: Comment test results on PR
         if: always()
