@@ -1,0 +1,136 @@
+name: ohdsihades
+version: "1.23.0"
+hades_version: "1.23.0"
+r_version: "4.6.2-3.2404.0"
+
+tests:
+  - name: Core HADES, DataQualityDashboard, CommonDataModel, and DARWIN EU packages load
+    description: Verify R version, Java/rJava, JDBC drivers, cached Eunomia dataset, and core OHDSI + DARWIN EU packages are installed.
+    command: |
+      set -euo pipefail
+      test "$(dpkg-query -W -f='${Version}' r-base-core)" = "${r_version}"
+      grep -q "Version: ${hades_version}" /opt/ohdsi/hades-release/DESCRIPTION
+      ls /opt/ohdsi/jdbc_drivers/postgresql-*.jar
+      ls /opt/ohdsi/eunomia/GiBleed_5.5.sqlite
+      ls /opt/ohdsi/eunomia/GiBleed_5.3_*.duckdb
+      ohdsi-shiny --help | grep -q "127.0.0.1:3838"
+      ! OHDSI_SHINY_PORT="bad;port" ohdsi-shiny --help >/dev/null 2>&1
+      Rscript -e '
+        pkgs <- c(
+          "CommonDataModel", "Eunomia", "DatabaseConnector", "SqlRender",
+          "Achilles", "DataQualityDashboard", "Strategus", "CohortGenerator",
+          "FeatureExtraction", "CohortMethod", "PatientLevelPrediction",
+          "CohortDiagnostics", "OhdsiShinyModules", "AresIndexer", "Capr",
+          "ROhdsiWebApi", "ETLSyntheaBuilder",
+          "omopgenerics", "CDMConnector", "PatientProfiles",
+          "CohortCharacteristics", "IncidencePrevalence", "DrugUtilisation"
+        )
+        missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+        if (length(missing)) stop("Missing packages: ", paste(missing, collapse = ", "))
+        cat("Hades=${hades_version}",
+            " DQD=", as.character(packageVersion("DataQualityDashboard")),
+            " CDM=", as.character(packageVersion("CommonDataModel")),
+            " CDMConnector=", as.character(packageVersion("CDMConnector")), "\n", sep = "")
+      '
+    expected_output_contains:
+      - "Hades="
+      - "DQD="
+      - "CDM="
+
+  - name: OMOP CDM v5.5 DDL creation on DuckDB
+    description: Confirm CommonDataModel generates OMOP CDM v5.5 DDL and creates all v5.5 tables in DuckDB.
+    command: |
+      set -euo pipefail
+      WORK=$(mktemp -d /tmp/ohdsi-cdm55.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+      Rscript -e '
+        args <- commandArgs(TRUE)
+        work <- args[1]
+        vers <- CommonDataModel::listSupportedVersions()
+        stopifnot("5.5" %in% vers)
+        cd <- DatabaseConnector::createConnectionDetails(dbms = "duckdb", server = file.path(work, "cdm55.duckdb"))
+        CommonDataModel::executeDdl(
+          connectionDetails = cd,
+          cdmVersion = "5.5",
+          cdmDatabaseSchema = "main",
+          executeDdl = TRUE,
+          executePrimaryKey = FALSE,
+          executeForeignKey = FALSE
+        )
+        con <- DatabaseConnector::connect(cd)
+        tables <- tolower(DatabaseConnector::getTableNames(con, "main"))
+        DatabaseConnector::disconnect(con)
+        stopifnot(all(c("person", "condition_occurrence", "drug_exposure", "concept", "vocabulary") %in% tables))
+        cat("CDM v5.5 tables created:", length(tables), "\n")
+      ' "$WORK"
+    expected_output_contains: "CDM v5.5 tables created:"
+
+  - name: Real Eunomia OMOP CDM analytics with Achilles, DataQualityDashboard, HADES, and DARWIN EU
+    description: Run real Achilles, DataQualityDashboard checks, and default DARWIN EU CDMConnector::eunomiaDir() against the read-only pre-cached Eunomia datasets.
+    command: |
+      set -euo pipefail
+      WORK=$(mktemp -d /tmp/ohdsi-eunomia.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+      Rscript -e '
+        args <- commandArgs(TRUE)
+        work <- args[1]
+        cd <- Eunomia::getEunomiaConnectionDetails()
+
+        # 1. DatabaseConnector query on real Eunomia GiBleed v5.5 data
+        con <- DatabaseConnector::connect(cd)
+        n_persons <- DatabaseConnector::querySql(con, "SELECT COUNT(*) AS N FROM main.person")$N
+        DatabaseConnector::disconnect(con)
+        stopifnot(n_persons > 2000)
+        cat("Eunomia persons:", n_persons, "\n")
+
+        # 2. Achilles characterization on OMOP CDM v5.5 (core analyses subset)
+        Achilles::achilles(
+          connectionDetails = cd,
+          cdmDatabaseSchema = "main",
+          resultsDatabaseSchema = "main",
+          cdmVersion = "5.5",
+          analysisIds = c(0, 1, 2, 4, 5, 400),
+          createTable = TRUE,
+          smallCellCount = 5,
+          outputFolder = file.path(work, "achilles"),
+          verboseMode = FALSE
+        )
+        con <- DatabaseConnector::connect(cd)
+        n_ach <- DatabaseConnector::querySql(con, "SELECT COUNT(*) AS N FROM main.achilles_results")$N
+        DatabaseConnector::disconnect(con)
+        stopifnot(n_ach > 0)
+        cat("Achilles result rows:", n_ach, "\n")
+
+        # 3. DataQualityDashboard checks on real Eunomia OMOP CDM v5.5
+        dq_res <- DataQualityDashboard::executeDqChecks(
+          connectionDetails = cd,
+          cdmDatabaseSchema = "main",
+          resultsDatabaseSchema = "main",
+          cdmSourceName = "Eunomia GiBleed",
+          cdmVersion = "5.5",
+          numThreads = 1,
+          sqlOnly = FALSE,
+          outputFolder = file.path(work, "dqd"),
+          outputFile = "dqd_results.json",
+          checkNames = c("cdmTable", "cdmField", "measurePersonCompleteness"),
+          verboseMode = FALSE
+        )
+        stopifnot(file.exists(file.path(work, "dqd", "dqd_results.json")))
+        cat("DQD checks run:", nrow(dq_res$CheckResults), "\n")
+        stopifnot(nrow(dq_res$CheckResults) > 10)
+
+        # 4. Standard DARWIN EU CDMConnector::eunomiaDir() unchanged against read-only /opt/ohdsi/eunomia
+        con_duck <- DBI::dbConnect(duckdb::duckdb(), dbdir = CDMConnector::eunomiaDir())
+        cdm <- CDMConnector::cdmFromCon(con_duck, cdmSchema = "main", writeSchema = "main", cdmName = "Eunomia")
+        n_darwin <- dplyr::pull(dplyr::tally(cdm$person), n)
+        DBI::dbDisconnect(con_duck, shutdown = TRUE)
+        stopifnot(n_darwin == n_persons)
+        cat("DARWIN EU CDMConnector persons:", n_darwin, "\n")
+        cat("End-to-end OHDSI HADES and DARWIN EU validation succeeded\n")
+      ' "$WORK"
+    expected_output_contains:
+      - "Eunomia persons:"
+      - "Achilles result rows:"
+      - "DQD checks run:"
+      - "DARWIN EU CDMConnector persons:"
+      - "End-to-end OHDSI HADES and DARWIN EU validation succeeded"

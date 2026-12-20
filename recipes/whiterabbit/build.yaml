@@ -1,0 +1,161 @@
+name: whiterabbit
+version: "1.0.0"
+
+architectures:
+  - x86_64
+  - aarch64
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/OHDSI/WhiteRabbit/blob/master/LICENSE
+
+domains:
+  - datascience
+
+categories:
+  - data organisation
+  - quality control
+
+icon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAA2ZpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuMy1jMDExIDY2LjE0NTY2MSwgMjAxMi8wMi8wNi0xNDo1NjoyNyAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wTU09Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9tbS8iIHhtbG5zOnN0UmVmPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvc1R5cGUvUmVzb3VyY2VSZWYjIiB4bWxuczp4bXA9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC8iIHhtcE1NOk9yaWdpbmFsRG9jdW1lbnRJRD0ieG1wLmRpZDpGQ0ZFRkJFMTJEMjlFNDExODRDQ0NCQjc5MzhCNkU5OSIgeG1wTU06RG9jdW1lbnRJRD0ieG1wLmRpZDpFODRGOTVCRTI5QjgxMUU0QjU1RUYwMjgxOTY4M0RCQiIgeG1wTU06SW5zdGFuY2VJRD0ieG1wLmlpZDpFODRGOTVCRDI5QjgxMUU0QjU1RUYwMjgxOTY4M0RCQiIgeG1wOkNyZWF0b3JUb29sPSJBZG9iZSBQaG90b3Nob3AgQ1M2IChXaW5kb3dzKSI+IDx4bXBNTTpEZXJpdmVkRnJvbSBzdFJlZjppbnN0YW5jZUlEPSJ4bXAuaWlkOjRFMEQ5QjM2NDYyOUU0MTE5MzQ5RjI1OEI3QUM1NDY2IiBzdFJlZjpkb2N1bWVudElEPSJ4bXAuZGlkOkZDRkVGQkUxMkQyOUU0MTE4NENDQ0JCNzkzOEI2RTk5Ii8+IDwvcmRmOkRlc2NyaXB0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"
+
+auto_update:
+  method: github_release
+  repo: OHDSI/WhiteRabbit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+    - condition: arch == "x86_64"
+      environment:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+    - condition: arch == "aarch64"
+      environment:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-arm64
+
+    - install:
+        - ca-certificates
+        - unzip
+        - openjdk-17-jre
+        - libxrender1
+        - libxtst6
+        - libxi6
+        - libxext6
+        - fontconfig
+        - fonts-dejavu-core
+
+    - workdir: /opt
+
+    - run:
+        - unzip -q {{ get_file("whiterabbit_zip") }} -d /opt
+        - mv /opt/WhiteRabbit_v{{ context.version }} /opt/whiterabbit
+        - chmod +x /opt/whiterabbit/bin/whiteRabbit /opt/whiterabbit/bin/rabbitInAHat
+
+    - copy: whiteRabbit /usr/local/bin/whiteRabbit
+    - copy: rabbitInAHat /usr/local/bin/rabbitInAHat
+
+    - run:
+        - chmod +x /usr/local/bin/whiteRabbit /usr/local/bin/rabbitInAHat
+
+deploy:
+  bins:
+    - whiteRabbit
+    - rabbitInAHat
+
+gui_apps:
+  - name: "WhiteRabbit"
+    exec: "whiteRabbit"
+  - name: "Rabbit-in-a-Hat"
+    exec: "rabbitInAHat"
+
+readme: |
+  ----------------------------------
+  ## whiterabbit/{{ context.version }} ##
+
+  OHDSI WhiteRabbit and Rabbit-in-a-Hat for OMOP CDM source data profiling and
+  interactive ETL specification design.
+
+  - `whiteRabbit` profiles CSV files, SAS files, and relational databases
+    (PostgreSQL, MySQL, Oracle, SQL Server, Redshift, Snowflake, MS Access)
+    into a `ScanReport.xlsx` workbook. Supports both GUI and headless CLI
+    execution (`whiteRabbit -ini scan.ini`).
+  - `rabbitInAHat` opens a `ScanReport.xlsx` interactively to design ETL
+    mappings to OMOP CDM tables and export Word/Markdown documentation.
+
+  ### Runtime configuration
+
+  - `WHITERABBIT_HEAP`: JVM max heap size (default `2g`).
+  - `WHITERABBIT_EXTRA_JDBC_DIR`: optional directory containing third-party
+    JDBC driver `.jar` files (such as Google BigQuery or Teradata drivers not
+    redistributed with WhiteRabbit 1.0), prepended to the Java classpath at
+    runtime.
+
+  More documentation: https://ohdsi.github.io/WhiteRabbit/
+
+  To run container outside of this environment: ml whiterabbit/{{ context.version }}
+
+  ----------------------------------
+
+files:
+  - name: whiterabbit_zip
+    url: https://github.com/OHDSI/WhiteRabbit/releases/download/v{{ context.version }}/WhiteRabbit_v{{ context.version }}.zip
+
+  - name: whiteRabbit
+    contents: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # Apptainer can inherit a host JAVA_HOME that is absent inside this image.
+      if [ -n "${JAVA_HOME:-}" ] && [ ! -x "$JAVA_HOME/bin/java" ]; then
+        unset JAVA_HOME
+      fi
+
+      BASEDIR="/opt/whiterabbit"
+      REPO="$BASEDIR/repo"
+      CLASSPATH="$BASEDIR/etc:$REPO/*"
+      if [ -n "${WHITERABBIT_EXTRA_JDBC_DIR:-}" ] && [ -d "$WHITERABBIT_EXTRA_JDBC_DIR" ]; then
+        CLASSPATH="$WHITERABBIT_EXTRA_JDBC_DIR/*:$CLASSPATH"
+      fi
+
+      HEAP="${WHITERABBIT_HEAP:-2g}"
+      exec java ${JAVA_OPTS:-} "-Xmx${HEAP}" \
+        -classpath "$CLASSPATH" \
+        -Dapp.name="whiteRabbit" \
+        -Dapp.pid="$$" \
+        -Dapp.repo="$REPO" \
+        -Dapp.home="$BASEDIR" \
+        -Dbasedir="$BASEDIR" \
+        org.ohdsi.whiterabbit.WhiteRabbitMain \
+        "$@"
+
+  - name: rabbitInAHat
+    contents: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # Apptainer can inherit a host JAVA_HOME that is absent inside this image.
+      if [ -n "${JAVA_HOME:-}" ] && [ ! -x "$JAVA_HOME/bin/java" ]; then
+        unset JAVA_HOME
+      fi
+
+      BASEDIR="/opt/whiterabbit"
+      REPO="$BASEDIR/repo"
+      CLASSPATH="$BASEDIR/etc:$REPO/*"
+      if [ -n "${WHITERABBIT_EXTRA_JDBC_DIR:-}" ] && [ -d "$WHITERABBIT_EXTRA_JDBC_DIR" ]; then
+        CLASSPATH="$WHITERABBIT_EXTRA_JDBC_DIR/*:$CLASSPATH"
+      fi
+
+      HEAP="${WHITERABBIT_HEAP:-2g}"
+      exec java ${JAVA_OPTS:-} "-Xmx${HEAP}" \
+        -classpath "$CLASSPATH" \
+        -Dapp.name="rabbitInAHat" \
+        -Dapp.pid="$$" \
+        -Dapp.repo="$REPO" \
+        -Dapp.home="$BASEDIR" \
+        -Dbasedir="$BASEDIR" \
+        org.ohdsi.rabbitInAHat.RabbitInAHatMain \
+        "$@"

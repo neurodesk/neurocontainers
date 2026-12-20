@@ -1,0 +1,123 @@
+name: dbt
+version: "1.12.8"
+dbt_core_version: "1.12.8"
+dbt_postgres_version: "1.11.0"
+dbt_duckdb_version: "1.12.0"
+sqlfluff_version: "4.6.1"
+
+tests:
+  - name: dbt and adapters versions
+    description: Verify dbt-core, dbt-postgres, dbt-duckdb, and sqlfluff match pinned recipe versions offline with HOME unset.
+    command: |
+      set -euo pipefail
+      export HOME=/nonexistent
+      dbt_out="$(dbt --version)"
+      printf '%s\n' "$dbt_out"
+      printf '%s\n' "$dbt_out" | grep -Eq "installed:[[:space:]]+${dbt_core_version}"
+      printf '%s\n' "$dbt_out" | grep -Eq "postgres:[[:space:]]+${dbt_postgres_version}"
+      printf '%s\n' "$dbt_out" | grep -Eq "duckdb:[[:space:]]+${dbt_duckdb_version}"
+      sqlfluff --version | grep -q "${sqlfluff_version}"
+      echo "Pinned dbt versions verified"
+    expected_output_contains: "Pinned dbt versions verified"
+
+  - name: End-to-end OMOP ETL seed, transform, and data quality tests on DuckDB
+    description: Execute a real dbt project transforming Synthea-style patient/condition seeds into OMOP CDM tables in DuckDB and validating schema and not-null/unique constraints.
+    command: |
+      set -euo pipefail
+      WORK=$(mktemp -d /tmp/dbt-omop-test.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+      mkdir -p "$WORK/seeds" "$WORK/models"
+
+      cat > "$WORK/dbt_project.yml" <<'YAML'
+      name: omop_etl_smoke
+      version: "1.0.0"
+      config-version: 2
+      profile: omop_duckdb
+      model-paths: ["models"]
+      seed-paths: ["seeds"]
+      YAML
+
+      cat > "$WORK/profiles.yml" <<YAML
+      omop_duckdb:
+        target: dev
+        outputs:
+          dev:
+            type: duckdb
+            path: "$WORK/omop.duckdb"
+            schema: omop_cdm
+      YAML
+
+      cat > "$WORK/seeds/patients.csv" <<'CSV'
+      id,birthdate,gender
+      P001,1975-04-12,F
+      P002,1982-09-03,M
+      P003,1968-11-22,F
+      CSV
+
+      cat > "$WORK/seeds/conditions.csv" <<'CSV'
+      patient,start_date,snomed_code,description
+      P001,2022-03-15,44054006,Type 2 diabetes mellitus
+      P002,2021-11-02,59621000,Essential hypertension
+      P003,2023-01-20,44054006,Type 2 diabetes mellitus
+      CSV
+
+      cat > "$WORK/models/person.sql" <<'SQL'
+      select
+        row_number() over (order by id) as person_id,
+        id as person_source_value,
+        case when gender = 'M' then 8507 when gender = 'F' then 8532 else 0 end as gender_concept_id,
+        extract(year from cast(birthdate as date)) as year_of_birth,
+        0 as race_concept_id,
+        0 as ethnicity_concept_id
+      from {{ ref('patients') }}
+      SQL
+
+      cat > "$WORK/models/condition_occurrence.sql" <<'SQL'
+      select
+        row_number() over (order by c.patient, c.start_date) as condition_occurrence_id,
+        p.person_id,
+        case when c.snomed_code = 44054006 then 201826 when c.snomed_code = 59621000 then 320128 else 0 end as condition_concept_id,
+        cast(c.start_date as date) as condition_start_date,
+        32817 as condition_type_concept_id,
+        c.description as condition_source_value
+      from {{ ref('conditions') }} c
+      join {{ ref('person') }} p on p.person_source_value = c.patient
+      SQL
+
+      cat > "$WORK/models/schema.yml" <<'YAML'
+      version: 2
+      models:
+        - name: person
+          columns:
+            - name: person_id
+              data_tests: [unique, not_null]
+            - name: gender_concept_id
+              data_tests: [not_null]
+        - name: condition_occurrence
+          columns:
+            - name: condition_occurrence_id
+              data_tests: [unique, not_null]
+            - name: person_id
+              data_tests:
+                - not_null
+                - relationships:
+                    arguments:
+                      to: ref('person')
+                      field: person_id
+      YAML
+
+      cd "$WORK"
+      export DBT_PROFILES_DIR="$WORK"
+      export HOME=/nonexistent
+      dbt seed --profiles-dir "$WORK"
+      dbt run --profiles-dir "$WORK"
+      dbt test --profiles-dir "$WORK"
+      /opt/dbt-venv/bin/python -c "
+      import duckdb
+      con = duckdb.connect('$WORK/omop.duckdb', read_only=True)
+      persons = con.execute('select count(*) from omop_cdm.person').fetchone()[0]
+      conds = con.execute('select count(*) from omop_cdm.condition_occurrence').fetchone()[0]
+      assert persons == 3 and conds == 3, (persons, conds)
+      print(f'Verified OMOP DuckDB tables: person={persons}, condition_occurrence={conds}')
+      "
+    expected_output_contains: "Verified OMOP DuckDB tables: person=3, condition_occurrence=3"
