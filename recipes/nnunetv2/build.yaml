@@ -1,5 +1,5 @@
 name: nnunetv2
-version: 2.8.1
+version: "2.9.0"
 
 description: Code-only standalone nnU-Net v2 self-configuring 2D/3D segmentation framework for dermoscopy, OCT, HFUS, and dermatopathology datasets.
 
@@ -19,8 +19,8 @@ architectures:
   - aarch64
 
 variables:
-  upstream_version: "2.8.1"
-  torch_version: "2.15.0"
+  upstream_version: "2.9.0"
+  torch_version: "2.16.0"
   torchvision_version: "0.29.1"
   cc3d_version: "4.1.1"
   cc3d_source_sha256: "becc200f0b9fd8c16ffe0ddb37c94a963737b96b79705c8ae25dd141f402f990"

@@ -1,7 +1,7 @@
 name: nnunetv2
-version: 2.8.1
-upstream_version: "2.8.1"
-torch_version: "2.15.0"
+version: "2.9.0"
+upstream_version: "2.9.0"
+torch_version: "2.16.0"
 torchvision_version: "0.29.1"
 cc3d_version: "4.1.1"
 
