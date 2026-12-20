@@ -385,7 +385,6 @@ jobs:
           name: test-results-${{ matrix.release.name }}-${{ matrix.release.version }}
           path: |
             source/builder/test-results-${{ matrix.release.name }}.json
-          retention-days: 7
             source/builder/test-report-${{ matrix.release.name }}.md
             source/builder/comment-${{ matrix.release.name }}.md
             source/builder/status-${{ matrix.release.name }}.txt
@@ -395,6 +394,7 @@ jobs:
             source/builder/fulltest-run-*/fulltest-suite-${{ matrix.release.name }}.yaml
             source/builder/dive-${{ matrix.release.name }}.txt
             source/builder/dive-status-${{ matrix.release.name }}.txt
+          retention-days: 7
 
       - name: Comment test results on PR
         if: always()
