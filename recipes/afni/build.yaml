@@ -1,9 +1,9 @@
 variables:
-  afni_version: "26.3.17"
-  afni_sha256: "38c2c1f99473b189ef78df2e124ea35e805018eab582906e4ec384300bddee17"
+  afni_version: "26.3.18"
+  afni_sha256: "d1e2405f2b675dea7fb18f7ee07fad640950a0c61f8c6295d1b02eeb19117c5c"
 
 name: afni
-version: "26.3.17"
+version: "26.3.18"
 # https://hub.docker.com/r/afni/afni_make_build/tags
 # https://afni.nimh.nih.gov/about_afni
 
