@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -331,7 +332,8 @@ def test_deletes_use_a_registry_token_and_reads_stay_anonymous(monkeypatch) -> N
     assert read.get_header("Authorization") is None
     assert token.full_url.startswith("https://registry.rc.nectar.org.au/service/token?")
     assert "repository%3Assdsorg%2Fnapari_0.8.0%3Adelete" in token.full_url
-    assert token.get_header("Authorization") == "Basic dXNlcjpjbGktc2VjcmV0"
+    expected_auth = "Basic " + base64.b64encode(b"user:cli-secret").decode()
+    assert token.get_header("Authorization") == expected_auth
     assert delete.get_method() == "DELETE"
     assert delete.full_url == (
         "https://registry.rc.nectar.org.au/v2/ssdsorg/napari_0.8.0/manifests/"
