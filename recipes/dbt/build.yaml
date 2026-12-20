@@ -1,0 +1,122 @@
+name: dbt
+version: "1.12.8"
+
+architectures:
+  - x86_64
+  - aarch64
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/dbt-labs/dbt-core/blob/main/License.md
+  - license: Apache-2.0
+    url: https://github.com/dbt-labs/dbt-postgres/blob/main/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/duckdb/dbt-duckdb/blob/master/LICENSE
+  - license: MIT
+    url: https://github.com/sqlfluff/sqlfluff/blob/main/LICENSE.md
+
+domains:
+  - datascience
+
+categories:
+  - data organisation
+  - workflows
+  - quality control
+
+icon: "data:image/png;base64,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"
+
+variables:
+  dbt_core_version: "1.12.8"
+  dbt_postgres_version: "1.11.0"
+  dbt_duckdb_version: "1.12.0"
+  sqlfluff_version: "4.6.1"
+
+auto_update:
+  method: sources
+  container_version: dbt-core
+  sources:
+    - id: dbt-core
+      method: pypi
+      package: dbt-core
+      target:
+        variable: dbt_core_version
+        fulltest_variable: dbt_core_version
+    - id: dbt-postgres
+      method: pypi
+      package: dbt-postgres
+      dependency: true
+      target:
+        variable: dbt_postgres_version
+        fulltest_variable: dbt_postgres_version
+    - id: dbt-duckdb
+      method: pypi
+      package: dbt-duckdb
+      dependency: true
+      target:
+        variable: dbt_duckdb_version
+        fulltest_variable: dbt_duckdb_version
+    - id: sqlfluff
+      method: pypi
+      package: sqlfluff
+      dependency: true
+      target:
+        variable: sqlfluff_version
+        fulltest_variable: sqlfluff_version
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+        DBT_VERSION_CHECK: "false"
+        PATH: /opt/dbt-venv/bin:$PATH
+
+    - install:
+        - ca-certificates
+        - git
+        - python3
+        - python3-venv
+        - libpq5
+
+    - run:
+        - python3 -m venv /opt/dbt-venv
+        - /opt/dbt-venv/bin/pip install --no-cache-dir --upgrade pip
+        - /opt/dbt-venv/bin/pip install --no-cache-dir \
+            "dbt-core=={{ context.dbt_core_version }}" \
+            "dbt-postgres=={{ context.dbt_postgres_version }}" \
+            "dbt-duckdb=={{ context.dbt_duckdb_version }}" \
+            "sqlfluff=={{ context.sqlfluff_version }}"
+
+deploy:
+  bins:
+    - dbt
+    - sqlfluff
+
+readme: |
+  ----------------------------------
+  ## dbt/{{ context.version }} ##
+
+  Data Build Tool (`dbt-core`) with PostgreSQL (`dbt-postgres`) and DuckDB
+  (`dbt-duckdb`) adapters plus `sqlfluff` for SQL linting and modular OMOP CDM
+  ETL development (including `OHDSI/dbt-synthea` and `dqdbt` workflows).
+
+  ### Usage
+
+  Set `DBT_PROFILES_DIR` (or pass `--profiles-dir`) so dbt does not attempt to
+  read or write `~/.dbt` in environments where `/home` is unavailable:
+  ```
+  dbt debug --profiles-dir .
+  dbt seed --profiles-dir .
+  dbt run --profiles-dir .
+  dbt test --profiles-dir .
+  ```
+
+  More documentation: https://docs.getdbt.com/
+
+  To run container outside of this environment: ml dbt/{{ context.version }}
+
+  ----------------------------------

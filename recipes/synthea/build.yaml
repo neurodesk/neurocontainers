@@ -1,0 +1,114 @@
+name: synthea
+version: "4.0.0"
+
+architectures:
+  - x86_64
+  - aarch64
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/synthetichealth/synthea/blob/master/LICENSE
+
+domains:
+  - datascience
+
+categories:
+  - data organisation
+  - workflows
+
+icon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAaQAAAGkCAIAAADxLsZiAAAMYUlEQVR4nOzXMQ2AYAyEUUJ+HXgEIeARBZXAdDshwNC8m2qgL/lGVU1mZt0354Ad7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwe4WdiPH59uOM2ef7euS0+yP+aPHfyRjZayMlbEyVsbKWBkrY7tkLOxgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72L2G3cVuHQwAAAAgEPO37hHGzWJkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkR3ZkF5fdZTd269AKABCGoaBhYhZhRyZBxeBaU3NRmeDehx3sYAc72JWwWznW2T43V9kpO2Wn7JSdslN2ym667GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIPdj91jpw4GAAAAEIj5W/cI4yYx2MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sINdHLtjN3brmAaAEAiiaM7IeQQh4BEFK4FqC0oSQsObahS8fNjBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwe4sdl9E5Le91T7ymt1bK39eZafslJ2yU3bKbi072MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYPYfdZLcOBgAAABCI+Vv3CONmMbIjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7IjO7KLy+6yGzt1MAAAAIBAzN+6Rxg3icEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7OLYHbuxWwclAAAgEASxf9mL4MsOHsxvEwzr7Jyds3N2zs7ZOTtn5+ycnbNzds7O2Tk7Z+fsnJ2zc3bOztk5O2fn7Jyds3N2zs7ZOTtn5+ycnbNzds7O2Tk7Z+fsnJ2zc3bOztk5O2fn7Jyds3N2zs7ZOTtn5+ycnbNzds7O2Tk7Z+fsnJ2zc3bOztk5O2fn7Jyds3N2zs7ZOTtn5+ycnbNzds7O2Tk7Z+fsnJ2zc3bOztk5O2fn7Jyds3N2zs7ZOTtn5+ycnbNzdm/ObpJcOztn5+ycnbNzds7O2Tm75rODHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnawgx3sYAc72MEOdrCDHexgBzvYwQ52sIMd7GAHO9jBDnad2Dk7Z+fsnJ2zc3bOztk5O2fn7Jyds3N2zs7ZOTtn5+ycXePZ7QBrrBagcee9QQAAAABJRU5ErkJggg=="
+
+auto_update:
+  method: github_release
+  repo: synthetichealth/synthea
+  version_regex: 'v(?P<version>\d+\.\d+\.\d+)'
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+    - condition: arch == "x86_64"
+      environment:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+    - condition: arch == "aarch64"
+      environment:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-arm64
+
+    - install:
+        - ca-certificates
+        - openjdk-17-jre-headless
+
+    - workdir: /opt/synthea
+
+    - run:
+        - cp {{ get_file("synthea_jar") }} /opt/synthea/synthea-with-dependencies.jar
+
+    - copy: synthea /usr/local/bin/synthea
+
+    - run:
+        - chmod +x /usr/local/bin/synthea
+
+deploy:
+  bins:
+    - synthea
+
+readme: |
+  ----------------------------------
+  ## synthea/{{ context.version }} ##
+
+  Synthea synthetic patient population simulator for generating realistic
+  electronic health record datasets (CSV, FHIR, CCDA) for OMOP CDM ETL
+  development, testing, and training.
+
+  ### Example
+
+  Generate 25 synthetic patients exported as CSV tables for OMOP ETL teaching:
+  ```
+  synthea -p 25 -s 42 \
+    --exporter.csv.export=true \
+    --exporter.fhir.export=false \
+    --exporter.ccda.export=false \
+    --exporter.hospital.fhir.export=false \
+    --exporter.practitioner.fhir.export=false \
+    --exporter.baseDirectory=./synthea_output
+  ```
+
+  ### Runtime configuration
+
+  - `SYNTHEA_HEAP`: JVM max heap size (default `4g`).
+
+  More documentation: https://github.com/synthetichealth/synthea/wiki
+
+  To run container outside of this environment: ml synthea/{{ context.version }}
+
+  ----------------------------------
+
+files:
+  - name: synthea_jar
+    url: https://github.com/synthetichealth/synthea/releases/download/v{{ context.version }}/synthea-with-dependencies.jar
+
+  - name: synthea
+    contents: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # Apptainer can inherit a host JAVA_HOME that is absent inside this image.
+      if [ -n "${JAVA_HOME:-}" ] && [ ! -x "$JAVA_HOME/bin/java" ]; then
+        unset JAVA_HOME
+      fi
+
+      case "${1:-}" in
+        --version)
+          printf '%s\n' "{{ context.version }}"
+          exit 0
+          ;;
+      esac
+
+      HEAP="${SYNTHEA_HEAP:-4g}"
+      exec java ${JAVA_OPTS:-} "-Xmx${HEAP}" \
+        -jar /opt/synthea/synthea-with-dependencies.jar \
+        "$@"

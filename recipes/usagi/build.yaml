@@ -1,0 +1,268 @@
+name: usagi
+version: "1.4.3"
+
+architectures:
+  - x86_64
+  - aarch64
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/OHDSI/Usagi/blob/master/LICENSE-2.0.html
+
+domains:
+  - datascience
+
+categories:
+  - data organisation
+
+icon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAA2ZpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuMy1jMDExIDY2LjE0NTY2MSwgMjAxMi8wMi8wNi0xNDo1NjoyNyAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wTU09Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9tbS8iIHhtbG5zOnN0UmVmPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvc1R5cGUvUmVzb3VyY2VSZWYjIiB4bWxuczp4bXA9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC8iIHhtcE1NOk9yaWdpbmFsRG9jdW1lbnRJRD0ieG1wLmRpZDpGQ0ZFRkJFMTJEMjlFNDExODRDQ0NCQjc5MzhCNkU5OSIgeG1wTU06RG9jdW1lbnRJRD0ieG1wLmRpZDo4Qzc5RUY2NDI5QjkxMUU0QUVGNUNGNDA5MUREMDc1NyIgeG1wTU06SW5zdGFuY2VJRD0ieG1wLmlpZDo4Qzc5RUY2MzI5QjkxMUU0QUVGNUNGNDA5MUREMDc1NyIgeG1wOkNyZWF0b3JUb29sPSJBZG9iZSBQaG90b3Nob3AgQ1M2IChXaW5kb3dzKSI+IDx4bXBNTTpEZXJpdmVkRnJvbSBzdFJlZjppbnN0YW5jZUlEPSJ4bXAuaWlkOjU0MEQ5QjM2NDYyOUU0MTE5MzQ5RjI1OEI3QUM1NDY2IiBzdFJlZjpkb2N1bWVudElEPSJ4bXAuZGlkOkZDRkVGQkUxMkQyOUU0MTE4NENDQ0JCNzkzOEI2RTk5Ii8+IDwvcmRmOkRlc2NyaXB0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"
+
+auto_update:
+  method: github_release
+  repo: OHDSI/Usagi
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+    - condition: arch == "x86_64"
+      environment:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+    - condition: arch == "aarch64"
+      environment:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-arm64
+
+    - install:
+        - ca-certificates
+        - openjdk-17-jdk
+        - libxrender1
+        - libxtst6
+        - libxi6
+        - libxext6
+        - fontconfig
+        - fonts-dejavu-core
+
+    - workdir: /opt/usagi
+
+    - copy: UsagiIndexCli.java /opt/usagi/UsagiIndexCli.java
+
+    - run:
+        - cp {{ get_file("usagi_jar") }} /opt/usagi/Usagi.jar
+        - javac -cp /opt/usagi/Usagi.jar -d /opt/usagi /opt/usagi/UsagiIndexCli.java
+        - rm -f /opt/usagi/UsagiIndexCli.java
+
+    - copy: usagi /usr/local/bin/usagi
+    - copy: usagi-build-index /usr/local/bin/usagi-build-index
+
+    - run:
+        - chmod +x /usr/local/bin/usagi /usr/local/bin/usagi-build-index
+
+deploy:
+  bins:
+    - usagi
+    - usagi-build-index
+
+gui_apps:
+  - name: "Usagi"
+    exec: "usagi"
+
+readme: |
+  ----------------------------------
+  ## usagi/{{ context.version }} ##
+
+  OHDSI Usagi for mapping local clinical source codes and free-text terms to
+  OMOP Standardised Vocabulary concepts using Lucene term similarity and
+  interactive human review.
+
+  ### Usage
+
+  - Launch GUI with a local or shared pre-built vocabulary index:
+    ```
+    usagi /path/to/usagi-index
+    ```
+    or set `USAGI_INDEX_DIR=/path/to/usagi-index` and run `usagi`.
+  - If `USAGI_INDEX_DIR` (or the argument directory) is read-only (such as a
+    shared Athena vocabulary index mounted in Scidesktop / Neurodesk), `usagi`
+    automatically creates a private (`0700`) per-session writable workspace via
+    `mktemp -d` (or in `USAGI_WORK_DIR` when explicitly set and owned by the
+    calling user) and symlinks the read-only `mainIndex` and `sleepyCat`
+    directories so Usagi can write `derivedIndex` and `Author.txt` without
+    copying gigabytes of index data.
+  - Build a shared Athena vocabulary index headlessly (for operators/admins):
+    ```
+    usagi-build-index /path/to/athena-vocab /path/to/output-index
+    ```
+  - Search a built index from the command line:
+    ```
+    usagi-build-index --search /path/to/usagi-index "type 2 diabetes"
+    ```
+
+  ### Runtime configuration
+
+  - `USAGI_INDEX_DIR`: default path to the Usagi vocabulary index directory.
+  - `USAGI_WORK_DIR`: writable session workspace when `USAGI_INDEX_DIR` is read-only.
+  - `USAGI_HEAP`: JVM max heap size (default `4g`).
+
+  More documentation: https://ohdsi.github.io/Usagi/
+
+  To run container outside of this environment: ml usagi/{{ context.version }}
+
+  ----------------------------------
+
+files:
+  - name: usagi_jar
+    url: https://github.com/OHDSI/Usagi/releases/download/v{{ context.version }}/Usagi_v{{ context.version }}.jar
+
+  - name: UsagiIndexCli.java
+    contents: |
+      import java.io.File;
+      import java.util.List;
+      import org.ohdsi.usagi.BerkeleyDbEngine;
+      import org.ohdsi.usagi.UsagiSearchEngine;
+      import org.ohdsi.usagi.UsagiSearchEngine.ScoredConcept;
+      import org.ohdsi.usagi.indexBuilding.IndexBuildCoordinator;
+      import org.ohdsi.usagi.ui.Global;
+      import org.ohdsi.usagi.ui.UsagiMain;
+
+      public class UsagiIndexCli {
+        public static void main(String[] args) throws Exception {
+          if (args.length == 1 && "--version".equals(args[0])) {
+            System.out.println(UsagiMain.version);
+            return;
+          }
+          if (args.length >= 2 && "--search".equals(args[0])) {
+            String indexDir = args[1];
+            String query = args.length >= 3 ? args[2] : "";
+            int limit = args.length >= 4 ? Integer.parseInt(args[3]) : 5;
+            Global.folder = indexDir;
+            Global.usagiSearchEngine = new UsagiSearchEngine(indexDir);
+            Global.dbEngine = new BerkeleyDbEngine(indexDir);
+            Global.usagiSearchEngine.openIndexForSearching(false);
+            Global.dbEngine.openForReading();
+            List<ScoredConcept> hits = Global.usagiSearchEngine.search(
+                query, false, null, null, null, null, true, false);
+            int shown = 0;
+            for (ScoredConcept hit : hits) {
+              if (shown >= limit) break;
+              System.out.printf("%.4f\t%d\t%s\t%s\t%s%n",
+                  hit.matchScore,
+                  hit.concept.conceptId,
+                  hit.concept.domainId,
+                  hit.concept.vocabularyId,
+                  hit.concept.conceptName);
+              shown++;
+            }
+            Global.usagiSearchEngine.close();
+            Global.dbEngine.shutdown();
+            return;
+          }
+
+          if (args.length < 2 || args.length > 3) {
+            System.err.println("Usage:");
+            System.err.println("  usagi-build-index <athena_vocab_dir> <output_index_dir> [loinc_csv]");
+            System.err.println("  usagi-build-index --search <index_dir> <query_term> [limit]");
+            System.exit(1);
+          }
+
+          String vocabDir = new File(args[0]).getAbsolutePath();
+          File outDir = new File(args[1]).getAbsoluteFile();
+          if (!outDir.exists() && !outDir.mkdirs()) {
+            throw new IllegalStateException("Cannot create output directory: " + outDir);
+          }
+          String loincFile = args.length == 3 ? args[2] : null;
+          Global.folder = outDir.getAbsolutePath();
+          IndexBuildCoordinator coordinator = new IndexBuildCoordinator();
+          IndexBuildCoordinator.BuildThread builder =
+              coordinator.new BuildThread(vocabDir, loincFile, null, null);
+          builder.run();
+        }
+      }
+
+  - name: usagi
+    contents: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # Apptainer can inherit a host JAVA_HOME that is absent inside this image.
+      if [ -n "${JAVA_HOME:-}" ] && [ ! -x "$JAVA_HOME/bin/java" ]; then
+        unset JAVA_HOME
+      fi
+
+      prepare_only=0
+      case "${1:-}" in
+        --version|-v)
+          exec /usr/local/bin/usagi-build-index --version
+          ;;
+        --prepare-only)
+          prepare_only=1
+          shift
+          ;;
+        --help|-h)
+          cat <<'HELP'
+      Usage: usagi [--prepare-only] [index_directory]
+
+      Launches the OHDSI Usagi GUI using the given index directory (or
+      $USAGI_INDEX_DIR, defaulting to the current working directory).
+      If the index directory is read-only, a private (0700) writable workspace
+      is created with mktemp -d (or at $USAGI_WORK_DIR when explicitly set and
+      owned by the current user) with symlinks to the shared read-only
+      mainIndex and sleepyCat databases.
+      HELP
+          exit 0
+          ;;
+      esac
+
+      index_dir="${1:-${USAGI_INDEX_DIR:-$PWD}}"
+      if [ ! -d "$index_dir" ]; then
+        mkdir -p "$index_dir"
+      fi
+
+      if [ ! -w "$index_dir" ]; then
+        if [ -n "${USAGI_WORK_DIR:-}" ]; then
+          work_dir="$USAGI_WORK_DIR"
+          (umask 077 && mkdir -p "$work_dir")
+          if [ -L "$work_dir" ] || [ ! -d "$work_dir" ] || [ ! -O "$work_dir" ]; then
+            echo "Error: USAGI_WORK_DIR '$work_dir' must be a non-symlink directory owned by the current user." >&2
+            exit 1
+          fi
+          chmod 700 "$work_dir"
+        else
+          work_dir="$(mktemp -d "${TMPDIR:-/tmp}/usagi-work.XXXXXX")"
+        fi
+        for item in mainIndex sleepyCat ConceptClassIds.txt VocabularyIds.txt DomainIds.txt vocabularyVersion.txt; do
+          if [ -e "$index_dir/$item" ]; then
+            ln -sfn "$index_dir/$item" "$work_dir/$item"
+          fi
+        done
+        index_dir="$work_dir"
+      fi
+
+      if [ "$prepare_only" -eq 1 ]; then
+        printf '%s\n' "$index_dir"
+        exit 0
+      fi
+
+      HEAP="${USAGI_HEAP:-4g}"
+      exec java ${JAVA_OPTS:-} "-Xmx${HEAP}" \
+        -cp /opt/usagi/Usagi.jar \
+        org.ohdsi.usagi.ui.UsagiMain \
+        "$index_dir"
+
+  - name: usagi-build-index
+    contents: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      if [ -n "${JAVA_HOME:-}" ] && [ ! -x "$JAVA_HOME/bin/java" ]; then
+        unset JAVA_HOME
+      fi
+
+      HEAP="${USAGI_HEAP:-4g}"
+      exec java ${JAVA_OPTS:-} "-Xmx${HEAP}" \
+        -cp /opt/usagi:/opt/usagi/Usagi.jar \
+        UsagiIndexCli \
+        "$@"

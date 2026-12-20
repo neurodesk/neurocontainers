@@ -1,0 +1,67 @@
+name: whiterabbit
+version: "1.0.0"
+
+tests:
+  - name: Launchers and bundled JDBC drivers available
+    description: Verify whiteRabbit, rabbitInAHat, Java runtime, and bundled PostgreSQL JDBC driver are present.
+    command: |
+      set -euo pipefail
+      command -v whiteRabbit
+      command -v rabbitInAHat
+      java -version
+      ls /opt/whiterabbit/repo/whiterabbit-${version}.jar
+      ls /opt/whiterabbit/repo/rabbitinahat-${version}.jar
+      ls /opt/whiterabbit/repo/postgresql-*.jar
+    expected_output_contains:
+      - "whiteRabbit"
+      - "rabbitInAHat"
+      - "whiterabbit-${version}.jar"
+
+  - name: Headless CSV scan produces valid ScanReport workbook
+    description: Run WhiteRabbit in CLI mode against CSV source tables and verify ScanReport.xlsx is generated with expected sheets.
+    command: |
+      set -euo pipefail
+      WORK=$(mktemp -d /tmp/whiterabbit-test.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+      export JAVA_HOME=/nonexistent/host-java
+
+      cat > "$WORK/patients.csv" <<'CSV'
+      patient_id,gender,birth_year,state
+      P001,F,1975,QLD
+      P002,M,1982,QLD
+      P003,F,1968,NSW
+      P004,M,1990,QLD
+      P005,F,1985,VIC
+      P006,M,1979,QLD
+      CSV
+
+      cat > "$WORK/conditions.csv" <<'CSV'
+      patient_id,icd10_code,description,onset_date
+      P001,E11.9,Type 2 diabetes mellitus,2022-03-15
+      P002,I10,Essential hypertension,2021-11-02
+      P003,E11.9,Type 2 diabetes mellitus,2023-01-20
+      P004,J45.9,Asthma unspecified,2020-07-08
+      P005,I10,Essential hypertension,2022-09-10
+      P006,E11.9,Type 2 diabetes mellitus,2024-02-01
+      CSV
+
+      cat > "$WORK/scan.ini" <<EOF
+      WORKING_FOLDER = $WORK
+      DATA_TYPE = Delimited text files
+      DELIMITER = ,
+      TABLES_TO_SCAN = *
+      SCAN_FIELD_VALUES = yes
+      MIN_CELL_COUNT = 1
+      MAX_DISTINCT_VALUES = 100
+      ROWS_PER_TABLE = 1000
+      CALCULATE_NUMERIC_STATS = yes
+      NUMERIC_STATS_SAMPLER_SIZE = 500
+      EOF
+
+      whiteRabbit -ini "$WORK/scan.ini"
+      test -s "$WORK/ScanReport.xlsx"
+      unzip -l "$WORK/ScanReport.xlsx" | grep -q "xl/workbook.xml"
+      unzip -p "$WORK/ScanReport.xlsx" xl/workbook.xml | grep -q "patients.csv"
+      unzip -p "$WORK/ScanReport.xlsx" xl/workbook.xml | grep -q "conditions.csv"
+      echo "ScanReport.xlsx verified"
+    expected_output_contains: "ScanReport.xlsx verified"

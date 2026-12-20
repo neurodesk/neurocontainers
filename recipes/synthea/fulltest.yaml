@@ -1,0 +1,40 @@
+name: synthea
+version: "4.0.0"
+
+tests:
+  - name: Synthea launcher and CLI help
+    description: Verify synthea launcher, Java runtime, bundled JAR, and upstream CLI help output.
+    command: |
+      set -euo pipefail
+      command -v synthea
+      test -s /opt/synthea/synthea-with-dependencies.jar
+      synthea -h | head -n 5
+    expected_output_contains:
+      - "Usage: run_synthea"
+
+  - name: Generate real synthetic patient CSV cohort
+    description: Generate a reproducible 5-patient synthetic cohort in CSV format and verify clinical tables contain real rows.
+    command: |
+      set -euo pipefail
+      WORK=$(mktemp -d /tmp/synthea-test.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+      export JAVA_HOME=/nonexistent/host-java
+
+      synthea -p 5 -s 42 \
+        --exporter.csv.export=true \
+        --exporter.fhir.export=false \
+        --exporter.ccda.export=false \
+        --exporter.hospital.fhir.export=false \
+        --exporter.practitioner.fhir.export=false \
+        --exporter.baseDirectory="$WORK/out"
+
+      for table in patients.csv encounters.csv conditions.csv observations.csv; do
+        test -s "$WORK/out/csv/$table"
+        rows=$(( $(wc -l < "$WORK/out/csv/$table") - 1 ))
+        echo "$table: $rows rows"
+        test "$rows" -ge 5
+      done
+      echo "Synthea CSV generation verified"
+    expected_output_contains:
+      - "patients.csv:"
+      - "Synthea CSV generation verified"

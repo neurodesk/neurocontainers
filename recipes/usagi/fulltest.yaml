@@ -1,0 +1,77 @@
+name: usagi
+version: "1.4.3"
+
+tests:
+  - name: Usagi launchers and version
+    description: Verify usagi and usagi-build-index launchers and bundled Usagi JAR are present.
+    command: |
+      set -euo pipefail
+      command -v usagi
+      command -v usagi-build-index
+      usagi --version
+      test -s /opt/usagi/Usagi.jar
+    expected_output_contains:
+      - "usagi"
+      - "${version}"
+
+  - name: Build Athena vocabulary index and run semantic search
+    description: Build a real Usagi BerkeleyDB and Lucene index from Athena-format OMOP vocabulary TSVs and verify standard concept matching works cleanly.
+    command: |
+      set -euo pipefail
+      WORK=$(mktemp -d /tmp/usagi-test.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+      export JAVA_HOME=/nonexistent/host-java
+
+      mkdir -p "$WORK/vocab" "$WORK/index"
+
+      printf 'vocabulary_id\tvocabulary_name\tvocabulary_reference\tvocabulary_version\tvocabulary_concept_id\n' > "$WORK/vocab/VOCABULARY.csv"
+      printf 'None\tOMOP Standardized Vocabularies\thttp://athena.ohdsi.org\tv5.0 2026-01-01\t44819096\n' >> "$WORK/vocab/VOCABULARY.csv"
+      printf 'SNOMED\tSystematic Nomenclature of Medicine - Clinical Terms\thttp://www.snomed.org\t2026-01-01\t44819097\n' >> "$WORK/vocab/VOCABULARY.csv"
+      printf 'RxNorm\tRxNorm\thttps://www.nlm.nih.gov/research/umls/rxnorm\t2026-01-01\t44819104\n' >> "$WORK/vocab/VOCABULARY.csv"
+
+      printf 'concept_id\tconcept_name\tdomain_id\tvocabulary_id\tconcept_class_id\tstandard_concept\tconcept_code\tvalid_start_date\tvalid_end_date\tinvalid_reason\n' > "$WORK/vocab/CONCEPT.csv"
+      printf '201826\tType 2 diabetes mellitus\tCondition\tSNOMED\tClinical Finding\tS\t44054006\t19700101\t20991231\t\n' >> "$WORK/vocab/CONCEPT.csv"
+      printf '320128\tEssential hypertension\tCondition\tSNOMED\tClinical Finding\tS\t59621000\t19700101\t20991231\t\n' >> "$WORK/vocab/CONCEPT.csv"
+      printf '317009\tAsthma\tCondition\tSNOMED\tClinical Finding\tS\t195967001\t19700101\t20991231\t\n' >> "$WORK/vocab/CONCEPT.csv"
+      printf '1125315\tacetaminophen\tDrug\tRxNorm\tIngredient\tS\t161\t19700101\t20991231\t\n' >> "$WORK/vocab/CONCEPT.csv"
+
+      printf 'concept_id_1\tconcept_id_2\trelationship_id\tvalid_start_date\tvalid_end_date\tinvalid_reason\n' > "$WORK/vocab/CONCEPT_RELATIONSHIP.csv"
+      printf '201826\t201826\tMaps to\t19700101\t20991231\t\n' >> "$WORK/vocab/CONCEPT_RELATIONSHIP.csv"
+
+      printf 'ancestor_concept_id\tdescendant_concept_id\tmin_levels_of_separation\tmax_levels_of_separation\n' > "$WORK/vocab/CONCEPT_ANCESTOR.csv"
+      printf '201826\t201826\t0\t0\n' >> "$WORK/vocab/CONCEPT_ANCESTOR.csv"
+
+      printf 'concept_id\tconcept_synonym_name\tlanguage_concept_id\n' > "$WORK/vocab/CONCEPT_SYNONYM.csv"
+      printf '201826\tAdult onset diabetes\t4180186\n' >> "$WORK/vocab/CONCEPT_SYNONYM.csv"
+      printf '1125315\tParacetamol\t4180186\n' >> "$WORK/vocab/CONCEPT_SYNONYM.csv"
+
+      usagi-build-index "$WORK/vocab" "$WORK/index"
+      test -d "$WORK/index/mainIndex"
+      test -d "$WORK/index/sleepyCat"
+      test -s "$WORK/index/vocabularyVersion.txt"
+
+      out="$(usagi-build-index --search "$WORK/index" "type 2 diabetes" 3)"
+      printf '%s\n' "$out"
+      printf '%s\n' "$out" | grep -q "201826"
+
+      out2="$(usagi-build-index --search "$WORK/index" "paracetamol" 3)"
+      printf '%s\n' "$out2"
+      printf '%s\n' "$out2" | grep -q "1125315"
+
+      # Verify read-only shared index search and private (0700) workspace preparation
+      chmod -R a-w "$WORK/index"
+      trap 'chmod -R u+w "$WORK/index" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+      out_ro="$(usagi-build-index --search "$WORK/index" "type 2 diabetes" 3)"
+      printf '%s\n' "$out_ro" | grep -q "201826"
+      if [ ! -w "$WORK/index" ]; then
+        prep_dir="$(TMPDIR="$WORK" usagi --prepare-only "$WORK/index")"
+        test -d "$prep_dir"
+        test -L "$prep_dir/mainIndex"
+        test -L "$prep_dir/sleepyCat"
+        test "$(stat -c %a "$prep_dir")" = "700"
+      fi
+      echo "Usagi index build and search verified"
+    expected_output_contains:
+      - "201826"
+      - "1125315"
+      - "Usagi index build and search verified"

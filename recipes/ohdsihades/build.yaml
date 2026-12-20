@@ -1,0 +1,441 @@
+name: ohdsihades
+version: "1.23.0"
+
+architectures:
+  - x86_64
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/OHDSI/Hades/blob/main/LICENSE
+  - license: GPL-2.0-or-later
+    url: https://www.r-project.org/Licenses/
+
+domains:
+  - datascience
+
+categories:
+  - statistics
+  - quality control
+  - workflows
+
+icon: "data:image/png;base64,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"
+
+variables:
+  hades_version: "1.23.0"
+  r_version: "4.6.2-3.2404.0"
+  cran_snapshot: "2026-12-19"
+  strategus_tag: "v1.6.0"
+  cohortdiagnostics_tag: "v3.4.2"
+  ohdsishinymodules_tag: "v3.6.1"
+  capr_tag: "v3.0.0"
+  rohdsiwebapi_tag: "v1.3.3"
+  etlsynthea_tag: "v2.1.1"
+  aresindexer_commit: "7bcaa9a56af7a1b4f73e50ea8901dbd22830031b"
+  eunomia_datasets_commit: "3d349dcdd79cc346b8e36eb837e49feffe7f7497"
+  jdbc_postgresql_version: "42.7.3"
+  jdbc_sqlserver_version: "9.2.0"
+  jdbc_oracle_version: "19.8"
+  jdbc_redshift_version: "2.1.0.20"
+
+auto_update:
+  method: sources
+  container_version: hades
+  sources:
+    - id: hades
+      method: github_release
+      repo: OHDSI/Hades
+      target:
+        variable: hades_version
+        fulltest_variable: hades_version
+    - id: r
+      method: apt
+      package: r-base-core
+      urls:
+        - https://cloud.r-project.org/bin/linux/ubuntu/noble-cran40/Packages.gz
+      dependency: true
+      target:
+        variable: r_version
+        fulltest_variable: r_version
+    - id: cran_snapshot
+      method: webpage
+      url: https://packagemanager.posit.co/__api__/repos/cran/transaction-dates
+      version_regex: '"alias":"(?P<version>[0-9-]+)"'
+      version_scheme: date
+      dependency: true
+      target:
+        variable: cran_snapshot
+    - id: strategus
+      method: github_release
+      repo: OHDSI/Strategus
+      dependency: true
+      target:
+        variable: strategus_tag
+        value: tag
+    - id: cohortdiagnostics
+      method: github_release
+      repo: OHDSI/CohortDiagnostics
+      dependency: true
+      target:
+        variable: cohortdiagnostics_tag
+        value: tag
+    - id: ohdsishinymodules
+      method: github_release
+      repo: OHDSI/OhdsiShinyModules
+      dependency: true
+      target:
+        variable: ohdsishinymodules_tag
+        value: tag
+    - id: capr
+      method: github_tags
+      repo: OHDSI/Capr
+      dependency: true
+      target:
+        variable: capr_tag
+        value: tag
+    - id: rohdsiwebapi
+      method: github_tags
+      repo: OHDSI/ROhdsiWebApi
+      dependency: true
+      target:
+        variable: rohdsiwebapi_tag
+        value: tag
+    - id: etlsynthea
+      method: github_tags
+      repo: OHDSI/ETL-Synthea
+      version_regex: 'v(?P<version>2\.\d+\.\d+)'
+      dependency: true
+      target:
+        variable: etlsynthea_tag
+        value: tag
+    - id: aresindexer
+      method: github_commit
+      repo: OHDSI/AresIndexer
+      ref: main
+      dependency: true
+      target:
+        variable: aresindexer_commit
+    - id: eunomia_datasets
+      method: github_commit
+      repo: OHDSI/EunomiaDatasets
+      ref: main
+      dependency: true
+      target:
+        variable: eunomia_datasets_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        DATABASECONNECTOR_JAR_FOLDER: /opt/ohdsi/jdbc_drivers
+        EUNOMIA_DATA_FOLDER: /opt/ohdsi/eunomia
+        OHDSI_HADES_VERSION: "{{ context.hades_version }}"
+
+    - install:
+        - ca-certificates
+        - gnupg
+        - locales
+        - curl
+        - git
+        - unzip
+
+    - run:
+        - locale-gen en_AU.UTF-8
+        - install -m 0644 {{ get_file("cran_ubuntu_key") }} /etc/apt/trusted.gpg.d/cran_ubuntu_key.asc
+        - echo "deb https://cloud.r-project.org/bin/linux/ubuntu noble-cran40/" > /etc/apt/sources.list.d/cran.list
+
+    - environment:
+        LANGUAGE: en_AU.UTF-8
+        LC_ALL: en_AU.UTF-8
+
+    - install:
+        - "r-base={{ context.r_version }}"
+        - "r-base-core={{ context.r_version }}"
+        - "r-recommended={{ context.r_version }}"
+        - openjdk-17-jdk
+        - build-essential
+        - cmake
+        - gfortran
+        - pkg-config
+        - pandoc
+        - libcurl4-openssl-dev
+        - libssl-dev
+        - libxml2-dev
+        - libfontconfig1-dev
+        - libfreetype6-dev
+        - libharfbuzz-dev
+        - libfribidi-dev
+        - libpng-dev
+        - libtiff5-dev
+        - libjpeg-dev
+        - libcairo2-dev
+        - libxt-dev
+        - libpq-dev
+        - libpq5
+        - libgit2-dev
+        - libsodium-dev
+        - libglpk-dev
+        - libgmp3-dev
+        - libmpfr-dev
+        - libgsl-dev
+        - libudunits2-dev
+        - libgeos-dev
+        - libproj-dev
+        - libgdal-dev
+        - libsqlite3-dev
+        - zlib1g-dev
+        - libbz2-dev
+        - liblzma-dev
+        - libpcre2-dev
+        - libicu-dev
+
+    - workdir: /opt/ohdsi
+
+    - run:
+        - R CMD javareconf
+        - mkdir -p /opt/ohdsi/jdbc_drivers /opt/ohdsi/eunomia /opt/ohdsi/src
+
+    - copy: install_ohdsi.R /opt/ohdsi/install_ohdsi.R
+
+    - run:
+        - tar -xzf {{ get_file("hades_tar") }} -C /opt/ohdsi
+        - mv /opt/ohdsi/Hades-{{ context.hades_version }} /opt/ohdsi/hades-release
+        - cp {{ get_file("strategus_tar") }} /opt/ohdsi/src/Strategus.tar.gz
+        - cp {{ get_file("cohortdiagnostics_tar") }} /opt/ohdsi/src/CohortDiagnostics.tar.gz
+        - cp {{ get_file("ohdsishinymodules_tar") }} /opt/ohdsi/src/OhdsiShinyModules.tar.gz
+        - cp {{ get_file("capr_tar") }} /opt/ohdsi/src/Capr.tar.gz
+        - cp {{ get_file("rohdsiwebapi_tar") }} /opt/ohdsi/src/ROhdsiWebApi.tar.gz
+        - cp {{ get_file("etlsynthea_tar") }} /opt/ohdsi/src/ETL-Synthea.tar.gz
+        - cp {{ get_file("aresindexer_tar") }} /opt/ohdsi/src/AresIndexer.tar.gz
+        - Rscript /opt/ohdsi/install_ohdsi.R
+        - rm -rf /opt/ohdsi/src /tmp/Rtmp*
+
+    - run:
+        - cp {{ get_file("jdbc_postgresql") }} /opt/ohdsi/jdbc_drivers/postgresql-{{ context.jdbc_postgresql_version }}.jar
+        - unzip -oj {{ get_file("jdbc_sqlserver") }} -d /opt/ohdsi/jdbc_drivers
+        - unzip -oj {{ get_file("jdbc_oracle") }} -d /opt/ohdsi/jdbc_drivers
+        - unzip -oj {{ get_file("jdbc_redshift") }} -d /opt/ohdsi/jdbc_drivers
+        - cp {{ get_file("eunomia_gibleed_55") }} /opt/ohdsi/eunomia/GiBleed_5.5.zip
+        - cp {{ get_file("cdmconnector_gibleed_53") }} /opt/ohdsi/eunomia/GiBleed_5.3.zip
+        - Rscript -e 'invisible(Eunomia::getDatabaseFile("GiBleed", cdmVersion = "5.5", pathToData = "/opt/ohdsi/eunomia", overwrite = FALSE)); invisible(CDMConnector::eunomiaDir(datasetName = "GiBleed", cdmVersion = "5.3"))'
+        - chmod -R u+rwX,go+rX /opt/ohdsi
+
+    - copy: ohdsi-shiny /usr/local/bin/ohdsi-shiny
+    - run:
+        - chmod +x /usr/local/bin/ohdsi-shiny
+
+deploy:
+  bins:
+    - R
+    - Rscript
+    - ohdsi-shiny
+
+readme: |
+  ----------------------------------
+  ## ohdsihades/{{ context.version }} ##
+
+  OHDSI HADES ({{ context.hades_version }}) and DARWIN EU R analytics, data
+  quality, and OMOP CDM toolkit container.
+
+  Includes:
+  - **CDM & test data**: `CommonDataModel` (with CDM v5.5 DDL support),
+    `Eunomia` (with pre-extracted `GiBleed_5.5.sqlite` and `CDMConnector`
+    `GiBleed_5.3` DuckDB cached at `/opt/ohdsi/eunomia`; pass `overwrite = FALSE`
+    to `Eunomia::getDatabaseFile()`, or point `EUNOMIA_DATA_FOLDER` to a writable
+    directory to download additional datasets), `ETLSyntheaBuilder`
+    (`OHDSI/ETL-Synthea`), `DatabaseConnector` (with bundled PostgreSQL, SQL
+    Server, Oracle, and Redshift JDBC drivers at `/opt/ohdsi/jdbc_drivers`),
+    `SqlRender`, `Andromeda`, `duckdb`, `RPostgres`, `RSQLite`.
+  - **Data quality & Ares indexing**: `Achilles`, `DataQualityDashboard`,
+    `AresIndexer`.
+  - **HADES analytics & study execution**: `CohortGenerator`, `FeatureExtraction`,
+    `Cyclops`, `CohortMethod`, `SelfControlledCaseSeries`,
+    `PatientLevelPrediction`, `Characterization`, `CohortIncidence`,
+    `CohortDiagnostics`, `EmpiricalCalibration`, `EvidenceSynthesis`,
+    `Strategus`, `Capr`, `CirceR`, `ROhdsiWebApi`, `ResultModelManager`,
+    `OhdsiReportGenerator`, `OhdsiShinyAppBuilder`, `OhdsiShinyModules`.
+  - **DARWIN EU packages**: `omopgenerics`, `CDMConnector`, `PatientProfiles`,
+    `CohortCharacteristics`, `IncidencePrevalence`, `DrugUtilisation`,
+    `DrugExposureDiagnostics`, `CodelistGenerator`, `CohortSurvival`.
+
+  CRAN packages are installed from the pinned Posit Package Manager snapshot
+  `{{ context.cran_snapshot }}`, alongside pinned OHDSI GitHub releases tracked
+  in `auto_update`.
+
+  ### Example
+
+  Run an interactive R session or script:
+  ```
+  Rscript -e 'library(CommonDataModel); print(listSupportedVersions())'
+  ```
+
+  Launch a Shiny app or DataQualityDashboard viewer on `127.0.0.1:3838` by
+  default (override with `OHDSI_SHINY_HOST` / `OHDSI_SHINY_PORT` or
+  `NEURODESK_WEBAPP_PORT`):
+  ```
+  ohdsi-shiny /path/to/app_dir
+  ohdsi-shiny --dqd /path/to/dqd_results.json
+  ```
+
+  More documentation: https://ohdsi.github.io/Hades/
+
+  To run container outside of this environment: ml ohdsihades/{{ context.version }}
+
+  ----------------------------------
+
+files:
+  - name: cran_ubuntu_key
+    url: "https://cloud.r-project.org/bin/linux/ubuntu/marutter_pubkey.asc"
+
+  - name: hades_tar
+    url: "https://github.com/OHDSI/Hades/archive/refs/tags/v{{ context.hades_version }}.tar.gz"
+
+  - name: strategus_tar
+    url: "https://github.com/OHDSI/Strategus/archive/refs/tags/{{ context.strategus_tag }}.tar.gz"
+
+  - name: cohortdiagnostics_tar
+    url: "https://github.com/OHDSI/CohortDiagnostics/archive/refs/tags/{{ context.cohortdiagnostics_tag }}.tar.gz"
+
+  - name: ohdsishinymodules_tar
+    url: "https://github.com/OHDSI/OhdsiShinyModules/archive/refs/tags/{{ context.ohdsishinymodules_tag }}.tar.gz"
+
+  - name: capr_tar
+    url: "https://github.com/OHDSI/Capr/archive/refs/tags/{{ context.capr_tag }}.tar.gz"
+
+  - name: rohdsiwebapi_tar
+    url: "https://github.com/OHDSI/ROhdsiWebApi/archive/refs/tags/{{ context.rohdsiwebapi_tag }}.tar.gz"
+
+  - name: etlsynthea_tar
+    url: "https://github.com/OHDSI/ETL-Synthea/archive/refs/tags/{{ context.etlsynthea_tag }}.tar.gz"
+
+  - name: aresindexer_tar
+    url: "https://github.com/OHDSI/AresIndexer/archive/{{ context.aresindexer_commit }}.tar.gz"
+
+  - name: jdbc_postgresql
+    url: "https://jdbc.postgresql.org/download/postgresql-{{ context.jdbc_postgresql_version }}.jar"
+
+  - name: jdbc_sqlserver
+    url: "https://ohdsi.github.io/DatabaseConnectorJars/sqlServerV{{ context.jdbc_sqlserver_version }}.zip"
+
+  - name: jdbc_oracle
+    url: "https://ohdsi.github.io/DatabaseConnectorJars/oracleV{{ context.jdbc_oracle_version }}.zip"
+
+  - name: jdbc_redshift
+    url: "https://s3.amazonaws.com/redshift-downloads/drivers/jdbc/{{ context.jdbc_redshift_version }}/redshift-jdbc42-{{ context.jdbc_redshift_version }}.zip"
+
+  - name: eunomia_gibleed_55
+    url: "https://raw.githubusercontent.com/OHDSI/EunomiaDatasets/{{ context.eunomia_datasets_commit }}/datasets/GiBleed/GiBleed_5.5.zip"
+
+  - name: cdmconnector_gibleed_53
+    url: "https://cdmconnectordata.blob.core.windows.net/cdmconnector-example-data/GiBleed_5.3.zip"
+
+  - name: install_ohdsi.R
+    contents: |-
+      options(
+        repos = c(CRAN = "https://packagemanager.posit.co/cran/__linux__/noble/{{ context.cran_snapshot }}"),
+        HTTPUserAgent = sprintf("R/%s R (%s)", getRversion(),
+          paste(getRversion(), R.version$platform, R.version$arch, R.version$os)),
+        timeout = 1800,
+        Ncpus = max(1L, parallel::detectCores() - 1L)
+      )
+
+      cran_pkgs <- c(
+        "remotes", "renv", "rJava", "DBI", "RSQLite", "RPostgres", "duckdb",
+        "dplyr", "tidyr", "readr", "ggplot2", "jsonlite", "rmarkdown",
+        "data.table", "checkmate", "httr", "lubridate", "purrr", "stringr",
+        "tibble", "glue", "cli", "digest", "fs", "R6", "clock", "scales",
+        "gridExtra", "openxlsx", "RJSONIO", "jsonvalidate", "RColorBrewer",
+        "markdown",
+        "shiny", "shinydashboard", "shinycssloaders", "shinyWidgets", "tippy",
+        "DT", "plotly", "reactable", "htmltools",
+        "SqlRender", "DatabaseConnector", "Andromeda", "ParallelLogger",
+        "CommonDataModel", "Eunomia", "Achilles", "DataQualityDashboard",
+        "CohortGenerator", "FeatureExtraction", "Cyclops", "CohortMethod",
+        "SelfControlledCaseSeries", "PatientLevelPrediction", "Characterization",
+        "CohortIncidence", "EmpiricalCalibration", "EvidenceSynthesis",
+        "CirceR", "ResultModelManager", "OhdsiReportGenerator",
+        "OhdsiShinyAppBuilder",
+        "omopgenerics", "CDMConnector", "PatientProfiles",
+        "CohortCharacteristics", "IncidencePrevalence", "DrugUtilisation",
+        "DrugExposureDiagnostics", "CodelistGenerator", "CohortSurvival"
+      )
+      install.packages(cran_pkgs)
+
+      # Install GitHub source tarballs in dependency order, stripping Remotes:
+      # so remotes::install_local resolves CRAN Imports from the pinned snapshot
+      # without contacting the GitHub API.
+      local_tarballs <- c(
+        Capr = "/opt/ohdsi/src/Capr.tar.gz",
+        ROhdsiWebApi = "/opt/ohdsi/src/ROhdsiWebApi.tar.gz",
+        OhdsiShinyModules = "/opt/ohdsi/src/OhdsiShinyModules.tar.gz",
+        CohortDiagnostics = "/opt/ohdsi/src/CohortDiagnostics.tar.gz",
+        Strategus = "/opt/ohdsi/src/Strategus.tar.gz",
+        ETLSyntheaBuilder = "/opt/ohdsi/src/ETL-Synthea.tar.gz",
+        AresIndexer = "/opt/ohdsi/src/AresIndexer.tar.gz"
+      )
+      for (pkg in names(local_tarballs)) {
+        cat("Installing local source tarball:", pkg, "\n")
+        extract_dir <- tempfile(pattern = paste0("pkg_", pkg, "_"))
+        dir.create(extract_dir)
+        utils::untar(local_tarballs[[pkg]], exdir = extract_dir)
+        pkg_dir <- list.dirs(extract_dir, full.names = TRUE, recursive = FALSE)[1]
+        desc_path <- file.path(pkg_dir, "DESCRIPTION")
+        dcf <- read.dcf(desc_path)
+        if ("Remotes" %in% colnames(dcf)) {
+          dcf <- dcf[, setdiff(colnames(dcf), "Remotes"), drop = FALSE]
+          write.dcf(dcf, desc_path)
+        }
+        remotes::install_local(pkg_dir, dependencies = TRUE, upgrade = "never")
+        unlink(extract_dir, recursive = TRUE)
+      }
+
+      wanted <- c(cran_pkgs, names(local_tarballs))
+      missing <- wanted[!vapply(wanted, requireNamespace, logical(1), quietly = TRUE)]
+      if (length(missing)) {
+        stop("OHDSI/DARWIN EU R packages failed to install: ", paste(missing, collapse = ", "))
+      }
+      cat("Successfully installed", length(wanted), "core OHDSI and DARWIN EU packages.\n")
+
+  - name: ohdsi-shiny
+    contents: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      if [ -n "${JAVA_HOME:-}" ] && [ ! -x "$JAVA_HOME/bin/java" ]; then
+        unset JAVA_HOME
+      fi
+
+      port="${OHDSI_SHINY_PORT:-${NEURODESK_WEBAPP_PORT:-3838}}"
+      host="${OHDSI_SHINY_HOST:-127.0.0.1}"
+
+      if ! [[ "$port" =~ ^[0-9]+$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+        echo "Error: invalid Shiny port '$port' (must be 1..65535)" >&2
+        exit 1
+      fi
+
+      case "${1:-}" in
+        --help|-h|"")
+          cat <<'HELP'
+      Usage:
+        ohdsi-shiny <app_dir>               Run a Shiny app directory
+        ohdsi-shiny --dqd <results.json>    Launch DataQualityDashboard viewer
+
+      Binds to 127.0.0.1:3838 by default (override with OHDSI_SHINY_HOST and
+      OHDSI_SHINY_PORT or NEURODESK_WEBAPP_PORT).
+      HELP
+          exit 0
+          ;;
+        --dqd)
+          shift
+          json_path="${1:?Path to DataQualityDashboard JSON file required}"
+          exec Rscript -e 'args <- commandArgs(TRUE); DataQualityDashboard::viewDqDashboard(jsonPath = args[1], host = args[2], port = as.integer(args[3]), launch.browser = FALSE)' "$json_path" "$host" "$port"
+          ;;
+        *)
+          app_dir="$1"
+          exec Rscript -e 'args <- commandArgs(TRUE); shiny::runApp(args[1], host = args[2], port = as.integer(args[3]), launch.browser = FALSE)' "$app_dir" "$host" "$port"
+          ;;
+      esac
