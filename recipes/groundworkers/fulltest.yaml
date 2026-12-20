@@ -1,0 +1,111 @@
+name: groundworkers
+version: "0.19.1"
+
+tests:
+  - name: groundworkers and omop-config CLIs available
+    description: Verify groundworkers and omop-config run with HOME unset and match the installed package version.
+    command: |
+      set -euo pipefail
+      export HOME=/nonexistent
+      command -v groundworkers
+      command -v omop-config
+      /opt/groundworkers-venv/bin/python -c "
+      import importlib.metadata as m
+      v = m.version('groundworkers')
+      print('groundworkers', v)
+      assert v == '${version}', v
+      "
+      groundworkers --help | head -n 10
+    expected_output_contains:
+      - "groundworkers ${version}"
+
+  - name: Read-only OMOP vocabulary lookup and concept mapping against DuckDB CDM
+    description: Configure OA_CONFIG_PATH against an OMOP vocabulary DuckDB database with HOME unset, verify groundworkers --describe, and run deterministic concept lookup and synonym candidate mapping.
+    command: |
+      set -euo pipefail
+      export HOME=/nonexistent
+      WORK=$(mktemp -d /tmp/groundworkers-test.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+
+      /opt/groundworkers-venv/bin/python - <<PY
+      import duckdb, json, os, pathlib, subprocess
+      from groundworkers.bootstrap import build_app_config
+      from groundworkers.app import build_application
+
+      work = pathlib.Path("$WORK")
+      db_path = work / "omop_vocab.duckdb"
+      con = duckdb.connect(str(db_path))
+      con.execute("""
+        CREATE TABLE vocabulary (
+          vocabulary_id VARCHAR, vocabulary_name VARCHAR, vocabulary_reference VARCHAR,
+          vocabulary_version VARCHAR, vocabulary_concept_id INTEGER
+        );
+        INSERT INTO vocabulary VALUES
+          ('SNOMED', 'SNOMED CT', 'http://snomed.org', '2026-01-01', 44819097),
+          ('RxNorm', 'RxNorm', 'https://nlm.nih.gov', '2026-01-01', 44819104);
+
+        CREATE TABLE domain (domain_id VARCHAR, domain_name VARCHAR, domain_concept_id INTEGER);
+        INSERT INTO domain VALUES ('Condition', 'Condition', 19), ('Drug', 'Drug', 13);
+
+        CREATE TABLE concept_class (concept_class_id VARCHAR, concept_class_name VARCHAR, concept_class_concept_id INTEGER);
+        INSERT INTO concept_class VALUES ('Clinical Finding', 'Clinical Finding', 44818999), ('Ingredient', 'Ingredient', 44818998);
+
+        CREATE TABLE concept (
+          concept_id INTEGER PRIMARY KEY, concept_name VARCHAR, domain_id VARCHAR, vocabulary_id VARCHAR,
+          concept_class_id VARCHAR, standard_concept VARCHAR, concept_code VARCHAR,
+          valid_start_date DATE, valid_end_date DATE, invalid_reason VARCHAR
+        );
+        INSERT INTO concept VALUES
+          (201826, 'Type 2 diabetes mellitus', 'Condition', 'SNOMED', 'Clinical Finding', 'S', '44054006', DATE '1970-01-01', DATE '2099-12-31', NULL),
+          (320128, 'Essential hypertension', 'Condition', 'SNOMED', 'Clinical Finding', 'S', '59621000', DATE '1970-01-01', DATE '2099-12-31', NULL),
+          (1125315, 'acetaminophen', 'Drug', 'RxNorm', 'Ingredient', 'S', '161', DATE '1970-01-01', DATE '2099-12-31', NULL);
+
+        CREATE TABLE concept_synonym (concept_id INTEGER, concept_synonym_name VARCHAR, language_concept_id INTEGER);
+        INSERT INTO concept_synonym VALUES (201826, 'Adult onset diabetes', 4180186);
+
+        CREATE TABLE concept_relationship (
+          concept_id_1 INTEGER, concept_id_2 INTEGER, relationship_id VARCHAR,
+          valid_start_date DATE, valid_end_date DATE, invalid_reason VARCHAR
+        );
+        INSERT INTO concept_relationship VALUES (201826, 201826, 'Maps to', DATE '1970-01-01', DATE '2099-12-31', NULL);
+
+        CREATE TABLE concept_ancestor (
+          ancestor_concept_id INTEGER, descendant_concept_id INTEGER,
+          min_levels_of_separation INTEGER, max_levels_of_separation INTEGER
+        );
+        INSERT INTO concept_ancestor VALUES (201826, 201826, 0, 0);
+      """)
+      con.close()
+
+      cfg = work / "config.toml"
+      cfg.write_text(f"""
+      [connections.local_cdm]
+      dialect = "duckdb"
+      database_name = "{db_path}"
+
+      [databases.cdm_db]
+      kind = "cdm"
+      connection = "local_cdm"
+
+      [tools.groundworkers]
+      cdm_db = "cdm_db"
+      """, encoding="utf-8")
+      os.chmod(cfg, 0o600)
+
+      env = dict(os.environ, HOME="/nonexistent", OA_CONFIG_PATH=str(cfg))
+      proc = subprocess.run(["groundworkers", "--describe"], env=env, capture_output=True, text=True, check=True)
+      desc = json.loads(proc.stdout)
+      assert desc["config"]["groundworkers"]["cdm_db"] == "cdm_db"
+      assert desc["config"]["groundworkers"]["mcp_host"] == "127.0.0.1"
+
+      app_cfg = build_app_config(config_path=cfg)
+      app = build_application(app_cfg)
+      facts = app.services.vocab.concept_facts([201826])
+      assert 201826 in facts and facts[201826].domain_id == "Condition" and facts[201826].is_standard, facts
+      bundle = app.services.mapping.concept_candidate_bundle("adult onset diabetes", domain="Condition", include_embedding=False)
+      assert "201826" in str(bundle), bundle
+      print("groundworkers --describe and OMOP concept mapping verified:", facts)
+      PY
+    expected_output_contains:
+      - "groundworkers --describe and OMOP concept mapping verified:"
+      - "201826"
