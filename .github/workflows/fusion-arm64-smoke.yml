@@ -1,0 +1,66 @@
+name: Fusion ARM64 smoke test
+on:
+  push:
+    branches: [ci/fusion-arm64-smoke]
+    paths: ['.github/workflows/fusion-arm64-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'neurodesk/neurocontainers' && (github.ref == 'refs/heads/ci/fusion-arm64-smoke' || github.ref == 'refs/heads/main')
+    runs-on: ibm-arm-runners
+    timeout-minutes: 25
+    steps:
+      - name: Verify native Linux ARM64
+        shell: bash
+        run: |
+          set -eu
+          uname -sm
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -sm)" = 'Linux aarch64'
+          df -h "$RUNNER_TEMP"
+      - name: Verify Docker daemon and Buildx
+        shell: bash
+        run: |
+          set -eu
+          docker version
+          test "$(docker version --format '{{.Server.Arch}}')" = arm64
+          docker buildx version
+          docker info --format '{{.SecurityOptions}}' | grep -q rootless
+          docker buildx inspect --bootstrap
+      - name: Build, load and run a disposable image
+        shell: bash
+        run: |
+          set -eu
+          tag="fusion-smoke:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          work="$(mktemp -d "$RUNNER_TEMP/fusion.XXXXXX")"
+          trap 'docker image rm "$tag" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+          cd "$work"
+          cat > Dockerfile <<'EOF'
+          FROM busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+          RUN test "$(uname -m)" = aarch64
+          CMD ["uname", "-m"]
+          EOF
+          docker buildx build --platform linux/arm64 --load --tag "$tag" .
+          test "$(docker image inspect --format '{{.Architecture}}' "$tag")" = arm64
+          test "$(docker run --rm --network none "$tag")" = aarch64
+          docker save "$tag" -o "$RUNNER_TEMP/smoke.tar"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/setup-apptainer
+      - name: Install Apptainer with the repository's ARM64 action
+        uses: ./.github/actions/setup-apptainer
+        with:
+          apptainer-version: 1.4.3
+      - name: Convert the Docker archive and execute the SIF
+        shell: bash
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          trap 'rm -f smoke.sif smoke.tar' EXIT
+          apptainer build smoke.sif "docker-archive://$RUNNER_TEMP/smoke.tar"
+          arch="$(apptainer exec --cleanenv smoke.sif /bin/uname -m)"
+          echo "Apptainer architecture $arch"
+          test "$arch" = aarch64
