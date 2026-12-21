@@ -81,7 +81,7 @@ jobs:
   verify:
     name: ${{ matrix.container }} | ${{ matrix.architecture }}
     needs: prepare-matrix
-    runs-on: ${{ github.repository == 'neurodesk/neurocontainers' && (matrix.architecture == 'aarch64' && 'blacksmith-8vcpu-ubuntu-2404-arm' || inputs.x86-runner) || (matrix.architecture == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-22.04') }}
+    runs-on: ${{ github.repository == 'neurodesk/neurocontainers' && (matrix.architecture == 'aarch64' && 'ibm-arm-runners' || inputs.x86-runner) || (matrix.architecture == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-22.04') }}
     timeout-minutes: 360
     strategy:
       fail-fast: false
@@ -130,7 +130,7 @@ jobs:
           python -m builder stage "$RECIPE" --recreate --download \
             --architecture "$ARCHITECTURE" --variant "$VARIANT"
       - name: Set up Blacksmith Docker builder
-        if: github.repository == 'neurodesk/neurocontainers' && (matrix.architecture == 'aarch64' || inputs.x86-runner == 'blacksmith-8vcpu-ubuntu-2404')
+        if: github.repository == 'neurodesk/neurocontainers' && matrix.architecture != 'aarch64' && inputs.x86-runner == 'blacksmith-8vcpu-ubuntu-2404'
         uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d # v2.4.0
         with:
           cache-key: recipes-ci-${{ matrix.container }}-${{ matrix.architecture }}
