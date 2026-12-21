@@ -536,6 +536,8 @@ def test_dive_waste_check_is_reported_on_release_pr_without_opening_an_issue() -
     assert "Open issue for Dive wasted space" not in build_workflow
     assert "Analyze image layer waste with Dive" in release_test_workflow
     assert "Dive image layer waste analysis" in release_test_workflow
+    assert "${DOCKER_HOST:-unix:///var/run/docker.sock}" in release_test_workflow
+    assert "${docker_socket#unix://}:/var/run/docker.sock" in release_test_workflow
     assert "dive-status-${{ matrix.release.name }}.txt" in release_test_workflow
     assert "gh issue create" not in release_test_workflow
 
@@ -575,10 +577,7 @@ def test_build_simg_uses_selected_runner_pool() -> None:
     ]
 
     assert "runs-on: ${{ fromJSON(inputs.runner) }}" in build_simg_job
-    assert (
-        "contains(inputs.runner, 'arm') && 'blacksmith-8vcpu-ubuntu-2404-arm' || 'ubuntu-22.04'"
-        not in build_simg_job
-    )
+    assert "contains(inputs.runner, 'arm')" not in build_simg_job
 
 
 def test_build_simg_sets_apptainer_paths_for_non_github_runners() -> None:
@@ -662,7 +661,7 @@ def test_release_tests_select_native_runners_and_keep_artifacts_separate() -> No
     job = workflow["jobs"]["test-containers"]
     assert job["runs-on"] == (
         "${{ matrix.release.architecture == 'aarch64' && "
-        "'blacksmith-8vcpu-ubuntu-2404-arm' || 'neurodesk-arcrunner-release-test' }}"
+        "'ibm-arm-runners' || 'neurodesk-arcrunner-release-test' }}"
     )
     assert job["strategy"]["matrix"]["release"] == (
         "${{ fromJson(needs.detect-changes.outputs.modified-releases) }}"
@@ -726,3 +725,65 @@ def test_release_summary_counts_single_and_multiple_artifact_layouts(tmp_path) -
         assert int(values["passed"]) == (0 if layout == "missing" else 1)
         assert int(values["failed"]) == (0 if layout == "single" else 1)
         assert int(values["wasted_space"]) == (1 if layout == "multiple" else 0)
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job_name"),
+    [
+        ("recipes-ci", "verify"),
+        ("cold-build-validation", "verify"),
+        ("test-setup-apptainer", "native-smoke"),
+    ],
+)
+def test_fusion_arm64_routing_and_fork_fallback(workflow: str, job_name: str) -> None:
+    path = Path(f".github/workflows/{workflow}.yml")
+    job = yaml.safe_load(path.read_text())["jobs"][job_name]
+    routing = job["runs-on"]
+    assert "github.repository == 'neurodesk/neurocontainers'" in routing
+    assert "matrix.architecture == 'aarch64' && 'ibm-arm-runners'" in routing
+    assert "matrix.architecture == 'aarch64' && 'ubuntu-24.04-arm'" in routing
+    for step in job["steps"]:
+        if step.get("uses", "").startswith("useblacksmith/"):
+            assert "matrix.architecture != 'aarch64'" in step["if"]
+
+
+def test_candidate_arm64_has_github_override() -> None:
+    path = Path(".github/workflows/pr-container-candidate.yml")
+    job = yaml.safe_load(path.read_text())["jobs"]["candidate"]
+    assert (
+        "'ci-github-arm') && 'ubuntu-24.04-arm' || 'ibm-arm-runners'" in job["runs-on"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("choice", "expected_x86"),
+    [
+        ("ibm-arm-runners", "blacksmith-8vcpu-ubuntu-2404"),
+        (
+            "neurodesk-syd-arcrunner-neurocontainers",
+            "neurodesk-syd-arcrunner-neurocontainers",
+        ),
+    ],
+)
+def test_manual_build_routes_arm64_to_fusion(
+    tmp_path: Path, choice: str, expected_x86: str
+) -> None:
+    import json
+    import subprocess
+
+    workflow = yaml.safe_load(Path(".github/workflows/manual-build.yml").read_text())
+    steps = workflow["jobs"]["list-apps"]["steps"]
+    select = next(step for step in steps if step.get("id") == "select_runner")
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", "-euc", select["run"]],
+        env={
+            "GITHUB_REPOSITORY": "neurodesk/neurocontainers",
+            "CHOICE": choice,
+            "GITHUB_OUTPUT": str(output),
+        },
+        check=True,
+    )
+    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert json.loads(values["default_runner"]) == expected_x86
+    assert json.loads(values["arm64_runner"]) == "ibm-arm-runners"

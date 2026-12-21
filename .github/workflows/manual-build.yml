@@ -17,7 +17,7 @@ on:
         - "neurodesk-syd-arcrunner-neurocontainers"
         - "neurodesk-qris1-arcrunner-neurocontainers"
         - "blacksmith-8vcpu-ubuntu-2404"
-        - "blacksmith-8vcpu-ubuntu-2404-arm"
+        - "ibm-arm-runners"
         - "ubuntu-22.04"
         - "self-hosted"
         default: "neurodesk-syd-arcrunner-neurocontainers"
@@ -106,7 +106,7 @@ jobs:
           "neurodesk-qris1-arcrunner-neurocontainers")
             runner='"neurodesk-qris1-arcrunner-neurocontainers"'
             ;;
-          "blacksmith-8vcpu-ubuntu-2404"|"blacksmith-8vcpu-ubuntu-2404-arm"|"ubuntu-22.04"|"self-hosted")
+          "blacksmith-8vcpu-ubuntu-2404"|"ibm-arm-runners"|"ubuntu-22.04"|"self-hosted")
             runner="\"$CHOICE\""
             ;;
           *)
@@ -122,12 +122,12 @@ jobs:
         # to the ARC or Blacksmith runner groups.
         if [ "${GITHUB_REPOSITORY}" = "neurodesk/neurocontainers" ]; then
           fallback_x86='"blacksmith-8vcpu-ubuntu-2404"'
-          fallback_arm64='"blacksmith-8vcpu-ubuntu-2404-arm"'
+          fallback_arm64='"ibm-arm-runners"'
         else
           fallback_x86='"ubuntu-22.04"'
           fallback_arm64='"ubuntu-24.04-arm"'
         fi
-        if [[ "$CHOICE" == *"arm"* ]]; then
+        if [[ "$CHOICE" == "ibm-arm-runners" ]]; then
           echo "default_runner=${fallback_x86}" >> "$GITHUB_OUTPUT"
           echo "arm64_runner=${runner}" >> "$GITHUB_OUTPUT"
         else

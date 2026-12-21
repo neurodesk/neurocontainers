@@ -410,8 +410,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Fusion uses the built-in Buildx driver in the pod's rootless daemon.
       - name: Set up Docker Buildx
-        if: ${{ inputs.skip_docker_build != 'true' && !contains(inputs.runner, 'blacksmith') }}
+        if: ${{ inputs.skip_docker_build != 'true' && !contains(inputs.runner, 'blacksmith') && !contains(inputs.runner, 'ibm-arm-runners') }}
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
 
       - name: Set up Blacksmith Docker builder

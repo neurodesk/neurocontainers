@@ -59,7 +59,7 @@ jobs:
   test-containers:
     needs: detect-changes
     if: ${{ github.repository == 'neurodesk/neurocontainers' && (needs.detect-changes.outputs.has-changes == 'true') }}
-    runs-on: ${{ matrix.release.architecture == 'aarch64' && 'blacksmith-8vcpu-ubuntu-2404-arm' || 'neurodesk-arcrunner-release-test' }}
+    runs-on: ${{ matrix.release.architecture == 'aarch64' && 'ibm-arm-runners' || 'neurodesk-arcrunner-release-test' }}
     # The self-hosted pool shares nodes with privileged fork-PR jobs.
     # Only the PR comment step needs a write scope.
     permissions:
@@ -285,8 +285,9 @@ jobs:
             PULL_STATUS=$?
 
             if [ "${PULL_STATUS}" -eq 0 ]; then
+              docker_socket="${DOCKER_HOST:-unix:///var/run/docker.sock}"
               docker run --rm \
-                -v /var/run/docker.sock:/var/run/docker.sock \
+                -v "${docker_socket#unix://}:/var/run/docker.sock" \
                 -v "${PWD}/.github/.dive-ci.yml:/tmp/.dive-ci.yml:ro" \
                 "${DIVE_IMAGE}" \
                 --ci \
