@@ -1,0 +1,12 @@
+{
+  "apps": {
+    "niftyreg 2.1.4": {
+      "version": "20261220",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image registration"
+  ]
+}
