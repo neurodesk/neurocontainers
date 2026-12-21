@@ -85,7 +85,8 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 8
+      # Only the dedicated Fusion ARM64 pool has 30 slots.
+      max-parallel: ${{ github.repository == 'neurodesk/neurocontainers' && inputs.architecture == 'arm64' && 30 || 8 }}
       matrix:
         include: ${{ fromJSON(needs.prepare-matrix.outputs.targets) }}
     env:
