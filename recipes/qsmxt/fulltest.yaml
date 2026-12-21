@@ -1,7 +1,7 @@
 name: qsmxt
-version: "13.2.0"
-upstream_version: "13.2.0"
-qsmxt_source_sha256: "c2c4d779b745e00a5e517a442d93af90617d3cd5068b2ea6c7a9d46a5d929067"
+version: "13.3.0"
+upstream_version: "13.3.0"
+qsmxt_source_sha256: "2fc8386cd740d28782218e48378e4262c703eec0f6092a264b0855a7dc2754ae"
 rust_version: "1.100.1"
 native_build_script_sha256: 960f75a89533ad46268200e76238cf1c53039418e6e9e581cec133b95c607bac
 qsm_core_commit: "13edc2b213b37863151d729d2d00dd37773d266a"
