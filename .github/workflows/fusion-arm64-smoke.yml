@@ -20,6 +20,14 @@ jobs:
           test "$RUNNER_ARCH" = ARM64
           test "$(uname -sm)" = 'Linux aarch64'
           df -h "$RUNNER_TEMP"
+      - name: Check runner isolation and Docker socket layout
+        shell: bash
+        run: |
+          set -eu
+          test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
+          test "$DOCKER_HOST" = unix:///run/arc-docker/docker.sock
+          test -S /run/arc-docker/docker.sock
+          awk 'NR == 1 { print "Host UID for pod root", $2; exit ($2 == 0) }' /proc/self/uid_map
       - name: Verify Docker daemon and Buildx
         shell: bash
         run: |
