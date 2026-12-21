@@ -1,0 +1,50 @@
+name: Fusion native concurrency check
+on:
+  push:
+    branches: [ci/fusion-30-capacity]
+    paths: [.github/workflows/fusion-capacity.yml]
+permissions: {}
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      start: ${{ steps.barrier.outputs.start }}
+    steps:
+      - id: barrier
+        run: echo "start=$(( $(date +%s) + 300 ))" >> "$GITHUB_OUTPUT"
+  build:
+    if: github.repository == 'neurodesk/neurocontainers'
+    needs: prepare
+    runs-on: ibm-arm-runners
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 30
+      matrix:
+        slot: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+    steps:
+      - name: Prepare a native build without registry dependencies
+        run: |
+          test "$(uname -m)" = aarch64
+          docker info --format '{{.Architecture}}'
+          mkdir rootfs
+          for bin in /bin/bash /bin/uname /bin/sleep; do
+            cp --parents "$bin" rootfs
+            ldd "$bin" | awk '/=> \// {print $3} $1 ~ /^\// {print $1}' | xargs -r cp --parents -t rootfs
+          done
+          cat > Dockerfile <<'DOCKER'
+          FROM scratch
+          COPY rootfs /
+          RUN ["/bin/bash", "-ec", "test $(/bin/uname -m) = aarch64 && /bin/sleep 60 && echo ready > /built"]
+          CMD ["/bin/bash", "-ec", "test $(</built) = ready && /bin/uname -m"]
+          DOCKER
+      - name: Wait for a shared start time
+        env:
+          START: ${{ needs.prepare.outputs.start }}
+        run: |
+          delay=$((START - $(date +%s)))
+          if (( delay > 0 )); then sleep "$delay"; fi
+      - name: Build and run a disposable ARM64 image
+        run: |
+          docker buildx build --no-cache --platform linux/arm64 --load -t fusion-check .
+          test "$(docker run --rm --network=none fusion-check)" = aarch64
