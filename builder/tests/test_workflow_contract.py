@@ -787,3 +787,12 @@ def test_manual_build_routes_arm64_to_fusion(
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert json.loads(values["default_runner"]) == expected_x86
     assert json.loads(values["arm64_runner"]) == "ibm-arm-runners"
+
+
+def test_recipes_ci_expands_only_the_fusion_arm64_matrix_limit() -> None:
+    path = Path(".github/workflows/recipes-ci.yml")
+    strategy = yaml.safe_load(path.read_text())["jobs"]["verify"]["strategy"]
+    assert strategy["max-parallel"] == (
+        "${{ github.repository == 'neurodesk/neurocontainers' && "
+        "inputs.architecture == 'arm64' && 30 || 8 }}"
+    )

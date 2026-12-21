@@ -189,6 +189,7 @@ This workflow builds recipes from the selected branch and runs their runtime tes
 - `architecture` accepts `x86_64`, `arm64`, or `all`. The matrix includes each selected recipe's declared architectures and variants.
 - `run-tests` defaults to `true`. Setting it to `false` runs validation, staging, and Docker builds only.
 - `x86-runner` selects the existing ARC or Blacksmith pool in the NeuroDesk repository. ARM64 builds use the Fusion OpenShift ARC pool (`ibm-arm-runners`). Forks use GitHub-hosted runners.
+- ARM64-only dispatches in NeuroDesk allow up to 30 concurrent builds across the shared Fusion pool. Mixed, x86-only and fork matrices keep the eight-job limit.
 
 The `prepare-matrix` job expands the selection with `workflows.recipe_ci`. Each `verify` job installs the builder from the checkout, stages declared downloads, and builds a Docker image. With runtime tests enabled, the job converts that image to a SIF and runs deploy checks plus `recipes/<name>/fulltest.yaml` through `workflows.release_test_runner`. A failed check fails the job. JSON results and diagnostic logs are retained for seven days.
 
