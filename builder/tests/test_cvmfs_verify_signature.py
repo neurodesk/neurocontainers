@@ -296,3 +296,115 @@ def test_verify_release_remote_http_and_cli_exit_codes(tmp_path: Path, monkeypat
         )
         == 2
     )
+
+
+def test_verified_install_publishes_checked_bytes_and_detects_drift(
+    tmp_path, monkeypatch
+):
+    from cvmfs import verify_install as install
+
+    data = b"original bytes"
+    source = tmp_path / "source"
+    original = _populate_signed_release(source, data)
+    statement = source / f"{SIF_FILENAME}.promotion.json"
+    payload = json.loads(statement.read_bytes())
+    payload["predicate"]["candidate"] = {
+        "sif": SIF_FILENAME,
+        "image_name": "demo_1.0.0",
+        "build_date": "20261201",
+        "sif_sha256": hashlib.sha256(data).hexdigest(),
+    }
+    statement.write_text(json.dumps(payload))
+    stub, calls = _write_cosign_stub(tmp_path)
+    monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")
+    monkeypatch.setenv("COSIGN_FAIL_ON", "")
+    directory = tmp_path / RELEASE
+    directory.mkdir()
+    monkeypatch.chdir(directory)
+    sif = directory / SIF_FILENAME
+    staged = tmp_path / "stage"
+    with _serve(source) as url:
+        monkeypatch.setenv("CVMFS_SIGNATURE_SOURCE", url)
+        install.stage(RELEASE, staged, {})
+        payload["predicate"]["candidate"]["sif"] = "other.simg"
+        statement.write_text(json.dumps(payload))
+        with pytest.raises(ValueError, match="Signed candidate"):
+            install.stage(RELEASE, tmp_path / "wrong", {})
+
+    sif.write_bytes(b"altered")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        install.verify_install(RELEASE, sif, staged, {})
+    assert not (directory / install.RECEIPT).exists()
+    assert not (directory / "signatures").exists()
+    with pytest.raises(ValueError, match="Unexpected SIF path"):
+        install.verify_install(RELEASE, original, staged, {})
+
+    sif.write_bytes(data)
+    report = install.verify_install(RELEASE, sif, staged, {})
+    assert report["status"] == "verified"
+    assert len(calls.read_text().splitlines()) == 4
+    sif.unlink()
+    sif.mkdir()
+    assert install.accepted_install(directory, {})
+    for path in staged.iterdir():
+        assert (directory / "signatures" / path.name).read_bytes() == path.read_bytes()
+    receipt = directory / install.RECEIPT
+    receipt.unlink()
+    assert not install.accepted_install(directory, {})
+    receipt.write_text(json.dumps(report))
+    (directory / "signatures" / statement.name).write_bytes(b"{}")
+    assert not install.accepted_install(directory, {})
+
+
+def test_legacy_exceptions_are_exact_and_existing_only_or_content_pinned(
+    tmp_path, monkeypatch
+):
+    from cvmfs import verify_install as install
+
+    directory = tmp_path / RELEASE
+    directory.mkdir()
+    monkeypatch.chdir(directory)
+    monkeypatch.setenv("CVMFS_ALLOW_UNSIGNED_LEGACY", "true")
+    digest = hashlib.sha256(b"old SIF").hexdigest()
+    legacy = tmp_path / "legacy"
+    (directory / SIF_FILENAME).mkdir()
+    legacy.write_text(f"# snapshot\n{RELEASE}\n")
+    policy = install.legacy_policy(legacy)
+    assert install.accepted_install(directory, policy)
+    with pytest.raises(ValueError, match="Existing-only"):
+        install.stage(RELEASE, tmp_path / "existing", policy)
+    with _serve(directory) as url:
+        monkeypatch.setenv("CVMFS_SIGNATURE_SOURCE", url)
+        with pytest.raises(ValueError, match="Missing required"):
+            install.stage("demo_1.0.0_20261202", tmp_path / "new", policy)
+
+    legacy.write_text(f"{RELEASE} {digest}\n")
+    policy = install.legacy_policy(legacy)
+    assert not install.accepted_install(directory, policy)
+    staged = tmp_path / "pinned"
+    install.stage(RELEASE, staged, policy)
+    sif = directory / SIF_FILENAME
+    sif.rmdir()
+    sif.write_bytes(b"replaced")
+    with pytest.raises(ValueError, match="Legacy SIF digest mismatch"):
+        install.verify_install(RELEASE, sif, staged, policy)
+    sif.write_bytes(b"old SIF")
+    report = install.verify_install(RELEASE, sif, staged, policy)
+    assert report["status"] == "legacy-pinned"
+    sif.unlink()
+    sif.mkdir()
+    assert install.accepted_install(directory, policy)
+    assert not install.accepted_install(directory, {})
+    assert not (directory / "signatures").exists()
+
+
+@pytest.mark.parametrize(
+    "entry", ["*", "../x", "demo abc", "demo\ndemo", "demo sha extra"]
+)
+def test_bad_legacy_policy_is_fatal(tmp_path, entry):
+    from cvmfs import verify_install as install
+
+    path = tmp_path / "policy"
+    path.write_text(entry)
+    with pytest.raises(ValueError):
+        install.legacy_policy(path)
