@@ -1,10 +1,14 @@
 name: Prune Nectar registry
 
 # Deletes Nectar Harbor artifacts that the domain catalog no longer serves,
-# freeing the ssdsorg project's storage quota. Dry run by default; the
-# plan is uploaded as an artifact so it can be reviewed before applying.
+# freeing the ssdsorg project's storage quota. Scheduled weekly runs apply
+# deletions automatically (still guarded by MAX_DELETE_FRACTION and the
+# 14-day retention window); manual runs dry-run by default and require the
+# reviewed dry run's plan_hash to apply.
 
 on:
+  schedule:
+    - cron: "37 13 * * 0"
   workflow_dispatch:
     inputs:
       apply:
@@ -53,16 +57,23 @@ jobs:
           python-version: "3.11"
       - name: Plan and prune
         env:
-          APPLY: ${{ inputs.apply }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+          UNREVIEWED: ${{ github.event_name == 'schedule' }}
           PLAN_HASH: ${{ inputs.plan_hash }}
-          MIN_AGE_DAYS: ${{ inputs.min_age_days }}
+          # Scheduled runs have no inputs; a manual 0 must stay 0.
+          MIN_AGE_DAYS: ${{ github.event_name == 'schedule' && 14 || inputs.min_age_days }}
           NECTAR_REGISTRY_USERNAME: ${{ secrets.REGISTRY_RC_NECTAR_ORG_AU_USERNAME }}
           NECTAR_REGISTRY_PASSWORD: ${{ secrets.REGISTRY_RC_NECTAR_ORG_AU_CLI_KEY }}
         run: |
-          set -o pipefail
+          set -euo pipefail
           args=(--catalog-root apps-catalog --min-age-days "${MIN_AGE_DAYS}" --report nectar-prune-plan.json)
           if [ "${APPLY}" = "true" ]; then
-            args+=(--apply --expect-plan "${PLAN_HASH}")
+            args+=(--apply)
+            if [ "${UNREVIEWED}" = "true" ]; then
+              args+=(--allow-unreviewed)
+            else
+              args+=(--expect-plan "${PLAN_HASH}")
+            fi
           fi
           python tools/prune_nectar_registry.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload plan
@@ -71,4 +82,5 @@ jobs:
         with:
           name: nectar-prune-plan
           path: nectar-prune-plan.json
+          retention-days: 30
           if-no-files-found: ignore
