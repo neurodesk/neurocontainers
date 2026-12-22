@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "spinalcordtoolbox_arm64 7.3.0": {
+      "version": "20261222",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "spine"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "spinalcordtoolbox"
+}
