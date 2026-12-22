@@ -371,7 +371,8 @@ def update_module_content(
 
 
 def sanitize_help_text(text: str) -> str:
-    return text.replace("]]", "] ]")
+    """Break up consecutive closing brackets so Lmod 6.6's [[...]] cache stays valid."""
+    return re.sub(r"\](?=\])", "] ", text)
 
 
 def sanitize_module_help_content(content: str) -> str:
