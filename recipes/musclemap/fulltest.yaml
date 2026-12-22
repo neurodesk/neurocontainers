@@ -71,13 +71,18 @@ tests:
       readme = Path("/opt/code/python-ismrmrd-server/OpenReconREADME.md")
       data = json.loads(label.read_text())
       parameters = {parameter["id"]: parameter for parameter in data["parameters"]}
-      assert {"sendoriginal", "segmentopposedphase", "metricsoutput"} <= parameters.keys()
+      assert {"sendoriginal", "segmentopposedphase", "metricsoutput", "metricsmethod"} <= parameters.keys()
+      assert parameters["metricsmethod"]["default"] == "auto"
+      assert {value["id"] for value in parameters["metricsmethod"]["values"]} == {
+          "auto", "dixon", "gmm", "kmeans", "average"
+      }
       assert "metricsregion" not in parameters
       assert "segmentationcolormap" not in parameters
       assert "forearm" in {value["id"] for value in parameters["bodyregion"]["values"]}
       readme_text = readme.read_text()
       assert "whole-body v1.4 record" in readme_text
       assert "plantaris" in readme_text
+      assert "Fat quantification" in readme_text
       print(label)
       PY
 
@@ -190,6 +195,188 @@ tests:
           context="fulltest_smoke",
       )
       print("Musclemap")
+      PY
+
+  - name: OpenRecon Dixon fat quantification
+    description: Run real mm_extract_metrics -m dixon and end-to-end musclemap.process() with stubbed inference.
+    script: |
+      PYTHONPATH=/opt/code/python-ismrmrd-server python - <<'PY'
+      import base64
+      import copy
+      import json
+      import os
+      import tempfile
+      import ismrmrd
+      import musclemap
+      import nibabel as nib
+      import numpy as np
+
+      # 1. Direct upstream mm_extract_metrics -m dixon through wrapper helper.
+      with tempfile.TemporaryDirectory(prefix="mm-dixon-test-", dir="/tmp") as tmpdir:
+          affine = np.diag([2.0, 2.0, 5.0, 1.0])
+          seg = np.zeros((7, 5, 3), dtype=np.int16)
+          fat = np.zeros((7, 5, 3), dtype=np.float32)
+          water = np.zeros((7, 5, 3), dtype=np.float32)
+
+          # Label 1101 (levator scapulae left): 4 homogeneous voxels, Fat=30 Water=70 -> 30.0%
+          seg[1:3, 1:3, 1] = 1101
+          fat[1:3, 1:3, 1] = 30.0
+          water[1:3, 1:3, 1] = 70.0
+
+          # Label 1102 (levator scapulae right): 3 heterogeneous voxels:
+          # (1,3)->25%, (3,1)->75%, (0,0)->0% => voxelwise mean = 33.33% (ratio of sums would be 50%)
+          seg[4, 1, 1] = 1102; fat[4, 1, 1] = 1.0; water[4, 1, 1] = 3.0
+          seg[5, 1, 1] = 1102; fat[5, 1, 1] = 3.0; water[5, 1, 1] = 1.0
+          seg[6, 1, 1] = 1102; fat[6, 1, 1] = 0.0; water[6, 1, 1] = 0.0
+
+          seg_path = os.path.join(tmpdir, "seg.nii.gz")
+          fat_path = os.path.join(tmpdir, "fat.nii.gz")
+          water_path = os.path.join(tmpdir, "water.nii.gz")
+          nib.save(nib.Nifti1Image(seg, affine), seg_path)
+          nib.save(nib.Nifti1Image(fat, affine), fat_path)
+          nib.save(nib.Nifti1Image(water, affine), water_path)
+
+          res = musclemap._run_mm_extract_metrics(
+              method="dixon",
+              region="wholebody",
+              components=None,
+              segmentation_path=seg_path,
+              input_image_path=None,
+              output_dir=os.path.join(tmpdir, "out"),
+              fat_image_path=fat_path,
+              water_image_path=water_path,
+          )
+          by_label = {int(row["Label"]): row for row in res["rows"]}
+          assert abs(float(by_label[1101]["Fat (%)"]) - 30.0) < 0.05, by_label[1101]
+          assert abs(float(by_label[1101]["Volume (ml)"]) - 0.08) < 0.01, by_label[1101]
+          assert "levator scapulae" in by_label[1101]["Anatomy"].lower()
+          assert abs(float(by_label[1102]["Fat (%)"]) - 33.33) < 0.05, by_label[1102]
+
+      # 2. End-to-end musclemap.process() with real ismrmrd/nibabel and stubbed mm_segment.
+      def make_img(token, series_idx, series_uid, sl, val):
+          arr = np.full((1, 1, 6, 8), val, dtype=np.int16)
+          im = ismrmrd.Image.from_array(arr, transpose=False)
+          h = copy.deepcopy(im.getHead())
+          h.image_series_index = series_idx
+          h.image_index = sl + 1
+          h.slice = sl
+          h.measurement_uid = 7
+          h.image_type = ismrmrd.IMTYPE_MAGNITUDE
+          h.matrix_size[0] = 8
+          h.matrix_size[1] = 6
+          h.matrix_size[2] = 1
+          h.field_of_view[0] = 16.0
+          h.field_of_view[1] = 12.0
+          h.field_of_view[2] = 4.0
+          h.position[0] = 0.0
+          h.position[1] = 0.0
+          h.position[2] = float(sl * 4.0)
+          h.read_dir[0] = 1.0; h.read_dir[1] = 0.0; h.read_dir[2] = 0.0
+          h.phase_dir[0] = 0.0; h.phase_dir[1] = 1.0; h.phase_dir[2] = 0.0
+          h.slice_dir[0] = 0.0; h.slice_dir[1] = 0.0; h.slice_dir[2] = 1.0
+          im.setHead(h)
+          series_name = f"t1_vibe_dixon_{token.lower()}"
+          sop_uid = f"{series_uid}.{sl + 1}"
+          minihead = (
+              "<XProtocol>\n{\n"
+              '  <ParamMap."DICOM">\n  {\n'
+              f'    <ParamString."SequenceDescription"> {{ "{series_name}" }}\n'
+              '    <ParamString."ProtocolName"> { "t1_vibe_dixon" }\n'
+              f'    <ParamString."SeriesNumberRangeNameUID"> {{ "{series_name}" }}\n'
+              f'    <ParamString."SeriesInstanceUID"> {{ "{series_uid}" }}\n'
+              f'    <ParamString."SOPInstanceUID"> {{ "{sop_uid}" }}\n'
+              f'    <ParamString."ImageType"> {{ "DERIVED\\\\PRIMARY\\\\DIXON\\\\{token}" }}\n'
+              f'    <ParamArray."ImageTypeValue4"> {{ {{ "{token}" }} }}\n'
+              '    <ParamLong."Actual3DImagePartNumber"> { 0 }\n'
+              '    <ParamLong."Actual3DImaPartNumber"> { 0 }\n'
+              f'    <ParamLong."SliceNo"> {{ {sl} }}\n'
+              f'    <ParamLong."NumberInSeries"> {{ {sl + 1} }}\n'
+              "  }\n"
+              '  <ParamMap."CONTROL">\n  {\n'
+              '    <ParamLong."AnatomicalPartitionNo"> { 0 }\n'
+              f'    <ParamLong."ChronSliceNo"> {{ {sl} }}\n'
+              "  }\n}\n"
+          )
+          meta = ismrmrd.Meta({
+              "ImageType": f"DERIVED\\PRIMARY\\DIXON\\{token}",
+              "DicomImageType": f"DERIVED\\PRIMARY\\DIXON\\{token}",
+              "ImageTypeValue3": "DIXON",
+              "ImageTypeValue4": token,
+              "SeriesDescription": series_name,
+              "SequenceDescription": series_name,
+              "ProtocolName": "t1_vibe_dixon",
+              "SeriesNumberRangeNameUID": series_name,
+              "SeriesInstanceUID": series_uid,
+              "SOPInstanceUID": sop_uid,
+              "IceMiniHead": base64.b64encode(minihead.encode("utf-8")).decode("ascii"),
+          })
+          im.attribute_string = meta.serialize()
+          return im
+
+      class FakeConn:
+          def __init__(self, items):
+              self._items = list(items)
+              self.sent = []
+              self.errors = []
+              self.closed = False
+          def __iter__(self):
+              return iter(self._items)
+          def send_image(self, im):
+              if isinstance(im, (list, tuple)):
+                  self.sent.extend(im)
+              else:
+                  self.sent.append(im)
+          def send_logging(self, level, msg):
+              self.errors.append((level, msg))
+          def send_close(self):
+              self.closed = True
+
+      orig_run_seg = musclemap._run_mm_segment
+      def stub_run_seg(bodyregion, chunksize, spatialoverlap, image_depth, *, input_path=None, output_path=None):
+          src_nii = nib.load(input_path)
+          lbl = np.zeros(src_nii.shape, dtype=np.int16)
+          lbl[2:6, 1:5, :] = 1101
+          nib.save(nib.Nifti1Image(lbl, src_nii.affine, header=src_nii.header), output_path)
+          return output_path
+
+      musclemap._run_mm_segment = stub_run_seg
+      try:
+          opp = [make_img("OPP_PHASE", 1, "1.2.840.7.1", sl, 50) for sl in range(2)]
+          water = [make_img("WATER", 2, "1.2.840.7.2", sl, 75) for sl in range(2)]
+          fat = [make_img("FAT", 3, "1.2.840.7.3", sl, 25) for sl in range(2)]
+          ff = [make_img("FAT_FRAC", 4, "1.2.840.7.4", sl, 250) for sl in range(2)]
+
+          # 2a. Full Dixon stream -> automatic Dixon fat quantification (25.0%).
+          conn = FakeConn(opp + water + fat + ff)
+          musclemap.process(conn, {"parameters": {"sendoriginal": True, "segmentopposedphase": True, "metricsoutput": "all", "metricsmethod": "auto"}}, None)
+          assert conn.closed and not conn.errors, conn.errors
+          metas = [ismrmrd.Meta.deserialize(im.attribute_string) for im in conn.sent]
+          reports = [m for m in metas if m.get("ImageTypeValue4") == "METRICS"]
+          assert len(reports) == 1, metas
+          assert reports[0]["MetricsMethod"] == "dixon"
+          payload = json.loads(reports[0]["ImageComments"].split("MMMETRICS ", 1)[1])
+          assert payload["method"] == "dixon"
+          assert float(payload["sample"][0]["Fat (%)"]) == 25.0
+
+          # 2b. Missing Water in auto mode -> graceful fallback to average with reason.
+          conn_fb = FakeConn(opp + fat)
+          musclemap.process(conn_fb, {"parameters": {"sendoriginal": False, "segmentopposedphase": True, "metricsoutput": "all", "metricsmethod": "auto"}}, None)
+          assert conn_fb.closed and not conn_fb.errors, conn_fb.errors
+          fb_reports = [m for m in (ismrmrd.Meta.deserialize(im.attribute_string) for im in conn_fb.sent) if m.get("ImageTypeValue4") == "METRICS"]
+          assert len(fb_reports) == 1
+          assert fb_reports[0]["MetricsMethod"] == "average"
+          assert fb_reports[0]["MetricsFallbackReason"] == "no_water_companion"
+
+          # 2c. Missing Water in strict dixon mode -> skips metrics, still returns segmentation.
+          conn_strict = FakeConn(opp + fat)
+          musclemap.process(conn_strict, {"parameters": {"sendoriginal": False, "segmentopposedphase": True, "metricsoutput": "all", "metricsmethod": "dixon"}}, None)
+          assert conn_strict.closed and not conn_strict.errors, conn_strict.errors
+          strict_metas = [ismrmrd.Meta.deserialize(im.attribute_string) for im in conn_strict.sent]
+          assert not [m for m in strict_metas if m.get("ImageTypeValue4") == "METRICS"]
+          assert len([m for m in strict_metas if m.get("ImageTypeValue4") == "MUSCLEMAP"]) == 2
+      finally:
+          musclemap._run_mm_segment = orig_run_seg
+      print("OpenRecon Dixon fat quantification verified")
       PY
 
   - name: Helper scripts render help

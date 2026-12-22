@@ -14,6 +14,7 @@ import xml.dom.minidom
 import base64
 import ctypes
 import re
+import tempfile
 import uuid
 import mrdhelper
 import constants
@@ -26,9 +27,48 @@ import subprocess
 debugFolder = "/tmp/share/debug"
 mmSegmentInputPath = "/opt/input.nii.gz"
 mmSegmentOutputPath = "/opt/input_dseg.nii.gz"
+mmSegmentInputFilename = "input.nii.gz"
+mmSegmentOutputFilename = "input_dseg.nii.gz"
 mmMetricsSegmentationPath = "/tmp/musclemap_input_dseg_metrics.nii.gz"
+mmMetricsSegmentationFilename = "musclemap_input_dseg_metrics.nii.gz"
+mmMetricsFatFilename = "musclemap_metrics_fat.nii.gz"
+mmMetricsWaterFilename = "musclemap_metrics_water.nii.gz"
 mmMetricsOutputDir = "/tmp/musclemap_metrics"
 mmMetricsMethod = "average"
+metricsMethodParameterId = "metricsmethod"
+metricsMethodLegacyAliasParameterId = "fatquantification"
+metricsMethodDefault = "auto"
+metricsMethodAliases = {
+    "": metricsMethodDefault,
+    "AUTO": "auto",
+    "AUTOMATIC": "auto",
+    "DIXON": "dixon",
+    "FAT_FRACTION": "dixon",
+    "FATFRACTION": "dixon",
+    "GMM": "gmm",
+    "KMEANS": "kmeans",
+    "K_MEANS": "kmeans",
+    "AVERAGE": "average",
+    "AVG": "average",
+    "INTENSITY": "average",
+}
+metricsClusteringComponents = 3
+companionPositionToleranceMm = 0.1
+companionFovToleranceMm = 0.1
+companionDirectionDotMin = 0.9999
+fatWaterSwapMedianThresholdPct = 50.0
+metricsFallbackReasonDescriptions = {
+    "not_dixon": "non-Dixon input",
+    "no_companions": "no Fat/Water companions",
+    "no_fat_companion": "no Fat companion",
+    "no_water_companion": "no Water companion",
+    "ambiguous_companion": "ambiguous companion volume",
+    "geometry_mismatch": "companion geometry mismatch",
+    "invalid_companion_intensity": "invalid companion intensity",
+    "water_source": "Water contrast unsupported for clustering",
+    "opposed_phase_source": "Opposed-Phase contrast unsupported for clustering",
+    "method_failed": "extraction failed",
+}
 muscleMapWholebodyModelVersionEnv = "MUSCLEMAP_WHOLEBODY_MODEL_VERSION"
 metricsSeriesIndex = 120
 muscleMapDisplayLabel = "Musclemap"
@@ -306,7 +346,7 @@ def process(connection, config, metadata):
                 imageTypeValue4 = inputDecision["image_type_value4"]
                 dixonImageType = inputDecision["dixon_image_type"]
                 itemVolumeKey = _build_image_volume_key(item)
-                itemProcessGroupKey = itemVolumeKey + (dixonImageType or "NON_DIXON",)
+                itemProcessGroupKey = _build_process_group_key(item, tmpMeta, dixonImageType)
                 
                 # Check ISMRMRD image type for magnitude vs phase/complex (data representation).
                 # image_type=0 is not standard, but some generators leave it unset.
@@ -398,6 +438,22 @@ def process(connection, config, metadata):
             if compose_mode == "native"
             else None
         )
+        metricsOutputConfig = _resolve_metrics_output_config(config)
+        dixonCompanionGroups = None
+        if metricsOutputConfig["compute_metrics"]:
+            try:
+                dixonCompanionGroups = _build_dixon_companion_groups(inputImagesForSeriesRegistry)
+                logging.info(
+                    "Built Dixon companion index before segmentation: water_volumes=%d fat_volumes=%d",
+                    len(dixonCompanionGroups.get("WATER") or []),
+                    len(dixonCompanionGroups.get("FAT") or []),
+                )
+            except Exception:
+                logging.warning(
+                    "Failed to build Dixon companion index; continuing without companions:\n%s",
+                    traceback.format_exc(),
+                )
+                dixonCompanionGroups = None
 
         def _suppress_compose_target(images, label):
             if compose_mode == "off":
@@ -478,6 +534,7 @@ def process(connection, config, metadata):
                 metadata,
                 derived_series_allocator=derivedSeriesAllocator,
                 compose_native_ff_carriers=composeNativeFfCarriers,
+                dixon_companion_groups=dixonCompanionGroups,
             )
             derivedOutputImages = _as_image_list(image)
             if derivedOutputImages:
@@ -765,6 +822,505 @@ def _resolve_metrics_output_config(config):
         "metrics_in_comments": metrics_in_comments,
         "metrics_in_minihead": metrics_in_minihead,
         "legacy_compute_metrics_flag": legacy_compute_metrics_flag,
+    }
+
+
+def _normalize_metrics_method(value):
+    raw_value = _first_non_empty_text(value)
+    normalized = re.sub(r"[\s-]+", "_", raw_value.strip().upper())
+    normalized = re.sub(r"_+", "_", normalized).strip("_")
+    method = metricsMethodAliases.get(normalized)
+    if method:
+        return method
+    logging.warning(
+        "Unknown MuscleMap metrics method %s; using default %s",
+        raw_value,
+        metricsMethodDefault,
+    )
+    return metricsMethodDefault
+
+
+def _resolve_metrics_method(config):
+    parameters = _config_parameters(config)
+    if metricsMethodParameterId in parameters:
+        return _normalize_metrics_method(parameters.get(metricsMethodParameterId))
+    if metricsMethodLegacyAliasParameterId in parameters:
+        return _normalize_metrics_method(parameters.get(metricsMethodLegacyAliasParameterId))
+    return metricsMethodDefault
+
+
+def _format_metrics_fallback_reason(reason):
+    reason = _first_non_empty_text(reason)
+    if not reason:
+        return ""
+    return metricsFallbackReasonDescriptions.get(reason, reason.replace("_", " "))
+
+
+def _image_measurement_uid(image):
+    header = image.getHead() if hasattr(image, "getHead") else image
+    return int(getattr(header, "measurement_uid", 0))
+
+
+def _build_process_group_key(image, meta_obj, dixon_image_type):
+    minihead_text = _decode_ice_minihead(meta_obj)
+    source_identity = _resolve_source_series_identity(meta_obj, minihead_text)
+    return (
+        _image_measurement_uid(image),
+        source_identity["series_instance_uid"],
+        *_build_image_volume_key(image),
+        dixon_image_type or "NON_DIXON",
+    )
+
+
+def _extract_frame_of_reference_uid(meta_obj, minihead_text=None):
+    if meta_obj is None:
+        return ""
+    if minihead_text is None:
+        minihead_text = _decode_ice_minihead(meta_obj)
+    return _first_non_empty_text(
+        _get_meta_text(meta_obj, "FrameOfReferenceUID"),
+        _extract_minihead_string_value(minihead_text, "FrameOfReferenceUID"),
+    )
+
+
+def _non_dixon_image_type_tokens(meta_obj, minihead_text=None):
+    if meta_obj is None:
+        return frozenset()
+    if minihead_text is None:
+        minihead_text = _decode_ice_minihead(meta_obj)
+    candidate_groups = [
+        _extract_dicom_image_type_values(meta_obj)[3:],
+        meta_obj.get("ImageTypeValue4"),
+        _extract_minihead_array_tokens(minihead_text, "ImageTypeValue4"),
+    ]
+    tokens = set()
+    for group in candidate_groups:
+        for text in _meta_text_values(group):
+            normalized = _normalize_dixon_token_text(text)
+            if not normalized:
+                continue
+            if normalized in dixonImageTypeAliases or normalized in dixonDerivedNonAnatomicalTokenAliases:
+                continue
+            tokens.add(normalized)
+    return frozenset(tokens)
+
+
+def _dixon_companion_role(image, meta_obj=None):
+    if not _is_magnitude_image(image):
+        return ""
+    if meta_obj is None:
+        try:
+            meta_obj = ismrmrd.Meta.deserialize(image.attribute_string)
+        except Exception:
+            return ""
+    if _is_dixon_derived_non_anatomical_image(meta_obj):
+        return ""
+    minihead_text = _decode_ice_minihead(meta_obj)
+    dicom_values = _extract_dicom_image_type_values(meta_obj)
+    candidate_groups = [
+        dicom_values[3:],
+        meta_obj.get("ImageTypeValue4"),
+        _extract_minihead_array_tokens(minihead_text, "ImageTypeValue4"),
+    ]
+    matched_types = set()
+    for group in candidate_groups:
+        for text in _meta_text_values(group):
+            normalized = _normalize_dixon_token_text(text)
+            canonical = dixonImageTypeAliases.get(normalized)
+            if canonical:
+                matched_types.add(canonical)
+    if len(matched_types) != 1:
+        return ""
+    role = next(iter(matched_types))
+    return role if role in ("WATER", "FAT") else ""
+
+
+def _build_dixon_companion_groups(images):
+    grouped = {"WATER": {}, "FAT": {}}
+    for image in _as_image_list(images):
+        try:
+            meta_obj = ismrmrd.Meta.deserialize(image.attribute_string)
+        except Exception:
+            continue
+        role = _dixon_companion_role(image, meta_obj=meta_obj)
+        if not role:
+            continue
+        minihead_text = _decode_ice_minihead(meta_obj)
+        source_identity = _resolve_source_series_identity(meta_obj, minihead_text)
+        group_key = (
+            _image_measurement_uid(image),
+            source_identity["series_instance_uid"],
+            *_build_image_volume_key(image),
+        )
+        grouped[role].setdefault(group_key, []).append(image)
+    return {
+        "WATER": list(grouped["WATER"].values()),
+        "FAT": list(grouped["FAT"].values()),
+    }
+
+
+def _extract_single_slice_spatial_shape(image):
+    arr = np.asarray(image.data)
+    if arr.ndim == 2:
+        return (int(arr.shape[0]), int(arr.shape[1]))
+    if arr.ndim == 3 and int(arr.shape[0]) == 1:
+        return (int(arr.shape[1]), int(arr.shape[2]))
+    if arr.ndim == 4 and int(arr.shape[0]) == 1 and int(arr.shape[1]) == 1:
+        return (int(arr.shape[2]), int(arr.shape[3]))
+    return None
+
+
+def _validate_companion_pixel_intensities(ordered_images):
+    for image in ordered_images:
+        arr = np.asarray(image.data)
+        if arr.size == 0 or not np.all(np.isfinite(arr)):
+            return False, "invalid_companion_intensity"
+        if float(np.min(arr)) < 0.0:
+            return False, "invalid_companion_intensity"
+    return True, ""
+
+
+def _order_companion_to_segmentation(
+    seg_headers,
+    seg_images,
+    seg_meta,
+    companion_images,
+):
+    if not seg_headers or not companion_images:
+        return None, "empty_volume"
+    if len(companion_images) != len(seg_headers):
+        return None, "slice_count_mismatch"
+
+    cand_headers = [image.getHead() for image in companion_images]
+    seg_uid = int(getattr(seg_headers[0], "measurement_uid", 0))
+    cand_uids = {int(getattr(header, "measurement_uid", 0)) for header in cand_headers}
+    if len(cand_uids) != 1 or next(iter(cand_uids)) != seg_uid:
+        return None, "measurement_uid_mismatch"
+
+    for field_name in ("average", "phase", "repetition"):
+        seg_val = int(getattr(seg_headers[0], field_name, 0))
+        if any(int(getattr(header, field_name, 0)) != seg_val for header in cand_headers):
+            return None, f"{field_name}_mismatch"
+
+    seg_for_uid = _extract_frame_of_reference_uid(seg_meta[0]) if seg_meta else ""
+    try:
+        cand_meta_0 = ismrmrd.Meta.deserialize(companion_images[0].attribute_string)
+    except Exception:
+        cand_meta_0 = ismrmrd.Meta()
+    cand_for_uid = _extract_frame_of_reference_uid(cand_meta_0)
+    if seg_for_uid and cand_for_uid and seg_for_uid != cand_for_uid:
+        return None, "frame_of_reference_mismatch"
+
+    seg_positions = []
+    cand_positions = []
+    for header in seg_headers:
+        pos = _header_vector(header, "position")
+        if pos.shape != (3,) or not np.all(np.isfinite(pos)):
+            return None, "nonfinite_source_geometry"
+        seg_positions.append(pos)
+    for header in cand_headers:
+        pos = _header_vector(header, "position")
+        if pos.shape != (3,) or not np.all(np.isfinite(pos)):
+            return None, "nonfinite_companion_geometry"
+        cand_positions.append(pos)
+
+    ordered = [None] * len(seg_headers)
+    used_candidate_indices = set()
+    for seg_idx, seg_pos in enumerate(seg_positions):
+        matching_indices = [
+            cand_idx
+            for cand_idx, cand_pos in enumerate(cand_positions)
+            if float(np.linalg.norm(cand_pos - seg_pos)) <= companionPositionToleranceMm
+        ]
+        if len(matching_indices) != 1:
+            return None, "position_mismatch"
+        cand_idx = matching_indices[0]
+        if cand_idx in used_candidate_indices:
+            return None, "duplicate_slice_position"
+        used_candidate_indices.add(cand_idx)
+
+        seg_header = seg_headers[seg_idx]
+        cand_header = cand_headers[cand_idx]
+        seg_shape = _extract_single_slice_spatial_shape(seg_images[seg_idx])
+        cand_shape = _extract_single_slice_spatial_shape(companion_images[cand_idx])
+        if seg_shape is None or cand_shape is None or seg_shape != cand_shape:
+            return None, "pixel_shape_mismatch"
+
+        try:
+            seg_matrix = [int(seg_header.matrix_size[0]), int(seg_header.matrix_size[1])]
+            cand_matrix = [int(cand_header.matrix_size[0]), int(cand_header.matrix_size[1])]
+        except Exception:
+            return None, "matrix_size_mismatch"
+        if seg_matrix != cand_matrix:
+            return None, "matrix_size_mismatch"
+
+        seg_fov = _header_vector(seg_header, "field_of_view")
+        cand_fov = _header_vector(cand_header, "field_of_view")
+        if (
+            seg_fov.size < 2
+            or cand_fov.size < 2
+            or not np.all(np.isfinite(seg_fov[:2]))
+            or not np.all(np.isfinite(cand_fov[:2]))
+            or float(np.max(np.abs(seg_fov[:2] - cand_fov[:2]))) > companionFovToleranceMm
+        ):
+            return None, "fov_mismatch"
+
+        for dir_field in ("read_dir", "phase_dir"):
+            seg_dir = _normalize_vector(_header_vector(seg_header, dir_field))
+            cand_dir = _normalize_vector(_header_vector(cand_header, dir_field))
+            if seg_dir is None or cand_dir is None:
+                return None, f"{dir_field}_mismatch"
+            if float(np.dot(seg_dir, cand_dir)) < companionDirectionDotMin:
+                return None, f"{dir_field}_mismatch"
+
+        seg_slice_dir = _normalize_vector(_header_vector(seg_header, "slice_dir"))
+        cand_slice_dir = _normalize_vector(_header_vector(cand_header, "slice_dir"))
+        if seg_slice_dir is not None and cand_slice_dir is not None:
+            if float(np.dot(seg_slice_dir, cand_slice_dir)) < companionDirectionDotMin:
+                return None, "slice_dir_mismatch"
+
+        ordered[seg_idx] = companion_images[cand_idx]
+
+    intensities_ok, intensity_reason = _validate_companion_pixel_intensities(ordered)
+    if not intensities_ok:
+        return None, intensity_reason
+
+    return ordered, "matched"
+
+
+def _select_companion_volume(
+    role,
+    seg_headers,
+    seg_images,
+    seg_meta,
+    companion_groups,
+):
+    candidates = list((companion_groups or {}).get(role) or [])
+    diagnostics = []
+    passing = []
+    saw_same_acquisition_candidate = False
+    saw_invalid_intensity = False
+
+    for candidate in candidates:
+        first_head = candidate[0].getHead()
+        try:
+            first_meta = ismrmrd.Meta.deserialize(candidate[0].attribute_string)
+        except Exception:
+            first_meta = ismrmrd.Meta()
+        first_minihead = _decode_ice_minihead(first_meta)
+        cand_identity = _resolve_source_series_identity(first_meta, first_minihead)
+        ordered, reason = _order_companion_to_segmentation(
+            seg_headers,
+            seg_images,
+            seg_meta,
+            candidate,
+        )
+        diag_entry = {
+            "role": role,
+            "volume_key": list(_build_image_volume_key(candidate[0])),
+            "measurement_uid": int(getattr(first_head, "measurement_uid", 0)),
+            "series_instance_uid": cand_identity["series_instance_uid"],
+            "slice_count": len(candidate),
+            "status": "accepted" if ordered is not None else "rejected",
+            "reason": reason,
+        }
+        diagnostics.append(diag_entry)
+        if ordered is not None:
+            passing.append(
+                {
+                    "ordered": ordered,
+                    "candidate": candidate,
+                    "meta": first_meta,
+                    "identity": cand_identity,
+                    "series_index": int(getattr(first_head, "image_series_index", 0)),
+                    "non_dixon_tokens": _non_dixon_image_type_tokens(first_meta, first_minihead),
+                }
+            )
+        else:
+            if reason == "invalid_companion_intensity":
+                saw_invalid_intensity = True
+                saw_same_acquisition_candidate = True
+            elif reason not in (
+                "measurement_uid_mismatch",
+                "average_mismatch",
+                "phase_mismatch",
+                "repetition_mismatch",
+            ):
+                saw_same_acquisition_candidate = True
+
+    if len(passing) == 1:
+        return passing[0]["ordered"], "", diagnostics
+
+    if len(passing) > 1:
+        seg_ids = {id(img) for img in seg_images}
+        exact_source_matches = [
+            item for item in passing if {id(img) for img in item["candidate"]} == seg_ids
+        ]
+        if len(exact_source_matches) == 1:
+            return exact_source_matches[0]["ordered"], "", diagnostics
+
+        seg_meta_0 = seg_meta[0] if seg_meta else ismrmrd.Meta()
+        seg_non_dixon_tokens = _non_dixon_image_type_tokens(seg_meta_0)
+        token_matches = [
+            item for item in passing if item["non_dixon_tokens"] == seg_non_dixon_tokens
+        ]
+        if len(token_matches) == 1:
+            return token_matches[0]["ordered"], "", diagnostics
+
+        return None, "ambiguous_companion", diagnostics
+
+    missing_reason = "no_fat_companion" if role == "FAT" else "no_water_companion"
+    if saw_invalid_intensity:
+        return None, "invalid_companion_intensity", diagnostics
+    if saw_same_acquisition_candidate:
+        return None, "geometry_mismatch", diagnostics
+    return None, missing_reason, diagnostics
+
+
+def _plan_fat_quantification(
+    requested_method,
+    source_dixon_type,
+    is_dixon_source,
+    seg_headers,
+    seg_images,
+    seg_meta,
+    companion_groups,
+):
+    requested = _normalize_metrics_method(requested_method)
+    diagnostics = {"FAT": [], "WATER": []}
+
+    if requested == "average":
+        return {
+            "requested": requested,
+            "method": "average",
+            "components": None,
+            "fat_images": None,
+            "water_images": None,
+            "fallback_reason": "",
+            "diagnostics": diagnostics,
+        }
+
+    if requested in ("gmm", "kmeans"):
+        if source_dixon_type == "WATER":
+            return {
+                "requested": requested,
+                "method": "average",
+                "components": None,
+                "fat_images": None,
+                "water_images": None,
+                "fallback_reason": "water_source",
+                "diagnostics": diagnostics,
+            }
+        if source_dixon_type == "OPPOSED_PHASE":
+            return {
+                "requested": requested,
+                "method": "average",
+                "components": None,
+                "fat_images": None,
+                "water_images": None,
+                "fallback_reason": "opposed_phase_source",
+                "diagnostics": diagnostics,
+            }
+        return {
+            "requested": requested,
+            "method": requested,
+            "components": metricsClusteringComponents,
+            "fat_images": None,
+            "water_images": None,
+            "fallback_reason": "",
+            "diagnostics": diagnostics,
+        }
+
+    # requested in ("auto", "dixon")
+    if requested == "auto" and not is_dixon_source:
+        return {
+            "requested": requested,
+            "method": "average",
+            "components": None,
+            "fat_images": None,
+            "water_images": None,
+            "fallback_reason": "not_dixon",
+            "diagnostics": diagnostics,
+        }
+
+    if not companion_groups:
+        return {
+            "requested": requested,
+            "method": "average" if requested == "auto" else None,
+            "components": None,
+            "fat_images": None,
+            "water_images": None,
+            "fallback_reason": "no_companions",
+            "diagnostics": diagnostics,
+        }
+
+    fat_ordered, fat_reason, fat_diag = _select_companion_volume(
+        "FAT",
+        seg_headers,
+        seg_images,
+        seg_meta,
+        companion_groups,
+    )
+    water_ordered, water_reason, water_diag = _select_companion_volume(
+        "WATER",
+        seg_headers,
+        seg_images,
+        seg_meta,
+        companion_groups,
+    )
+    diagnostics = {"FAT": fat_diag, "WATER": water_diag}
+
+    if fat_ordered is not None and water_ordered is not None:
+        try:
+            fat_meta_0 = ismrmrd.Meta.deserialize(fat_ordered[0].attribute_string)
+            water_meta_0 = ismrmrd.Meta.deserialize(water_ordered[0].attribute_string)
+            fat_tokens = _non_dixon_image_type_tokens(fat_meta_0)
+            water_tokens = _non_dixon_image_type_tokens(water_meta_0)
+            if fat_tokens and water_tokens and fat_tokens != water_tokens:
+                diagnostics["fat_water_filter_mismatch"] = {
+                    "fat_tokens": sorted(fat_tokens),
+                    "water_tokens": sorted(water_tokens),
+                }
+                logging.warning(
+                    "Paired Dixon Fat and Water companions have differing ImageType filter tokens: "
+                    "fat=%s water=%s",
+                    sorted(fat_tokens),
+                    sorted(water_tokens),
+                )
+        except Exception:
+            pass
+        return {
+            "requested": requested,
+            "method": "dixon",
+            "components": None,
+            "fat_images": fat_ordered,
+            "water_images": water_ordered,
+            "fallback_reason": "",
+            "diagnostics": diagnostics,
+        }
+
+    # Pick the most informative failure reason.
+    reasons = [reason for reason in (fat_reason, water_reason) if reason]
+    priority = (
+        "invalid_companion_intensity",
+        "ambiguous_companion",
+        "geometry_mismatch",
+        "no_fat_companion",
+        "no_water_companion",
+    )
+    if set(reasons) == {"no_fat_companion", "no_water_companion"}:
+        fallback_reason = "no_companions"
+    else:
+        fallback_reason = next((r for r in priority if r in reasons), reasons[0] if reasons else "no_companions")
+
+    return {
+        "requested": requested,
+        "method": "average" if requested == "auto" else None,
+        "components": None,
+        "fat_images": None,
+        "water_images": None,
+        "fallback_reason": fallback_reason,
+        "diagnostics": diagnostics,
     }
 
 
@@ -3960,24 +4516,95 @@ def _build_mm_extract_metrics_command(
     segmentation_path,
     input_image_path,
     output_dir,
+    *,
+    fat_image_path=None,
+    water_image_path=None,
 ):
     metrics_cmd = [
         "python",
         "/opt/MuscleMap/scripts/mm_extract_metrics.py",
         "-m", method,
         "-s", segmentation_path,
-        "-i", input_image_path,
+    ]
+    if method == "dixon":
+        if not fat_image_path or not water_image_path:
+            raise ValueError("Dixon metrics require both fat_image_path and water_image_path")
+        metrics_cmd.extend(["-f", fat_image_path, "-w", water_image_path])
+    else:
+        if not input_image_path:
+            raise ValueError(f"Metrics method {method} requires input_image_path")
+        metrics_cmd.extend(["-i", input_image_path])
+
+    metrics_cmd.extend([
         "-o", output_dir,
         "--model_version", _resolve_musclemap_model_version(region),
-    ]
+    ])
     if region:
         metrics_cmd.extend(["-r", region])
-    if method in ("kmeans", "gmm") and components is not None:
+    if method in ("kmeans", "gmm"):
+        if components not in (2, 3):
+            raise ValueError(f"Metrics method {method} requires components in (2, 3), got {components!r}")
         metrics_cmd.extend(["-c", str(components)])
     return metrics_cmd
 
 
-def _run_mm_extract_metrics(method, region, components, segmentation_path, input_image_path, output_dir):
+def _expected_metrics_csv_pattern(method, components=None):
+    if method == "dixon":
+        return "*_dixon_results.csv"
+    if method == "average":
+        return "*_average_results.csv"
+    if method in ("gmm", "kmeans") and components is not None:
+        return f"*_{method}_{components}component_results.csv"
+    return "*_results.csv"
+
+
+def _validate_metrics_csv(method, fieldnames, rows, csv_path):
+    if not rows:
+        raise ValueError(f"mm_extract_metrics results CSV was empty: {csv_path}")
+    lowered_fields = {field.lower().strip() for field in fieldnames}
+    if method in ("dixon", "gmm", "kmeans") and "fat (%)" not in lowered_fields:
+        raise ValueError(
+            f"mm_extract_metrics ({method}) CSV {csv_path} missing required 'Fat (%)' column: {fieldnames}"
+        )
+    if method == "average" and "average intensity" not in lowered_fields:
+        raise ValueError(
+            f"mm_extract_metrics (average) CSV {csv_path} missing required 'Average Intensity' column: {fieldnames}"
+        )
+
+
+def _detect_dixon_fat_water_swap(rows):
+    fat_values = []
+    for row in rows or []:
+        raw_val = None
+        for key, value in row.items():
+            if key and key.lower().strip() == "fat (%)":
+                raw_val = value
+                break
+        if raw_val is None or str(raw_val).strip() == "":
+            continue
+        try:
+            numeric = float(raw_val)
+        except Exception:
+            continue
+        if np.isfinite(numeric):
+            fat_values.append(numeric)
+    if not fat_values:
+        return False, None
+    median_pct = float(np.median(fat_values))
+    return median_pct > fatWaterSwapMedianThresholdPct, median_pct
+
+
+def _run_mm_extract_metrics(
+    method,
+    region,
+    components,
+    segmentation_path,
+    input_image_path,
+    output_dir,
+    *,
+    fat_image_path=None,
+    water_image_path=None,
+):
     if os.path.exists(output_dir):
         shutil.rmtree(output_dir)
     os.makedirs(output_dir, exist_ok=True)
@@ -3989,9 +4616,12 @@ def _run_mm_extract_metrics(method, region, components, segmentation_path, input
         segmentation_path,
         input_image_path,
         output_dir,
+        fat_image_path=fat_image_path,
+        water_image_path=water_image_path,
     )
 
     logging.info("Running command: %s", " ".join(metrics_cmd))
+    start_time = perf_counter()
     metrics_result = subprocess.run(
         metrics_cmd,
         check=True,
@@ -3999,23 +4629,32 @@ def _run_mm_extract_metrics(method, region, components, segmentation_path, input
         text=True,
         cwd=output_dir,
     )
+    elapsed_s = perf_counter() - start_time
     combined_output = "\n".join(
         part for part in (metrics_result.stdout, metrics_result.stderr) if part
     )
     _log_mm_extract_metrics_output(combined_output)
 
-    csv_candidates = sorted(glob.glob(os.path.join(output_dir, "*_results.csv")))
+    pattern = _expected_metrics_csv_pattern(method, components)
+    csv_candidates = sorted(glob.glob(os.path.join(output_dir, pattern)))
     if not csv_candidates:
-        raise FileNotFoundError(f"mm_extract_metrics finished without creating a results CSV in {output_dir}")
+        raise FileNotFoundError(
+            f"mm_extract_metrics ({method}) finished without creating a matching results CSV ({pattern}) in {output_dir}"
+        )
+    if len(csv_candidates) > 1:
+        raise ValueError(
+            f"mm_extract_metrics ({method}) created multiple matching results CSVs in {output_dir}: {csv_candidates}"
+        )
 
-    csv_path = max(csv_candidates, key=os.path.getmtime)
+    csv_path = csv_candidates[0]
     fieldnames, rows = _read_metrics_csv(csv_path)
-    if not rows:
-        raise ValueError(f"mm_extract_metrics results CSV was empty: {csv_path}")
+    _validate_metrics_csv(method, fieldnames, rows, csv_path)
 
     logging.info(
-        "Loaded MuscleMap metrics CSV %s with %d row(s) and columns=%s",
+        "Loaded MuscleMap metrics CSV %s (method=%s, elapsed=%.2fs) with %d row(s) and columns=%s",
         csv_path,
+        method,
+        elapsed_s,
         len(rows),
         fieldnames,
     )
@@ -4026,7 +4665,172 @@ def _run_mm_extract_metrics(method, region, components, segmentation_path, input
         "csv_path": csv_path,
         "fieldnames": fieldnames,
         "rows": rows,
+        "elapsed_s": elapsed_s,
     }
+
+
+def _filter_clustering_segmentation_nifti(
+    segmentation_path,
+    source_image_path,
+    components,
+    output_path,
+):
+    seg_img = nib.load(segmentation_path)
+    src_img = nib.load(source_image_path)
+    seg_arr = np.asarray(seg_img.dataobj).astype(np.int64, copy=True)
+    src_arr = np.asarray(src_img.get_fdata(), dtype=np.float64)
+    if seg_arr.shape != src_arr.shape:
+        return segmentation_path, [], int(np.count_nonzero(np.unique(seg_arr)))
+
+    min_voxels = max(1, int(components))
+    dropped = []
+    remaining = 0
+    for lbl in np.unique(seg_arr):
+        lbl_int = int(lbl)
+        if lbl_int <= 0:
+            continue
+        mask = seg_arr == lbl_int
+        voxel_count = int(np.count_nonzero(mask))
+        vals = src_arr[mask]
+        finite_vals = vals[np.isfinite(vals)]
+        distinct_count = int(np.unique(finite_vals).size)
+        if voxel_count < min_voxels or distinct_count < min_voxels:
+            seg_arr[mask] = 0
+            dropped.append((lbl_int, voxel_count, distinct_count))
+        else:
+            remaining += 1
+
+    if dropped:
+        logging.warning(
+            "Dropping %d label(s) from %d-component clustering mask because they have fewer "
+            "than %d voxels or distinct intensities: %s",
+            len(dropped),
+            min_voxels,
+            min_voxels,
+            ", ".join(f"{lbl} (n={n}, unique={u})" for lbl, n, u in dropped[:20]),
+        )
+        _save_nifti_like(seg_arr, seg_img, output_path, np.int16)
+        return output_path, dropped, remaining
+
+    return segmentation_path, [], remaining
+
+
+def _run_fat_quantification(
+    plan,
+    region,
+    segmentation_path,
+    reference_img,
+    source_image_path,
+    work_dir,
+    expected_seg_shape=None,
+):
+    requested = plan.get("requested", metricsMethodDefault)
+    effective_method = plan.get("method")
+    components = plan.get("components")
+    fallback_reason = plan.get("fallback_reason", "")
+
+    if effective_method is None:
+        logging.warning(
+            "Skipping MuscleMap metrics because requested method=%s could not run (reason=%s)",
+            requested,
+            fallback_reason or "unavailable",
+        )
+        return None
+
+    def _execute_attempt(method_name, attempt_components, attempt_subdir):
+        attempt_dir = os.path.join(work_dir, attempt_subdir)
+        if method_name == "dixon":
+            fat_images = plan.get("fat_images")
+            water_images = plan.get("water_images")
+            if not fat_images or not water_images:
+                raise ValueError("Dixon plan missing aligned fat/water companion images")
+            fat_xyz = _mrd_images_to_nifti_array(fat_images)
+            water_xyz = _mrd_images_to_nifti_array(water_images)
+            ref_shape = tuple(int(v) for v in reference_img.shape[:3])
+            seg_shape = tuple(int(v) for v in expected_seg_shape[:3]) if expected_seg_shape is not None else ref_shape
+            if fat_xyz.shape != seg_shape or water_xyz.shape != seg_shape:
+                raise ValueError(
+                    f"Dixon companion shape mismatch: seg={seg_shape}, fat={fat_xyz.shape}, water={water_xyz.shape}"
+                )
+            fat_path = os.path.join(work_dir, mmMetricsFatFilename)
+            water_path = os.path.join(work_dir, mmMetricsWaterFilename)
+            _save_nifti_like(fat_xyz, reference_img, fat_path, np.float32)
+            _save_nifti_like(water_xyz, reference_img, water_path, np.float32)
+            del fat_xyz, water_xyz
+            return _run_mm_extract_metrics(
+                method="dixon",
+                region=region,
+                components=None,
+                segmentation_path=segmentation_path,
+                input_image_path=None,
+                output_dir=attempt_dir,
+                fat_image_path=fat_path,
+                water_image_path=water_path,
+            )
+        seg_for_run = segmentation_path
+        if method_name in ("gmm", "kmeans") and attempt_components:
+            filtered_path = os.path.join(work_dir, f"clustering_{method_name}_dseg.nii.gz")
+            seg_for_run, _, remaining = _filter_clustering_segmentation_nifti(
+                segmentation_path,
+                source_image_path,
+                attempt_components,
+                filtered_path,
+            )
+            if remaining == 0:
+                raise ValueError(
+                    f"No labels have at least {attempt_components} voxels and distinct intensities for {method_name}"
+                )
+        return _run_mm_extract_metrics(
+            method=method_name,
+            region=region,
+            components=attempt_components,
+            segmentation_path=seg_for_run,
+            input_image_path=source_image_path,
+            output_dir=attempt_dir,
+        )
+
+    result = None
+    try:
+        result = _execute_attempt(effective_method, components, f"metrics_{effective_method}")
+    except subprocess.CalledProcessError as exc:
+        combined_output = "\n".join(part for part in (exc.stdout, exc.stderr) if part)
+        _log_mm_extract_metrics_output(combined_output, logging.warning)
+        if effective_method != "average" and requested != "dixon":
+            logging.warning(
+                "MuscleMap metrics method=%s failed with return code %s; falling back to average metrics",
+                effective_method,
+                exc.returncode,
+            )
+            fallback_reason = "method_failed"
+            result = _execute_attempt("average", None, "metrics_average_fallback")
+        else:
+            raise
+    except Exception as exc:
+        if effective_method != "average" and requested != "dixon":
+            logging.warning(
+                "MuscleMap metrics method=%s failed (%s); falling back to average metrics",
+                effective_method,
+                exc,
+            )
+            fallback_reason = "geometry_mismatch" if "shape mismatch" in str(exc).lower() else "method_failed"
+            result = _execute_attempt("average", None, "metrics_average_fallback")
+        else:
+            raise
+
+    result["requested_method"] = requested
+    result["fallback_reason"] = fallback_reason
+    if result.get("method") == "dixon":
+        swap_suspected, median_pct = _detect_dixon_fat_water_swap(result.get("rows"))
+        result["fat_water_swap_suspected"] = swap_suspected
+        result["median_fat_pct"] = median_pct
+        if swap_suspected:
+            logging.warning(
+                "Dixon median Fat (%%) across segmented muscles is %.2f%% (> %.1f%%); "
+                "possible fat-water swap in source Dixon reconstruction",
+                median_pct,
+                fatWaterSwapMedianThresholdPct,
+            )
+    return result
 
 
 def _metrics_rows(metrics_result):
@@ -4061,11 +4865,13 @@ def _find_metrics_label_field(fieldnames):
 
 def _select_metrics_summary_fields(fieldnames, label_field, max_fields=3):
     preferred_tokens = (
-        "csa",
+        "anatomy",
         "fat",
         "fraction",
         "ff",
+        "csa",
         "volume",
+        "muscle",
         "area",
         "mean",
         "average",
@@ -4087,6 +4893,26 @@ def _select_metrics_summary_fields(fieldnames, label_field, max_fields=3):
             if len(selected) >= max_fields:
                 return selected
     return selected
+
+
+def _format_metrics_method_subtitle(metrics_result):
+    method = _first_non_empty_text(metrics_result.get("method"), mmMetricsMethod)
+    requested = _first_non_empty_text(metrics_result.get("requested_method"))
+    fallback_reason = _first_non_empty_text(metrics_result.get("fallback_reason"))
+    components = metrics_result.get("components")
+    if method == "dixon":
+        text = "dixon (FF = F/(F+W))"
+        if metrics_result.get("fat_water_swap_suspected"):
+            text += " [possible fat-water swap]"
+        return text
+    if method in ("gmm", "kmeans"):
+        if components:
+            return f"{method} ({components} components)"
+        return method
+    if fallback_reason:
+        target = "dixon" if requested in ("", "auto", "dixon") else requested
+        return f"{method} ({target} unavailable: {_format_metrics_fallback_reason(fallback_reason)})"
+    return method
 
 
 def _format_metric_value(value, max_chars=24):
@@ -4121,6 +4947,14 @@ def _format_metrics_comment(metrics_result, max_chars=1000):
         "csv": os.path.basename(metrics_result.get("csv_path", "")),
         "sample": [],
     }
+    fallback_reason = _first_non_empty_text(metrics_result.get("fallback_reason"))
+    requested_method = _first_non_empty_text(metrics_result.get("requested_method"))
+    if fallback_reason:
+        if requested_method:
+            payload["req"] = requested_method
+        payload["why"] = fallback_reason
+    if metrics_result.get("fat_water_swap_suspected"):
+        payload["swap"] = True
 
     for row in rows[:5]:
         entry = {}
@@ -4159,6 +4993,14 @@ def _format_metrics_minihead_value(metrics_result, max_chars=3500):
         f"labels={metrics_result.get('label_scale', '')}",
         f"rows={len(rows)}",
     ]
+    fallback_reason = _first_non_empty_text(metrics_result.get("fallback_reason"))
+    requested_method = _first_non_empty_text(metrics_result.get("requested_method"))
+    if fallback_reason:
+        if requested_method:
+            parts.append(f"req={requested_method}")
+        parts.append(f"why={fallback_reason}")
+    if metrics_result.get("fat_water_swap_suspected"):
+        parts.append("swap=true")
 
     for row in rows:
         label = _format_metric_value(row.get(label_field), 32) if label_field else ""
@@ -4230,6 +5072,59 @@ def _join_image_comment(prefix, metrics_comment, max_chars=1200):
     return text
 
 
+def _mrd_images_to_nifti_array(ordered_images):
+    if not ordered_images:
+        raise ValueError("Cannot build NIfTI array from empty image sequence")
+    stacked = np.stack([img.data for img in ordered_images])
+    if stacked.ndim == 5 and stacked.shape[1] == 1 and stacked.shape[2] == 1:
+        # [img, 1, 1, y, x] -> [x, y, img]
+        return np.asarray(stacked[:, 0, 0, :, :].transpose((2, 1, 0)))
+    if stacked.ndim == 5 and stacked.shape[0] == 1 and stacked.shape[1] == 1:
+        # [1, 1, z, y, x] -> [x, y, z]
+        return np.asarray(stacked[0, 0, :, :, :].transpose((2, 1, 0)))
+    if stacked.ndim == 3:
+        # [img, y, x] -> [x, y, img]
+        return np.asarray(stacked.transpose((2, 1, 0)))
+    if stacked.ndim == 4 and stacked.shape[1] == 1:
+        # [img, 1, y, x] -> [x, y, img]
+        return np.asarray(stacked[:, 0, :, :].transpose((2, 1, 0)))
+
+    data = stacked.transpose((3, 4, 0, 1, 2))
+    data = np.squeeze(data)
+    if data.ndim == 2:
+        return np.asarray(data.T[:, :, None])
+    if data.ndim != 3:
+        raise ValueError(f"Cannot convert stacked MRD array with shape {stacked.shape} to 3D NIfTI")
+    return np.asarray(data.transpose((1, 0, 2)))
+
+
+def _save_nifti_like(array_xyz, reference_img, output_path, dtype):
+    arr = np.asarray(array_xyz)
+    if arr.ndim != 3:
+        raise ValueError(f"Expected 3D XYZ array for NIfTI save, got shape {arr.shape}")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"Cannot save non-finite values to NIfTI {output_path}")
+    target_dtype = np.dtype(dtype)
+    if target_dtype == np.int16:
+        i16 = np.iinfo(np.int16)
+        arr_min = int(np.min(arr))
+        arr_max = int(np.max(arr))
+        if arr_min < i16.min or arr_max > i16.max:
+            raise ValueError(f"NIfTI data range [{arr_min}, {arr_max}] exceeds int16 range")
+    header = reference_img.header.copy()
+    header.set_data_dtype(target_dtype)
+    nifti_img = nib.Nifti1Image(arr.astype(target_dtype, copy=False), reference_img.affine, header=header)
+    try:
+        nifti_img.set_qform(reference_img.get_qform(), code=int(reference_img.header["qform_code"]))
+        nifti_img.set_sform(reference_img.get_sform(), code=int(reference_img.header["sform_code"]))
+    except Exception:
+        nifti_img.set_qform(reference_img.affine, code=1)
+        nifti_img.set_sform(reference_img.affine, code=1)
+    nifti_img.header.set_slope_inter(1.0, 0.0)
+    nib.save(nifti_img, output_path)
+    return output_path
+
+
 def _save_metrics_segmentation_nifti(segmentation_data, reference_img, output_path):
     labels = np.asarray(segmentation_data)
     if labels.ndim == 5 and labels.shape[2] == 1 and labels.shape[3] == 1:
@@ -4246,24 +5141,7 @@ def _save_metrics_segmentation_nifti(segmentation_data, reference_img, output_pa
             raise ValueError(f"Cannot convert segmentation data with shape {labels.shape} to NIfTI")
 
     labels_nifti = labels.transpose((1, 0, 2))
-    i16 = np.iinfo(np.int16)
-    labels_min = int(np.min(labels_nifti))
-    labels_max = int(np.max(labels_nifti))
-    if labels_min < i16.min or labels_max > i16.max:
-        raise ValueError(f"Metrics segmentation labels [{labels_min}, {labels_max}] exceed int16 range")
-
-    header = reference_img.header.copy()
-    header.set_data_dtype(np.int16)
-    metrics_img = nib.Nifti1Image(labels_nifti.astype(np.int16, copy=False), reference_img.affine, header=header)
-    try:
-        metrics_img.set_qform(reference_img.get_qform(), code=int(reference_img.header["qform_code"]))
-        metrics_img.set_sform(reference_img.get_sform(), code=int(reference_img.header["sform_code"]))
-    except Exception:
-        metrics_img.set_qform(reference_img.affine, code=1)
-        metrics_img.set_sform(reference_img.affine, code=1)
-    metrics_img.header.set_slope_inter(1.0, 0.0)
-    nib.save(metrics_img, output_path)
-    return output_path
+    return _save_nifti_like(labels_nifti, reference_img, output_path, np.int16)
 
 
 def _pil_text_size(draw, text, font):
@@ -4300,11 +5178,21 @@ def _build_metrics_column_groups(fieldnames, available_width):
         return []
 
     label_field = _find_metrics_label_field(fieldnames)
+    anatomy_field = next(
+        (
+            field
+            for field in fieldnames
+            if field != label_field and field.lower().strip() == "anatomy"
+        ),
+        "",
+    )
+    pinned_fields = [field for field in (label_field, anatomy_field) if field]
     min_column_width = 96
-    if label_field and len(fieldnames) > 1:
-        other_fields = [field for field in fieldnames if field != label_field]
-        max_other_columns = max(1, int((available_width - 160) // min_column_width))
-        return [[label_field] + group for group in _chunk_list(other_fields, max_other_columns)]
+    if pinned_fields and len(fieldnames) > len(pinned_fields):
+        other_fields = [field for field in fieldnames if field not in pinned_fields]
+        pinned_reserved_width = 160 * len(pinned_fields)
+        max_other_columns = max(1, int((available_width - pinned_reserved_width) // min_column_width))
+        return [pinned_fields + group for group in _chunk_list(other_fields, max_other_columns)]
 
     max_columns = max(1, int(available_width // min_column_width))
     return _chunk_list(fieldnames, max_columns)
@@ -4353,7 +5241,7 @@ def _render_metrics_report_pages(metrics_result, width, height, contrast_label=N
         else "MuscleMap Metrics"
     )
     method_region_parts = [
-        f"Method: {metrics_result.get('method', mmMetricsMethod)}",
+        f"Method: {_format_metrics_method_subtitle(metrics_result)}",
         f"Region: {metrics_result.get('region', '')}",
     ]
     if contrast_label:
@@ -4504,7 +5392,11 @@ def _build_metrics_report_images(
         "WindowCenter": "2040",
         "WindowWidth": "4080",
         "MetricsRows": str(len(rows)),
+        "MetricsMethod": str(metrics_result.get("method", mmMetricsMethod)),
     }
+    fallback_reason = _first_non_empty_text(metrics_result.get("fallback_reason"))
+    if fallback_reason:
+        extra_meta["MetricsFallbackReason"] = fallback_reason
     if source_contrast_label:
         extra_meta["MetricsContrast"] = source_contrast_label
     extra_meta.update(_explicit_header_geometry_meta(report_header))
@@ -4603,13 +5495,24 @@ def _mm_segment_supports_option(*option_names):
     return any(option_name in help_text for option_name in option_names)
 
 
-def _build_mm_segment_command(bodyregion, chunksize, spatialoverlap):
+def _build_mm_segment_command(
+    bodyregion,
+    chunksize,
+    spatialoverlap,
+    *,
+    input_path=None,
+    output_dir=None,
+):
+    resolved_input_path = input_path or mmSegmentInputPath
     command = [
         "mm_segment",
-        "-i", mmSegmentInputPath,
+        "-i", resolved_input_path,
         "-r", bodyregion,
         "--model_version", _resolve_musclemap_model_version(bodyregion),
     ]
+
+    if output_dir and _mm_segment_supports_option("-o", "--output_dir"):
+        command.extend(["-o", output_dir])
 
     if _mm_segment_supports_option("-c", "--chunksize"):
         command.extend(["-c", str(chunksize)])
@@ -4625,7 +5528,18 @@ def _build_mm_segment_command(bodyregion, chunksize, spatialoverlap):
     return command
 
 
-def _run_mm_segment(bodyregion, chunksize, spatialoverlap, image_depth):
+def _run_mm_segment(
+    bodyregion,
+    chunksize,
+    spatialoverlap,
+    image_depth,
+    *,
+    input_path=None,
+    output_path=None,
+):
+    resolved_input_path = input_path or mmSegmentInputPath
+    resolved_output_path = output_path or mmSegmentOutputPath
+    output_dir = os.path.dirname(resolved_output_path) or "/tmp"
     attempt_chunks = [chunksize]
     seen_chunks = set()
 
@@ -4636,25 +5550,29 @@ def _run_mm_segment(bodyregion, chunksize, spatialoverlap, image_depth):
             continue
         seen_chunks.add(chunk_label)
 
-        mm_segment_cmd = _build_mm_segment_command(bodyregion, chunk_label, spatialoverlap)
+        mm_segment_cmd = _build_mm_segment_command(
+            bodyregion,
+            chunk_label,
+            spatialoverlap,
+            input_path=resolved_input_path,
+            output_dir=output_dir,
+        )
 
-        if os.path.exists(mmSegmentOutputPath):
-            os.remove(mmSegmentOutputPath)
+        if os.path.exists(resolved_output_path):
+            os.remove(resolved_output_path)
 
         logging.info("Running command: %s", " ".join(mm_segment_cmd))
 
         try:
-            # Pin cwd so mm_segment's output path resolution is independent of
-            # the container WORKDIR. Upstream writes "<input>_dseg.nii.gz"
-            # relative to cwd when the input is supplied; without this the
-            # segmentation would land in whatever directory the server was
-            # launched from (e.g. /opt/spinalcordtoolbox-6.5/).
+            # Pin cwd and -o so mm_segment's output path resolution is
+            # independent of the container WORKDIR and safe when /opt is
+            # read-only.
             mm_segment_result = subprocess.run(
                 mm_segment_cmd,
                 check=True,
                 capture_output=True,
                 text=True,
-                cwd=os.path.dirname(mmSegmentOutputPath) or "/opt",
+                cwd=output_dir,
             )
         except subprocess.CalledProcessError as exc:
             combined_output = "\n".join(
@@ -4691,11 +5609,11 @@ def _run_mm_segment(bodyregion, chunksize, spatialoverlap, image_depth):
         )
         _log_mm_segment_output(combined_output)
 
-        if not os.path.exists(mmSegmentOutputPath):
+        if not os.path.exists(resolved_output_path):
             raise FileNotFoundError(
-                f"mm_segment finished without creating the expected output: {mmSegmentOutputPath}"
+                f"mm_segment finished without creating the expected output: {resolved_output_path}"
             )
-        return mmSegmentOutputPath
+        return resolved_output_path
 
     raise RuntimeError("mm_segment did not complete successfully")
 
@@ -4777,7 +5695,11 @@ def _build_native_ff_compose_images(
         meta_obj = _copy_meta(ismrmrd.Meta.deserialize(carrier.attribute_string))
         if "LUTFileName" in meta_obj:
             del meta_obj["LUTFileName"]
-        _patch_native_ff_compose_display_identity(meta_obj, display_identity)
+        _patch_native_ff_compose_display_identity(
+            meta_obj,
+            display_identity,
+            metrics_text=metrics_text,
+        )
         _set_meta_scalar(meta_obj, composeNativeFfMarkerMetaKey, 1)
         meta_obj["Keep_image_geometry"] = 1
         if image_comment:
@@ -4791,35 +5713,40 @@ def _build_native_ff_compose_images(
     return images
 
 
-def _patch_native_ff_compose_display_identity(meta_obj, display_identity):
-    if not display_identity:
+def _patch_native_ff_compose_display_identity(meta_obj, display_identity, metrics_text=None):
+    if not display_identity and not metrics_text:
         return
 
-    series_description = _first_non_empty_text(
-        display_identity.get("series_description"),
-        muscleMapDisplayLabel,
-    )
-    sequence_description = _first_non_empty_text(
-        display_identity.get("sequence_description"),
-        series_description,
-    )
-    sequence_description_additional = _first_non_empty_text(
-        display_identity.get("sequence_description_additional"),
-    )
-    series_grouping = _first_non_empty_text(
-        display_identity.get("grouping"),
-        series_description,
-    )
+    series_description = ""
+    sequence_description = ""
+    sequence_description_additional = ""
+    series_grouping = ""
+    if display_identity:
+        series_description = _first_non_empty_text(
+            display_identity.get("series_description"),
+            muscleMapDisplayLabel,
+        )
+        sequence_description = _first_non_empty_text(
+            display_identity.get("sequence_description"),
+            series_description,
+        )
+        sequence_description_additional = _first_non_empty_text(
+            display_identity.get("sequence_description_additional"),
+        )
+        series_grouping = _first_non_empty_text(
+            display_identity.get("grouping"),
+            series_description,
+        )
 
-    for key, value in (
-        ("SeriesDescription", series_description),
-        ("SequenceDescription", sequence_description),
-        ("ProtocolName", sequence_description),
-        ("SeriesNumberRangeNameUID", series_grouping),
-        ("SequenceDescriptionAdditional", sequence_description_additional),
-    ):
-        if value:
-            meta_obj[key] = value
+        for key, value in (
+            ("SeriesDescription", series_description),
+            ("SequenceDescription", sequence_description),
+            ("ProtocolName", sequence_description),
+            ("SeriesNumberRangeNameUID", series_grouping),
+            ("SequenceDescriptionAdditional", sequence_description_additional),
+        ):
+            if value:
+                meta_obj[key] = value
 
     minihead_text = _decode_ice_minihead(meta_obj)
     if not minihead_text:
@@ -4842,6 +5769,14 @@ def _patch_native_ff_compose_display_identity(meta_obj, display_identity):
         )
         changed = changed or did_change
 
+    if metrics_text:
+        minihead_text, did_change = _replace_or_append_minihead_string_param(
+            minihead_text,
+            "MuscleMapMetrics",
+            metrics_text,
+        )
+        changed = changed or did_change
+
     if changed:
         meta_obj["IceMiniHead"] = _encode_ice_minihead(minihead_text)
 
@@ -4853,14 +5788,43 @@ def process_image(
     metadata,
     derived_series_allocator=None,
     compose_native_ff_carriers=None,
+    dixon_companion_groups=None,
 ):
     if len(imgGroup) == 0:
         return []
+    with tempfile.TemporaryDirectory(prefix="musclemap-", dir="/tmp") as work_dir:
+        return _process_image_in_workspace(
+            imgGroup,
+            connection,
+            config,
+            metadata,
+            work_dir=work_dir,
+            derived_series_allocator=derived_series_allocator,
+            compose_native_ff_carriers=compose_native_ff_carriers,
+            dixon_companion_groups=dixon_companion_groups,
+        )
+
+
+def _process_image_in_workspace(
+    imgGroup,
+    connection,
+    config,
+    metadata,
+    *,
+    work_dir,
+    derived_series_allocator=None,
+    compose_native_ff_carriers=None,
+    dixon_companion_groups=None,
+):
     if derived_series_allocator is None:
         logging.warning(
             "No connection-level series allocator supplied; building fallback allocator from this image group only"
         )
         derived_series_allocator = _build_connection_series_allocator(imgGroup)
+
+    segment_input_path = os.path.join(work_dir, mmSegmentInputFilename)
+    segment_output_path = os.path.join(work_dir, mmSegmentOutputFilename)
+    metrics_segmentation_target_path = os.path.join(work_dir, mmMetricsSegmentationFilename)
 
     segmentation_colormap = _as_config_bool(
         mrdhelper.get_json_config_param(config, 'segmentationcolormap', default=False, type='bool')
@@ -4878,15 +5842,16 @@ def process_image(
     metrics_burn_series = metrics_output_config["metrics_burn_series"]
     metrics_in_comments = metrics_output_config["metrics_in_comments"]
     metrics_in_minihead = metrics_output_config["metrics_in_minihead"]
+    requested_metrics_method = _resolve_metrics_method(config)
     logging.info(
-        "MuscleMap metrics config: mode=%s computemetrics=%s legacy_flag=%s burnseries=%s comments=%s minihead=%s method=%s",
+        "MuscleMap metrics config: mode=%s computemetrics=%s legacy_flag=%s burnseries=%s comments=%s minihead=%s requested_method=%s",
         metrics_output_config["mode"],
         compute_metrics,
         metrics_output_config["legacy_compute_metrics_flag"],
         metrics_burn_series,
         metrics_in_comments,
         metrics_in_minihead,
-        mmMetricsMethod,
+        requested_metrics_method,
     )
 
     # Determine the source image type (e.g. "Water", "Fat", "In_Phase", …)
@@ -4895,6 +5860,17 @@ def process_image(
     source_volume_key = _build_image_volume_key(imgGroup[0])
     source_minihead = _decode_ice_minihead(_first_meta)
     _source_type_value = _resolve_source_dixon_image_type_token(_first_meta, source_minihead)
+    source_dixon_type = _canonical_dixon_image_type(_source_type_value)
+    source_image_type_value3 = _first_non_empty_text(
+        _get_dicom_image_type_value(_first_meta, 2),
+        _get_meta_text(_first_meta, "ImageTypeValue3"),
+        _extract_minihead_string_value(source_minihead, "ImageTypeValue3"),
+    )
+    is_dixon_source = _is_dixon_scan(
+        source_image_type_value3,
+        source_dixon_type,
+        is_dixon_derived_map=_is_dixon_derived_non_anatomical_image(_first_meta),
+    )
     source_contrast_label = _format_dixon_image_label(_source_type_value)
     source_image_label = _build_segmentation_image_label(_source_type_value)
     if not source_minihead:
@@ -4947,8 +5923,7 @@ def process_image(
 
     ordered_img_group = [imgGroup[index] for index in slice_sort_indices]
 
-    # Extract image data into a 5D array of size [img cha z y x]
-    data = np.stack([img.data for img in ordered_img_group])
+    # Extract sorted headers/meta and convert image data to NIfTI [x, y, z]
     head = [unsorted_head[index] for index in slice_sort_indices]
     meta = [unsorted_meta[index] for index in slice_sort_indices]
 
@@ -4999,31 +5974,18 @@ def process_image(
     print("voxelsize:") 
     print(voxelsize)
 
-    crop_size = data.shape
-
-    print("shape before transpose:")
-    print(data.shape)
-
-    # Reformat data to [y x img cha z], i.e. [row col slice ...]
-    data = data.transpose((3, 4, 0, 1, 2))
-
-    print("shape after initial transpose:")
-    print(data.shape)
+    # Convert data to NIfTI [x, y, z] via the shared helper used by companions.
+    data_nifti = _mrd_images_to_nifti_array(ordered_img_group)
+    target_y = int(data_nifti.shape[1])
+    target_x = int(data_nifti.shape[0])
+    crop_size = (len(ordered_img_group), 1, 1, target_y, target_x)
 
     # convert data to nifti using nibabel
     affine = compute_nifti_affine(head[0], voxelsize, slice_axis=slice_axis)
     print("affine matrix:")
     print(affine)
-
-    data = np.squeeze(data)
     print("shape before saving nifti and running mm_segment:")
-    print(data.shape)
-
-    # Transpose from [y, x, z] to NIfTI [x, y, z].
-    if data.ndim == 2:
-        data_nifti = np.asarray(data.T[:, :, None])
-    else:
-        data_nifti = np.asarray(data.transpose((1, 0, 2)))
+    print(data_nifti.shape)
 
     # Store segmentation input as int16 for mm_segment compatibility.
     i16 = np.iinfo(np.int16)
@@ -5070,7 +6032,7 @@ def process_image(
     new_img.set_qform(affine, code=1)
     new_img.set_sform(affine, code=1)
 
-    nib.save(new_img, mmSegmentInputPath)
+    nib.save(new_img, segment_input_path)
     _log_slice_order_checkpoint(
         "nifti_written",
         head,
@@ -5078,7 +6040,7 @@ def process_image(
         input_indices=slice_sort_indices,
         slice_axis=slice_axis,
         extra={
-            "nifti_path": mmSegmentInputPath,
+            "nifti_path": segment_input_path,
             "nifti_shape": list(data_nifti.shape),
             "nifti_dtype": str(data_nifti.dtype),
         },
@@ -5108,16 +6070,18 @@ def process_image(
     DEBUG=False
     if DEBUG:
         logging.info("DEBUG mode: Skipping actual mm_segment execution and creating dummy output.")
-        subprocess.run(f"cp /buildhostdirectory/input_dseg.nii.gz {mmSegmentOutputPath}", shell=True, check=True)
+        subprocess.run(f"cp /buildhostdirectory/input_dseg.nii.gz {segment_output_path}", shell=True, check=True)
     else:
         _run_mm_segment(
             bodyregion=bodyregion,
             chunksize=chunksize,
             spatialoverlap=spatialoverlap,
             image_depth=int(data_nifti.shape[2]),
+            input_path=segment_input_path,
+            output_path=segment_output_path,
         )
 
-    img = nib.load(mmSegmentOutputPath)
+    img = nib.load(segment_output_path)
     _log_slice_order_checkpoint(
         "segmentation_loaded",
         head,
@@ -5125,7 +6089,7 @@ def process_image(
         input_indices=slice_sort_indices,
         slice_axis=slice_axis,
         extra={
-            "segmentation_path": mmSegmentOutputPath,
+            "segmentation_path": segment_output_path,
             "segmentation_shape": list(img.shape),
             "segmentation_dtype": str(img.get_data_dtype()),
         },
@@ -5218,6 +6182,28 @@ def process_image(
 
     if compute_metrics and (metrics_burn_series or metrics_in_comments or metrics_in_minihead):
         try:
+            fat_quant_plan = _plan_fat_quantification(
+                requested_metrics_method,
+                source_dixon_type,
+                is_dixon_source,
+                head,
+                ordered_img_group,
+                meta,
+                dixon_companion_groups,
+            )
+            _log_json_event(
+                "MUSCLEMAP_FAT_QUANT_PAIRING",
+                {
+                    "source_volume_key": list(source_volume_key),
+                    "source_measurement_uid": int(getattr(head[0], "measurement_uid", 0)),
+                    "source_dixon_type": source_dixon_type or "N/A",
+                    "is_dixon_source": bool(is_dixon_source),
+                    "requested_method": fat_quant_plan["requested"],
+                    "effective_method": fat_quant_plan["method"] or "skipped",
+                    "fallback_reason": fat_quant_plan["fallback_reason"] or "",
+                    "diagnostics": fat_quant_plan["diagnostics"],
+                },
+            )
             metrics_segmentation_labels = _metrics_segmentation_labels_for_lookup(
                 data,
                 label_transform,
@@ -5225,27 +6211,37 @@ def process_image(
             metrics_segmentation_path = _save_metrics_segmentation_nifti(
                 metrics_segmentation_labels,
                 new_img,
-                mmMetricsSegmentationPath,
+                metrics_segmentation_target_path,
             )
             metrics_region_for_run = metrics_region
+            expected_seg_shape = (
+                int(metrics_segmentation_labels.shape[1]),
+                int(metrics_segmentation_labels.shape[0]),
+                int(metrics_segmentation_labels.shape[-1]),
+            )
             logging.info(
-                "Running MuscleMap metrics on %s labels saved to %s",
+                "Running MuscleMap metrics (requested=%s, effective=%s, fallback=%s) on %s labels saved to %s",
+                fat_quant_plan["requested"],
+                fat_quant_plan["method"] or "skipped",
+                fat_quant_plan["fallback_reason"] or "none",
                 _metrics_label_scale_name(label_transform),
                 metrics_segmentation_path,
             )
-            metrics_result = _run_mm_extract_metrics(
-                method=mmMetricsMethod,
+            metrics_result = _run_fat_quantification(
+                plan=fat_quant_plan,
                 region=metrics_region_for_run,
-                components=None,
                 segmentation_path=metrics_segmentation_path,
-                input_image_path=mmSegmentInputPath,
-                output_dir=mmMetricsOutputDir,
+                reference_img=new_img,
+                source_image_path=segment_input_path,
+                work_dir=work_dir,
+                expected_seg_shape=expected_seg_shape,
             )
-            metrics_result["region"] = metrics_region
-            metrics_result["label_scale"] = _metrics_label_scale_name(label_transform)
-            metrics_result["output_label_scale"] = "transformed" if label_transform else "native"
-            metrics_comment = _format_metrics_comment(metrics_result)
-            metrics_minihead_text = _format_metrics_minihead_value(metrics_result)
+            if metrics_result is not None:
+                metrics_result["region"] = metrics_region
+                metrics_result["label_scale"] = _metrics_label_scale_name(label_transform)
+                metrics_result["output_label_scale"] = "transformed" if label_transform else "native"
+                metrics_comment = _format_metrics_comment(metrics_result)
+                metrics_minihead_text = _format_metrics_minihead_value(metrics_result)
         except subprocess.CalledProcessError as exc:
             combined_output = "\n".join(
                 part for part in (exc.stdout, exc.stderr) if part
