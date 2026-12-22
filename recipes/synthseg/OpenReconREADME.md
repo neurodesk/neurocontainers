@@ -8,7 +8,7 @@ runs `mri_synthseg` inline on the reconstructed image stream and returns a
 derived label-map series named `<source>_synthseg`.
 
 The container packages `mri_synthseg` and the trained weights published with
-FreeSurfer 8.2.0. The scanner GUI exposes the three MRI networks (SynthSeg 2.0,
+FreeSurfer 8.3.0. The scanner GUI exposes the three MRI networks (SynthSeg 2.0,
 SynthSeg-robust 2.0, SynthSeg 1.0), the cortical parcellation network and the
 automated QC network. Photo-SynthSeg is installed in the container but is not
 offered in the scanner GUI, because it segments 3D-reconstructed dissection
@@ -141,9 +141,8 @@ source-geometry segmentation-header stream with `DataRole = Segmentation`,
 `SequenceDescriptionAdditional = openrecon`, no `SegmentSourceImageHeader`,
 scanner post-processing child-role metadata matching the segmentation
 `image_series_index`, and no `ImageTypeValue3`. `ImageType` is
-`DERIVED\PRIMARY\SEGMENTATION\<product>_seg` with the short product tokens
-`synthseg`, `desikan` and `glasser`, because the scanner truncates `ImageType`
-values longer than 16 characters.
+`DERIVED\PRIMARY\SEGMENTATION\<PRODUCT>_SEG` with the uppercase DICOM CS tokens
+`SYNTHSEG_SEG`, `DESIKAN_SEG` and `GLASSER_SEG` (each at most 16 characters).
 
 Scanner logs include the resolved options on a single
 `OpenRecon SynthSeg options: ...` line, a `SynthSeg label map: ...` line with the
@@ -287,19 +286,22 @@ fast mode, the parcellation network uses a different prediction path from
 standalone segmentation, so these tissue labels can differ from a separate
 run without `--parc`. Omitting `--base-output` retains upstream CLI behavior.
 
-Glasser registration uses the original
-scan and SynthSeg brain mask, explicit Mattes mutual information affine
-registration and coarse deformable registration in ANTsPy. The atlas uses
-nearest-neighbour interpolation onto the exact original grid and is clipped
-to the base SynthSeg cortical grey matter.
-`ssthreads` controls the registration CPU thread count.
-Registration adds processing time. A registration failure logs the exception,
+Glasser registration is contrast-agnostic: it builds a smoothed GM/WM tissue
+volume from the SynthSeg segmentation, aligns the ICBM2009a GM/WM tissue
+reference to it using unmasked rigid, affine and coarse deformable (`SyNOnly`)
+registration in ANTsPy, verifies brain-mask Dice and direct cortical coverage
+before filling, and maps the atlas with nearest-neighbour interpolation onto
+the exact original grid. Labels are constrained strictly to each hemisphere's
+SynthSeg cortical grey matter, and small cortical ribbon gaps (up to 5 mm in
+physical distance) are extrapolated from the nearest same-hemisphere warped
+parcel. `ssthreads` controls the registration CPU thread count. Registration
+adds processing time. A registration or QC-gate failure logs the exception,
 omits Glasser and retains the original and SynthSeg outputs.
 
-These are approximate volumetric parcel boundaries. They are not a replacement
-for individual-subject HCP surface parcellation. Registration and cortical
-clipping may leave gaps or lose small parcels at coarse native resolution.
-Inspect the result before using parcel locations or measurements.
+These are approximate volumetric parcel boundaries, and gap-filled voxels are
+extrapolated from nearby warped parcels. They are not a replacement for
+individual-subject HCP surface parcellation. Inspect the result before using
+parcel locations or measurements.
 
 The matched atlas is Andreas Horn's HCP-MMP1.0 volume in asymmetric ICBM2009a
 space, licensed CC-BY-4.0. See `/opt/glasser/NOTICE.txt` for attribution and

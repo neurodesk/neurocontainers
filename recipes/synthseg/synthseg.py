@@ -55,13 +55,15 @@ OUTPUT_PRODUCTS = LABEL_PRODUCTS + (BRAINQUANT_PRODUCT,)
 BRAINQUANT_MAX_AGE = 120
 SYNTHSEG_SEGMENTATION_LABEL = "synthseg"
 SYNTHSEG_SEGMENTATION_TYPE_TOKEN = SYNTHSEG_SEGMENTATION_LABEL.upper()
-# ImageType values are DICOM CS, at most 16 characters. The scanner truncates
-# longer ones, e.g. synthseg_source_geometry was exported as synthseg_source_.
+# ImageType values are DICOM CS (uppercase letters, digits, space, underscore;
+# at most 16 characters). The scanner truncates longer ones, e.g.
+# synthseg_source_geometry was exported as synthseg_source_.
 SEGMENT_IMAGE_TYPE_PRODUCT_TOKENS = {
-    "synthseg": "synthseg",
-    "desikan": "desikan",
-    "glasser_approx": "glasser",
+    "synthseg": "SYNTHSEG",
+    "desikan": "DESIKAN",
+    "glasser_approx": "GLASSER",
 }
+DERIVED_DROP_META_KEYS = ("LUTFileName",)
 SYNTHSEG_ORIGINAL_LABEL = "original"
 SYNTHSEG_ORIGINAL_TYPE_TOKEN = SYNTHSEG_ORIGINAL_LABEL.upper()
 SYNTHSEG_SCANNER_MIP_IMAGE_TYPE_VALUE3 = "M"
@@ -833,7 +835,7 @@ def _extract_minihead_long_value(minihead_text, name):
         return None
 
     match = re.search(
-        rf'<ParamLong\."{re.escape(name)}">\s*\{{\s*(-?\d*)\s*\}}',
+        rf'<ParamLong\."{re.escape(name)}">\s*\{{(?:\s*<Precision>\s+\d+)?\s*(-?\d*)\s*\}}',
         minihead_text,
     )
     if not match:
@@ -868,13 +870,149 @@ def _sanitize_minihead_param_value(value):
     )
 
 
-def _replace_or_append_minihead_string_param(minihead_text, name, value):
+def _matching_brace_offset(text, open_brace_index):
+    depth = 0
+    in_string = False
+    index = open_brace_index
+    length = len(text)
+    while index < length:
+        ch = text[index]
+        if ch == '"':
+            if in_string and index + 1 < length and text[index + 1] == '"':
+                index += 2
+                continue
+            in_string = not in_string
+        elif not in_string:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return index
+        index += 1
+    return None
+
+
+def _minihead_insertion_span(minihead_text, preferred_map="DICOM"):
+    for pattern in (
+        rf'<ParamMap\."{re.escape(preferred_map)}">\s*\{{',
+        r'<ParamMap\."[^"]*">\s*\{',
+        r"<XProtocol>\s*\{",
+    ):
+        match = re.search(pattern, minihead_text)
+        if match:
+            open_index = match.end() - 1
+            close_index = _matching_brace_offset(minihead_text, open_index)
+            if close_index is not None:
+                return open_index, close_index
+    close_tag = minihead_text.rfind("</XProtocol>")
+    if close_tag != -1:
+        return None, close_tag
+    return None, None
+
+
+def _insert_minihead_param(minihead_text, entry, preferred_map="DICOM", *, indent_all_lines=True):
+    line_ending = "\r\n" if "\r\n" in minihead_text else "\n"
+    open_index, close_index = _minihead_insertion_span(
+        minihead_text,
+        preferred_map=preferred_map,
+    )
+    if close_index is None:
+        return minihead_text.rstrip() + f"{line_ending}{entry.rstrip()}{line_ending}"
+
+    indent = ""
+    if open_index is not None:
+        block = minihead_text[open_index + 1 : close_index]
+        indent_match = re.search(
+            r'^[ \t]*(?=<Param(?:Long|String|Array|Bool|Double)\.)',
+            block,
+            flags=re.MULTILINE,
+        )
+        if indent_match:
+            indent = indent_match.group(0)
+        else:
+            line_start = minihead_text.rfind("\n", 0, open_index) + 1
+            brace_indent = re.match(r"[ \t]*", minihead_text[line_start:open_index])
+            indent = (brace_indent.group(0) if brace_indent else "") + "  "
+
+    stripped_entry = entry.rstrip()
+    if indent_all_lines:
+        indented_entry = line_ending.join(
+            f"{indent}{line}" if line else ""
+            for line in stripped_entry.splitlines()
+        )
+    else:
+        indented_entry = f"{indent}{stripped_entry}"
+
+    insert_at = close_index
+    while insert_at > 0 and minihead_text[insert_at - 1] in (" ", "\t"):
+        insert_at -= 1
+    prefix = minihead_text[:insert_at]
+    if prefix and not prefix.endswith(("\n", "\r")):
+        prefix += line_ending
+    return f"{prefix}{indented_entry}{line_ending}{minihead_text[insert_at:]}"
+
+
+def _minihead_storage_field_specs(slice_index, image_index):
+    return (
+        ("Actual3DImagePartNumber", "DICOM", SCANNER_PARTITION_INDEX),
+        ("NumberInSeries", "DICOM", max(int(image_index), 1)),
+        ("ProtocolSliceNumber", "DICOM", int(slice_index)),
+        ("SliceNo", "DICOM", int(slice_index)),
+        ("AnatomicalPartitionNo", "CONTROL", SCANNER_PARTITION_INDEX),
+        ("AnatomicalSliceNo", "CONTROL", int(slice_index)),
+        ("ChronSliceNo", "CONTROL", max(int(image_index), 1) - 1),
+    )
+
+
+def _replace_or_append_minihead_string_param(
+    minihead_text,
+    name,
+    value,
+    *,
+    preferred_map="DICOM",
+):
     value = _sanitize_minihead_param_value(value)
     if not minihead_text or not value:
         return minihead_text, False
 
     pattern = re.compile(
-        rf'(<ParamString\."{re.escape(name)}">\s*\{{\s*")([^"]*)("\s*\}})'
+        rf'(<ParamString\."{re.escape(name)}">\s*\{{)\s*(?:"(?:""|[^"])*"|[^"\}}]*)\s*(\}})'
+    )
+    matches = list(pattern.finditer(minihead_text))
+    if matches:
+        updated = pattern.sub(
+            lambda match: f'{match.group(1)} "{value}" {match.group(2)}',
+            minihead_text,
+        )
+        return updated, updated != minihead_text
+
+    if re.search(rf'<ParamString\."{re.escape(name)}">', minihead_text):
+        return minihead_text, False
+
+    return (
+        _insert_minihead_param(
+            minihead_text,
+            f'<ParamString."{name}">\t{{ "{value}" }}',
+            preferred_map=preferred_map,
+        ),
+        True,
+    )
+
+
+def _replace_or_append_minihead_long_param(
+    minihead_text,
+    name,
+    value,
+    *,
+    preferred_map="DICOM",
+):
+    if not minihead_text or value is None:
+        return minihead_text, False
+
+    value = str(int(value))
+    pattern = re.compile(
+        rf'(<ParamLong\."{re.escape(name)}">\s*\{{(?:\s*<Precision>\s+\d+)?)\s*(-?\d*)\s*(\}})'
     )
     matches = list(pattern.finditer(minihead_text))
     if matches:
@@ -882,76 +1020,29 @@ def _replace_or_append_minihead_string_param(minihead_text, name, value):
             return minihead_text, False
         return (
             pattern.sub(
-                lambda match: f"{match.group(1)}{value}{match.group(3)}",
+                lambda match: f"{match.group(1)} {value} {match.group(3)}",
                 minihead_text,
             ),
             True,
         )
 
-    appended_param = f'\n<ParamString."{name}">\t{{ "{value}" }}\n'
-    return minihead_text.rstrip() + appended_param, True
-
-
-def _replace_or_append_minihead_long_param(minihead_text, name, value):
-    if not minihead_text or value is None:
+    if re.search(rf'<ParamLong\."{re.escape(name)}">', minihead_text):
         return minihead_text, False
 
-    value = int(value)
-    pattern = re.compile(
-        rf'(<ParamLong\."{re.escape(name)}">\s*\{{\s*)(-?\d*)?(\s*\}})'
+    return (
+        _insert_minihead_param(
+            minihead_text,
+            f'<ParamLong."{name}">\t{{ {value} }}',
+            preferred_map=preferred_map,
+        ),
+        True,
     )
-    matches = list(pattern.finditer(minihead_text))
-    if matches:
-        if all((match.group(2) or "").strip() == str(value) for match in matches):
-            return minihead_text, False
-        return (
-            pattern.sub(
-                lambda match: f"{match.group(1)}{value}{match.group(3)}",
-                minihead_text,
-            ),
-            True,
-        )
-
-    appended_param = f'\n<ParamLong."{name}">\t{{ {value} }}\n'
-    return minihead_text.rstrip() + appended_param, True
 
 
 def _replace_minihead_array_token(minihead_text, name, target_token):
     if not minihead_text or not target_token:
         return minihead_text, False
-
-    block_pattern = re.compile(
-        rf'<ParamArray\."{re.escape(name)}">\s*\{{.*?^\s*\}}',
-        flags=re.DOTALL | re.MULTILINE,
-    )
-    block_match = block_pattern.search(minihead_text)
-    if not block_match:
-        return minihead_text, False
-
-    block_text = block_match.group(0)
-    tokens = [token.strip() for token in re.findall(r'\{\s*"([^"]+)"\s*\}', block_text)]
-    if not tokens:
-        return minihead_text, False
-
-    if tokens == [target_token]:
-        return minihead_text, False
-
-    token_pattern = re.compile(r'\{\s*"[^"]*"\s*\}')
-    token_matches = list(token_pattern.finditer(block_text))
-    if not token_matches:
-        replaced_block = block_text.rstrip()[:-1] + f'\n\t{{ "{target_token}" }}\n}}'
-    else:
-        first_token = token_matches[0]
-        last_token = token_matches[-1]
-        replaced_block = (
-            block_text[:first_token.start()]
-            + f'{{ "{target_token}" }}'
-            + block_text[last_token.end():]
-        )
-    return (
-        minihead_text[:block_match.start()] + replaced_block + minihead_text[block_match.end():],
-        True,
-    )
+    return _replace_or_append_minihead_array_tokens(minihead_text, name, [target_token])
 
 
 def _replace_or_append_minihead_array_token(minihead_text, name, source_token, target_token):
@@ -960,7 +1051,7 @@ def _replace_or_append_minihead_array_token(minihead_text, name, source_token, t
 
 def _remove_minihead_string_param(minihead_text, name):
     pattern = re.compile(
-        rf'^\s*<ParamString\."{re.escape(name)}">\s*\{{\s*"[^"]*"\s*\}}\s*\n?',
+        rf'^[ \t]*<ParamString\."{re.escape(name)}">\s*\{{\s*(?:"[^"]*")?\s*\}}[ \t]*\r?\n?',
         flags=re.MULTILINE,
     )
     updated_text, count = pattern.subn("", minihead_text)
@@ -969,7 +1060,7 @@ def _remove_minihead_string_param(minihead_text, name):
 
 def _remove_minihead_array_param(minihead_text, name):
     pattern = re.compile(
-        rf'^\s*<ParamArray\."{re.escape(name)}">\s*\{{.*?^\s*\}}\s*\n?',
+        rf'^[ \t]*<ParamArray\."{re.escape(name)}">\s*\{{.*?^[ \t]*\}}[ \t]*\r?\n?',
         flags=re.DOTALL | re.MULTILINE,
     )
     updated_text, count = pattern.subn("", minihead_text)
@@ -978,7 +1069,7 @@ def _remove_minihead_array_param(minihead_text, name):
 
 def _remove_minihead_exam_data_role(minihead_text):
     pattern = re.compile(
-        r'^\s*<ParamString\."ExamDataRole">\s*\{\s*".*?</DataRole>"\s*\}\s*\n?',
+        r'^[ \t]*<ParamString\."ExamDataRole">\s*\{\s*".*?</DataRole>"\s*\}[ \t]*\r?\n?',
         flags=re.DOTALL | re.MULTILINE,
     )
     updated_text, count = pattern.subn("", minihead_text)
@@ -1008,57 +1099,70 @@ def _replace_or_append_minihead_array_tokens(minihead_text, name, target_tokens)
         return minihead_text, False
 
     line_ending = "\r\n" if "\r\n" in minihead_text else "\n"
-    block_pattern = re.compile(
-        rf'(<ParamArray\."{re.escape(name)}">\s*\{{)(.*?)(^\s*\}})',
+    token_lines = "".join(f'    {{ "{token}" }}{line_ending}' for token in target_tokens)
+    array_text = (
+        f'<ParamArray."{name}">{line_ending}'
+        f"{{{line_ending}"
+        f"    <DefaultSize> {len(target_tokens)}{line_ending}"
+        f"    <MaxSize> 2147483647{line_ending}"
+        f'    <Default> <ParamString."">{{ }}{line_ending}'
+        f"{token_lines}"
+        f"}}{line_ending}"
+    )
+    pattern = re.compile(
+        rf'^[ \t]*<ParamArray\."{re.escape(name)}">\s*\{{.*?^[ \t]*\}}[ \t]*\r?\n?',
         flags=re.DOTALL | re.MULTILINE,
     )
-    block_match = block_pattern.search(minihead_text)
-    if not block_match:
-        token_lines = "".join(
-            f'{line_ending}\t{{ "{token}" }}' for token in target_tokens
+    matches = list(pattern.finditer(minihead_text))
+    if matches:
+        token_pattern = re.compile(
+            r'^[ \t]*\{\s*"[^"]*"\s*\}[ \t]*(?:\r?\n|$)',
+            flags=re.MULTILINE,
         )
-        appended_param = (
-            f'{line_ending}<ParamArray."{name}">\t{{'
-            f"{token_lines}{line_ending}}}{line_ending}"
-        )
-        return minihead_text.rstrip() + appended_param, True
 
-    block_text = block_match.group(0)
-    tokens = _extract_minihead_array_tokens(block_text, name)
-    if tokens == target_tokens:
-        return minihead_text, False
-
-    token_pattern = re.compile(r'\{\s*"[^"]*"\s*\}')
-    token_matches = list(token_pattern.finditer(block_text))
-    token_lines = "".join(
-        f'{line_ending}\t{{ "{token}" }}' for token in target_tokens
-    )
-    if not token_matches:
-        stripped_block = block_text.rstrip()
-        close_index = stripped_block.rfind("}")
-        if close_index >= 0:
-            replacement_block = (
-                stripped_block[:close_index]
-                + token_lines
-                + line_ending
-                + stripped_block[close_index:]
+        def replace_block(match):
+            block_text = match.group(0)
+            if (
+                "<DefaultSize>" not in block_text
+                or "<MaxSize>" not in block_text
+                or "<Default>" not in block_text
+            ):
+                return array_text
+            block_text = re.sub(
+                r"(<DefaultSize>\s*)\d+",
+                rf"\g<1>{len(target_tokens)}",
+                block_text,
             )
-        else:
-            replacement_block = stripped_block + token_lines
-    else:
-        first_token = token_matches[0]
-        last_token = token_matches[-1]
-        replacement_block = (
-            block_text[:first_token.start()]
-            + token_lines.lstrip(line_ending)
-            + block_text[last_token.end():]
-        )
-    return (
-        minihead_text[:block_match.start()]
-        + replacement_block
-        + minihead_text[block_match.end():],
-        True,
-    )
+            token_matches = list(token_pattern.finditer(block_text))
+            if token_matches:
+                indent_match = re.match(r"^[ \t]*", token_matches[0].group(0))
+                token_indent = indent_match.group(0) if indent_match else "    "
+                replacement_tokens = "".join(
+                    f'{token_indent}{{ "{token}" }}{line_ending}'
+                    for token in target_tokens
+                )
+                return (
+                    block_text[: token_matches[0].start()]
+                    + replacement_tokens
+                    + block_text[token_matches[-1].end() :]
+                )
+
+            close_matches = list(
+                re.finditer(r'^[ \t]*\}[ \t]*$', block_text, flags=re.MULTILINE)
+            )
+            if not close_matches:
+                return array_text
+            close_match = close_matches[-1]
+            return (
+                block_text[: close_match.start()]
+                + token_lines
+                + block_text[close_match.start() :]
+            )
+
+        updated_text = pattern.sub(replace_block, minihead_text)
+        return updated_text, updated_text != minihead_text
+
+    return _insert_minihead_param(minihead_text, array_text, preferred_map="DICOM"), True
 
 
 def _format_exam_data_role_sequential_number(value):
@@ -1222,19 +1326,15 @@ def _patch_ice_minihead(
     changed = changed or did_change
 
     if output_index is not None:
-        for param_name, param_value in (
-            ("Actual3DImagePartNumber", SCANNER_PARTITION_INDEX),
-            ("AnatomicalPartitionNo", SCANNER_PARTITION_INDEX),
-            ("AnatomicalSliceNo", output_index),
-            ("ChronSliceNo", output_index),
-            ("NumberInSeries", output_index + 1),
-            ("ProtocolSliceNumber", output_index),
-            ("SliceNo", output_index),
+        for param_name, map_name, param_value in _minihead_storage_field_specs(
+            output_index,
+            output_index + 1,
         ):
             current_text, did_change = _replace_or_append_minihead_long_param(
                 current_text,
                 param_name,
                 param_value,
+                preferred_map=map_name,
             )
             changed = changed or did_change
 
@@ -1242,9 +1342,9 @@ def _patch_ice_minihead(
 
 
 def _segment_image_type_value4(product, suffix):
-    """ImageTypeValue4 for a label product: ``seg`` for segmentation-header
-    images, ``hdr`` for the source-image-header fallback."""
-    return f"{SEGMENT_IMAGE_TYPE_PRODUCT_TOKENS[product]}_{suffix}"
+    """Uppercase DICOM CS ImageTypeValue4 for a label product: ``SEG`` for
+    segmentation-header images, ``HDR`` for the source-image-header fallback."""
+    return f"{SEGMENT_IMAGE_TYPE_PRODUCT_TOKENS[product]}_{suffix.upper()}"
 
 
 def _source_postprocessing_image_type_identity(source_meta, minihead_text, *, product="synthseg"):
@@ -1319,6 +1419,11 @@ def _patch_source_image_header_ice_minihead(
         changed = changed or did_change
     current_text, did_change = _strip_scanner_write_unsafe_minihead(current_text)
     changed = changed or did_change
+    for key in DERIVED_DROP_META_KEYS:
+        current_text, did_change = _remove_minihead_string_param(current_text, key)
+        changed = changed or did_change
+        current_text, did_change = _remove_minihead_array_param(current_text, key)
+        changed = changed or did_change
     if image_type_value3:
         current_text, did_change = _replace_or_append_minihead_string_param(
             current_text,
@@ -1327,19 +1432,15 @@ def _patch_source_image_header_ice_minihead(
         )
         changed = changed or did_change
 
-    for param_name, param_value in (
-        ("Actual3DImagePartNumber", SCANNER_PARTITION_INDEX),
-        ("AnatomicalPartitionNo", SCANNER_PARTITION_INDEX),
-        ("AnatomicalSliceNo", slice_index),
-        ("ChronSliceNo", max(int(image_index), 1) - 1),
-        ("NumberInSeries", max(int(image_index), 1)),
-        ("ProtocolSliceNumber", slice_index),
-        ("SliceNo", slice_index),
+    for param_name, map_name, param_value in _minihead_storage_field_specs(
+        slice_index,
+        image_index,
     ):
         current_text, did_change = _replace_or_append_minihead_long_param(
             current_text,
             param_name,
             param_value,
+            preferred_map=map_name,
         )
         changed = changed or did_change
 
@@ -1398,19 +1499,15 @@ def _patch_original_passthrough_ice_minihead(
     current_text, did_change = _strip_scanner_write_unsafe_minihead(current_text)
     changed = changed or did_change
 
-    for param_name, param_value in (
-        ("Actual3DImagePartNumber", SCANNER_PARTITION_INDEX),
-        ("AnatomicalPartitionNo", SCANNER_PARTITION_INDEX),
-        ("AnatomicalSliceNo", slice_index),
-        ("ChronSliceNo", max(int(image_index), 1) - 1),
-        ("NumberInSeries", max(int(image_index), 1)),
-        ("ProtocolSliceNumber", slice_index),
-        ("SliceNo", slice_index),
+    for param_name, map_name, param_value in _minihead_storage_field_specs(
+        slice_index,
+        image_index,
     ):
         current_text, did_change = _replace_or_append_minihead_long_param(
             current_text,
             param_name,
             param_value,
+            preferred_map=map_name,
         )
         changed = changed or did_change
 
@@ -1661,7 +1758,7 @@ def _stamp_synthseg_output_image(
     source_image_header_image_type_value3 = None
     output_image_type = f"DERIVED\\PRIMARY\\M\\{output_identity['type_token']}"
     output_dicom_image_type = output_image_type
-    output_image_type_value4 = output_identity["display_token"]
+    output_image_type_value4 = output_identity["type_token"]
     if inherit_source_image_type:
         (
             source_image_type,

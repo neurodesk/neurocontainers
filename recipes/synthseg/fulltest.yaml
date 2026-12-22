@@ -2,7 +2,7 @@
 #
 # SynthSeg is a contrast- and resolution-agnostic brain MRI segmentation tool.
 # This container packages FreeSurfer's mri_synthseg together with the trained
-# weights published in FreeSurfer 8.2.0, plus the OpenRecon MRD wrapper.
+# weights published in FreeSurfer 8.3.0, plus the OpenRecon MRD wrapper.
 #
 # Test data: ds000001/sub-01 (OpenNeuro Balloon Analog Risk-taking Task)
 #   - T1w: 160x192x192, 1x1.33x1.33 mm (3D structural)
@@ -363,19 +363,20 @@ tests:
     expected_output_contains: base tissue and Desikan products verified
 
   - name: Glasser atlas and registration assets
-    description: Check prepared hemisphere IDs, anatomical names and matched template grid.
+    description: Check prepared hemisphere IDs, anatomical names and matched tissue template grid.
     command: |
       python - <<'PY'
       import ants, nibabel as nib, numpy as np
       from pathlib import Path
       root = Path('/opt/glasser')
       atlas = nib.load(root / 'atlas.nii.gz')
-      template = nib.load(root / 'template.nii.gz')
+      tissue = nib.load(root / 'tissue.nii.gz')
       mask = nib.load(root / 'mask.nii.gz')
-      assert atlas.shape == template.shape == mask.shape
-      assert np.allclose(atlas.affine, template.affine)
+      assert atlas.shape == tissue.shape == mask.shape
+      assert np.allclose(atlas.affine, tissue.affine)
       assert np.allclose(atlas.affine, mask.affine)
       assert set(np.unique(atlas.get_fdata())) == set(range(361))
+      assert np.any(tissue.get_fdata() > 0)
       names = (root / 'labels.txt').read_text().splitlines()
       assert len(names) == 361 and names[181].startswith('181 R_')
       assert (root / 'NOTICE.txt').is_file() and (root / 'ICBM-COPYING.txt').is_file()
@@ -400,11 +401,19 @@ tests:
       np.testing.assert_array_equal(source.get_qform(), result.get_qform())
       np.testing.assert_array_equal(source.get_sform(), result.get_sform())
       assert labels.dtype == np.int16 and np.any(labels)
-      assert set(np.unique(labels)).issubset(set(range(361)))
+      present = set(np.unique(labels))
+      assert present.issubset(set(range(361)))
+      assert len(present - {0}) >= 350, f'too few parcels: {len(present - {0})}'
       tissue = np.asarray(nib.load(segmentation).dataobj)
-      cortex = np.isin(tissue, [3, 42]) | ((tissue >= 1000) & (tissue <= 1035)) | ((tissue >= 2000) & (tissue <= 2035))
+      left_cortex = (tissue == 3) | ((tissue >= 1000) & (tissue <= 1035))
+      right_cortex = (tissue == 42) | ((tissue >= 2000) & (tissue <= 2035))
+      cortex = left_cortex | right_cortex
       assert not np.any(labels[~cortex])
-      print('Glasser native registration ok')
+      assert not np.any((labels > 180) & left_cortex)
+      assert not np.any((labels > 0) & (labels <= 180) & right_cortex)
+      coverage = np.count_nonzero(labels[cortex]) / np.count_nonzero(cortex)
+      assert coverage >= 0.95, f'low Glasser coverage: {coverage:.3f}'
+      print(f'Glasser native registration ok: coverage={coverage:.3f} parcels={len(present - {0})}')
       PY
     expected_output_contains: Glasser native registration ok
 

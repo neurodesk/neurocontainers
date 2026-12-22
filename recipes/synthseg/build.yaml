@@ -1,6 +1,6 @@
 name: synthseg
-# Container releases advance independently of the pinned FreeSurfer software
-# and trained weights in upstream_version.
+# Container version tracks the pinned FreeSurfer release in upstream_version;
+# same-version rebuilds advance via build date and OpenRecon openrecon_version.
 version: "8.3.0"
 
 copyright:
@@ -266,7 +266,7 @@ build:
         - unzip -q {{ get_file("glasser_template") }} -d /tmp/glasser-template
         - cp /tmp/glasser-template/COPYING /opt/glasser/ICBM-COPYING.txt
         - cp {{ get_file("glasser_atlas") }} /tmp/glasser-template/glasser.nii.gz
-        - python3 /opt/code/python-ismrmrd-server/glasser.py prepare /tmp/glasser-template/glasser.nii.gz {{ get_file("glasser_names") }} /tmp/glasser-template/mni_icbm152_nlin_asym_09a/mni_icbm152_t1_tal_nlin_asym_09a.nii /tmp/glasser-template/mni_icbm152_nlin_asym_09a/mni_icbm152_t1_tal_nlin_asym_09a_mask.nii /opt/glasser
+        - python3 /opt/code/python-ismrmrd-server/glasser.py prepare /tmp/glasser-template/glasser.nii.gz {{ get_file("glasser_names") }} /tmp/glasser-template/mni_icbm152_nlin_asym_09a/mni_icbm152_gm_tal_nlin_asym_09a.nii /tmp/glasser-template/mni_icbm152_nlin_asym_09a/mni_icbm152_wm_tal_nlin_asym_09a.nii /tmp/glasser-template/mni_icbm152_nlin_asym_09a/mni_icbm152_t1_tal_nlin_asym_09a_mask.nii /opt/glasser
         - rm -rf /tmp/glasser-template
 
     - workdir: /opt
