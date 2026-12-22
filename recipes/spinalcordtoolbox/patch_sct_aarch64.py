@@ -4,7 +4,11 @@ import argparse
 import re
 from pathlib import Path
 
-DROPPED_QT_PACKAGES = frozenset({"pyqt5", "pyqt5-qt5", "pyqt5-sip"})
+# Replaced by conda-forge packages on Linux aarch64:
+# - PyQt5-Qt5==5.15.2 has no aarch64 wheel/sdist on PyPI -> pyqt=5.15.11
+# - onnxruntime==1.21.1 aborts with DefaultLogger/cpuinfo crash when Linux ARM64
+#   CPU sysfs lists are absent (fixed in upstream PR #28230) -> onnxruntime=1.29.0=*_cpu
+CONDA_PROVIDED_PACKAGES = frozenset({"pyqt5", "pyqt5-qt5", "pyqt5-sip", "onnxruntime"})
 
 
 def _normalize_pkg_name(line: str) -> str | None:
@@ -45,11 +49,15 @@ def patch_install_sct(path: Path) -> None:
         if dl_count != 1:
             raise RuntimeError(f"Expected 1 Miniforge download call in {path}, found {dl_count}")
 
-    # Install PyQt5 from conda-forge on aarch64 (PyPI has no aarch64 PyQt5-Qt5 wheel).
+    # Install PyQt5 and CPU onnxruntime (>=1.29, with cpuinfo/DefaultLogger fix)
+    # from conda-forge on Linux aarch64.
     conda_create_pattern = re.compile(
         r'(python/bin/conda create -y -p "\$SCT_DIR/\$PYTHON_DIR/envs/venv_sct" -c conda-forge python=3\.10 libstdcxx-ng libffi xorg-libxinerama)(?!\s+pyqt=)'
     )
-    updated, conda_count = conda_create_pattern.subn(r"\1 pyqt=5.15.11", updated)
+    updated, conda_count = conda_create_pattern.subn(
+        r'\1 pyqt=5.15.11 "onnxruntime=1.29.0=*_cpu"',
+        updated,
+    )
     if conda_count != 1:
         raise RuntimeError(f"Expected 1 Linux conda create command in {path}, found {conda_count}")
 
@@ -62,14 +70,14 @@ def patch_requirements_freeze(path: Path) -> None:
     removed: set[str] = set()
     for line in lines:
         pkg = _normalize_pkg_name(line)
-        if pkg in DROPPED_QT_PACKAGES:
+        if pkg in CONDA_PROVIDED_PACKAGES:
             removed.add(pkg)
             continue
         kept.append(line)
-    missing = DROPPED_QT_PACKAGES - removed
+    missing = CONDA_PROVIDED_PACKAGES - removed
     if missing:
         raise RuntimeError(
-            f"Expected Qt pins {sorted(DROPPED_QT_PACKAGES)} in {path}, missing {sorted(missing)}"
+            f"Expected pins {sorted(CONDA_PROVIDED_PACKAGES)} in {path}, missing {sorted(missing)}"
         )
     path.write_text("".join(kept), encoding="utf-8")
 

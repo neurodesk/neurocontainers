@@ -94,7 +94,17 @@ tests:
       isct_antsApplyTransforms --help >/dev/null
       isct_antsSliceRegularizedRegistration --help >/dev/null
       (isct_ComposeMultiTransform 2>&1 || true) | grep -qi "Usage"
-      sct_testing /opt/spinalcordtoolbox-${install_version}/testing/dependencies/test_ants.py
+      /opt/spinalcordtoolbox-${install_version}/python/envs/venv_sct/bin/python - <<'PY'
+      import importlib.util
+
+      spec = importlib.util.spec_from_file_location(
+          "test_ants",
+          "/opt/spinalcordtoolbox-${install_version}/testing/dependencies/test_ants.py",
+      )
+      module = importlib.util.module_from_spec(spec)
+      spec.loader.exec_module(module)
+      module.test_ants_registration()
+      PY
     expected_exit_code: 0
 
   # ==========================================================================
