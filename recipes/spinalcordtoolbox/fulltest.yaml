@@ -48,7 +48,13 @@ setup:
 tests:
   - name: Installed SCT model profile
     description: Check selected model weights, standard labelling assets, and CPU-only lite dependencies
-    command: /opt/spinalcordtoolbox-${install_version}/python/envs/venv_sct/bin/python /opt/code/python-ismrmrd-server/verify_sct_models.py
+    command: |
+      if [ -f /opt/code/python-ismrmrd-server/verify_sct_models.py ]; then
+        script=/opt/code/python-ismrmrd-server/verify_sct_models.py
+      else
+        script=/opt/spinalcordtoolbox-${install_version}/neurodesk/verify_sct_models.py
+      fi
+      /opt/spinalcordtoolbox-${install_version}/python/envs/venv_sct/bin/python "$script"
     expected_exit_code: 0
 
   # ==========================================================================
@@ -60,6 +66,7 @@ tests:
     expected_output_contains: "${upstream_version}"
 
   - name: OpenRecon GPU declaration matches PyTorch
+    architectures: [x86_64]
     description: Verify the staged OpenRecon label matches the installed PyTorch build
     command: |
       /opt/spinalcordtoolbox-${install_version}/python/envs/venv_sct/bin/python - <<'PY'
@@ -76,6 +83,27 @@ tests:
       assert reconstruction["can_use_gpu"] is has_cuda
       assert reconstruction["min_count_required_gpus"] == (1 if has_cuda else 0)
       assert reconstruction["min_required_gpu_memory"] == (10048 if has_cuda else 0)
+      PY
+    expected_exit_code: 0
+
+  - name: Core SCT C++ binaries available
+    description: Verify ANTs registration/transform helpers execute cleanly
+    command: |
+      set -euo pipefail
+      isct_antsRegistration --version
+      isct_antsApplyTransforms --help >/dev/null
+      isct_antsSliceRegularizedRegistration --help >/dev/null
+      (isct_ComposeMultiTransform 2>&1 || true) | grep -qi "Usage"
+      /opt/spinalcordtoolbox-${install_version}/python/envs/venv_sct/bin/python - <<'PY'
+      import importlib.util
+
+      spec = importlib.util.spec_from_file_location(
+          "test_ants",
+          "/opt/spinalcordtoolbox-${install_version}/testing/dependencies/test_ants.py",
+      )
+      module = importlib.util.module_from_spec(spec)
+      spec.loader.exec_module(module)
+      module.test_ants_registration()
       PY
     expected_exit_code: 0
 
