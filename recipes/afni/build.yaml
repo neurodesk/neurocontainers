@@ -1,6 +1,25 @@
 variables:
   afni_version: "26.3.18"
   afni_sha256: "d1e2405f2b675dea7fb18f7ee07fad640950a0c61f8c6295d1b02eeb19117c5c"
+  afni_arm64_sha256: "0f27c08f2ad78bc21597c00bca65aa8030078963b7f61d028edf9ee8cdbe9dab"
+  afni_binary_file:
+    try:
+      - value: afni_binary
+        condition: arch == "x86_64"
+      - value: afni_binary_arm64
+        condition: arch == "aarch64"
+  r_libs_file:
+    try:
+      - value: linux_ubuntu_24_R_4_3_libs_tgz
+        condition: arch == "x86_64"
+      - value: linux_ubuntu_24_ARM_R_4_3_libs_tgz
+        condition: arch == "aarch64"
+  r_libs_dir:
+    try:
+      - value: linux_ubuntu_24_R-4.3_libs
+        condition: arch == "x86_64"
+      - value: linux_ubuntu_24_ARM_R-4.3_libs
+        condition: arch == "aarch64"
 
 name: afni
 version: "26.3.18"
@@ -14,6 +33,7 @@ copyright:
 
 architectures:
   - x86_64
+  - aarch64
 
 structured_readme:
   description: AFNI (Analysis of Functional NeuroImages) is a leading software suite of C, Python, R programs and shell scripts primarily developed for the analysis and display of anatomical and functional MRI (FMRI) data. It is freely available (both in source code and in precompiled binaries) for research purposes. The software is made to run on virtually any Unix system with X11 and Motif displays. Binary Packages are provided for MacOS and Linux systems including Fedora, Ubuntu (including Ubuntu under the Windows Subsystem for Linux)
@@ -52,6 +72,12 @@ auto_update:
       variable: afni_sha256
       variables:
         afni_version: version
+  - id: afni-binary-arm64
+    dependency: true
+    method: http_digest
+    url: https://afni.nimh.nih.gov/pub/dist/tgz/linux_ubuntu_24_ARM.tgz
+    target:
+      variable: afni_arm64_sha256
 
 build:
   kind: neurodocker
@@ -127,33 +153,36 @@ build:
 
     - run:
         - cp {{ get_file("update_afni_binaries") }} @update.afni.binaries
-        - tcsh @update.afni.binaries -local_package {{ get_file("afni_binary") }} -bindir /usr/local/abin -do_extras
+        - tcsh @update.afni.binaries -local_package {{ get_file(context.afni_binary_file) }} -bindir /usr/local/abin -do_extras
 
     - environment:
         PATH: /usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin:/usr/local/abin:~/.local/bin
         R_LIBS: /usr/local/share/R-4.3
 
     - run:
-        - cp {{ get_file("linux_ubuntu_24_R_4_3_libs_tgz") }} linux_ubuntu_24_R-4.3_libs.tgz
-        - tar -xf linux_ubuntu_24_R-4.3_libs.tgz
-        - mv linux_ubuntu_24_R-4.3_libs /usr/local/share/R-4.3
-        - rm -f linux_ubuntu_24_R-4.3_libs.tgz
+        - cp {{ get_file(context.r_libs_file) }} {{ context.r_libs_dir }}.tgz
+        - tar -xf {{ context.r_libs_dir }}.tgz
+        - mv {{ context.r_libs_dir }} /usr/local/share/R-4.3
+        - rm -f {{ context.r_libs_dir }}.tgz
 
     - run:
         - rPkgsInstall -pkgs ALL
 
     - run:
         - "test \"$(afni -ver | sed -n 's/.*Version AFNI_\\([0-9.]*\\).*/\\1/p')\" = '{{ context.afni_version }}'"
-    - template:
+    - condition: arch == "x86_64"
+      template:
         name: freesurfer
         version: 7.4.1
 
-    - environment:
+    - condition: arch == "x86_64"
+      environment:
         SUBJECTS_DIR: "~/freesurfer-subjects-dir"
 
     - copy: dependencies.R /opt
     - copy: test.tgz /opt/test.tgz
-    - copy: license.txt /opt/freesurfer-7.4.1/license.txt
+    - condition: arch == "x86_64"
+      copy: license.txt /opt/freesurfer-7.4.1/license.txt
     - copy: afni_wrapper.sh /usr/local/sbin/afni
     - copy: python2_shim.sh /usr/local/sbin/python2
 
@@ -194,7 +223,16 @@ files:
 - name: update_afni_binaries
   url: https://afni.nimh.nih.gov/pub/dist/bin/misc/@update.afni.binaries
 - name: linux_ubuntu_24_R_4_3_libs_tgz
+  condition: arch == "x86_64"
   url: https://afni.nimh.nih.gov/pub/dist/tgz/package_libs/linux_ubuntu_24_R-4.3_libs.tgz
+- name: linux_ubuntu_24_ARM_R_4_3_libs_tgz
+  condition: arch == "aarch64"
+  url: https://afni.nimh.nih.gov/pub/dist/tgz/package_libs/linux_ubuntu_24_ARM_R-4.3_libs.tgz
 - name: afni_binary
+  condition: arch == "x86_64"
   url: https://afni.nimh.nih.gov/pub/dist/tgz/linux_ubuntu_24_64.tgz
   sha256: "{{ context.afni_sha256 }}"
+- name: afni_binary_arm64
+  condition: arch == "aarch64"
+  url: https://afni.nimh.nih.gov/pub/dist/tgz/linux_ubuntu_24_ARM.tgz
+  sha256: "{{ context.afni_arm64_sha256 }}"
