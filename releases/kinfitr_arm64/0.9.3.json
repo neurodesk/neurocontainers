@@ -1,0 +1,18 @@
+{
+  "apps": {
+    "kinfitr_arm64 0.9.3": {
+      "version": "20261222",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "molecular imaging",
+    "preclinical imaging",
+    "quantitative imaging",
+    "statistics"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "kinfitr"
+}
