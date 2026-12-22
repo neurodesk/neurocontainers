@@ -1,7 +1,7 @@
 {
   "apps": {
     "synthseg 8.3.0": {
-      "version": "20261217",
+      "version": "20261222",
       "exec": "",
       "apptainer_args": []
     }
