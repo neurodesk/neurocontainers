@@ -85,6 +85,17 @@ def patch_install_sct(path: Path, conda_pins: dict[str, str]) -> None:
     if conda_count != 1:
         raise RuntimeError(f"Expected 1 Linux conda create command in {path}, found {conda_count}")
 
+    # Upstream's `--ignore-installed certifi` passes pip's boolean `-I` flag
+    # globally, causing pip to ignore the conda-forge onnxruntime 1.29.0 and
+    # overwrite it with PyPI onnxruntime 1.23.2 (via ivadomed). certifi is
+    # already pinned in requirements-freeze.txt and absent from the fresh env.
+    pip_ignore_pattern = re.compile(
+        r'(pip install -r "\$REQUIREMENTS_FILE") --ignore-installed certifi'
+    )
+    updated, pip_count = pip_ignore_pattern.subn(r"\1", updated)
+    if pip_count != 1:
+        raise RuntimeError(f"Expected 1 pip --ignore-installed call in {path}, found {pip_count}")
+
     path.write_text(updated, encoding="utf-8")
 
 
