@@ -292,6 +292,7 @@ def test_candidate_promotion_syncs_openrecon_from_verified_manifests() -> None:
     sync_body = promote_workflow.split(sync_step, 1)[1]
     assert "NEURODESK_GITHUB_TOKEN_ISSUE_AUTOMATION" in sync_body
     assert 'select(.architecture == "x86_64")' in sync_body
+    assert "select(.openrecon == true)" in sync_body
     assert 'recipe="$(echo "${manifest}" | jq -r \'.recipe\')"' in sync_body
     assert 'variant="$(echo "${manifest}" | jq -r \'.variant\')"' in sync_body
     assert 'version="$(echo "${manifest}" | jq -r \'.version\')"' in sync_body
@@ -299,6 +300,8 @@ def test_candidate_promotion_syncs_openrecon_from_verified_manifests() -> None:
         '--recipe "${recipe}" --variant "${variant}" --version "${version}"'
         in sync_body
     )
+    assert "needs.finalize.outputs.containers" not in promote_workflow
+    assert "FINALIZED_CONTAINERS" not in promote_workflow
 
 
 def test_candidate_promotion_waits_for_exact_candidate_before_using_arc() -> None:
@@ -345,6 +348,40 @@ def test_candidate_publication_is_parallel_and_only_finalization_is_locked() -> 
     assert "Sync OpenRecon metadata" not in finalize_job
     assert "concurrency:" not in sync_job
     assert "needs: [resolve, finalize]" in sync_job
+    assert "needs.finalize.outputs.has_openrecon == 'true'" in sync_job
+    assert "name: promotion-selection-v1" in finalize_job
+    assert "overwrite: true" in finalize_job
+    assert "name: promotion-selection-v1" in sync_job
+    assert "run-id:" not in sync_job
+
+    report_job = jobs.split("  report_promotion:", 1)[1]
+    assert "name: promotion-selection-v1" in report_job
+    assert "if: needs.finalize.result == 'success'" in report_job
+    assert "run-id:" not in report_job
+
+
+def test_secret_bearing_release_jobs_export_only_scalar_outputs() -> None:
+    allowed = {
+        ("promote-container-candidate.yml", "finalize"): {
+            "finalized_count": "${{ steps.select.outputs.finalized_count }}",
+            "has_openrecon": "${{ steps.select.outputs.has_openrecon }}",
+        },
+    }
+    observed: dict[tuple[str, str], dict[str, object]] = {}
+    for workflow_name in (
+        "promote-container-candidate.yml",
+        "pr-container-candidate.yml",
+        "report-container-candidate.yml",
+    ):
+        data = yaml.safe_load(Path(".github/workflows", workflow_name).read_text())
+        for job_name, job in data.get("jobs", {}).items():
+            serialized = yaml.safe_dump(job)
+            outputs = job.get("outputs")
+            if outputs and (
+                "secrets." in serialized or job.get("secrets") == "inherit"
+            ):
+                observed[(workflow_name, job_name)] = dict(outputs)
+    assert observed == allowed
 
 
 def test_release_paths_dispatch_unchanged_openrecon_recipes() -> None:

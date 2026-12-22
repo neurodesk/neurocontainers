@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tools import sync_openrecon
 
@@ -592,6 +593,42 @@ def test_stock_sync_declines_raw_before_any_external_access(tmp_path, monkeypatc
     target = tmp_path / "target"
     assert sync_openrecon.prepare_recipe(source, target, "demo", "1.0.0") is None
     assert not target.exists()
+
+
+def test_is_openrecon_sync_eligible_matches_stock_sync_rules(tmp_path):
+    source = tmp_path / "source"
+    stock = source / "recipes" / "stock"
+    stock.mkdir(parents=True)
+    (stock / "OpenReconLabel.json").write_text(
+        json.dumps({"name": "stock", "reconstruction": {"injector": "ismrmrd"}})
+    )
+
+    plain = source / "recipes" / "plain"
+    plain.mkdir(parents=True)
+
+    variant_recipe = source / "recipes" / "vtool"
+    variant_recipe.mkdir(parents=True)
+    (variant_recipe / "build.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "name": "vtool",
+                "version": "1.0.0",
+                "architectures": ["x86_64"],
+                "variants": {"lite": {"architectures": ["x86_64"]}},
+            }
+        )
+    )
+    (variant_recipe / "OpenReconLabel.lite.json").write_text(
+        json.dumps({"name": "vtool_lite", "reconstruction": {"injector": "ismrmrd"}})
+    )
+
+    write_research_source(source)
+
+    assert sync_openrecon.is_openrecon_sync_eligible(source, "stock") is True
+    assert sync_openrecon.is_openrecon_sync_eligible(source, "plain") is False
+    assert sync_openrecon.is_openrecon_sync_eligible(source, "vtool") is False
+    assert sync_openrecon.is_openrecon_sync_eligible(source, "vtool", "lite") is True
+    assert sync_openrecon.is_openrecon_sync_eligible(source, "demo") is False
 
 
 def test_explicit_research_staging_preserves_raw_label_and_exact_config(tmp_path):

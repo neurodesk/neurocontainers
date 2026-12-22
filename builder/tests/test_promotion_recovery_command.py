@@ -22,11 +22,27 @@ COMMENT = (
 )
 
 
-def run_report(event, publish, finalize, comment=COMMENT, **overrides):
+def run_report(
+    event,
+    publish,
+    finalize,
+    comment=COMMENT,
+    *,
+    cwd=None,
+    selection=None,
+    raw_selection=None,
+    check=True,
+    **overrides,
+):
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/promote-container-candidate.yml").read_text()
     )
-    script = workflow["jobs"]["report_promotion"]["steps"][0]["with"]["script"]
+    script_step = next(
+        step
+        for step in workflow["jobs"]["report_promotion"]["steps"]
+        if step.get("name") == "Update the existing container lifecycle comment"
+    )
+    script = script_step["with"]["script"]
     harness = r"""
 const input = JSON.parse(process.argv[1]);
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
@@ -58,10 +74,23 @@ const context = {
   repo: {owner: 'neurodesk', repo: 'neurocontainers'},
 };
 (async () => {
-  await new AsyncFunction('github', 'context', 'core', input.script)(github, context, core);
+  await new AsyncFunction('github', 'context', 'core', 'require', input.script)(
+    github, context, core, require
+  );
   process.stdout.write(JSON.stringify(observed));
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
+    if cwd is not None and (selection is not None or raw_selection is not None):
+        selection_dir = Path(cwd) / "promotion-selection"
+        selection_dir.mkdir(parents=True, exist_ok=True)
+        payload = (
+            raw_selection
+            if raw_selection is not None
+            else json.dumps(selection, indent=2)
+        )
+        (selection_dir / "promotion-selection.json").write_text(
+            payload, encoding="utf-8"
+        )
     env = {
         **os.environ,
         "PR_NUMBER": "3769",
@@ -70,7 +99,6 @@ const context = {
         "FINALIZE_RESULT": finalize,
         "SYNC_RESULT": "skipped",
         "SKIP_REASON": "",
-        "FINALIZED_CONTAINERS": "",
         "UNAVAILABLE": "",
         **overrides,
     }
@@ -81,12 +109,15 @@ const context = {
             harness,
             json.dumps({"script": script, "event": event, "comment": comment}),
         ],
+        cwd=cwd,
         env=env,
         capture_output=True,
         text=True,
-        check=True,
+        check=check,
         timeout=10,
     )
+    if not check:
+        return result
     return json.loads(result.stdout)
 
 
@@ -145,3 +176,88 @@ def test_a_refused_republish_keeps_the_finalized_status():
     )
 
     assert "updated" not in observed
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_successful_report_lists_secret_substring_containers_from_selection(
+    tmp_path, event
+):
+    observed = run_report(
+        event,
+        "success",
+        "success",
+        cwd=tmp_path,
+        selection=[
+            {"container": "neurodesktop-lite", "openrecon": False},
+            {"container": "neurodesktop-lite_arm64", "openrecon": False},
+        ],
+        SYNC_RESULT="skipped",
+    )
+
+    assert "promotion finalized" in observed["updated"]
+    assert (
+        "Finalized containers: neurodesktop-lite, neurodesktop-lite_arm64."
+        in observed["updated"]
+    )
+    assert "No containers were finalized" not in observed["updated"]
+
+
+def test_successful_report_marks_explicit_empty_selection_as_superseded(tmp_path):
+    observed = run_report(
+        "push",
+        "success",
+        "success",
+        cwd=tmp_path,
+        selection=[],
+        SYNC_RESULT="skipped",
+    )
+
+    assert (
+        "No containers were finalized. Every staged candidate was superseded."
+        in (observed["updated"])
+    )
+
+
+@pytest.mark.parametrize("comment", [COMMENT, None])
+@pytest.mark.parametrize(
+    "raw_selection",
+    [
+        None,
+        "{not json",
+        "{}",
+        json.dumps([{"container": "../bad", "openrecon": False}]),
+    ],
+)
+def test_successful_report_fails_visibly_on_missing_or_invalid_selection(
+    tmp_path, comment, raw_selection
+):
+    result = run_report(
+        "push",
+        "success",
+        "success",
+        comment=comment,
+        cwd=tmp_path,
+        raw_selection=raw_selection,
+        check=False,
+    )
+
+    assert result.returncode != 0
+
+
+@pytest.mark.parametrize("comment", [COMMENT, None])
+def test_successful_report_rejects_unexpectedly_skipped_openrecon_sync(
+    tmp_path, comment
+):
+    result = run_report(
+        "push",
+        "success",
+        "success",
+        comment=comment,
+        cwd=tmp_path,
+        selection=[{"container": "qsmxt", "openrecon": True}],
+        SYNC_RESULT="skipped",
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "OpenRecon sync was unexpectedly skipped" in result.stderr

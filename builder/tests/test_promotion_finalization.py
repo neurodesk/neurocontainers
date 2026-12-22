@@ -30,6 +30,7 @@ def staged(tmp_path, monkeypatch):
     root = tmp_path / "repo"
     root.mkdir()
     monkeypatch.setattr(release, "REPO_ROOT", root)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     git = release.run_git
     git("init", "-b", "main")
     git("config", "user.name", "test")
@@ -58,6 +59,9 @@ def staged(tmp_path, monkeypatch):
             )
         )
         (directory / "adapter.py").write_text("originals_before_failure = True\n")
+        (directory / "OpenReconLabel.json").write_text(
+            json.dumps({"name": name, "reconstruction": {"injector": "ismrmrd"}})
+        )
     git("add", ".")
     git("commit", "-m", "Merge tested recipes")
     merge = git("rev-parse", "HEAD")
@@ -401,16 +405,185 @@ def test_workflow_public_tags_and_metadata_use_only_selected_records(
     assert sorted(
         path.parent.name for path in (staged.root / "releases").glob("*/*.json")
     ) == sorted({"qsmxt", "vesselboost", "synthseg"} - set(stale))
-    workflow_env["FINALIZED_CONTAINERS"] = json.dumps(
-        [
-            m["container"]
-            for m in json.loads((staged.root / "verified-manifests.json").read_text())
-        ]
+    outputs = dict(
+        line.split("=", 1)
+        for line in Path(workflow_env["GITHUB_OUTPUT"]).read_text().splitlines()
+        if "=" in line
+    )
+    assert "containers" not in outputs
+    assert outputs["finalized_count"] == str(3 - len(stale))
+    assert outputs["has_openrecon"] == ("false" if len(stale) == 3 else "true")
+    selection_dir = staged.root / "promotion-selection"
+    selection_dir.mkdir(exist_ok=True)
+    shutil.copy2(
+        staged.root / "promotion-selection.json",
+        selection_dir / "promotion-selection.json",
     )
     synced = run_step(staged, workflow_env, "Sync OpenRecon metadata", "sync_openrecon")
     assert synced.returncode == 0, synced.stderr
     for name in ("qsmxt", "vesselboost", "synthseg"):
         assert (f"--recipe {name}" in effects.read_text()) == (name not in stale)
+
+
+def test_promotion_selection_gates_openrecon_and_never_exports_names(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.setattr(release, "REPO_ROOT", root)
+    git = release.run_git
+    git("init", "-b", "main")
+    git("config", "user.name", "test")
+    git("config", "user.email", "test@example.com")
+
+    recipes = {
+        "neurodesktop-lite": {
+            "name": "neurodesktop-lite",
+            "version": "1.0.0",
+            "architectures": ["x86_64", "aarch64"],
+            "categories": ["programming"],
+            "build": {
+                "kind": "neurodocker",
+                "base-image": "ubuntu:24.04",
+                "pkg-manager": "apt",
+                "directives": [],
+            },
+        },
+        "varianttool": {
+            "name": "varianttool",
+            "version": "2.0.0",
+            "architectures": ["x86_64"],
+            "categories": ["programming"],
+            "variants": {
+                "lite": {
+                    "architectures": ["x86_64"],
+                }
+            },
+            "build": {
+                "kind": "neurodocker",
+                "base-image": "ubuntu:24.04",
+                "pkg-manager": "apt",
+                "directives": [],
+            },
+        },
+        "rawtool": {
+            "name": "rawtool",
+            "version": "3.0.0",
+            "architectures": ["x86_64"],
+            "categories": ["programming"],
+            "build": {
+                "kind": "neurodocker",
+                "base-image": "ubuntu:24.04",
+                "pkg-manager": "apt",
+                "directives": [],
+            },
+        },
+    }
+    for name, spec in recipes.items():
+        directory = root / "recipes" / name
+        directory.mkdir(parents=True)
+        (directory / "build.yaml").write_text(yaml.safe_dump(spec))
+    (root / "recipes" / "varianttool" / "OpenReconLabel.lite.json").write_text(
+        json.dumps(
+            {"name": "varianttool_lite", "reconstruction": {"injector": "ismrmrd"}}
+        )
+    )
+    (root / "recipes" / "rawtool" / "OpenReconLabel.json").write_text(
+        json.dumps({"name": "rawtool", "reconstruction": {"injector": "raw"}})
+    )
+    git("add", ".")
+    git("commit", "-m", "Add mixed recipes")
+    merge = git("rev-parse", "HEAD")
+
+    bundle = tmp_path / "previews"
+    manifests = []
+    targets = [
+        ("neurodesktop-lite", ""),
+        ("neurodesktop-lite", "arm64"),
+        ("varianttool", ""),
+        ("varianttool", "lite"),
+        ("rawtool", ""),
+    ]
+    for recipe_name, variant in targets:
+        info = release.inspect_recipe(recipe_name, merge, variant=variant)
+        directory = bundle / info["container"]
+        directory.mkdir(parents=True)
+        for field in ("docker_archive", "sif"):
+            (directory / info[field]).write_bytes(b"candidate fixture")
+        release.command_manifest(
+            SimpleNamespace(
+                recipe=recipe_name,
+                variant=variant,
+                head_sha=merge,
+                pr_number=77,
+                candidate_dir=str(directory),
+            )
+        )
+        verified = release.verify_candidate(directory, merge, 77, merge)
+        # Candidate-supplied openrecon flags must be ignored in favor of trusted checkout state.
+        verified["openrecon"] = True
+        manifests.append(verified)
+        for field in ("docker_archive", "sif"):
+            (directory / info[field]).unlink()
+
+    published = tmp_path / "published.json"
+    published.write_text(json.dumps(manifests))
+    output_file = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    selection_path = tmp_path / "promotion-selection.json"
+
+    release.command_select_current_metadata(
+        SimpleNamespace(
+            bundle=str(bundle),
+            manifests=str(published),
+            head_sha=merge,
+            pr_number=77,
+            merge_sha=merge,
+            output=str(tmp_path / "verified.json"),
+            selection_output=str(selection_path),
+        )
+    )
+
+    outputs = dict(
+        line.split("=", 1)
+        for line in output_file.read_text().splitlines()
+        if "=" in line
+    )
+    assert outputs == {"finalized_count": "5", "has_openrecon": "true"}
+    assert "neurodesktop-lite" not in output_file.read_text()
+
+    selection = json.loads(selection_path.read_text())
+    eligibility = {item["container"]: item["openrecon"] for item in selection}
+    assert eligibility == {
+        "neurodesktop-lite": False,
+        "neurodesktop-lite_arm64": False,
+        "varianttool": False,
+        "varianttool_lite": True,
+        "rawtool": False,
+    }
+
+    # With only non-OpenRecon (and raw-return) targets selected, has_openrecon must be false.
+    non_openrecon = [m for m in manifests if m["container"] != "varianttool_lite"]
+    published.write_text(json.dumps(non_openrecon))
+    output_file.write_text("")
+    release.command_select_current_metadata(
+        SimpleNamespace(
+            bundle=str(bundle),
+            manifests=str(published),
+            head_sha=merge,
+            pr_number=77,
+            merge_sha=merge,
+            output=str(tmp_path / "verified-no-or.json"),
+            selection_output=str(selection_path),
+        )
+    )
+    outputs = dict(
+        line.split("=", 1)
+        for line in output_file.read_text().splitlines()
+        if "=" in line
+    )
+    assert outputs == {"finalized_count": "4", "has_openrecon": "false"}
+    assert "neurodesktop-lite" not in output_file.read_text()
 
 
 @pytest.mark.parametrize("same_recipe", [False, True])

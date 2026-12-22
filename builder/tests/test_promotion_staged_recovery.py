@@ -101,6 +101,19 @@ def test_recovery_uses_only_metadata_from_complete_trusted_staging(recovery):
     ]
 
 
+def test_recovery_ignores_promotion_selection_artifact(recovery):
+    recovery["artifacts"].append(
+        {"name": "promotion-selection-v1", "id": 999, "expired": False}
+    )
+    result = run_recovery(recovery)
+    assert result["error"] is None
+    assert json.loads(result["outputs"]["artifacts"]) == [
+        {"id": item["id"], "name": item["name"]}
+        for item in recovery["artifacts"]
+        if item["name"].startswith("promotion-metadata-")
+    ]
+
+
 @pytest.mark.parametrize(
     "field,value",
     [
