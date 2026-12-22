@@ -39,6 +39,9 @@ publish_cvmfs_transaction() {
         echo "[ERROR] Unable to switch to $HOME before publishing $repo."
         exit 2
     }
+    if [[ "${_IN_LMOD_CACHE_PUBLISH:-0}" != "1" ]]; then
+        refresh_lmod_cache_in_transaction "$repo"
+    fi
     if ! sudo cvmfs_server publish -m "$message" "$repo"; then
         echo "[ERROR] CVMFS publication failed; stopping before retirement."
         abort_cvmfs_transaction "$repo"
@@ -238,6 +241,9 @@ INSTALL_RETRY_MINUTES=360
 # Host-local backoff state for startup file-bundle profiling (outside /cvmfs).
 PREFETCH_FAILURE_DIR="${PREFETCH_FAILURE_DIR:-$HOME/.cache/neurodesk-sync/failed-prefetch}"
 PREFETCH_FAILED=0
+# Host-local backoff state for Lmod system spider cache builds (outside /cvmfs).
+LMOD_CACHE_FAILURE_DIR="${LMOD_CACHE_FAILURE_DIR:-$HOME/.cache/neurodesk-sync/failed-lmod-cache}"
+LMOD_CACHE_FAILED=0
 
 installer_revision() {
     git -C "$NEUROCOMMAND_LOCAL_REPO" rev-parse HEAD:neurodesk/transparent-singularity
@@ -266,6 +272,197 @@ mark_install_failed() {
 record_install_failure() {
     mark_install_failed "$1"
     mkdir -p "$INSTALL_FAILURE_DIR" && installer_revision > "$INSTALL_FAILURE_DIR/$1"
+}
+
+ensure_lmod_cache_dir() {
+    local repo_root="$1"
+    local cache_dir="$repo_root/lmod-cache"
+    local me
+    local my_group
+    me="$(id -un)"
+    my_group="$(id -gn)"
+    if [[ ! -d "$cache_dir" ]]; then
+        sudo install -d -o "$me" -g "$my_group" -m 755 "$cache_dir" < /dev/null
+    elif [[ ! -w "$cache_dir" ]]; then
+        sudo chown -R "$me:$my_group" "$cache_dir" < /dev/null
+    fi
+}
+
+invalidate_lmod_cache_shell() {
+    local repo_root="$1"
+    local cache_dir="$repo_root/lmod-cache"
+    if [[ ! -d "$cache_dir" || -L "$cache_dir" ]]; then
+        return 0
+    fi
+    sudo rm -f \
+        "$cache_dir"/*/moduleT.lua \
+        "$cache_dir"/*/spiderT.lua \
+        "$cache_dir"/*/*.luac_* \
+        "$cache_dir"/*/*.old.* < /dev/null || true
+}
+
+refresh_lmod_cache_in_transaction() {
+    local repo="$1"
+    local repo_root="/cvmfs/$repo"
+    local lmod_cache_script="${NEUROCOMMAND_LOCAL_REPO:-$HOME/neurocommand}/cvmfs/lmod_cache.py"
+    local lmod_help=""
+    local check_status=0
+    local write_status=0
+    local overall_timeout="${LMOD_CACHE_OVERALL_TIMEOUT:-480}"
+    local shell_timeout="${LMOD_CACHE_TIMEOUT:-600}"
+    local -a lmod_args=(--repo-root "$repo_root")
+
+    if [[ "$repo" != "neurodesk.ardc.edu.au" ]]; then
+        return 0
+    fi
+    if [[ "${NEURODESK_LMOD_CACHE_DISABLE:-0}" == "1" ]]; then
+        # Never publish a stale cache when automatic refresh is disabled.
+        invalidate_lmod_cache_shell "$repo_root"
+        return 0
+    fi
+    if [[ ! -f "$lmod_cache_script" ]]; then
+        invalidate_lmod_cache_shell "$repo_root"
+        return 0
+    fi
+    if ! lmod_help="$(python3 "$lmod_cache_script" --help 2>&1 < /dev/null)" || \
+       ! grep -Fq -- '--check' <<< "$lmod_help" || \
+       ! grep -Fq -- '--invalidate' <<< "$lmod_help"; then
+        invalidate_lmod_cache_shell "$repo_root"
+        return 0
+    fi
+    if grep -Fq -- '--failure-state-dir' <<< "$lmod_help"; then
+        if mkdir -p "$LMOD_CACHE_FAILURE_DIR"; then
+            lmod_args+=(--failure-state-dir "$LMOD_CACHE_FAILURE_DIR")
+        fi
+    fi
+
+    if python3 "$lmod_cache_script" "${lmod_args[@]}" --check < /dev/null; then
+        check_status=0
+    else
+        check_status=$?
+    fi
+
+    # 0 = current, 4 = already cleanly invalidated and in backoff.
+    if [[ $check_status -eq 0 || $check_status -eq 4 ]]; then
+        return 0
+    fi
+
+    if ! ensure_lmod_cache_dir "$repo_root"; then
+        echo "[WARNING] Unable to prepare $repo_root/lmod-cache during publish; invalidating any stale cache files."
+        invalidate_lmod_cache_shell "$repo_root"
+        return 0
+    fi
+
+    local -a write_args=("${lmod_args[@]}")
+    if grep -Fq -- '--overall-timeout' <<< "$lmod_help"; then
+        write_args+=(--overall-timeout "$overall_timeout")
+    fi
+
+    if [[ $check_status -eq 1 ]]; then
+        if timeout "$shell_timeout" python3 "$lmod_cache_script" "${write_args[@]}" < /dev/null; then
+            write_status=0
+        else
+            write_status=$?
+        fi
+        if [[ $write_status -eq 0 || $write_status -eq 3 || $write_status -eq 4 ]]; then
+            return 0
+        fi
+        echo "[WARNING] Lmod cache refresh failed (status $write_status); invalidating cache so revision stays consistent."
+    else
+        echo "[WARNING] Lmod cache check failed (status $check_status); invalidating cache so revision stays consistent."
+    fi
+
+    if ! python3 "$lmod_cache_script" --repo-root "$repo_root" --invalidate < /dev/null; then
+        echo "[WARNING] Python Lmod cache invalidation failed; using shell fallback."
+        invalidate_lmod_cache_shell "$repo_root"
+    fi
+    return 0
+}
+
+reconcile_lmod_cache() {
+    local neurocommand_repo="$1"
+    local repo_root="$2"
+    local failure_state_dir="$3"
+    local lmod_cache_script="$neurocommand_repo/cvmfs/lmod_cache.py"
+    local lmod_help=""
+    local check_status=0
+    local write_status=0
+    local overall_timeout="${LMOD_CACHE_OVERALL_TIMEOUT:-480}"
+    local shell_timeout="${LMOD_CACHE_TIMEOUT:-600}"
+    local -a lmod_args=(--repo-root "$repo_root")
+
+    if [[ "${NEURODESK_LMOD_CACHE_DISABLE:-0}" == "1" ]]; then
+        echo "[INFO] Lmod system cache reconciliation disabled by NEURODESK_LMOD_CACHE_DISABLE=1."
+        return 0
+    fi
+    if [[ ! -f "$lmod_cache_script" ]]; then
+        echo "[INFO] Lmod cache publisher not present at $lmod_cache_script; skipping."
+        return 0
+    fi
+    if ! lmod_help="$(python3 "$lmod_cache_script" --help 2>&1 < /dev/null)" || \
+       ! grep -Fq -- '--check' <<< "$lmod_help"; then
+        echo "[WARNING] Lmod cache publisher at $lmod_cache_script lacks --check; skipping."
+        return 0
+    fi
+    if grep -Fq -- '--failure-state-dir' <<< "$lmod_help"; then
+        if mkdir -p "$failure_state_dir"; then
+            lmod_args+=(--failure-state-dir "$failure_state_dir")
+        else
+            echo "[WARNING] Unable to create Lmod cache failure state dir $failure_state_dir; continuing without backoff."
+        fi
+    fi
+
+    if python3 "$lmod_cache_script" "${lmod_args[@]}" --check < /dev/null; then
+        check_status=0
+    else
+        check_status=$?
+    fi
+
+    if [[ $check_status -eq 0 ]]; then
+        echo "[INFO] CVMFS Lmod system spider cache is up to date."
+        return 0
+    elif [[ $check_status -eq 4 ]]; then
+        echo "[WARNING] CVMFS Lmod system spider cache is invalidated and in backoff; continuing sync."
+        return 0
+    elif [[ $check_status -ne 1 ]]; then
+        echo "[ERROR] CVMFS Lmod system spider cache check failed with status $check_status; continuing sync before failing run."
+        LMOD_CACHE_FAILED=1
+        return 0
+    fi
+
+    open_cvmfs_transaction neurodesk.ardc.edu.au
+    if ! ensure_lmod_cache_dir "$repo_root"; then
+        echo "[ERROR] Unable to prepare $repo_root/lmod-cache; aborting transaction."
+        abort_cvmfs_transaction neurodesk.ardc.edu.au
+        LMOD_CACHE_FAILED=1
+        return 0
+    fi
+
+    local -a write_args=("${lmod_args[@]}")
+    if grep -Fq -- '--overall-timeout' <<< "$lmod_help"; then
+        write_args+=(--overall-timeout "$overall_timeout")
+    fi
+
+    if timeout "$shell_timeout" python3 "$lmod_cache_script" "${write_args[@]}" < /dev/null; then
+        write_status=0
+    else
+        write_status=$?
+    fi
+
+    if [[ $write_status -eq 0 ]]; then
+        _IN_LMOD_CACHE_PUBLISH=1 publish_cvmfs_transaction neurodesk.ardc.edu.au "published CVMFS Lmod system spider cache"
+    elif [[ $write_status -eq 3 ]]; then
+        echo "[WARNING] Some Lmod cache families failed; publishing healthy/preserved families."
+        _IN_LMOD_CACHE_PUBLISH=1 publish_cvmfs_transaction neurodesk.ardc.edu.au "published partial CVMFS Lmod system spider cache"
+    elif [[ $write_status -eq 4 ]]; then
+        echo "[WARNING] All Lmod cache families failed and were invalidated into backoff; publishing clean invalidation."
+        _IN_LMOD_CACHE_PUBLISH=1 publish_cvmfs_transaction neurodesk.ardc.edu.au "invalidated stale CVMFS Lmod system spider cache"
+    else
+        echo "[ERROR] Lmod cache publication failed with status $write_status; aborting transaction and continuing sync."
+        abort_cvmfs_transaction neurodesk.ardc.edu.au
+        LMOD_CACHE_FAILED=1
+    fi
+    return 0
 }
 
 reconcile_prefetch_bundles() {
@@ -610,6 +807,11 @@ elif [[ $BUNDLE_STATUS -ne 0 ]]; then
     exit 2
 fi
 
+reconcile_lmod_cache \
+    "$NEUROCOMMAND_LOCAL_REPO" \
+    /cvmfs/neurodesk.ardc.edu.au \
+    "$LMOD_CACHE_FAILURE_DIR"
+
 UPSTREAM=$(git -C "$NEUROCOMMAND_LOCAL_REPO" rev-parse --abbrev-ref --symbolic-full-name '@{u}') || CLEANUP_ALLOWED=0
 if [[ $CLEANUP_ALLOWED -eq 1 ]] &&
     GIT_TERMINAL_PROMPT=0 git -C "$NEUROCOMMAND_LOCAL_REPO" fetch --prune "${UPSTREAM%%/*}" &&
@@ -832,12 +1034,15 @@ if ! cleanup_lockfile; then
 fi
 trap - EXIT
 # Runs that only skip backed-off installs keep the failed attempt's log.
-if [[ $INSTALL_FAILED -ne 0 || $PREFETCH_FAILED -ne 0 ]]; then
+if [[ $INSTALL_FAILED -ne 0 || $PREFETCH_FAILED -ne 0 || $LMOD_CACHE_FAILED -ne 0 ]]; then
     if [[ $INSTALL_FAILED -ne 0 ]]; then
         echo "[ERROR] At least one container failed to install; see the errors above."
     fi
     if [[ $PREFETCH_FAILED -ne 0 ]]; then
         echo "[ERROR] Fatal CVMFS startup bundle publisher error occurred; see the errors above."
+    fi
+    if [[ $LMOD_CACHE_FAILED -ne 0 ]]; then
+        echo "[ERROR] Fatal CVMFS Lmod system cache publisher error occurred; see the errors above."
     fi
     mv ~/cronjob.log ~/cronjob_failed_run.log
     exit 2
