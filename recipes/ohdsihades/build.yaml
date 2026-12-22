@@ -3,6 +3,7 @@ version: "1.23.0"
 
 architectures:
   - x86_64
+  - aarch64
 
 copyright:
   - license: Apache-2.0
@@ -131,10 +132,15 @@ build:
   directives:
     - environment:
         DEBIAN_FRONTEND: noninteractive
-        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
         DATABASECONNECTOR_JAR_FOLDER: /opt/ohdsi/jdbc_drivers
         EUNOMIA_DATA_FOLDER: /opt/ohdsi/eunomia
         OHDSI_HADES_VERSION: "{{ context.hades_version }}"
+    - condition: arch == "x86_64"
+      environment:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+    - condition: arch == "aarch64"
+      environment:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-arm64
 
     - install:
         - ca-certificates

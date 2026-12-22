@@ -3,6 +3,7 @@ version: "2.4.0"
 
 architectures:
   - x86_64
+  - aarch64
 
 copyright:
   - license: Apache-2.0
@@ -130,11 +131,16 @@ build:
   directives:
     - environment:
         DEBIAN_FRONTEND: noninteractive
-        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
         DATABASECONNECTOR_JAR_FOLDER: /opt/deepplp/jdbc_drivers
         EUNOMIA_DATA_FOLDER: /opt/deepplp/eunomia
         RETICULATE_PYTHON: /opt/deepplp-venv/bin/python
         PATH: /opt/deepplp-venv/bin:$PATH
+    - condition: arch == "x86_64"
+      environment:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+    - condition: arch == "aarch64"
+      environment:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-arm64
 
     - install:
         - ca-certificates
