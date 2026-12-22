@@ -19,7 +19,23 @@ def _normalize_pkg_name(line: str) -> str | None:
     return name.lower().replace("_", "-") if name else None
 
 
-def patch_install_sct(path: Path) -> None:
+def _read_pinned_versions(path: Path, packages: frozenset[str]) -> dict[str, str]:
+    pins: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.split("#", 1)[0].strip()
+        if "==" not in stripped:
+            continue
+        raw_name, version = stripped.split("==", 1)
+        pkg = raw_name.strip().lower().replace("_", "-")
+        if pkg in packages:
+            pins[pkg] = version.strip()
+    missing = packages - pins.keys()
+    if missing:
+        raise RuntimeError(f"Expected exact pins {sorted(packages)} in {path}, missing {sorted(missing)}")
+    return pins
+
+
+def patch_install_sct(path: Path, conda_pins: dict[str, str]) -> None:
     text = path.read_text(encoding="utf-8")
 
     # Use the staged aarch64 Miniforge installer instead of downloading x86_64.
@@ -50,12 +66,20 @@ def patch_install_sct(path: Path) -> None:
             raise RuntimeError(f"Expected 1 Miniforge download call in {path}, found {dl_count}")
 
     # Install PyQt5 and CPU onnxruntime (>=1.29, with cpuinfo/DefaultLogger fix)
-    # from conda-forge on Linux aarch64.
+    # from conda-forge on Linux aarch64. Pin shared Python dependencies (notably
+    # numpy) to match requirements-freeze.txt so conda does not install NumPy 2.x
+    # and leave stale numpy/_core extensions behind when pip pins numpy==1.26.4.
+    conda_specs = (
+        f'pyqt=5.15.11 numpy={conda_pins["numpy"]} '
+        f'protobuf={conda_pins["protobuf"]} '
+        f'python-flatbuffers={conda_pins["flatbuffers"]} '
+        '"onnxruntime=1.29.0=*_cpu"'
+    )
     conda_create_pattern = re.compile(
         r'(python/bin/conda create -y -p "\$SCT_DIR/\$PYTHON_DIR/envs/venv_sct" -c conda-forge python=3\.10 libstdcxx-ng libffi xorg-libxinerama)(?!\s+pyqt=)'
     )
     updated, conda_count = conda_create_pattern.subn(
-        r'\1 pyqt=5.15.11 "onnxruntime=1.29.0=*_cpu"',
+        rf"\1 {conda_specs}",
         updated,
     )
     if conda_count != 1:
@@ -112,8 +136,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sct_dir", type=Path)
     args = parser.parse_args()
-    patch_install_sct(args.sct_dir / "install_sct")
-    patch_requirements_freeze(args.sct_dir / "requirements-freeze.txt")
+    requirements_freeze = args.sct_dir / "requirements-freeze.txt"
+    conda_pins = _read_pinned_versions(
+        requirements_freeze,
+        frozenset({"numpy", "protobuf", "flatbuffers"}),
+    )
+    patch_install_sct(args.sct_dir / "install_sct", conda_pins)
+    patch_requirements_freeze(requirements_freeze)
     patch_check_dependencies(args.sct_dir / "spinalcordtoolbox/scripts/sct_check_dependencies.py")
     print(f"Patched SCT source tree for aarch64 in {args.sct_dir}")
 
