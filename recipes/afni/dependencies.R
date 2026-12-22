@@ -1,6 +1,10 @@
 # R Script to install the dependencies
-if("data.table" %in% rownames(installed.packages()) == FALSE) {install.packages("data.table", repos = "http://cran.us.r-project.org")}
-if("cmdstanr" %in% rownames(installed.packages()) == FALSE) {install.packages("cmdstanr", repos = "https://stan-dev.r-universe.dev")}
+if(!"data.table" %in% rownames(installed.packages()) || packageVersion("data.table") < "1.18.0") {
+  install.packages("data.table", repos = "https://cloud.r-project.org")
+}
+if(!"cmdstanr" %in% rownames(installed.packages())) {
+  install.packages("cmdstanr", repos = c("https://stan-dev.r-universe.dev", "https://cloud.r-project.org"))
+}
 cmdstanr::install_cmdstan(dir = "/opt/", cores = 2)
 if("lme4" %in% rownames(installed.packages()) == FALSE) {install.packages("lme4", repos = "http://cran.us.r-project.org")}
 if("lmerTest" %in% rownames(installed.packages()) == FALSE) {install.packages("lmerTest", repos = "http://cran.us.r-project.org")}

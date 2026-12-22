@@ -154,6 +154,7 @@ build:
     - run:
         - cp {{ get_file("update_afni_binaries") }} @update.afni.binaries
         - tcsh @update.afni.binaries -local_package {{ get_file(context.afni_binary_file) }} -bindir /usr/local/abin -do_extras
+        - printf '/usr/local/abin\n' > /usr/lib/python3/dist-packages/afni.pth
 
     - environment:
         PATH: /usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin:/usr/local/abin:~/.local/bin
