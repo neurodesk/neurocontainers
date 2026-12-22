@@ -817,6 +817,24 @@ tests:
     validate:
       - output_exists: ${output_dir}/checkerboard.nii.gz
 
+  # ==========================================================================
+  # 3-TISSUE SCRIPTS AND GUI LINKING
+  # ==========================================================================
+  - name: ss3t_csd_beta1 version check
+    description: Verify 3-Tissue CSD Python script runs cleanly and reports version
+    command: ss3t_csd_beta1 -version
+    expected_output_contains: "3Tissue_v${version}"
+
+  - name: dwi2response version check
+    description: Verify MRtrix3Tissue dwi2response Python script runs cleanly and reports version
+    command: dwi2response -version
+    expected_output_contains: "3Tissue_v${version}"
+
+  - name: GUI binaries linked cleanly
+    description: Verify mrview and shview are installed with all shared libraries resolved
+    command: command -v mrview && command -v shview && ! ldd "$(command -v mrview)" | grep -q "not found" && ! ldd "$(command -v shview)" | grep -q "not found"
+    expected_exit_code: 0
+
 cleanup:
   script: |
     #!/usr/bin/env bash

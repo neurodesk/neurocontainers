@@ -7,6 +7,10 @@ copyright:
 
 architectures:
   - x86_64
+  - aarch64
+
+variables:
+  eigen_version: "3.3.9"
 
 auto_update:
   method: github_release
@@ -16,24 +20,52 @@ auto_update:
 build:
   kind: neurodocker
 
-  base-image: ghcr.io/neurodesk/caid/fsl_6.0.3:20200905
+  base-image: ubuntu:22.04
   pkg-manager: apt
 
   directives:
     - install:
-        - qtbase5-dev
-        - libqt5opengl5-dev
-        - libqt5svg5-dev
+        - bc
+        - libfftw3-double3
+        - libfftw3-single3
+        - libgl1
+        - libgl1-mesa-dri
+        - libglu1-mesa
+        - libgomp1
+        - libpng16-16
+        - libqt5core5a
+        - libqt5gui5
+        - libqt5opengl5
+        - libqt5svg5
+        - libqt5widgets5
+        - libtiff5
+        - python-is-python3
+        - python3
+        - python3-distutils
+        - python3-numpy
+        - zlib1g
     - environment:
-        QT_SELECT: qt5
-    - template:
-        name: mrtrix3
-        version: "3Tissue_v{{ context.version }}"
-        method: source
-        repo: https://github.com/3Tissue/MRtrix3Tissue.git
-        install_path: /opt/mrtrix3tissue-{{ context.version }}
-        build_processes: "1"
-        configure_options: ""
+        PATH: /opt/mrtrix3tissue-{{ context.version }}/bin:$PATH
+        LD_LIBRARY_PATH: /opt/mrtrix3tissue-{{ context.version }}/lib:$LD_LIBRARY_PATH
+    - run:
+        - apt-get update -qq
+        - DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends g++ gcc make pkg-config zlib1g-dev libfftw3-dev libtiff-dev libpng-dev qtbase5-dev libqt5opengl5-dev libqt5svg5-dev
+        - mkdir -p /opt/mrtrix3tissue-{{ context.version }} /tmp/eigen-{{ context.eigen_version }}
+        - tar -xzf {{ get_file("mrtrix3tissue_source") }} --strip-components=1 -C /opt/mrtrix3tissue-{{ context.version }}
+        - tar -xzf {{ get_file("eigen_source") }} --strip-components=1 -C /tmp/eigen-{{ context.eigen_version }}
+        - cd /opt/mrtrix3tissue-{{ context.version }} && QT_SELECT=qt5 EIGEN_CFLAGS="-isystem /tmp/eigen-{{ context.eigen_version }}" python3 configure
+        - cd /opt/mrtrix3tissue-{{ context.version }} && JOBS=$(nproc) && if [ "$JOBS" -gt 8 ]; then JOBS=8; fi && NUMBER_OF_PROCESSORS="$JOBS" python3 build -nopaginate
+        - rm -rf /opt/mrtrix3tissue-{{ context.version }}/tmp /tmp/eigen-{{ context.eigen_version }}
+        - chmod -R a+rX /opt/mrtrix3tissue-{{ context.version }}
+        - DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove g++ gcc make pkg-config zlib1g-dev libfftw3-dev libtiff-dev libpng-dev qtbase5-dev libqt5opengl5-dev libqt5svg5-dev
+        - rm -rf /var/lib/apt/lists/*
+
+files:
+  - name: mrtrix3tissue_source
+    url: https://github.com/3Tissue/MRtrix3Tissue/archive/refs/tags/3Tissue_v{{ context.version }}.tar.gz
+  - name: eigen_source
+    url: https://gitlab.com/libeigen/eigen/-/archive/{{ context.eigen_version }}/eigen-{{ context.eigen_version }}.tar.gz
+    sha256: 7985975b787340124786f092b3a07d594b2e9cd53bbfe5f3d9b1daee7d55f56f
 
 deploy:
   path:
