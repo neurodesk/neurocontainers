@@ -19,6 +19,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 ITK_DIR="$(dirname "$(find "${CXX_ENV}" -name ITKConfig.cmake | head -n 1)")"
 RPATH="${CXX_ENV}/lib"
+LINKER_FLAGS="-Wl,-rpath,${RPATH} -Wl,--disable-new-dtags"
 
 mkdir -p "${BIN_DIR}"
 
@@ -41,7 +42,8 @@ cmake -S "${WORK_DIR}/sct-dev/dev/isct_dice_coefficient" -B "${WORK_DIR}/build-d
   -DCMAKE_PREFIX_PATH="${CXX_ENV}" \
   -DITK_DIR="${ITK_DIR}" \
   -DCMAKE_INSTALL_RPATH="${RPATH}" \
-  -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+  -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+  -DCMAKE_EXE_LINKER_FLAGS="${LINKER_FLAGS}"
 cmake --build "${WORK_DIR}/build-dice" --parallel "${BUILD_JOBS}"
 install -m 755 "${WORK_DIR}/build-dice/isct_dice_coefficient" "${BIN_DIR}/isct_dice_coefficient"
 
@@ -53,6 +55,8 @@ cmake -S "${WORK_DIR}/ants" -B "${WORK_DIR}/build-ants" -G Ninja \
   -DANTS_SUPERBUILD=OFF \
   -DUSE_SYSTEM_ITK=ON \
   -DCMAKE_PREFIX_PATH="${CXX_ENV}" \
+  -DCMAKE_INSTALL_PREFIX="${CXX_ENV}" \
+  -DCMAKE_INSTALL_LIBDIR=lib \
   -DITK_DIR="${ITK_DIR}" \
   -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_TESTING=OFF \
@@ -61,7 +65,8 @@ cmake -S "${WORK_DIR}/ants" -B "${WORK_DIR}/build-ants" -G Ninja \
   -DANTS_BUILD_ComposeMultiTransform=ON \
   -DANTS_BUILD_antsSliceRegularizedRegistration=ON \
   -DCMAKE_INSTALL_RPATH="${RPATH}" \
-  -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+  -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+  -DCMAKE_EXE_LINKER_FLAGS="${LINKER_FLAGS}"
 cmake --build "${WORK_DIR}/build-ants" \
   --target antsRegistration antsApplyTransforms antsSliceRegularizedRegistration ComposeMultiTransform \
   --parallel "${BUILD_JOBS}"
@@ -72,3 +77,17 @@ done
 
 # Drop build-only headers and CMake files from the runtime library prefix.
 rm -rf "${CXX_ENV}/include" "${CXX_ENV}/lib/cmake" "${SCT_DIR}/python/pkgs"
+
+# Verify all compiled binaries resolve their shared libraries via RPATH.
+for bin in isct_dice_coefficient isct_antsRegistration isct_antsApplyTransforms isct_antsSliceRegularizedRegistration isct_ComposeMultiTransform; do
+  if ldd "${BIN_DIR}/${bin}" | grep -q "not found"; then
+    echo "Missing shared library in ${BIN_DIR}/${bin}:" >&2
+    ldd "${BIN_DIR}/${bin}" >&2
+    exit 1
+  fi
+done
+"${BIN_DIR}/isct_antsRegistration" --version
+"${BIN_DIR}/isct_antsApplyTransforms" --help >/dev/null
+"${BIN_DIR}/isct_antsSliceRegularizedRegistration" --help >/dev/null
+("${BIN_DIR}/isct_ComposeMultiTransform" 2>&1 || true) | grep -qi "Usage"
+("${BIN_DIR}/isct_dice_coefficient" 2>&1 || true) | grep -qi "Usage"
