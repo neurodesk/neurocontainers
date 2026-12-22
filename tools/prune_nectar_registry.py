@@ -12,7 +12,9 @@ URL to a single flat apps.json for backward compatibility.
 
 Runs as a dry run unless ``--apply`` is given. A dry run prints a plan hash;
 ``--apply --expect-plan <hash>`` deletes only if the recomputed plan matches
-that reviewed dry run. Deleting needs ``NECTAR_REGISTRY_USERNAME`` and
+that reviewed dry run, while ``--apply --allow-unreviewed`` deletes without a
+prior dry-run hash for unattended scheduled runs (still subject to the
+``MAX_DELETE_FRACTION`` guard). Deleting needs ``NECTAR_REGISTRY_USERNAME`` and
 ``NECTAR_REGISTRY_PASSWORD``.
 """
 
@@ -316,12 +318,22 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="Plan hash from the reviewed dry run; --apply aborts on a mismatch",
     )
+    parser.add_argument(
+        "--allow-unreviewed",
+        action="store_true",
+        help="Allow --apply without --expect-plan (for scheduled runs)",
+    )
     args = parser.parse_args(argv)
 
     username = os.environ.get("NECTAR_REGISTRY_USERNAME", "")
     password = os.environ.get("NECTAR_REGISTRY_PASSWORD", "")
-    if args.apply and not args.expect_plan:
-        parser.error("--apply needs --expect-plan with the reviewed dry run's hash")
+    if args.expect_plan and args.allow_unreviewed:
+        parser.error("--expect-plan and --allow-unreviewed cannot be used together")
+    if args.apply and not args.expect_plan and not args.allow_unreviewed:
+        parser.error(
+            "--apply needs --expect-plan with the reviewed dry run's hash "
+            "(or --allow-unreviewed)"
+        )
     if args.apply and not (username and password):
         parser.error(
             "--apply needs NECTAR_REGISTRY_USERNAME and NECTAR_REGISTRY_PASSWORD"
@@ -360,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.apply:
         print("Dry run: nothing deleted. Pass --apply --expect-plan <hash> to delete.")
         return 0
-    if plan_hash(plan) != args.expect_plan:
+    if not args.allow_unreviewed and plan_hash(plan) != args.expect_plan:
         print(
             f"::error::The plan changed since review (hash {plan_hash(plan)}, "
             f"expected {args.expect_plan}). Review a new dry run before applying."

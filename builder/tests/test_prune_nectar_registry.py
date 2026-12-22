@@ -209,6 +209,62 @@ def test_apply_refuses_a_plan_that_differs_from_the_reviewed_one(
     assert fake.store["napari_0.8.0"] == [retired]
 
 
+def test_apply_allow_unreviewed_deletes_without_plan_hash(
+    tmp_path, monkeypatch
+) -> None:
+    apps_path = tmp_path / "apps.json"
+    apps_path.write_text(json.dumps(APPS))
+    current = artifact("napari_0.9.2", "latest", "20261013")
+    retired = artifact("napari_0.8.0", "20260814")
+    fake = FakeHarbor({"napari_0.9.2": [current], "napari_0.8.0": [retired]})
+    monkeypatch.setattr(prune, "Harbor", lambda *args: fake)
+    monkeypatch.setenv("NECTAR_REGISTRY_USERNAME", "robot")
+    monkeypatch.setenv("NECTAR_REGISTRY_PASSWORD", "secret")
+
+    argv = ["--apps-json", str(apps_path), "--apply", "--allow-unreviewed"]
+    assert prune.main(argv) == 0
+    assert fake.store["napari_0.9.2"] == [current]
+    assert fake.store["napari_0.8.0"] == []
+
+
+def test_apply_allow_unreviewed_still_enforces_max_delete_fraction(
+    tmp_path, monkeypatch
+) -> None:
+    apps_path = tmp_path / "apps.json"
+    apps_path.write_text("{}")
+    images = [artifact("napari_0.9.2", "20261013"), artifact("napari_0.8.0", "latest")]
+    fake = FakeHarbor({a.repository: [a] for a in images})
+    monkeypatch.setattr(prune, "Harbor", lambda *args: fake)
+    monkeypatch.setenv("NECTAR_REGISTRY_USERNAME", "robot")
+    monkeypatch.setenv("NECTAR_REGISTRY_PASSWORD", "secret")
+
+    argv = ["--apps-json", str(apps_path), "--apply", "--allow-unreviewed"]
+    assert prune.main(argv) == 1
+    assert all(fake.store.values())
+
+
+def test_apply_rejects_missing_or_conflicting_review_flags(
+    tmp_path, monkeypatch
+) -> None:
+    apps_path = tmp_path / "unused.json"
+    monkeypatch.setenv("NECTAR_REGISTRY_USERNAME", "robot")
+    monkeypatch.setenv("NECTAR_REGISTRY_PASSWORD", "secret")
+
+    with pytest.raises(SystemExit):
+        prune.main(["--apps-json", str(apps_path), "--apply"])
+    with pytest.raises(SystemExit):
+        prune.main(
+            [
+                "--apps-json",
+                str(apps_path),
+                "--apply",
+                "--expect-plan",
+                "abc",
+                "--allow-unreviewed",
+            ]
+        )
+
+
 def make_catalog(root: Path, domains: dict[str, dict]) -> Path:
     """Write a domains.json + per-domain apps.json under *root* and return root."""
     registry: dict = {"domains": {}}
