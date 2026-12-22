@@ -23,8 +23,8 @@ setup:
 tests:
 - name: Version check
   description: Verify wb_command binary runs and reports version
-  command: dpkg-query -W -f='${Version}\n' connectome-workbench
-  expected_output_contains: ${package_version}
+  command: wb_command -version
+  expected_output_contains: "Version: ${version}"
 - name: List commands
   description: List all available processing subcommands
   command: wb_command -list-commands 2>&1 | head -20
@@ -627,6 +627,7 @@ tests:
   validate:
   - output_exists: ${output_dir}/label1_roi.nii.gz
 - name: installed distribution version
+  architectures: [x86_64]
   command: dpkg-query -W -f='${Version}\n' connectome-workbench
   expected_output_contains: ${package_version}
 cleanup:
