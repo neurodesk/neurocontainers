@@ -21,11 +21,7 @@ open_cvmfs_transaction() {
         return 0
     fi
 
-    if grep -q "another transaction is already open" <<< "$output"; then
-        echo "[INFO] Reusing existing open transaction for $repo."
-        return 0
-    fi
-
+    # Never publish or abort a transaction opened by another operator.
     echo "$output"
     echo "[ERROR] Unable to continue without a CVMFS transaction for $repo."
     exit 2
@@ -600,7 +596,15 @@ fi
 # inventory. Both temp files are cleaned up on every exit path.
 CATALOG_TEMP=$(mktemp)
 LOG_TEMP=$(mktemp)
-trap 'rm -f "$CATALOG_TEMP" "$LOG_TEMP"; cleanup_lockfile' EXIT
+CVMFS_SIGNATURE_STAGE=""
+cleanup_sync() {
+    rm -f "$CATALOG_TEMP" "$LOG_TEMP"
+    if [[ -n "$CVMFS_SIGNATURE_STAGE" ]]; then
+        rm -rf -- "$CVMFS_SIGNATURE_STAGE"
+    fi
+    cleanup_lockfile
+}
+trap cleanup_sync EXIT
 
 python3 "$SCRIPT_DIR/fetch_catalog.py" \
     --base-url "$CATALOG_BASE_URL" \
@@ -631,6 +635,25 @@ fi;
 INSTALL_FAILED=0
 INSTALL_DEFERRED=0
 declare -A FAILED_TOOLS=()
+declare -A REVERIFY=()
+verify_options=()
+case "${CVMFS_VERIFY_SIGNATURES:-false}" in
+    true)
+        CVMFS_SIGNATURE_STAGE=$(mktemp -d) || exit 2
+        export CVMFS_SIGNATURE_STAGE
+        verify_options=(--verify-sif "$SCRIPT_DIR/verify_install.py")
+        if ! reverify_names=$(python3 "$SCRIPT_DIR/verify_install.py" --plan "$LOG_TEMP" \
+            --containers /cvmfs/neurodesk.ardc.edu.au/containers); then
+            echo "[ERROR] Cannot determine which installations require verification."
+            exit 2
+        fi
+        while IFS= read -r name; do
+            [[ -z "$name" ]] || REVERIFY["$name"]=1
+        done <<< "$reverify_names"
+        ;;
+    false) ;;
+    *) echo "[ERROR] Invalid CVMFS_VERIFY_SIGNATURES setting."; exit 2 ;;
+esac
 
 
 while IFS= read -r LINE
@@ -642,7 +665,8 @@ do
     KEEP_IMAGES["$IMAGENAME_BUILDDATE"]=1
 
     # echo "check if $IMAGENAME_BUILDDATE is already on cvmfs:"
-    if [[ -f "/cvmfs/neurodesk.ardc.edu.au/containers/$IMAGENAME_BUILDDATE/commands.txt" ]]
+    if [[ -f "/cvmfs/neurodesk.ardc.edu.au/containers/$IMAGENAME_BUILDDATE/commands.txt" &&
+          -z "${REVERIFY[$IMAGENAME_BUILDDATE]+x}" ]]
     then
         echo "$IMAGENAME_BUILDDATE exists on cvmfs"
     elif install_recently_failed "$IMAGENAME_BUILDDATE"; then
@@ -662,17 +686,8 @@ do
         fi
 
         if [[ "${CVMFS_VERIFY_SIGNATURES:-false}" == true ]]; then
-            verify_args=(verify-release --name "$IMAGENAME_BUILDDATE")
-            if [[ -n "${CVMFS_SIGNATURE_SOURCE:-}" ]]; then
-                verify_args+=(--source "$CVMFS_SIGNATURE_SOURCE")
-            else
-                verify_args+=(--bucket "${CVMFS_SIGNATURE_BUCKET:-neurocontainers}")
-            fi
-            if [[ "${CVMFS_ALLOW_UNSIGNED_LEGACY:-false}" == true ]]; then
-                verify_args+=(--allow-unsigned)
-            fi
-            if ! python3 "$SCRIPT_DIR/verify_signature.py" "${verify_args[@]}"; then
-                echo "[ERROR] Signature verification failed for $IMAGENAME_BUILDDATE; refusing to unpack or publish."
+            if ! python3 "$SCRIPT_DIR/verify_install.py" --stage "$IMAGENAME_BUILDDATE"; then
+                echo "[ERROR] Signature preflight failed for $IMAGENAME_BUILDDATE."
                 mark_install_failed "$IMAGENAME_BUILDDATE"
                 continue
             fi
@@ -689,11 +704,14 @@ do
             continue
         fi
 
-        # The outer commands.txt check already skipped completed installs, so
-        # anything here is an incomplete install and safe to remove.
-        if [[ -e "$IMAGENAME_BUILDDATE" ]]; then
-            echo "[WARNING] Removing stale leftover directory from a previous failed run: $IMAGENAME_BUILDDATE"
-            sudo rm -rf "$IMAGENAME_BUILDDATE"
+        # Rebuild incomplete or previously unverified installs inside our
+        # transaction. Abort restores the entire previous installation.
+        if [[ -e "$IMAGENAME_BUILDDATE" || -L "$IMAGENAME_BUILDDATE" ]]; then
+            if ! sudo rm -rf -- "$IMAGENAME_BUILDDATE"; then
+                abort_cvmfs_transaction neurodesk.ardc.edu.au
+                mark_install_failed "$IMAGENAME_BUILDDATE"
+                continue
+            fi
         fi
 
         # Use the scripts from this exact neurocommand checkout. Cloning the
@@ -718,8 +736,15 @@ do
             echo "$PATH"
             export PATH=$PATH:/usr/sbin/
             # stdin is log.txt inside this loop; keep child processes from consuming it
-            ./run_transparent_singularity.sh "$IMAGENAME_BUILDDATE" --unpack true < /dev/null
+            # Put the option first so older installers reject it as an invalid
+            # release name instead of silently ignoring the verifier.
+            CVMFS_EXPECTED_RELEASE="$IMAGENAME_BUILDDATE" \
+                ./run_transparent_singularity.sh "${verify_options[@]}" "$IMAGENAME_BUILDDATE" --unpack true < /dev/null
             retVal=$?
+            if [[ "${CVMFS_VERIFY_SIGNATURES:-false}" == true && ! -s sif-verification.json ]]; then
+                echo "[ERROR] Installer did not record SIF verification for $IMAGENAME_BUILDDATE."
+                retVal=2
+            fi
 
             if [[ $retVal -eq 0 ]]; then
                 ensure_nested_catalog_markers_for_container "/cvmfs/neurodesk.ardc.edu.au/containers/$IMAGENAME_BUILDDATE" || retVal=$?
@@ -996,7 +1021,9 @@ reconcile_prefetch_bundles \
 
 # Preserve signed-release evidence for both new and previously installed images.
 # Enable only after the artifact-signing staging acceptance has succeeded.
-if [[ "${CVMFS_MIRROR_SIGNATURES:-false}" == true ]]; then
+# Enforced installs already publish the exact verified bytes. A second
+# independent download here could overwrite them with unverified evidence.
+if [[ "${CVMFS_MIRROR_SIGNATURES:-false}" == true && "${CVMFS_VERIFY_SIGNATURES:-false}" != true ]]; then
     source "$SCRIPT_DIR/mirror_signature_sidecars.sh"
     mirror_signature_sidecars "$SCRIPT_DIR" /cvmfs/neurodesk.ardc.edu.au "$LOG_TEMP" || exit 2
 fi
