@@ -98,16 +98,7 @@ build:
           -DWORKBENCH_USE_QT5_QOPENGL_WIDGET=ON
           -DWORKBENCH_USE_SIMD=FALSE
         - >-
-          { NPROC=$(nproc);
-          MEM_KB=$(awk '/MemAvailable/ {print $2}' /proc/meminfo);
-          for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes;
-          do if [ -r "$f" ]; then
-          v=$(cat "$f");
-          case "$v" in ''|*[!0-9]*) ;; *) cg_kb=$((v / 1024)); [ "$cg_kb" -gt 0 ] && [ "$cg_kb" -lt "$MEM_KB" ] && MEM_KB=$cg_kb ;; esac;
-          fi; done;
-          MEM_JOBS=$((MEM_KB / 1572864));
-          [ "$MEM_JOBS" -lt 1 ] && MEM_JOBS=1;
-          JOBS=$((NPROC < MEM_JOBS ? NPROC : MEM_JOBS));
+          { JOBS=$(nproc); [ "$JOBS" -gt 4 ] && JOBS=4;
           cmake --build /tmp/wb-build --target wb_command wb_view -j"$JOBS"; }
         - cmake --install /tmp/wb-build --strip
         - rm -rf /tmp/wb-src /tmp/wb-build
