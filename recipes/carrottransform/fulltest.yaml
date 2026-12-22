@@ -59,7 +59,26 @@ tests:
       grep -q "3957361" "$WORK/out/observation.tsv"
       person_rows=$(( $(wc -l < "$WORK/out/person.tsv") - 1 ))
       obs_rows=$(( $(wc -l < "$WORK/out/observation.tsv") - 1 ))
-      echo "Mapped OMOP TSV rows: person=$person_rows observation=$obs_rows"
+      echo "Mapped OMOP v5.4 TSV rows: person=$person_rows observation=$obs_rows"
       test "$person_rows" -eq 4
       test "$obs_rows" -eq 3
-    expected_output_contains: "Mapped OMOP TSV rows: person=4 observation=3"
+
+      mkdir -p "$WORK/out_v55"
+      carrot-transform run mapstream \
+        --rules-file "$WORK/mapping.json" \
+        --person demos \
+        --inputs "$WORK/inputs" \
+        --output "$WORK/out_v55" \
+        --omop-ddl-file /opt/carrottransform/config/OMOPCDM_postgresql_5.5_ddl.sql \
+        --omop-config-file /opt/carrottransform/config/config.json
+
+      test -s "$WORK/out_v55/person.tsv"
+      test -s "$WORK/out_v55/observation.tsv"
+      person_v55=$(( $(wc -l < "$WORK/out_v55/person.tsv") - 1 ))
+      obs_v55=$(( $(wc -l < "$WORK/out_v55/observation.tsv") - 1 ))
+      echo "Mapped OMOP v5.5 TSV rows: person=$person_v55 observation=$obs_v55"
+      test "$person_v55" -eq 4
+      test "$obs_v55" -eq 3
+    expected_output_contains:
+      - "Mapped OMOP v5.4 TSV rows: person=4 observation=3"
+      - "Mapped OMOP v5.5 TSV rows: person=4 observation=3"

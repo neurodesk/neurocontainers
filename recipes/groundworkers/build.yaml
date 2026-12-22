@@ -40,7 +40,7 @@ build:
 
     - run:
         - python3 -m venv /opt/groundworkers-venv
-        - /opt/groundworkers-venv/bin/pip install --no-cache-dir "groundworkers[tui,duckdb,all-source]=={{ context.version }}"
+        - /opt/groundworkers-venv/bin/pip install --no-cache-dir "groundworkers[tui,duckdb,all-source,embedding-artifacts,embedding-faiss,embedding-pgvector]=={{ context.version }}"
 
 deploy:
   bins:
@@ -54,8 +54,9 @@ readme: |
   Groundworkers (Australian Cancer Data Network / AHDEN) provides read-only
   OMOP vocabulary lookup, concept mapping, and source planning as an MCP
   server (stdio or streamable HTTP), REST API, TUI, or Python library, with
-  DuckDB, PostgreSQL, and document source-planning (`xlsx`, `pdf`, `docx`)
-  extras installed.
+  DuckDB (including DuckDB VSS), PostgreSQL (`pgvector`), offline embedding
+  artifact (`h5py`, `faiss-cpu`), and document source-planning (`xlsx`, `pdf`,
+  `docx`) extras installed.
 
   ### Usage
 

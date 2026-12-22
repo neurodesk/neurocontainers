@@ -109,3 +109,44 @@ tests:
     expected_output_contains:
       - "groundworkers --describe and OMOP concept mapping verified:"
       - "201826"
+
+  - name: Offline embedding backends (HDF5, FAISS-CPU, pgvector) available
+    description: Verify offline vocabulary embedding artifact and vector-search extras work with HOME unset.
+    command: |
+      set -euo pipefail
+      export HOME=/nonexistent
+      WORK=$(mktemp -d /tmp/groundworkers-emb.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+
+      /opt/groundworkers-venv/bin/python - <<PY
+      import importlib.metadata as m
+      import pathlib
+      import numpy as np
+      import h5py
+      import faiss
+      import pgvector
+      import omop_emb
+      import omop_emb.backends.duckdbvss.duckdbvss_backend
+      import omop_emb.backends.pgvector.pg_backend
+      import omop_emb.storage.embedding_bundle
+      import omop_emb.storage.faiss.faiss_cache
+
+      h5_path = pathlib.Path("$WORK") / "vocab_emb.h5"
+      vecs = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]], dtype=np.float32)
+      with h5py.File(h5_path, "w") as f:
+          f.create_dataset("concept_ids", data=np.array([201826, 320128], dtype=np.int64))
+          f.create_dataset("embeddings", data=vecs)
+
+      with h5py.File(h5_path, "r") as f:
+          loaded = f["embeddings"][:]
+          cids = f["concept_ids"][:]
+
+      index = faiss.IndexFlatIP(4)
+      index.add(loaded)
+      scores, indices = index.search(np.array([[0.95, 0.05, 0.0, 0.0]], dtype=np.float32), 1)
+      top_cid = int(cids[indices[0][0]])
+      assert top_cid == 201826 and scores[0][0] > 0.9, (top_cid, scores)
+      print("Offline embedding backends verified: top_cid=", top_cid, "pgvector=", m.version("pgvector"))
+      PY
+    expected_output_contains:
+      - "Offline embedding backends verified: top_cid= 201826"
