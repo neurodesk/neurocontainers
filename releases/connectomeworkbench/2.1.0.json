@@ -1,7 +1,7 @@
 {
   "apps": {
     "connectomeworkbench 2.1.0": {
-      "version": "20251212",
+      "version": "20261222",
       "exec": "",
       "apptainer_args": []
     }
