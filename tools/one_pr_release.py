@@ -32,6 +32,7 @@ from builder.release_plan import (
 )
 from builder.shared_inputs import SharedInputs, is_shared_path, working_tree_inputs
 from builder.variants import concrete_variant_specs
+from tools.sync_openrecon import is_openrecon_sync_eligible
 
 REPO_ROOT = SCRIPT_REPO_ROOT
 VERSION_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -1332,7 +1333,34 @@ def command_select_current_metadata(args: argparse.Namespace) -> None:
     Path(args.output).write_text(
         json.dumps(manifests, indent=2) + "\n", encoding="utf-8"
     )
-    write_output({"containers": json.dumps([item["container"] for item in manifests])})
+    selection = [
+        {
+            "container": item["container"],
+            "recipe": item["recipe"],
+            "variant": item["variant"],
+            "architecture": item["architecture"],
+            "version": item["version"],
+            "openrecon": (
+                item["architecture"] == "x86_64"
+                and is_openrecon_sync_eligible(
+                    REPO_ROOT, item["recipe"], item["variant"]
+                )
+            ),
+        }
+        for item in manifests
+    ]
+    if getattr(args, "selection_output", None):
+        Path(args.selection_output).write_text(
+            json.dumps(selection, indent=2) + "\n", encoding="utf-8"
+        )
+    write_output(
+        {
+            "finalized_count": str(len(selection)),
+            "has_openrecon": (
+                "true" if any(item["openrecon"] for item in selection) else "false"
+            ),
+        }
+    )
 
 
 def command_materialize(args: argparse.Namespace) -> None:
@@ -1422,6 +1450,7 @@ def parser() -> argparse.ArgumentParser:
     select_metadata.add_argument("--merge-sha", required=True)
     select_metadata.add_argument("--pr-number", required=True, type=int)
     select_metadata.add_argument("--output", required=True)
+    select_metadata.add_argument("--selection-output")
     select_metadata.set_defaults(func=command_select_current_metadata)
 
     materialize = subparsers.add_parser("materialize")

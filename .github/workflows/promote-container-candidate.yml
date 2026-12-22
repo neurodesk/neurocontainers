@@ -911,7 +911,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     outputs:
-      containers: ${{ steps.select.outputs.containers }}
+      # Container names can contain a secret value (e.g. GH_REGISTRY=neurodesk
+      # in neurodesktop-lite), which causes GitHub Actions to drop the job output.
+      # Pass scalars only; downstream jobs read container names from the artifact.
+      finalized_count: ${{ steps.select.outputs.finalized_count }}
+      has_openrecon: ${{ steps.select.outputs.has_openrecon }}
     concurrency:
       # Reuse the former workflow-wide group so rollout cannot overlap a
       # promotion run that started with the old workflow definition.
@@ -975,24 +979,33 @@ jobs:
           python tools/one_pr_release.py select-current-metadata \
             --bundle promotion-metadata/release-previews \
             --manifests published-manifests.json --output verified-manifests.json \
+            --selection-output promotion-selection.json \
             --head-sha "${HEAD_SHA}" --merge-sha "${MERGE_SHA}" \
             --pr-number "${PR_NUMBER}"
+      - name: Retain verified promotion selection
+        uses: actions/upload-artifact@v7
+        with:
+          name: promotion-selection-v1
+          path: promotion-selection.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
       - name: Log in to GHCR
-        if: steps.select.outputs.containers != '[]'
+        if: steps.select.outputs.finalized_count != '0'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Log in to Docker Hub
-        if: steps.select.outputs.containers != '[]'
+        if: steps.select.outputs.finalized_count != '0'
         continue-on-error: true
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASSWORD }}
       - name: Log in to Nectar registry
-        if: steps.select.outputs.containers != '[]'
+        if: steps.select.outputs.finalized_count != '0'
         continue-on-error: true
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
@@ -1000,14 +1013,14 @@ jobs:
           username: ${{ secrets.REGISTRY_RC_NECTAR_ORG_AU_USERNAME }}
           password: ${{ secrets.REGISTRY_RC_NECTAR_ORG_AU_CLI_KEY }}
       - name: Log in to Quay
-        if: steps.select.outputs.containers != '[]'
+        if: steps.select.outputs.finalized_count != '0'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: quay.io
           username: ${{ secrets.QUAY_USERNAME }}
           password: ${{ secrets.QUAY_ROBOT_TOKEN }}
       - name: Finalize public Docker tags from staged manifests
-        if: steps.select.outputs.containers != '[]'
+        if: steps.select.outputs.finalized_count != '0'
         env:
           GH_REGISTRY: ${{ secrets.GH_REGISTRY }}
           DOCKERHUB_ORG: ${{ secrets.DOCKERHUB_ORG }}
@@ -1072,13 +1085,13 @@ jobs:
             python -m tools.v2_registry finalize "${quay}" "${version}" "${build_date}" --apply
           done
       - name: Configure AWS credentials
-        if: steps.select.outputs.containers != '[]'
+        if: steps.select.outputs.finalized_count != '0'
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739  # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: us-east-2
       - name: Finalize public SIF object names with server-side copies
-        if: steps.select.outputs.containers != '[]'
+        if: steps.select.outputs.finalized_count != '0'
         env:
           OS_AUTH_URL: ${{ secrets.SWIFT_OS_AUTH_URL }}
           OS_APPLICATION_CREDENTIAL_ID: ${{ secrets.SWIFT_OS_APPLICATION_CREDENTIAL_ID }}
@@ -1108,7 +1121,7 @@ jobs:
       # a GitHub App installation token's one-hour lifetime. Mint the
       # ruleset-authorized token only when the metadata is ready to be pushed.
       - name: Create fresh release token for metadata push
-        if: steps.select.outputs.containers != '[]'
+        if: steps.select.outputs.finalized_count != '0'
         id: metadata-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
@@ -1116,7 +1129,7 @@ jobs:
           private-key: ${{ secrets.NEUROCONTAINERS_RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
       - name: Commit generated release metadata directly to main
-        if: steps.select.outputs.containers != '[]'
+        if: steps.select.outputs.finalized_count != '0'
         env:
           HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
           MERGE_SHA: ${{ needs.resolve.outputs.merge_sha }}
@@ -1159,14 +1172,14 @@ jobs:
   sync_openrecon:
     needs: [resolve, finalize]
     if: >-
-      !cancelled() && needs.finalize.result == 'success' &&
-      needs.finalize.outputs.containers != '[]' &&
+      !cancelled() &&
+      needs.finalize.result == 'success' &&
+      needs.finalize.outputs.has_openrecon == 'true' &&
       needs.resolve.outputs.should_promote == 'true' &&
       needs.resolve.outputs.recipes != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      actions: read
       contents: read
     steps:
       - name: Checkout trusted main after metadata finalization
@@ -1179,25 +1192,19 @@ jobs:
           python-version: "3.11"
       - name: Install OpenRecon sync dependencies
         run: pip install pyyaml
-      - name: Download finalized promotion metadata
+      - name: Download verified promotion selection
         uses: actions/download-artifact@v8
         with:
-          pattern: promotion-metadata-*-${{ needs.resolve.outputs.head_sha }}
-          path: promotion-metadata
-          merge-multiple: true
-          run-id: ${{ inputs.staged_run_id > 0 && inputs.staged_run_id || github.run_id }}
-          github-token: ${{ github.token }}
+          name: promotion-selection-v1
+          path: promotion-selection
       - name: Sync OpenRecon metadata
         env:
           GH_TOKEN: ${{ secrets.NEURODESK_GITHUB_TOKEN_ISSUE_AUTOMATION }}
-          FINALIZED_CONTAINERS: ${{ needs.finalize.outputs.containers }}
         run: |
           set -euo pipefail
           gh auth setup-git
-          jq -s 'add' promotion-metadata/verified-manifest-*.json > verified-manifests.json
-          jq -c --argjson containers "${FINALIZED_CONTAINERS}" \
-            '.[] | select(.container as $name | $containers | index($name)) | select(.architecture == "x86_64")' \
-            verified-manifests.json | while IFS= read -r manifest; do
+          jq -c '.[] | select(.architecture == "x86_64") | select(.openrecon == true)' \
+            promotion-selection/promotion-selection.json | while IFS= read -r manifest; do
               recipe="$(echo "${manifest}" | jq -r '.recipe')"
               variant="$(echo "${manifest}" | jq -r '.variant')"
               version="$(echo "${manifest}" | jq -r '.version')"
@@ -1215,6 +1222,12 @@ jobs:
     permissions:
       pull-requests: write
     steps:
+      - name: Download verified promotion selection
+        if: needs.finalize.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: promotion-selection-v1
+          path: promotion-selection
       - name: Update the existing container lifecycle comment
         uses: actions/github-script@v9
         env:
@@ -1225,7 +1238,6 @@ jobs:
           FINALIZE_RESULT: ${{ needs.finalize.result }}
           SYNC_RESULT: ${{ needs.sync_openrecon.result }}
           SKIP_REASON: ${{ needs.resolve.outputs.skip_reason }}
-          FINALIZED_CONTAINERS: ${{ needs.finalize.outputs.containers }}
         with:
           script: |
             const issue_number = Number(process.env.PR_NUMBER);
@@ -1263,6 +1275,40 @@ jobs:
               core.notice(`PR #${issue_number} already finalized; republish with manual-build.`);
               return;
             }
+            const awaitResult = process.env.AWAIT_RESULT;
+            const publishResult = process.env.PUBLISH_RESULT;
+            const finalizeResult = process.env.FINALIZE_RESULT;
+            const syncResult = process.env.SYNC_RESULT;
+            const promotionResult = publishResult !== 'success' && publishResult !== 'skipped'
+              ? publishResult
+              : finalizeResult !== 'success'
+                ? finalizeResult
+                : syncResult === 'skipped' ? 'success' : syncResult;
+            let containers = null;
+            if (promotionResult === 'success') {
+              const fs = require('fs');
+              const selection = JSON.parse(
+                fs.readFileSync('promotion-selection/promotion-selection.json', 'utf8')
+              );
+              if (
+                !Array.isArray(selection) ||
+                selection.some(
+                  item =>
+                    !item ||
+                    typeof item.container !== 'string' ||
+                    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(item.container) ||
+                    typeof item.openrecon !== 'boolean'
+                )
+              ) {
+                throw new Error('Invalid verified promotion selection');
+              }
+              if (syncResult === 'skipped' && selection.some(item => item.openrecon)) {
+                throw new Error(
+                  'OpenRecon sync was unexpectedly skipped for an eligible container'
+                );
+              }
+              containers = selection.map(item => item.container);
+            }
             const marker = '<!-- one-pr-container-candidate -->';
             const lifecycleStart = '<!-- container-release-status:start -->';
             const lifecycleEnd = '<!-- container-release-status:end -->';
@@ -1295,19 +1341,9 @@ jobs:
 
             const runUrl =
               `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const awaitResult = process.env.AWAIT_RESULT;
-            const publishResult = process.env.PUBLISH_RESULT;
-            const finalizeResult = process.env.FINALIZE_RESULT;
-            const syncResult = process.env.SYNC_RESULT;
-            const promotionResult = publishResult !== 'success' && publishResult !== 'skipped'
-              ? publishResult
-              : finalizeResult !== 'success'
-                ? finalizeResult
-                : syncResult === 'skipped' ? 'success' : syncResult;
             let heading;
             let action;
             if (promotionResult === 'success') {
-              const containers = JSON.parse(process.env.FINALIZED_CONTAINERS || '[]');
               heading = `## ✅ ${identity} promotion finalized`;
               action = containers.length
                 ? `Finalized containers: ${containers.join(', ')}. Superseded candidates, if any, were excluded.`

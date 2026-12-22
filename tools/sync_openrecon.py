@@ -124,6 +124,14 @@ def openrecon_version(version: str) -> str:
     )
 
 
+def openrecon_label_path(source_root: Path, recipe: str, variant: str = "") -> Path:
+    """Return the expected OpenRecon label path for one recipe variant."""
+    label_name = (
+        "OpenReconLabel.json" if not variant else f"OpenReconLabel.{variant}.json"
+    )
+    return source_root / "recipes" / recipe / label_name
+
+
 def resolve_openrecon_target(
     source_root: Path,
     recipe: str,
@@ -151,15 +159,25 @@ def resolve_openrecon_target(
             )
         container = str(matches[0]["name"])
 
-    label_name = (
-        "OpenReconLabel.json" if not variant else f"OpenReconLabel.{variant}.json"
-    )
     return OpenReconTarget(
         source_recipe=recipe,
         variant=variant,
         container=container,
-        label=source_recipe / label_name,
+        label=openrecon_label_path(source_root, recipe, variant),
     )
+
+
+def is_openrecon_sync_eligible(
+    source_root: Path, recipe: str, variant: str = ""
+) -> bool:
+    """Return True when an x86_64 recipe target is eligible for stock OpenRecon sync."""
+    recipe = validate_recipe(recipe)
+    if variant:
+        validate_recipe(variant)
+    if not openrecon_label_path(source_root, recipe, variant).is_file():
+        return False
+    target = resolve_openrecon_target(source_root, recipe, variant)
+    return not is_raw_return_label(target.label)
 
 
 def literal_assignments(contents: str) -> dict[str, str]:
