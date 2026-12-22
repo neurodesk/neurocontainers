@@ -29,6 +29,12 @@ def load_tasks(path: Path = PROFILE_PATH) -> tuple[str, ...]:
     return PROFILES[json.loads(path.read_text())["profile"]]
 
 
+def write_manifest(profile: str, manifest_path: Path) -> None:
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps({"profile": profile}) + "\n")
+    manifest_path.chmod(0o444)
+
+
 def configure(profile: str, label_path: Path, *, gpu: bool = False) -> None:
     if profile == "lite" and gpu:
         raise ValueError("The lite profile requires CPU-only SCT")
@@ -46,15 +52,14 @@ def configure(profile: str, label_path: Path, *, gpu: bool = False) -> None:
         for field in ("name", "information"):
             label["general"][field]["en"] = "spinalcordtoolbox_lite"
     label_path.write_text(json.dumps(label, indent=2) + "\n")
-    manifest = label_path.with_name("sct_model_profile.json")
-    manifest.write_text(json.dumps({"profile": profile}) + "\n")
-    manifest.chmod(0o444)
+    write_manifest(profile, label_path.with_name("sct_model_profile.json"))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", choices=PROFILES)
     parser.add_argument("--label", type=Path)
+    parser.add_argument("--manifest", type=Path)
     parser.add_argument("--install", action="store_true")
     parser.add_argument("--gpu", action="store_true")
     args = parser.parse_args()
@@ -65,6 +70,8 @@ def main() -> None:
             subprocess.run(["sct_deepseg", task, "-install"], check=True)
     if args.label:
         configure(args.profile, args.label, gpu=args.gpu)
+    if args.manifest:
+        write_manifest(args.profile, args.manifest)
 
 
 if __name__ == "__main__":

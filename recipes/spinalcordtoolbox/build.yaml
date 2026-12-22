@@ -5,6 +5,7 @@ copyright:
     url: https://github.com/spinalcordtoolbox/spinalcordtoolbox/blob/master/LICENSE
 architectures:
   - x86_64
+  - aarch64
 options:
   lite:
     description: Install only core human segmentation models (CPU only)
@@ -12,8 +13,6 @@ options:
   gpu:
     description: Install SCT with CUDA-enabled PyTorch
     default: false
-# Temporarily publish only lite; retain full CPU/GPU install options for later.
-build_default: false
 variants:
   lite:
     architecture: x86_64
@@ -27,6 +26,9 @@ variables:
   openrecon_ismrmrd_version: "1.14.2"
   install_version: "7.3.3"
   upstream_version: "7.3"
+  miniforge_version: "24.11.2-1"
+  ants_version: "2.6.5"
+  sct_dev_commit: "e49a827533d244e5172f244c0768be830079ccda"
 auto_update:
   container_version: "sct"
   method: sources
@@ -66,6 +68,26 @@ auto_update:
     ref: fix/ismrmrd-compatibility
     target:
       variable: openrecon_server_commit
+  - id: miniforge
+    dependency: true
+    method: github_release
+    repo: conda-forge/miniforge
+    target:
+      variable: miniforge_version
+  - id: ants
+    dependency: true
+    method: github_release
+    repo: ANTsX/ANTs
+    target:
+      variable: ants_version
+      value: version
+  - id: sct_dev
+    dependency: true
+    method: github_commit
+    repo: spinalcordtoolbox/spinalcordtoolbox-dev
+    ref: HEAD
+    target:
+      variable: sct_dev_commit
   local:
   - macros/openrecon
 
@@ -76,6 +98,8 @@ build:
   directives:
     - condition: context.options.lite and context.options.gpu
       run: "echo 'The lite profile requires CPU-only SCT' >&2; exit 1"
+    - condition: arch == "aarch64" and context.options.gpu
+      run: "echo 'GPU PyTorch <2.3 is not available for Linux aarch64' >&2; exit 1"
     - environment:
         DEBIAN_FRONTEND: noninteractive
     - install:
@@ -91,22 +115,46 @@ build:
         - bzip2
         - libglib2.0-0
         - rsync
-    - include: macros/openrecon/neurodocker.yaml
+    - condition: arch == "x86_64"
+      include: macros/openrecon/neurodocker.yaml
+    - condition: arch == "aarch64"
+      install:
+        - build-essential
+        - cmake
+        - ninja-build
+        - zlib1g-dev
+        - python3-nibabel
+        - python3-numpy
     - run:
         - tar -xz -C /opt/ -f {{ get_file("downloaded_tar_file") }}
         - mv /opt/spinalcordtoolbox-{{ context.upstream_version }} /opt/spinalcordtoolbox-{{ context.install_version }}
     - workdir: /opt/spinalcordtoolbox-{{ context.install_version }}
+    - condition: arch == "aarch64"
+      copy: patch_sct_aarch64.py /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/patch_sct_aarch64.py
+    - condition: arch == "aarch64"
+      copy: build_aarch64_binaries.sh /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/build_aarch64_binaries.sh
+    - condition: arch == "aarch64"
+      run:
+        - python3 /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/patch_sct_aarch64.py /opt/spinalcordtoolbox-{{ context.install_version }}
+        - chmod +x /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/build_aarch64_binaries.sh
     - run:
         - chmod a+rwx /opt/spinalcordtoolbox-{{ context.install_version }}/ -R
     - user: spinalcordtoolbox
-    - condition: not context.options.gpu
+    - condition: arch == "x86_64" and not context.options.gpu
       run:
         - ./install_sct -i -y -c
         - rm -rf /home/spinalcordtoolbox/.cache /opt/spinalcordtoolbox-{{ context.install_version }}/python/pkgs
-    - condition: context.options.gpu
+    - condition: arch == "x86_64" and context.options.gpu
       run:
         - ./install_sct -i -y -g -c
         - rm -rf /home/spinalcordtoolbox/.cache /opt/spinalcordtoolbox-{{ context.install_version }}/python/pkgs
+    - condition: arch == "aarch64"
+      run:
+        - MINIFORGE_INSTALLER={{ get_file("miniforge_aarch64") }} ./install_sct -i -y -b -c
+        - rm -rf /home/spinalcordtoolbox/.cache /opt/spinalcordtoolbox-{{ context.install_version }}/python/pkgs
+    - condition: arch == "aarch64"
+      run:
+        - /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/build_aarch64_binaries.sh /opt/spinalcordtoolbox-{{ context.install_version }} {{ get_file("ants_source") }} {{ get_file("sct_dev_source") }} 2
     - environment:
         PATH: /opt/spinalcordtoolbox-{{ context.install_version }}/bin/:$PATH
         SCT_DIR: /opt/spinalcordtoolbox-{{ context.install_version }}
@@ -116,21 +164,40 @@ build:
     - condition: context.options.gpu
       run:
         - /opt/spinalcordtoolbox-{{ context.install_version }}/python/envs/venv_sct/bin/python -c 'import os, torch; assert torch.version.cuda; assert os.environ.get("SCT_USE_GPU") == "1"; print(torch.__version__, torch.version.cuda)'
-    - copy: sct_model_profile.py /opt/code/python-ismrmrd-server/sct_model_profile.py
-    - run:
+    - condition: arch == "x86_64"
+      copy: sct_model_profile.py /opt/code/python-ismrmrd-server/sct_model_profile.py
+    - condition: arch == "x86_64"
+      run:
         - python3 /opt/code/python-ismrmrd-server/sct_model_profile.py {{ 'lite' if context.options.lite else 'full' }} --install
+        - rm -rf /home/spinalcordtoolbox/.cache
+    - condition: arch == "aarch64"
+      copy: sct_model_profile.py /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/sct_model_profile.py
+    - condition: arch == "aarch64"
+      run:
+        - python3 /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/sct_model_profile.py {{ 'lite' if context.options.lite else 'full' }} --install
         - rm -rf /home/spinalcordtoolbox/.cache
     - condition: not context.options.gpu
       run:
         - sct_check_dependencies
     - user: root
-    - copy: spinalcordtoolbox.py /opt/code/python-ismrmrd-server/spinalcordtoolbox.py
-    - copy: nifti2mrd.py /opt/code/python-ismrmrd-server/nifti2mrd.py
-    - copy: openrecon_label /opt/code/python-ismrmrd-server/OpenReconLabel.json
-    - run:
+    - condition: arch == "x86_64"
+      copy: spinalcordtoolbox.py /opt/code/python-ismrmrd-server/spinalcordtoolbox.py
+    - condition: arch == "x86_64"
+      copy: nifti2mrd.py /opt/code/python-ismrmrd-server/nifti2mrd.py
+    - condition: arch == "x86_64"
+      copy: openrecon_label /opt/code/python-ismrmrd-server/OpenReconLabel.json
+    - condition: arch == "x86_64"
+      run:
         - python3 /opt/code/python-ismrmrd-server/sct_model_profile.py {{ 'lite' if context.options.lite else 'full' }} --label /opt/code/python-ismrmrd-server/OpenReconLabel.json {{ '--gpu' if context.options.gpu else '' }}
-    - copy: verify_sct_models.py /opt/code/python-ismrmrd-server/verify_sct_models.py
-    - copy: OpenReconREADME.md /opt/code/python-ismrmrd-server/OpenReconREADME.md
+    - condition: arch == "x86_64"
+      copy: verify_sct_models.py /opt/code/python-ismrmrd-server/verify_sct_models.py
+    - condition: arch == "x86_64"
+      copy: OpenReconREADME.md /opt/code/python-ismrmrd-server/OpenReconREADME.md
+    - condition: arch == "aarch64"
+      run:
+        - python3 /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/sct_model_profile.py {{ 'lite' if context.options.lite else 'full' }} --manifest /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/sct_model_profile.json
+    - condition: arch == "aarch64"
+      copy: verify_sct_models.py /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/verify_sct_models.py
     - deploy:
           bins:
             - sct_deepseg
@@ -182,15 +249,24 @@ icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAAAXNS
 files:
   - name: downloaded_tar_file
     url: https://github.com/spinalcordtoolbox/spinalcordtoolbox/archive/refs/tags/{{ context.upstream_version }}.tar.gz
+  - name: miniforge_aarch64
+    url: https://github.com/conda-forge/miniforge/releases/download/{{ context.miniforge_version }}/Miniforge3-Linux-aarch64.sh
+    condition: arch == "aarch64"
+  - name: ants_source
+    url: https://github.com/ANTsX/ANTs/archive/refs/tags/v{{ context.ants_version }}.tar.gz
+    condition: arch == "aarch64"
+  - name: sct_dev_source
+    url: https://github.com/spinalcordtoolbox/spinalcordtoolbox-dev/archive/{{ context.sct_dev_commit }}.tar.gz
+    condition: arch == "aarch64"
   - name: openrecon_label
     filename: OpenReconLabel.json
-    condition: not context.options.gpu and not context.options.lite
+    condition: arch == "x86_64" and not context.options.gpu and not context.options.lite
   - name: openrecon_label
     filename: OpenReconLabel.lite.json
-    condition: context.options.lite
+    condition: arch == "x86_64" and context.options.lite
   - name: openrecon_label
     filename: OpenReconLabel.gpu.json
-    condition: context.options.gpu
+    condition: arch == "x86_64" and context.options.gpu
 
 structured_readme:
   description: >-
