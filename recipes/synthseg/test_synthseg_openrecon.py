@@ -14,8 +14,8 @@ import pytest
 RECIPE_DIR = Path(__file__).resolve().parent
 WRAPPER_PATH = RECIPE_DIR / "synthseg.py"
 LABEL_PATH = RECIPE_DIR / "OpenReconLabel.json"
-# ImageType values are DICOM CS (16 characters), so products use short tokens.
-SHORT_PRODUCT = {"synthseg": "synthseg", "desikan": "desikan", "glasser_approx": "glasser"}
+# ImageType values are uppercase DICOM CS (at most 16 characters), so products use short tokens.
+SHORT_PRODUCT = {"synthseg": "SYNTHSEG", "desikan": "DESIKAN", "glasser_approx": "GLASSER"}
 
 
 def _load_runtime_helpers_for_test(function_names, assignments=()):
@@ -692,8 +692,8 @@ def test_label_products_keep_pixels_geometry_and_distinct_scanner_identity(segme
         assert meta['SeriesDescription'] == f'source_t1w_{product}'
         assert meta['SeriesNumberRangeNameUID'] == f'source_group_{product}'
         if segmentation_header:
-            assert meta['ImageType'] == f'DERIVED\\PRIMARY\\SEGMENTATION\\{SHORT_PRODUCT[product]}_seg'
-            assert meta['ImageTypeValue4'] == f'{SHORT_PRODUCT[product]}_seg'
+            assert meta['ImageType'] == f'DERIVED\\PRIMARY\\SEGMENTATION\\{SHORT_PRODUCT[product]}_SEG'
+            assert meta['ImageTypeValue4'] == f'{SHORT_PRODUCT[product]}_SEG'
         else:
             assert meta['ImageType'] == 'ORIGINAL\\PRIMARY\\M\\ND'
             assert meta['ImageTypeValue4'] == ['ND']
@@ -816,7 +816,7 @@ def test_process_image_returns_base_and_selected_products(process_runtime, choic
         assert meta['SeriesNumberRangeNameUID'] == f't1w_{product}'
         if product == 'glasser_approx':
             assert meta['WindowWidth'] == '361'
-        expected_type = f'DERIVED\\PRIMARY\\SEGMENTATION\\{SHORT_PRODUCT[product]}_seg' if segment_header else 'ORIGINAL\\PRIMARY\\M\\ND'
+        expected_type = f'DERIVED\\PRIMARY\\SEGMENTATION\\{SHORT_PRODUCT[product]}_SEG' if segment_header else 'ORIGINAL\\PRIMARY\\M\\ND'
         assert meta['ImageType'] == expected_type
         for source, image in zip(sources, images):
             assert tuple(image.getHead().position) == tuple(source.getHead().position)
@@ -899,8 +899,8 @@ def test_missing_source_type_uses_each_product_identity(process_runtime):
     for image in outputs:
         meta = ismrmrd.Meta.deserialize(image.attribute_string)
         product = meta['LabelProduct']
-        assert meta['ImageType'] == f'DERIVED\\PRIMARY\\SEGMENTATION\\{SHORT_PRODUCT[product]}_hdr'
-        assert meta['ImageTypeValue4'] == f'{SHORT_PRODUCT[product]}_hdr'
+        assert meta['ImageType'] == f'DERIVED\\PRIMARY\\SEGMENTATION\\{SHORT_PRODUCT[product]}_HDR'
+        assert meta['ImageTypeValue4'] == f'{SHORT_PRODUCT[product]}_HDR'
 
 
 def _series_by_index(outputs):
@@ -957,7 +957,7 @@ def test_brainquant_report_is_the_last_distinct_series(process_runtime, caplog, 
     assert list(series) == list(range(2, last_index + 1))
     assert meta['SeriesDescription'] == 't1w_brainquant'
     assert meta['SeriesNumberRangeNameUID'] == 't1w_brainquant'
-    assert meta['ImageTypeValue4'] == 'brainquant'
+    assert meta['ImageTypeValue4'] == 'BRAINQUANT'
     assert 'LUTFileName' not in meta and 'LabelProduct' not in meta
     assert meta['Keep_image_geometry'] == '0'
     assert len({m['SeriesInstanceUID'] for _, m in series.values()}) == len(series)
@@ -1185,3 +1185,61 @@ def test_without_sendoriginal_a_synthseg_failure_returns_nothing(monkeypatch):
     assert connection.closed
     assert connection.sent == []
     assert "SynthSeg failed" in connection.logs[-1][1]
+
+
+def test_source_geometry_minihead_stays_inside_xprotocol_and_updates_array_size():
+    helpers = _output_helpers()
+    minihead = (
+        "<XProtocol>\r\n"
+        "{\r\n"
+        '  <ParamMap."DICOM">\r\n'
+        "  {\r\n"
+        '    <ParamString."SeriesDescription">  { "t1_mprage" }\r\n'
+        '    <ParamString."ImageTypeValue3">  { "M" }\r\n'
+        '    <ParamString."LUTFileName">  { "MicroDeltaHotMetal.pal" }\r\n'
+        '    <ParamArray."ImageTypeValue4">\r\n'
+        "    {\r\n"
+        "      <DefaultSize> 2\r\n"
+        "      <MaxSize> 2147483647\r\n"
+        '      <Default> <ParamString."">{ }\r\n'
+        '      { "NORM" }\r\n'
+        '      { "DIS2D" }\r\n'
+        "    }\r\n"
+        '    <ParamLong."SliceNo">  { <Precision> 1  4 }\r\n'
+        "  }\r\n"
+        '  <ParamMap."CONTROL">\r\n'
+        "  {\r\n"
+        '    <ParamLong."AnatomicalSliceNo">  { 4 }\r\n'
+        "  }\r\n"
+        "}\r\n"
+    )
+    patched, changed = helpers["_patch_source_image_header_ice_minihead"](
+        minihead,
+        series_description="t1_mprage_synthseg",
+        series_grouping="t1_mprage_synthseg",
+        series_uid="2.25.100",
+        sop_uid="2.25.101",
+        image_type="DERIVED\\PRIMARY\\SEGMENTATION\\SYNTHSEG_SEG",
+        image_type_value4_tokens=["SYNTHSEG_SEG"],
+        exam_data_role=helpers["_format_exam_data_role_sequential_number"](9),
+        slice_index=7,
+        image_index=8,
+        sequence_description_additional="openrecon",
+    )
+    assert changed
+    # Nothing appended after the closing XProtocol brace.
+    assert patched.rstrip().endswith("}")
+    dicom_map = helpers["_minihead_param_map_text"](patched, "DICOM")
+    control_map = helpers["_minihead_param_map_text"](patched, "CONTROL")
+    assert '<ParamString."ImageType">\t{ "DERIVED\\PRIMARY\\SEGMENTATION\\SYNTHSEG_SEG" }' in dicom_map
+    assert '<ParamString."SequenceDescriptionAdditional">\t{ "openrecon" }' in dicom_map
+    assert '<ParamString."ImageTypeValue3">' not in patched
+    assert '<ParamString."LUTFileName">' not in patched
+    assert "<DefaultSize> 1" in dicom_map
+    assert "<DefaultSize> 2" not in dicom_map
+    assert helpers["_extract_minihead_array_tokens"](patched, "ImageTypeValue4") == ["SYNTHSEG_SEG"]
+    assert '<ParamLong."SliceNo">  { <Precision> 1 7 }' in dicom_map
+    assert helpers["_extract_minihead_long_value"](patched, "SliceNo") == 7
+    assert '<ParamLong."ChronSliceNo">\t{ 7 }' in control_map
+    assert '<ParamLong."NumberInSeries">\t{ 8 }' in dicom_map
+
