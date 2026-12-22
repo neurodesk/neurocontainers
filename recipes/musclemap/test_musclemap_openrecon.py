@@ -155,9 +155,11 @@ def _load_runtime_helpers_for_test(function_names=None, assignments=()):
         "mrdhelper": FakeMrdHelper,
         "np": np,
         "os": __import__("os"),
+        "perf_counter": __import__("time").perf_counter,
         "re": re,
         "shutil": __import__("shutil"),
         "subprocess": __import__("subprocess"),
+        "tempfile": __import__("tempfile"),
         "traceback": __import__("traceback"),
         "uuid": __import__("uuid"),
     }
@@ -2473,3 +2475,781 @@ def test_empty_lut_string_and_oneline_lut_array_in_minihead_do_not_corrupt_or_ab
         }
     ).serialize()
     helpers["_validate_output_storage_contract"]([seg_img])
+
+
+def _make_dixon_slice_image(
+    helpers,
+    *,
+    dixon_token="OPP_PHASE",
+    extra_tokens=("NORM", "DIS3D"),
+    position=(0.0, 0.0, 10.0),
+    measurement_uid=1,
+    series_index=1,
+    series_uid="1.2.840.100",
+    slice_index=0,
+    image_index=1,
+    contrast=0,
+    set_idx=0,
+    average=0,
+    phase=0,
+    repetition=0,
+    shape=(6, 8),
+    fov=(120.0, 160.0, 3.0),
+    read_dir=(1.0, 0.0, 0.0),
+    phase_dir=(0.0, 1.0, 0.0),
+    slice_dir=(0.0, 0.0, 1.0),
+    value=100,
+    image_type_code=1,
+    frame_of_reference_uid="",
+    is_dixon=True,
+):
+    data = np.full((1, 1, shape[0], shape[1]), value, dtype=np.int16)
+    img = helpers["FakeImage"](data)
+    head = copy.deepcopy(img.getHead())
+    head.image_series_index = series_index
+    head.slice = slice_index
+    head.image_index = image_index
+    head.measurement_uid = measurement_uid
+    head.contrast = contrast
+    head.set = set_idx
+    head.average = average
+    head.phase = phase
+    head.repetition = repetition
+    head.image_type = image_type_code
+    head.matrix_size = [shape[1], shape[0], 1]
+    head.field_of_view = list(fov)
+    head.position = list(position)
+    head.read_dir = list(read_dir)
+    head.phase_dir = list(phase_dir)
+    head.slice_dir = list(slice_dir)
+    img.setHead(head)
+
+    if is_dixon:
+        tokens = [dixon_token, *extra_tokens]
+        dicom_image_type = "DERIVED\\PRIMARY\\DIXON\\" + "\\".join(tokens)
+        meta_dict = {
+            "ImageType": dicom_image_type,
+            "DicomImageType": dicom_image_type,
+            "ImageTypeValue3": "DIXON",
+            "ImageTypeValue4": tokens,
+            "SeriesInstanceUID": series_uid,
+            "SeriesDescription": f"t1_vibe_dixon_{dixon_token.lower()}",
+            "SequenceDescription": f"t1_vibe_dixon_{dixon_token.lower()}",
+        }
+    else:
+        meta_dict = {
+            "ImageType": "ORIGINAL\\PRIMARY\\M\\NORM",
+            "DicomImageType": "ORIGINAL\\PRIMARY\\M\\NORM",
+            "ImageTypeValue3": "M",
+            "ImageTypeValue4": ["NORM"],
+            "SeriesInstanceUID": series_uid,
+            "SeriesDescription": "t1_tse_tra",
+            "SequenceDescription": "t1_tse_tra",
+        }
+    if frame_of_reference_uid:
+        meta_dict["FrameOfReferenceUID"] = frame_of_reference_uid
+    img.attribute_string = helpers["FakeMeta"](meta_dict).serialize()
+    return img
+
+
+def test_openrecon_label_exposes_metricsmethod_within_schema_budget():
+    label = json.loads(OPENRECON_LABEL_PATH.read_text())
+    params = label["parameters"]
+    assert len(params) <= 14
+
+    by_id = {param["id"]: param for param in params}
+    assert "metricsmethod" in by_id
+    method_param = by_id["metricsmethod"]
+    assert method_param["type"] == "choice"
+    assert method_param["default"] == "auto"
+    assert [entry["id"] for entry in method_param["values"]] == [
+        "auto",
+        "dixon",
+        "gmm",
+        "kmeans",
+        "average",
+    ]
+    assert "average metrics" not in by_id["metricsoutput"]["information"]["en"].lower()
+
+
+def test_metrics_method_resolution_handles_defaults_aliases_and_unknown_values():
+    helpers = _load_runtime_helpers_for_test()
+    resolve = helpers["_resolve_metrics_method"]
+
+    assert resolve({}) == "auto"
+    assert resolve({"parameters": {"metricsmethod": "auto"}}) == "auto"
+    assert resolve({"parameters": {"metricsmethod": "dixon"}}) == "dixon"
+    assert resolve({"parameters": {"metricsmethod": "GMM"}}) == "gmm"
+    assert resolve({"parameters": {"metricsmethod": "k-means"}}) == "kmeans"
+    assert resolve({"parameters": {"metricsmethod": "average"}}) == "average"
+    assert resolve({"parameters": {"fatquantification": "dixon"}}) == "dixon"
+    assert resolve({"parameters": {"metricsmethod": "bogus_mode"}}) == "auto"
+
+
+def test_dixon_companion_role_accepts_only_unambiguous_magnitude_fat_and_water():
+    helpers = _load_runtime_helpers_for_test()
+    role_fn = helpers["_dixon_companion_role"]
+
+    water = _make_dixon_slice_image(helpers, dixon_token="W")
+    fat = _make_dixon_slice_image(helpers, dixon_token="F")
+    opp = _make_dixon_slice_image(helpers, dixon_token="OPP_PHASE")
+    ff = _make_dixon_slice_image(helpers, dixon_token="FAT_FRAC")
+    wf = _make_dixon_slice_image(helpers, dixon_token="WATER_FRAC")
+    phase_water = _make_dixon_slice_image(helpers, dixon_token="WATER", image_type_code=2)
+
+    assert role_fn(water) == "WATER"
+    assert role_fn(fat) == "FAT"
+    assert role_fn(opp) == ""
+    assert role_fn(ff) == ""
+    assert role_fn(wf) == ""
+    assert role_fn(phase_water) == ""
+
+    # Conflicting contrast metadata (Meta says WATER, IceMiniHead says FAT) must be rejected.
+    conflict = _make_dixon_slice_image(helpers, dixon_token="WATER")
+    meta = helpers["FakeMeta"].deserialize(conflict.attribute_string)
+    meta["IceMiniHead"] = _encoded_minihead(image_type_value4="FAT")
+    conflict.attribute_string = meta.serialize()
+    assert role_fn(conflict) == ""
+
+
+def test_companion_pairing_reorders_slices_and_rejects_mismatches():
+    helpers = _load_runtime_helpers_for_test()
+    order_fn = helpers["_order_companion_to_segmentation"]
+
+    z_positions = [0.0, 3.0, 6.0]
+    seg_imgs = [
+        _make_dixon_slice_image(
+            helpers,
+            dixon_token="OPP_PHASE",
+            position=(0.0, 0.0, z),
+            measurement_uid=42,
+            series_index=1,
+            series_uid="1.2.3.1",
+            frame_of_reference_uid="1.2.840.99",
+        )
+        for z in z_positions
+    ]
+    seg_headers = [img.getHead() for img in seg_imgs]
+    seg_meta = [helpers["FakeMeta"].deserialize(img.attribute_string) for img in seg_imgs]
+
+    # Companion arrives in shuffled order with distinct series_index/contrast/set.
+    shuffled_z = [6.0, 0.0, 3.0]
+    fat_imgs = [
+        _make_dixon_slice_image(
+            helpers,
+            dixon_token="FAT",
+            position=(0.0, 0.0, z),
+            measurement_uid=42,
+            series_index=2,
+            series_uid="1.2.3.2",
+            contrast=1,
+            set_idx=2,
+            value=int(z * 10 + 10),
+            frame_of_reference_uid="1.2.840.99",
+        )
+        for z in shuffled_z
+    ]
+    ordered, reason = order_fn(seg_headers, seg_imgs, seg_meta, fat_imgs)
+    assert reason == "matched"
+    assert [float(img.getHead().position[2]) for img in ordered] == z_positions
+
+    # Wrong measurement_uid must be rejected strictly (no fallback across stations).
+    other_uid = [
+        _make_dixon_slice_image(helpers, dixon_token="FAT", position=(0.0, 0.0, z), measurement_uid=99)
+        for z in z_positions
+    ]
+    assert order_fn(seg_headers, seg_imgs, seg_meta, other_uid) == (None, "measurement_uid_mismatch")
+
+    # Wrong repetition must be rejected.
+    other_rep = [
+        _make_dixon_slice_image(helpers, dixon_token="FAT", position=(0.0, 0.0, z), measurement_uid=42, repetition=2)
+        for z in z_positions
+    ]
+    assert order_fn(seg_headers, seg_imgs, seg_meta, other_rep) == (None, "repetition_mismatch")
+
+    # Shifted station positions must be rejected.
+    shifted = [
+        _make_dixon_slice_image(helpers, dixon_token="FAT", position=(0.0, 0.0, z + 50.0), measurement_uid=42)
+        for z in z_positions
+    ]
+    assert order_fn(seg_headers, seg_imgs, seg_meta, shifted) == (None, "position_mismatch")
+
+    # Missing slice must be rejected.
+    assert order_fn(seg_headers, seg_imgs, seg_meta, fat_imgs[:-1]) == (None, "slice_count_mismatch")
+
+    # In-plane shape mismatch must be rejected.
+    wrong_shape = [
+        _make_dixon_slice_image(helpers, dixon_token="FAT", position=(0.0, 0.0, z), measurement_uid=42, shape=(8, 8))
+        for z in z_positions
+    ]
+    assert order_fn(seg_headers, seg_imgs, seg_meta, wrong_shape) == (None, "pixel_shape_mismatch")
+
+    # Rotated read_dir must be rejected.
+    rotated = [
+        _make_dixon_slice_image(
+            helpers,
+            dixon_token="FAT",
+            position=(0.0, 0.0, z),
+            measurement_uid=42,
+            read_dir=(0.0, 1.0, 0.0),
+        )
+        for z in z_positions
+    ]
+    assert order_fn(seg_headers, seg_imgs, seg_meta, rotated) == (None, "read_dir_mismatch")
+
+    # Conflicting FrameOfReferenceUID must be rejected.
+    wrong_for = [
+        _make_dixon_slice_image(
+            helpers,
+            dixon_token="FAT",
+            position=(0.0, 0.0, z),
+            measurement_uid=42,
+            frame_of_reference_uid="1.2.840.77",
+        )
+        for z in z_positions
+    ]
+    assert order_fn(seg_headers, seg_imgs, seg_meta, wrong_for) == (None, "frame_of_reference_mismatch")
+
+    # Negative intensity values must be rejected.
+    negative_vals = [
+        _make_dixon_slice_image(helpers, dixon_token="FAT", position=(0.0, 0.0, z), measurement_uid=42, value=-5)
+        for z in z_positions
+    ]
+    assert order_fn(seg_headers, seg_imgs, seg_meta, negative_vals) == (None, "invalid_companion_intensity")
+
+
+def test_companion_selection_tiebreaks_distortion_variants_and_rejects_ambiguity():
+    helpers = _load_runtime_helpers_for_test()
+    select_fn = helpers["_select_companion_volume"]
+
+    seg = [_make_dixon_slice_image(helpers, dixon_token="OPP_PHASE", extra_tokens=("NORM", "DIS3D"))]
+    seg_headers = [seg[0].getHead()]
+    seg_meta = [helpers["FakeMeta"].deserialize(seg[0].attribute_string)]
+
+    fat_dis3d = [_make_dixon_slice_image(helpers, dixon_token="FAT", extra_tokens=("NORM", "DIS3D"), series_index=2, series_uid="1.2.2")]
+    fat_nd = [_make_dixon_slice_image(helpers, dixon_token="FAT", extra_tokens=("ND",), series_index=3, series_uid="1.2.3")]
+
+    chosen, reason, _ = select_fn("FAT", seg_headers, seg, seg_meta, {"FAT": [fat_nd, fat_dis3d]})
+    assert reason == ""
+    assert chosen == fat_dis3d
+
+    # Two identical passing candidates cannot be disambiguated.
+    fat_dup = [_make_dixon_slice_image(helpers, dixon_token="FAT", extra_tokens=("NORM", "DIS3D"), series_index=4, series_uid="1.2.4")]
+    chosen_ambig, reason_ambig, _ = select_fn("FAT", seg_headers, seg, seg_meta, {"FAT": [fat_dis3d, fat_dup]})
+    assert chosen_ambig is None
+    assert reason_ambig == "ambiguous_companion"
+
+
+def test_plan_fat_quantification_decision_table():
+    helpers = _load_runtime_helpers_for_test()
+    plan_fn = helpers["_plan_fat_quantification"]
+    build_groups = helpers["_build_dixon_companion_groups"]
+
+    opp = [_make_dixon_slice_image(helpers, dixon_token="OPP_PHASE", series_index=1, series_uid="1.1")]
+    water = [_make_dixon_slice_image(helpers, dixon_token="WATER", series_index=2, series_uid="1.2", value=70)]
+    fat = [_make_dixon_slice_image(helpers, dixon_token="FAT", series_index=3, series_uid="1.3", value=30)]
+    t1w = [_make_dixon_slice_image(helpers, is_dixon=False, series_index=4, series_uid="1.4")]
+
+    opp_h, opp_m = [opp[0].getHead()], [helpers["FakeMeta"].deserialize(opp[0].attribute_string)]
+    water_h, water_m = [water[0].getHead()], [helpers["FakeMeta"].deserialize(water[0].attribute_string)]
+    t1w_h, t1w_m = [t1w[0].getHead()], [helpers["FakeMeta"].deserialize(t1w[0].attribute_string)]
+
+    full_groups = build_groups(opp + water + fat)
+    no_fat_groups = build_groups(opp + water)
+    no_water_groups = build_groups(opp + fat)
+
+    # auto + Dixon + Fat & Water -> dixon
+    p = plan_fn("auto", "OPPOSED_PHASE", True, opp_h, opp, opp_m, full_groups)
+    assert p["method"] == "dixon"
+    assert p["fallback_reason"] == ""
+    assert p["fat_images"] == fat and p["water_images"] == water
+
+    # auto + missing Fat -> average with no_fat_companion
+    p = plan_fn("auto", "OPPOSED_PHASE", True, opp_h, opp, opp_m, no_fat_groups)
+    assert p["method"] == "average"
+    assert p["fallback_reason"] == "no_fat_companion"
+
+    # auto + missing Water -> average with no_water_companion
+    p = plan_fn("auto", "OPPOSED_PHASE", True, opp_h, opp, opp_m, no_water_groups)
+    assert p["method"] == "average"
+    assert p["fallback_reason"] == "no_water_companion"
+
+    # auto + non-Dixon -> average with not_dixon
+    p = plan_fn("auto", "", False, t1w_h, t1w, t1w_m, full_groups)
+    assert p["method"] == "average"
+    assert p["fallback_reason"] == "not_dixon"
+
+    # strict dixon + missing Fat -> skipped (method=None), never silently substitutes average
+    p = plan_fn("dixon", "OPPOSED_PHASE", True, opp_h, opp, opp_m, no_fat_groups)
+    assert p["method"] is None
+    assert p["fallback_reason"] == "no_fat_companion"
+
+    # gmm on T1w -> gmm (3 components); gmm/kmeans on Water or Opposed-Phase -> average
+    p = plan_fn("gmm", "", False, t1w_h, t1w, t1w_m, None)
+    assert p["method"] == "gmm" and p["components"] == 3 and p["fallback_reason"] == ""
+    p = plan_fn("gmm", "WATER", True, water_h, water, water_m, full_groups)
+    assert p["method"] == "average" and p["fallback_reason"] == "water_source"
+    p = plan_fn("kmeans", "WATER", True, water_h, water, water_m, full_groups)
+    assert p["method"] == "average" and p["fallback_reason"] == "water_source"
+    p = plan_fn("gmm", "OPPOSED_PHASE", True, opp_h, opp, opp_m, full_groups)
+    assert p["method"] == "average" and p["fallback_reason"] == "opposed_phase_source"
+    p = plan_fn("kmeans", "OPPOSED_PHASE", True, opp_h, opp, opp_m, full_groups)
+    assert p["method"] == "average" and p["fallback_reason"] == "opposed_phase_source"
+
+    # average -> average directly
+    p = plan_fn("average", "OPPOSED_PHASE", True, opp_h, opp, opp_m, full_groups)
+    assert p["method"] == "average" and p["fallback_reason"] == ""
+
+
+def test_mrd_images_to_nifti_array_matches_asymmetric_3d_and_single_slice_layout():
+    helpers = _load_runtime_helpers_for_test()
+    convert = helpers["_mrd_images_to_nifti_array"]
+
+    # Asymmetric 3-slice volume: y=5, x=7, slices=3
+    imgs = []
+    for z in range(3):
+        arr = np.arange(5 * 7, dtype=np.int16).reshape(1, 1, 5, 7) + z * 100
+        imgs.append(helpers["FakeImage"](arr))
+    out_3d = convert(imgs)
+    assert out_3d.shape == (7, 5, 3)
+    for z in range(3):
+        assert np.array_equal(out_3d[:, :, z], imgs[z].data[0, 0].T)
+
+    # Single-slice volume preserves z=1 dimension.
+    out_1 = convert(imgs[:1])
+    assert out_1.shape == (7, 5, 1)
+    assert np.array_equal(out_1[:, :, 0], imgs[0].data[0, 0].T)
+
+
+def test_metrics_command_builder_and_csv_validation_for_dixon_gmm_and_average(monkeypatch):
+    helpers = _load_runtime_helpers_for_test()
+    monkeypatch.setenv("MUSCLEMAP_WHOLEBODY_MODEL_VERSION", "1.4")
+    build_cmd = helpers["_build_mm_extract_metrics_command"]
+
+    dixon_cmd = build_cmd(
+        method="dixon",
+        region="wholebody",
+        components=None,
+        segmentation_path="/tmp/seg.nii.gz",
+        input_image_path=None,
+        output_dir="/tmp/out",
+        fat_image_path="/tmp/fat.nii.gz",
+        water_image_path="/tmp/water.nii.gz",
+    )
+    assert dixon_cmd[0] == "mm_extract_metrics"
+    assert "-i" not in dixon_cmd
+    assert dixon_cmd[dixon_cmd.index("-m") + 1] == "dixon"
+    assert dixon_cmd[dixon_cmd.index("-f") + 1] == "/tmp/fat.nii.gz"
+    assert dixon_cmd[dixon_cmd.index("-w") + 1] == "/tmp/water.nii.gz"
+    assert dixon_cmd[dixon_cmd.index("--model_version") + 1] == "1.4"
+
+    gmm_cmd = build_cmd(
+        method="gmm",
+        region="wholebody",
+        components=3,
+        segmentation_path="/tmp/seg.nii.gz",
+        input_image_path="/tmp/in.nii.gz",
+        output_dir="/tmp/out",
+    )
+    assert gmm_cmd[gmm_cmd.index("-i") + 1] == "/tmp/in.nii.gz"
+    assert gmm_cmd[gmm_cmd.index("-c") + 1] == "3"
+
+    # Validate CSV column checks
+    validate_csv = helpers["_validate_metrics_csv"]
+    validate_csv("dixon", ["Label", "Anatomy", "Fat (%)", "Volume (ml)"], [{"Label": "1101", "Fat (%)": "12.5"}], "/tmp/r.csv")
+    try:
+        validate_csv("dixon", ["Label", "Average Intensity"], [{"Label": "1101", "Average Intensity": "50"}], "/tmp/r.csv")
+    except ValueError as exc:
+        assert "Fat (%)" in str(exc)
+    else:
+        raise AssertionError("Expected Dixon CSV validation to require 'Fat (%)'")
+
+
+def test_run_fat_quantification_executes_dixon_fallback_and_swap_detection(tmp_path):
+    helpers = _load_runtime_helpers_for_test()
+    fat_imgs = [_make_dixon_slice_image(helpers, dixon_token="FAT", shape=(4, 5), value=30)]
+    water_imgs = [_make_dixon_slice_image(helpers, dixon_token="WATER", shape=(4, 5), value=70)]
+
+    class FakeRefImg:
+        shape = (5, 4, 1)
+
+    saved_calls = []
+    helpers["_save_nifti_like"] = lambda arr, ref, path, dtype: (saved_calls.append((path, arr.shape, dtype)), path)[1]
+
+    # 1. Successful Dixon run with median Fat (%) > 50 triggers swap flag.
+    run_calls = []
+    def fake_run_swap(method, region, components, segmentation_path, input_image_path, output_dir, **kwargs):
+        run_calls.append((method, kwargs))
+        return {
+            "method": method,
+            "region": region,
+            "components": components,
+            "csv_path": str(tmp_path / "fat_dixon_results.csv"),
+            "fieldnames": ["Label", "Anatomy", "Fat (%)", "Volume (ml)"],
+            "rows": [
+                {"Label": "1101", "Anatomy": "levator scapulae left", "Fat (%)": "78.5", "Volume (ml)": "12.0"},
+                {"Label": "1102", "Anatomy": "levator scapulae right", "Fat (%)": "81.2", "Volume (ml)": "11.5"},
+            ],
+        }
+    helpers["_run_mm_extract_metrics"] = fake_run_swap
+    plan = {
+        "requested": "auto",
+        "method": "dixon",
+        "components": None,
+        "fat_images": fat_imgs,
+        "water_images": water_imgs,
+        "fallback_reason": "",
+    }
+    res = helpers["_run_fat_quantification"](
+        plan, "wholebody", "/tmp/seg.nii.gz", FakeRefImg(), "/tmp/in.nii.gz", str(tmp_path), expected_seg_shape=(5, 4, 1)
+    )
+    assert res["method"] == "dixon"
+    assert res["fat_water_swap_suspected"] is True
+    assert len(saved_calls) == 2
+    assert saved_calls[0][1] == (5, 4, 1)
+
+    # 2. Failed Dixon in auto mode falls back once to average with reason=method_failed.
+    attempts = []
+    def fake_run_fail_dixon(method, region, components, segmentation_path, input_image_path, output_dir, **kwargs):
+        attempts.append(method)
+        if method == "dixon":
+            raise RuntimeError("boom")
+        return {
+            "method": "average",
+            "region": region,
+            "components": None,
+            "csv_path": str(tmp_path / "in_average_results.csv"),
+            "fieldnames": ["Label", "Anatomy", "Average Intensity", "Volume (ml)"],
+            "rows": [{"Label": "1101", "Anatomy": "levator scapulae left", "Average Intensity": "99", "Volume (ml)": "12.0"}],
+        }
+    helpers["_run_mm_extract_metrics"] = fake_run_fail_dixon
+    fallback_res = helpers["_run_fat_quantification"](
+        plan, "wholebody", "/tmp/seg.nii.gz", FakeRefImg(), "/tmp/in.nii.gz", str(tmp_path), expected_seg_shape=(5, 4, 1)
+    )
+    assert attempts == ["dixon", "average"]
+    assert fallback_res["method"] == "average"
+    assert fallback_res["fallback_reason"] == "method_failed"
+
+    # 3. Strict dixon skipped plan returns None without running subprocess.
+    strict_skip = helpers["_run_fat_quantification"](
+        {"requested": "dixon", "method": None, "components": None, "fallback_reason": "no_fat_companion"},
+        "wholebody",
+        "/tmp/seg.nii.gz",
+        FakeRefImg(),
+        "/tmp/in.nii.gz",
+        str(tmp_path),
+    )
+    assert strict_skip is None
+
+
+def test_metrics_report_formatting_column_pinning_and_metadata_for_fat_quantification():
+    helpers = _load_runtime_helpers_for_test()
+
+    # Wide GMM table pins both Label and Anatomy across column groups.
+    gmm_fields = [
+        "Label",
+        "Anatomy",
+        "Slices with segmentation",
+        "Muscle (%)",
+        "Fat (%)",
+        "Total volume (ml)",
+        "Fat volume (ml)",
+        "Muscle volume (ml)",
+        "Undefined (%)",
+        "Undefined volume (ml)",
+    ]
+    groups = helpers["_build_metrics_column_groups"](gmm_fields, available_width=700)
+    assert len(groups) >= 2
+    for group in groups:
+        assert group[:2] == ["Label", "Anatomy"]
+
+    # Dixon comment & minihead prioritize Anatomy, Fat (%), Volume (ml).
+    dixon_result = {
+        "method": "dixon",
+        "requested_method": "auto",
+        "fallback_reason": "",
+        "region": "wholebody",
+        "label_scale": "original",
+        "csv_path": "/tmp/fat_dixon_results.csv",
+        "fieldnames": ["Label", "Anatomy", "Slices with segmentation", "Fat (%)", "Volume (ml)"],
+        "rows": [
+            {
+                "Label": "1101",
+                "Anatomy": "levator scapulae left",
+                "Slices with segmentation": "10",
+                "Fat (%)": "14.25",
+                "Volume (ml)": "28.4",
+            }
+        ],
+    }
+    comment = helpers["_format_metrics_comment"](dixon_result)
+    payload = json.loads(comment.split(" ", 1)[1])
+    assert payload["method"] == "dixon"
+    assert "Fat (%)" in payload["sample"][0]
+    assert "Anatomy" in payload["sample"][0]
+    assert "why" not in payload
+    assert helpers["_format_metrics_method_subtitle"](dixon_result) == "dixon (FF = F/(F+W))"
+
+    # Fallback records req/why in comment, minihead, and subtitle.
+    fallback_result = {
+        "method": "average",
+        "requested_method": "auto",
+        "fallback_reason": "no_fat_companion",
+        "region": "wholebody",
+        "label_scale": "original",
+        "csv_path": "/tmp/in_average_results.csv",
+        "fieldnames": ["Label", "Anatomy", "Average Intensity", "Volume (ml)"],
+        "rows": [{"Label": "1101", "Anatomy": "levator scapulae left", "Average Intensity": "120", "Volume (ml)": "28.4"}],
+    }
+    fb_payload = json.loads(helpers["_format_metrics_comment"](fallback_result).split(" ", 1)[1])
+    assert fb_payload["req"] == "auto"
+    assert fb_payload["why"] == "no_fat_companion"
+    fb_minihead = helpers["_format_metrics_minihead_value"](fallback_result)
+    assert "req=auto" in fb_minihead and "why=no_fat_companion" in fb_minihead
+    assert "no Fat companion" in helpers["_format_metrics_method_subtitle"](fallback_result)
+
+
+def test_native_ff_compose_patches_metrics_into_iceminhead():
+    helpers = _load_runtime_helpers_for_test()
+    carrier = _make_dixon_slice_image(helpers, dixon_token="FAT_FRAC", position=(0.0, 0.0, 5.0), shape=(4, 4))
+    meta = helpers["FakeMeta"].deserialize(carrier.attribute_string)
+    meta["IceMiniHead"] = _encoded_minihead(image_type_value4="FAT_FRAC")
+    carrier.attribute_string = meta.serialize()
+
+    label_data = np.ones((4, 4, 1, 1, 1), dtype=np.int16)
+    slice_records = [{"projected_position": 5.0}]
+    out = helpers["_build_native_ff_compose_images"](
+        label_data=label_data,
+        source_headers=[carrier.getHead()],
+        output_slice_records=slice_records,
+        slice_axis=np.array([0.0, 0.0, 1.0]),
+        carriers=[carrier],
+        image_comment="Musclemap | MMMETRICS {}",
+        metrics_text="MuscleMapMetrics v=1; method=dixon",
+        display_identity={
+            "series_description": "Musclemap",
+            "sequence_description": "Musclemap",
+            "sequence_description_additional": "Opposed_Phase",
+            "grouping": "t1_vibe_dixon_Musclemap_Opposed_Phase",
+        },
+    )
+    assert out is not None and len(out) == 1
+    out_meta = helpers["FakeMeta"].deserialize(out[0].attribute_string)
+    assert out_meta["MuscleMapMetrics"] == "MuscleMapMetrics v=1; method=dixon"
+    decoded_mh = helpers["_decode_ice_minihead"](out_meta)
+    assert "MuscleMapMetrics" in decoded_mh
+    assert "method=dixon" in decoded_mh
+    # Carrier FAT_FRAC routing token must remain intact.
+    assert "FAT_FRAC" in decoded_mh
+
+
+def test_process_builds_dixon_companions_and_isolates_stations_across_measurement_uids():
+    helpers = _load_runtime_helpers_for_test()
+
+    # Build a 2-station Dixon stream where both stations reuse image_series_index=1.
+    station_images = []
+    for station_idx, (uid, z_base) in enumerate([(101, 0.0), (102, 200.0)], start=1):
+        for role, series_offset, val in [("OPP_PHASE", 0, 50), ("WATER", 1, 70), ("FAT", 2, 30), ("FAT_FRAC", 3, 300)]:
+            for sl in range(2):
+                station_images.append(
+                    _make_dixon_slice_image(
+                        helpers,
+                        dixon_token=role,
+                        position=(0.0, 0.0, z_base + sl * 3.0),
+                        measurement_uid=uid,
+                        series_index=1 + series_offset,
+                        series_uid=f"1.2.840.{station_idx}.{series_offset}",
+                        slice_index=sl,
+                        image_index=sl + 1,
+                        value=val,
+                    )
+                )
+
+    class FakeConnection:
+        def __init__(self, items):
+            self._items = list(items)
+            self.sent = []
+            self.errors = []
+            self.closed = False
+
+        def __iter__(self):
+            return iter(self._items)
+
+        def send_image(self, img):
+            if isinstance(img, (list, tuple)):
+                self.sent.extend(img)
+            else:
+                self.sent.append(img)
+
+        def send_logging(self, level, msg):
+            self.errors.append((level, msg))
+
+        def send_close(self):
+            self.closed = True
+
+    for compose_flag in (False, True):
+        captured_calls = []
+        def fake_process_image(
+            imgGroup,
+            connection,
+            config,
+            metadata,
+            derived_series_allocator=None,
+            compose_native_ff_carriers=None,
+            dixon_companion_groups=None,
+        ):
+            captured_calls.append((imgGroup, dixon_companion_groups, compose_native_ff_carriers))
+            return []
+
+        helpers["process_image"] = fake_process_image
+        conn = FakeConnection(station_images)
+        cfg = {
+            "parameters": {
+                "sendoriginal": True,
+                "segmentopposedphase": True,
+                "composesegmentation": compose_flag,
+                "metricsoutput": "all",
+                "metricsmethod": "auto",
+            }
+        }
+        helpers["process"](conn, cfg, None)
+        assert conn.errors == []
+        assert conn.closed is True
+        # Two stations must be processed as two distinct volumes, not merged.
+        assert len(captured_calls) == 2
+        for img_group, companions, carriers in captured_calls:
+            assert len(img_group) == 2
+            assert companions is not None
+            assert len(companions["WATER"]) == 2
+            assert len(companions["FAT"]) == 2
+            # No FAT_FRAC images in companions
+            for vol in companions["WATER"] + companions["FAT"]:
+                for im in vol:
+                    assert not helpers["_is_compose_fat_fraction_image"](im)
+            if compose_flag:
+                assert carriers is not None and len(carriers) == 4
+            else:
+                assert carriers is None
+
+        # Verify each station actually pairs ONLY with its own Fat/Water companions.
+        for expected_uid, (img_group, companions, _) in zip([101, 102], captured_calls):
+            seg_h = [im.getHead() for im in img_group]
+            seg_m = [helpers["FakeMeta"].deserialize(im.attribute_string) for im in img_group]
+            plan = helpers["_plan_fat_quantification"](
+                "auto", "OPPOSED_PHASE", True, seg_h, img_group, seg_m, companions
+            )
+            assert plan["method"] == "dixon"
+            assert {int(im.getHead().measurement_uid) for im in plan["fat_images"]} == {expected_uid}
+            assert {int(im.getHead().measurement_uid) for im in plan["water_images"]} == {expected_uid}
+            assert [float(im.getHead().position[2]) for im in plan["fat_images"]] == [
+                float(h.position[2]) for h in seg_h
+            ]
+
+
+def test_stations_sharing_measurement_uid_separate_by_series_uid_and_geometry():
+    helpers = _load_runtime_helpers_for_test()
+    images = []
+    for st, (z_base, fat_val, water_val) in enumerate([(0.0, 25, 75), (150.0, 40, 60)], start=1):
+        for role, series_offset, val in [("OPP_PHASE", 0, 50), ("WATER", 1, water_val), ("FAT", 2, fat_val)]:
+            for sl in range(2):
+                images.append(
+                    _make_dixon_slice_image(
+                        helpers,
+                        dixon_token=role,
+                        position=(0.0, 0.0, z_base + sl * 3.0),
+                        measurement_uid=7,
+                        series_index=1 + series_offset,
+                        series_uid=f"1.2.840.shared.{st}.{series_offset}",
+                        slice_index=sl,
+                        image_index=sl + 1,
+                        value=val,
+                    )
+                )
+
+    groups = {}
+    for img in images:
+        meta = helpers["FakeMeta"].deserialize(img.attribute_string)
+        dixon_type = helpers["_resolve_dixon_image_type"](meta)
+        if dixon_type == "OPPOSED_PHASE":
+            key = helpers["_build_process_group_key"](img, meta, dixon_type)
+            groups.setdefault(key, []).append(img)
+
+    assert len(groups) == 2
+    companions = helpers["_build_dixon_companion_groups"](images)
+    for expected_fat, seg_group in zip([25, 40], groups.values()):
+        seg_h = [im.getHead() for im in seg_group]
+        seg_m = [helpers["FakeMeta"].deserialize(im.attribute_string) for im in seg_group]
+        plan = helpers["_plan_fat_quantification"](
+            "auto", "OPPOSED_PHASE", True, seg_h, seg_group, seg_m, companions
+        )
+        assert plan["method"] == "dixon"
+        assert int(plan["fat_images"][0].data[0, 0, 0, 0]) == expected_fat
+
+
+def test_fat_water_filter_token_mismatch_recorded_in_diagnostics():
+    helpers = _load_runtime_helpers_for_test()
+    opp = [_make_dixon_slice_image(helpers, dixon_token="OPP_PHASE", extra_tokens=("NORM", "DIS3D"), series_index=1, series_uid="1.1")]
+    water = [_make_dixon_slice_image(helpers, dixon_token="WATER", extra_tokens=("ND",), series_index=2, series_uid="1.2", value=70)]
+    fat = [_make_dixon_slice_image(helpers, dixon_token="FAT", extra_tokens=("NORM", "DIS3D"), series_index=3, series_uid="1.3", value=30)]
+    companions = helpers["_build_dixon_companion_groups"](opp + water + fat)
+    plan = helpers["_plan_fat_quantification"](
+        "auto",
+        "OPPOSED_PHASE",
+        True,
+        [opp[0].getHead()],
+        opp,
+        [helpers["FakeMeta"].deserialize(opp[0].attribute_string)],
+        companions,
+    )
+    assert plan["method"] == "dixon"
+    assert "fat_water_filter_mismatch" in plan["diagnostics"]
+
+
+def test_mm_segment_command_accepts_explicit_workspace_input_and_output_dir(monkeypatch):
+    helpers = _load_runtime_helpers_for_test()
+    monkeypatch.setenv("MUSCLEMAP_WHOLEBODY_MODEL_VERSION", "1.4")
+    helpers["_mm_segment_supports_option"] = lambda *names: True
+    cmd = helpers["_build_mm_segment_command"](
+        "wholebody",
+        "auto",
+        50,
+        input_path="/tmp/work/input.nii.gz",
+        output_dir="/tmp/work",
+    )
+    assert cmd[cmd.index("-i") + 1] == "/tmp/work/input.nii.gz"
+    assert cmd[cmd.index("-o") + 1] == "/tmp/work"
+
+
+def test_filter_clustering_segmentation_drops_tiny_and_uniform_labels(tmp_path):
+    helpers = _load_runtime_helpers_for_test()
+    nib = __import__("nibabel")
+    helpers["nib"] = nib
+
+    affine = np.eye(4)
+    seg = np.zeros((5, 5, 2), dtype=np.int16)
+    src = np.zeros((5, 5, 2), dtype=np.float32)
+
+    # Label 1101: 4 voxels with 4 distinct values -> kept
+    seg[0:2, 0:2, 0] = 1101
+    src[0, 0, 0], src[0, 1, 0], src[1, 0, 0], src[1, 1, 0] = 10.0, 20.0, 30.0, 40.0
+    # Label 1102: only 2 voxels -> dropped (< 3 components)
+    seg[3, 0:2, 0] = 1102
+    src[3, 0, 0], src[3, 1, 0] = 10.0, 50.0
+    # Label 1103: 4 voxels but uniform intensity -> dropped (< 3 distinct values)
+    seg[0:2, 3:5, 0] = 1103
+    src[0:2, 3:5, 0] = 42.0
+
+    seg_path = str(tmp_path / "seg.nii.gz")
+    src_path = str(tmp_path / "src.nii.gz")
+    out_path = str(tmp_path / "filtered.nii.gz")
+    nib.save(nib.Nifti1Image(seg, affine), seg_path)
+    nib.save(nib.Nifti1Image(src, affine), src_path)
+
+    returned_path, dropped, remaining = helpers["_filter_clustering_segmentation_nifti"](
+        seg_path, src_path, 3, out_path
+    )
+    assert returned_path == out_path
+    assert remaining == 1
+    assert {entry[0] for entry in dropped} == {1102, 1103}
+    filtered = np.asarray(nib.load(out_path).dataobj)
+    assert set(np.unique(filtered).tolist()) == {0, 1101}

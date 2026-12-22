@@ -36,7 +36,8 @@ https://doi.org/10.3390/jimaging10110262
 | `segmentopposedphase` | Segment Opposed Phase | boolean | `true` | Run MuscleMap segmentation on the Dixon opposed-phase image |
 | `segmentfat` | Segment Fat | boolean | `false` | Run MuscleMap segmentation on the Dixon fat image |
 | `labeltransform` | Scale whole-body labels into the DICOM int12 range | boolean | `true` | Apply `3 * (label_in // 10) + (label_in % 10)` to whole-body labels. Regional labels remain unchanged |
-| `metricsoutput` | Metrics output | choice | `all` | Select where MuscleMap average metrics are returned |
+| `metricsoutput` | Metrics output | choice | `all` | Select where MuscleMap metrics (fat % and volume, or average intensity) are returned |
+| `metricsmethod` | Metrics method | choice | `auto` | Select how per-muscle metrics are quantified (`auto`, `dixon`, `gmm`, `kmeans`, or `average`) |
 | `bodyregion` | Body Region | choice | `wholebody` | Select wholebody, abdomen, forearm, pelvis, thigh, or leg for segmentation and metrics |
 | `chunksize` | Chunk Size | string | `auto` | Use automatic memory-aware chunk sizing, or set a positive integer |
 | `spatialoverlap` | Spatial Overlap | int | `50` | Spatial overlap percentage |
@@ -66,12 +67,64 @@ is omitted so scanner-side post-processing remains attached to the originals
 (matching `openreconi2iexample` `2d_segment_header_originals`). Segmentation
 outputs never request or inherit `LUTFileName`: setting a scanner palette causes
 Siemens DicomWriter to export Enhanced MR with `PALETTE COLOR` and no RGB LUT
-data plus a Presentation State, which View&Go cannot open. Optional metrics
-report output follows the `openreconi2iexample` metrics path: one standalone
-explicit-volume derived image per segmented contrast, preferring
+data plus a Presentation State, which View&Go cannot open. Optional metrics report output follows the `openreconi2iexample` metrics path:
+one standalone explicit-volume derived image per segmented contrast, preferring
 `image_series_index = 120` when available, with the Dixon contrast label in both
 the series name/grouping and the rendered report title, `DataRole = Segmentation`,
 `Keep_image_geometry = 0`, and no `IceMiniHead`.
+
+## Fat quantification (`metricsmethod`)
+
+When `metricsoutput` is not `none`, MuscleMap runs `mm_extract_metrics` on the
+unscaled anatomical labels (restoring whole-body IDs before lookup even when
+`labeltransform` is enabled) using the selected `metricsmethod`:
+
+- **`auto` (default):** For Dixon acquisitions, pairs the segmented volume (e.g.,
+  Opposed Phase) with co-registered magnitude **Fat** and **Water** volumes from
+  the same station/measurement (independently of which segmentation checkboxes
+  are enabled) and runs `mm_extract_metrics -m dixon`. This reports per-muscle
+  `Fat (%)`, `Volume (ml)`, and `Slices with segmentation`, where `Fat (%)` is
+  the **mean voxelwise fat signal percentage** `100 * mean(F / (F + W))` (with
+  `0` where `F + W == 0`). If Fat/Water companions are missing, ambiguous, or
+  geometrically mismatched — or for non-Dixon inputs — `auto` falls back once to
+  `average` intensity and records the fallback reason in the report subtitle,
+  `ImageComments`, and `IceMiniHead`.
+- **`dixon`:** Strictly requires a verified co-registered Fat and Water pair from
+  the same station/measurement. If unavailable or incompatible, metrics are
+  skipped with a logged warning rather than substituting raw average intensity.
+- **`gmm` / `kmeans`:** Opt-in 3-component clustering (`-c 3`) on the segmented
+  single-contrast image (intended for T1w/T2w MRI where fat is brighter than
+  muscle). Guarded against Dixon Water and Opposed-Phase inputs (where fat is
+  dark or mixed fat/water voxels cancel out; falls back to `average`). Edge
+  label fragments with fewer than 3 voxels or fewer than 3 distinct intensity
+  values are omitted from the clustering mask so a single tiny fragment cannot
+  abort quantification for the whole station. Note that per-label clustering
+  across 113 whole-body labels uses substantially more CPU and memory than Dixon
+  quantification.
+- **`average`:** Reports mean signal intensity and volume on the segmented
+  contrast only.
+
+Notes and limitations:
+
+- **Not calibrated PDFF:** Two-point Dixon `100 * mean(F / (F + W))` reflects
+  signal-based fat percentage without multi-peak spectral modeling, T2* decay
+  correction, or T1 bias correction, and should not be interpreted as calibrated
+  proton density fat fraction (PDFF).
+- **Scanner Fat-Fraction (`2ptFF`) series are not averaged directly:** Scanner
+  Fat-Fraction maps vary in stored pixel scaling (`0-1`, `0-100`, `0-1000`),
+  whereas `F / (F + W)` from co-registered Fat and Water images is invariant to
+  common reconstruction scaling and also works when `composesegmentation` reuses
+  the `2ptFF` series as carriers.
+- **Strict per-station pairing:** Companion Fat and Water volumes must match on
+  `measurement_uid`, `average`, `phase`, `repetition`, `FrameOfReferenceUID`
+  (when present), in-plane matrix/FOV, slice directions, and a 1-to-1 3D slice
+  position bijection within `0.1 mm`. Metrics are computed per station; a muscle
+  spanning overlapping stations appears in each station's report rather than as
+  a composed whole-body aggregate.
+- **Fat-water swap warning:** If the median `Fat (%)` across segmented labels
+  exceeds 50%, a warning is logged and `[possible fat-water swap]` is appended
+  to the report subtitle. Severe fatty infiltration or marrow-rich bone labels
+  (e.g., femur, tibia, fibula, sacrum) can also elevate the median above 50%.
 
 ## Composing the segmentation across stations (`composesegmentation`)
 

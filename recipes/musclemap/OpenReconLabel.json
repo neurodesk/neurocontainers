@@ -129,7 +129,36 @@
         }
       ],
       "default": "all",
-      "information": { "en": "Select where MuscleMap average metrics are returned." }
+      "information": { "en": "Select where MuscleMap metrics (fat % and volume, or average intensity) are returned." }
+    },
+    {
+      "id": "metricsmethod",
+      "label": { "en": "Metrics method" },
+      "type": "choice",
+      "values": [
+        {
+          "id": "auto",
+          "name": { "en": "Automatic (Dixon fat % when available)" }
+        },
+        {
+          "id": "dixon",
+          "name": { "en": "Dixon fat % (Fat + Water)" }
+        },
+        {
+          "id": "gmm",
+          "name": { "en": "GMM fat % (3 components, T1w/T2w)" }
+        },
+        {
+          "id": "kmeans",
+          "name": { "en": "K-means fat % (3 components, T1w/T2w)" }
+        },
+        {
+          "id": "average",
+          "name": { "en": "Average intensity only" }
+        }
+      ],
+      "default": "auto",
+      "information": { "en": "Select how per-muscle metrics are quantified. Automatic computes Dixon mean voxelwise fat percentage (100 * F / (F + W)) when co-registered Fat and Water images are present in the same station and falls back to average intensity otherwise. Strict Dixon requires a verified Fat/Water pair and skips metrics if unavailable. GMM and K-means run 3-component clustering on single-contrast T1w/T2w images (higher CPU/RAM cost on whole-body scans)." }
     },
     {
       "id": "bodyregion",
