@@ -1,0 +1,20 @@
+{
+  "apps": {
+    "mrtrix3_arm64 3.0.8": {
+      "version": "20261222",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "mrviewGUI-mrtrix3_arm64 3.0.8": {
+      "version": "20261222",
+      "exec": "mrview",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "diffusion imaging"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "mrtrix3"
+}
