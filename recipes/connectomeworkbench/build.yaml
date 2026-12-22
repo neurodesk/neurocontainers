@@ -10,10 +10,15 @@ copyright:
     
 architectures:
   - x86_64
+  - aarch64
 
 files:
   - name: license.txt
     filename: license.txt
+    condition: arch == "x86_64"
+  - name: workbench_src
+    url: "https://github.com/Washington-University/workbench/archive/refs/tags/v{{ context.version }}.tar.gz"
+    condition: arch == "aarch64"
 
 auto_update:
   container_version: "connectome-workbench"
@@ -37,13 +42,78 @@ build:
   pkg-manager: apt
 
   directives:
-    - install: "connectome-workbench={{ context.package_version }}"
+    - condition: arch == "x86_64"
+      install: "connectome-workbench={{ context.package_version }}"
 
-    - template:
+    - condition: arch == "x86_64"
+      template:
         name: freesurfer
         version: 7.1.1
 
-    - copy: license.txt /opt/freesurfer-7.1.1/license.txt
+    - condition: arch == "x86_64"
+      copy: license.txt /opt/freesurfer-7.1.1/license.txt
+
+    # NeuroDebian does not publish connectome-workbench arm64 packages and
+    # Debian bookworm arm64 only ships 1.5.0; build the matching upstream
+    # release from source on aarch64 and purge build-only packages in the
+    # same layer. FreeSurfer 7.1.1 is x86_64-only and omitted on aarch64.
+    - condition: arch == "aarch64"
+      install:
+        - libftgl2
+        - libgl1
+        - libglib2.0-0
+        - libglu1-mesa
+        - libgomp1
+        - libopengl0
+        - libosmesa6
+        - libqt5core5a
+        - libqt5gui5
+        - libqt5network5
+        - libqt5printsupport5
+        - libqt5widgets5
+        - libqt5xml5
+        - libssl3
+        - zlib1g
+
+    - condition: arch == "aarch64"
+      run:
+        - >-
+          BUILD_DEPS="build-essential cmake pkg-config qtbase5-dev
+          libosmesa6-dev libglu1-mesa-dev libglib2.0-dev libglm-dev
+          libftgl-dev libssl-dev zlib1g-dev opencl-c-headers"
+        - apt-get update -qq
+        - apt-get install -y -q --no-install-recommends $BUILD_DEPS
+        - mkdir -p /tmp/wb-src /tmp/wb-build
+        - tar -xzf {{ get_file("workbench_src") }} -C /tmp/wb-src --strip-components=1
+        - >-
+          sed -i 's/QT_VERSION_CHECK(5, 10, 0)/QT_VERSION_CHECK(6, 5, 0)/'
+          /tmp/wb-src/src/Common/WorkbenchInstallationAssistant.cxx
+        - >-
+          cmake -S /tmp/wb-src/src -B /tmp/wb-build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_INSTALL_PREFIX=/usr/local
+          -DCMAKE_CXX_FLAGS="-DNDEBUG -DGLM_ENABLE_EXPERIMENTAL"
+          -DCMAKE_C_FLAGS="-DNDEBUG"
+          -DWORKBENCH_MESA_DIR=/usr
+          -DWORKBENCH_USE_QT5_QOPENGL_WIDGET=ON
+          -DWORKBENCH_USE_SIMD=FALSE
+        - >-
+          { NPROC=$(nproc);
+          MEM_KB=$(awk '/MemAvailable/ {print $2}' /proc/meminfo);
+          for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes;
+          do if [ -r "$f" ]; then
+          v=$(cat "$f");
+          case "$v" in ''|*[!0-9]*) ;; *) cg_kb=$((v / 1024)); [ "$cg_kb" -gt 0 ] && [ "$cg_kb" -lt "$MEM_KB" ] && MEM_KB=$cg_kb ;; esac;
+          fi; done;
+          MEM_JOBS=$((MEM_KB / 1572864));
+          [ "$MEM_JOBS" -lt 1 ] && MEM_JOBS=1;
+          JOBS=$((NPROC < MEM_JOBS ? NPROC : MEM_JOBS));
+          cmake --build /tmp/wb-build --target wb_command wb_view -j"$JOBS"; }
+        - cmake --install /tmp/wb-build --strip
+        - rm -rf /tmp/wb-src /tmp/wb-build
+        - apt-get purge -y -q $BUILD_DEPS
+        - apt-get autoremove -y -q --purge
+        - rm -rf /var/lib/apt/lists/*
 
 deploy:
   bins:
