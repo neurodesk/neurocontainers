@@ -1,12 +1,12 @@
 {
   "apps": {
     "afni 26.3.18": {
-      "version": "20261219",
+      "version": "20261222",
       "exec": "",
       "apptainer_args": []
     },
     "sumaGUI-afni 26.3.18": {
-      "version": "20261219",
+      "version": "20261222",
       "exec": "suma",
       "apptainer_args": []
     }
