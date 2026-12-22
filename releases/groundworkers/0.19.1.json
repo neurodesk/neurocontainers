@@ -1,7 +1,7 @@
 {
   "apps": {
     "groundworkers 0.19.1": {
-      "version": "20261220",
+      "version": "20261222",
       "exec": "",
       "apptainer_args": []
     }
