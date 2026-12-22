@@ -58,7 +58,7 @@ tests:
   - name: OpenRecon server help
     description: Verify the python-ismrmrd server entrypoint starts correctly
     script: |
-      python /opt/code/python-ismrmrd-server/main.py -h 2>&1 | sed -n '1,20p' | grep 'Example server for MRD streaming format'
+      PYTHONPATH=/opt/code/python-ismrmrd-server python /opt/code/python-ismrmrd-server/main.py -h 2>&1 | sed -n '1,20p' | grep 'Example server for MRD streaming format'
 
   - name: OpenRecon assets
     description: Verify packaged OpenRecon label and README assets are present and current.

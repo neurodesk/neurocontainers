@@ -2836,6 +2836,7 @@ def test_metrics_command_builder_and_csv_validation_for_dixon_gmm_and_average(mo
         fat_image_path="/tmp/fat.nii.gz",
         water_image_path="/tmp/water.nii.gz",
     )
+    assert dixon_cmd[0] == "mm_extract_metrics"
     assert "-i" not in dixon_cmd
     assert dixon_cmd[dixon_cmd.index("-m") + 1] == "dixon"
     assert dixon_cmd[dixon_cmd.index("-f") + 1] == "/tmp/fat.nii.gz"

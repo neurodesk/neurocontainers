@@ -4521,8 +4521,7 @@ def _build_mm_extract_metrics_command(
     water_image_path=None,
 ):
     metrics_cmd = [
-        "python",
-        "/opt/MuscleMap/scripts/mm_extract_metrics.py",
+        "mm_extract_metrics",
         "-m", method,
         "-s", segmentation_path,
     ]
