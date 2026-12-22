@@ -2,7 +2,39 @@ name: mrtrix3
 version: 3.0.8
 default_timeout: 120
 tests:
-- name: Basic test
-  description: Verify the container runtime smoke test for this tool.
-  command: |
-    dwifslpreproc
+  - name: Basic test
+    description: Verify the dwifslpreproc Python wrapper runs.
+    command: |
+      dwifslpreproc
+
+  - name: MRtrix3 version check
+    description: Verify MRtrix3 binary reports the expected version.
+    command: mrinfo -version
+    expected_output_contains: "${version}"
+
+  - name: MRtrix3 mrview binary available
+    description: Verify mrview GUI binary was built and is on PATH.
+    command: command -v mrview
+    expected_output_contains: "mrview"
+
+  - name: FSL available
+    description: Verify bundled FSL dependency runs natively.
+    command: fslversion
+    expected_output_contains: "6.0.7."
+
+  - name: ANTs N4BiasFieldCorrection available
+    description: Verify bundled ANTs dependency runs natively.
+    command: N4BiasFieldCorrection --version
+    expected_output_contains: "ANTs Version"
+
+  - name: FreeSurfer available on x86_64
+    description: Verify bundled FreeSurfer dependency is available on x86_64.
+    architectures: [x86_64]
+    command: command -v mri_convert
+    expected_output_contains: "mri_convert"
+
+  - name: acpcdetect available on x86_64
+    description: Verify bundled acpcdetect binary is available on x86_64.
+    architectures: [x86_64]
+    command: command -v acpcdetect
+    expected_output_contains: "acpcdetect"

@@ -5,6 +5,7 @@ copyright:
     url: https://github.com/MRtrix3/mrtrix3/blob/master/LICENCE.txt
 architectures:
   - x86_64
+  - aarch64
 auto_update:
   method: github_release
   repo: MRtrix3/mrtrix3
@@ -16,28 +17,31 @@ build:
   directives:
     - deploy:
         path:
-          - /opt/mrtrix3-"{{ context.version }}"/bin/
+          - "/opt/mrtrix3-{{ context.version }}/bin/"
+    - condition: arch == "x86_64"
+      deploy:
+        path:
           - /opt/acpcdetect_V2.1/bin
-    - template:
-        name: fsl
-        version: 6.0.7.18
-    - template:
-        name: mrtrix3
-        build_processes: "1"
-        method: source
-        version: "{{ context.version }}"
-    - template:
+    - environment:
+        LD_LIBRARY_PATH: ""
+    - condition: arch == "x86_64"
+      template:
         name: ants
         version: 2.4.3
-    - template:
-        name: freesurfer
-        version: 7.4.1
-    - workdir: /opt/mrtrix3-"{{ context.version }}"
+    - condition: arch == "aarch64"
+      template:
+        name: ants
+        version: 2.6.5
+        method: source
+        make_opts: -j2
     - install:
         - dbus-x11
         - less
         - mesa-common-dev
+        - libgl1-mesa-dev
+        - libglu1-mesa-dev
         - libglu1-mesa
+        - qtbase5-dev
         - libqt5svg5-dev
         - wget
         - libqt5opengl5-dev
@@ -46,20 +50,40 @@ build:
         - libqt5core5a
         - libtiff-dev
         - libtiff6
+        - libpng-dev
         - libfftw3-dev
         - liblapack3
+    - template:
+        name: mrtrix3
+        build_processes: "2"
+        configure_options: ""
+        method: source
+        version: "{{ context.version }}"
     - run:
-        - python3 configure
-    - run:
-        - python3 build
-    - run:
-        - ln -s /usr/bin/python3 /usr/bin/python
-    - workdir: /opt/acpcdetect_V2.1
-    - run:
+        - ln -sf /usr/bin/python3 /usr/bin/python
+    - condition: arch == "x86_64"
+      template:
+        name: fsl
+        version: 6.0.7.18
+    - condition: arch == "aarch64"
+      template:
+        name: fsl
+        version: 6.0.7.24
+    - environment:
+        PATH: "/opt/mrtrix3-{{ context.version }}/bin:$PATH"
+    - condition: arch == "x86_64"
+      template:
+        name: freesurfer
+        version: 7.4.1
+    - condition: arch == "x86_64"
+      workdir: /opt/acpcdetect_V2.1
+    - condition: arch == "x86_64"
+      run:
         - cp {{ get_file("acpcdetect_V2_1_LinuxCentOS6_7_tar_gz") }} acpcdetect_V2.1_LinuxCentOS6.7.tar.gz
         - tar zxvf acpcdetect_V2.1_LinuxCentOS6.7.tar.gz
         - rm -rf acpcdetect_V2.1_LinuxCentOS6.7.tar.gz
-    - environment:
+    - condition: arch == "x86_64"
+      environment:
         ARTHOME: /opt/acpcdetect_V2.1/
         PATH: $PATH:/opt/acpcdetect_V2.1/bin
 readme: |
@@ -67,7 +91,7 @@ readme: |
   ## mrtrix3/{{ context.version }} ##
   MRtrix3 provides a set of tools to perform various types of diffusion MRI analyses, from various forms of tractography through to next-generation group-level analyses. It is designed with consistency, performance, and stability in mind, and is freely available under an open-source license.
 
-  This container also includes dependencies needed for mrtrix: FSL, ANTs, FreeSurfer
+  This container also includes dependencies needed for mrtrix: FSL and ANTs (plus FreeSurfer and acpcdetect on x86_64, as upstream does not publish Linux aarch64 binaries for them).
 
   Example:
   ```
@@ -96,4 +120,5 @@ icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAEjUlE
 
 files:
   - name: acpcdetect_V2_1_LinuxCentOS6_7_tar_gz
+    condition: arch == "x86_64"
     url: https://object-store.rc.nectar.org.au/v1/AUTH_dead991e1fa847e3afcca2d3a7041f5d/build/acpcdetect_V2.1_LinuxCentOS6.7.tar.gz
