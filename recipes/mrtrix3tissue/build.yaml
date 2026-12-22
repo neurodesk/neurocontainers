@@ -26,8 +26,6 @@ build:
   directives:
     - install:
         - bc
-        - libfftw3-double3
-        - libfftw3-single3
         - libgl1
         - libgl1-mesa-dri
         - libglu1-mesa
@@ -46,18 +44,18 @@ build:
         - zlib1g
     - environment:
         PATH: /opt/mrtrix3tissue-{{ context.version }}/bin:$PATH
-        LD_LIBRARY_PATH: /opt/mrtrix3tissue-{{ context.version }}/lib:$LD_LIBRARY_PATH
+        LD_LIBRARY_PATH: /opt/mrtrix3tissue-{{ context.version }}/lib
     - run:
         - apt-get update -qq
-        - DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends g++ gcc make pkg-config zlib1g-dev libfftw3-dev libtiff-dev libpng-dev qtbase5-dev libqt5opengl5-dev libqt5svg5-dev
+        - DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends g++ gcc make pkg-config zlib1g-dev libtiff-dev libpng-dev qtbase5-dev libqt5opengl5-dev libqt5svg5-dev
         - mkdir -p /opt/mrtrix3tissue-{{ context.version }} /tmp/eigen-{{ context.eigen_version }}
         - tar -xzf {{ get_file("mrtrix3tissue_source") }} --strip-components=1 -C /opt/mrtrix3tissue-{{ context.version }}
         - tar -xzf {{ get_file("eigen_source") }} --strip-components=1 -C /tmp/eigen-{{ context.eigen_version }}
         - cd /opt/mrtrix3tissue-{{ context.version }} && QT_SELECT=qt5 EIGEN_CFLAGS="-isystem /tmp/eigen-{{ context.eigen_version }}" python3 configure
-        - cd /opt/mrtrix3tissue-{{ context.version }} && JOBS=$(nproc) && if [ "$JOBS" -gt 8 ]; then JOBS=8; fi && NUMBER_OF_PROCESSORS="$JOBS" python3 build -nopaginate
+        - cd /opt/mrtrix3tissue-{{ context.version }} && JOBS=$(nproc) && if [ "$JOBS" -gt 2 ]; then JOBS=2; fi && NUMBER_OF_PROCESSORS="$JOBS" python3 build -nopaginate
         - rm -rf /opt/mrtrix3tissue-{{ context.version }}/tmp /tmp/eigen-{{ context.eigen_version }}
         - chmod -R a+rX /opt/mrtrix3tissue-{{ context.version }}
-        - DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove g++ gcc make pkg-config zlib1g-dev libfftw3-dev libtiff-dev libpng-dev qtbase5-dev libqt5opengl5-dev libqt5svg5-dev
+        - DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove g++ gcc make pkg-config zlib1g-dev libtiff-dev libpng-dev qtbase5-dev libqt5opengl5-dev libqt5svg5-dev
         - rm -rf /var/lib/apt/lists/*
 
 files:
