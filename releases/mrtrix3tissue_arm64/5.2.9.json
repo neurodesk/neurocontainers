@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "mrtrix3tissue_arm64 5.2.9": {
+      "version": "20261222",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "diffusion imaging"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "mrtrix3tissue"
+}
