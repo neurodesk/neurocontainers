@@ -61,14 +61,11 @@ build:
         version: "{{ context.version }}"
     - run:
         - ln -sf /usr/bin/python3 /usr/bin/python
-    - condition: arch == "x86_64"
-      template:
-        name: fsl
-        version: 6.0.7.18
-    - condition: arch == "aarch64"
-      template:
+    - template:
         name: fsl
         version: 6.0.7.24
+    - run:
+        - for py in /usr/bin/python3 /opt/fsl-6.0.7.24/bin/python; do if [ -x "$py" ]; then site_dir="$("$py" -c 'import site; print(site.getsitepackages()[0])')" && mkdir -p "$site_dir" && printf '%s\n' "/opt/mrtrix3-{{ context.version }}/lib" > "${site_dir}/mrtrix3.pth"; fi; done
     - environment:
         PATH: "/opt/mrtrix3-{{ context.version }}/bin:$PATH"
     - condition: arch == "x86_64"
