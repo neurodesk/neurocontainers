@@ -1,0 +1,21 @@
+{
+  "apps": {
+    "nodeodm_arm64 3.6.2": {
+      "version": "20261223",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "NodeODM-nodeodm_arm64 3.6.2": {
+      "version": "20261223",
+      "exec": "nodeodm",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image reconstruction",
+    "image registration"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "nodeodm"
+}
