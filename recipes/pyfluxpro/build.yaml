@@ -66,6 +66,7 @@ build:
         - tar -xzf {{ get_file("pyfluxpro_source") }} -C /opt/pyfluxpro/app --strip-components=1
         - cd /opt/pyfluxpro/app
         - patch -p1 < {{ get_file("text_columns_patch") }}
+        - patch -p1 < {{ get_file("keep_running_patch") }}
         # The bundled executables are Windows and macOS builds.
         - rm -f solo/bin/* mpt/bin/* mds/bin/*
         - chmod +x make_nix
@@ -109,6 +110,8 @@ files:
     filename: conda-aarch64.lock
   - name: text_columns_patch
     filename: pandas-3-text-columns.patch
+  - name: keep_running_patch
+    filename: keep-running-after-errors.patch
   - name: launcher
     filename: pyfluxpro
   - name: make_example
@@ -121,6 +124,7 @@ files:
       exec /opt/pyfluxpro/env/bin/python /opt/pyfluxpro/make_example.py "$@"
 
 categories:
+  - "climate data"
   - "statistics"
   - "quality control"
 
@@ -144,7 +148,20 @@ readme: |-
 
   Log files and default plots are written to `~/pyfluxpro-work`. Set
   `PYFLUXPRO_HOME` to use another folder. The first start copies the template
-  control files to `~/pyfluxpro-work/controlfiles/templates`.
+  control files to `~/pyfluxpro-work/controlfiles/templates`. Open files from
+  that folder. The files in `controlfiles/standard` are read-only settings that
+  PyFluxPro uses itself.
+
+  ### Fill gaps in real tower data
+  - Run level 4 before level 5. Level 5 stops if the meteorological drivers
+    still have gaps, and level 4 fills them.
+  - With MDS, level 5 stops with "contain missing data" if a flux outage is
+    longer than 14 days and not longer than 30 days. Set `MaxShortGapDays` in
+    the `Options` section of the level 5 control file to at least the length of
+    the outage.
+  - For an outage of more than 30 days, PyFluxPro recommends the
+    `GapFillLongSOLO` method. It runs only if the outage is longer than
+    `MaxShortGapDays` (default 30), so do not increase that option in this case.
 
   ### Run without a display
   ```
@@ -165,7 +182,9 @@ readme: |-
   Built from https://github.com/OzFlux/PyFluxPro commit
   {{ context.source_commit }} (V{{ context.upstream_version }}). One patch
   restores the reading of timestamps and of columns with text such as #DIV/0!
-  with pandas 3. Upstream's SOLO source says that some of its matrix routines
+  with pandas 3. Another shows unexpected errors in the Log tab, where upstream
+  closes the program, and keeps Run available after a cancelled file dialog in the
+  Utilities menu. Upstream's SOLO source says that some of its matrix routines
   come from Numerical Recipes.
 
   Documentation: https://github.com/OzFlux/PyFluxPro/wiki

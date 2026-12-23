@@ -110,6 +110,55 @@ tests:
       PY
     expected_output_contains: "template ok"
 
+  - name: an unexpected error does not close the program
+    description: >-
+      Errors from opening a read-only file and from running an unfinished template go to the Log tab.
+      Run stays available after them and after a cancelled file dialog in the Utilities menu.
+    command: |
+      set -euo pipefail
+      cd ${output_dir}/home/pyfluxpro-work
+      unset PYTHONSAFEPATH
+      QT_QPA_PLATFORM=offscreen /opt/pyfluxpro/env/bin/python - <<'PY'
+      import sys
+
+      sys.path.insert(0, "/opt/pyfluxpro/app")
+      import PyFluxPro
+
+      app = PyFluxPro.QApplication([])
+      log = PyFluxPro.QTextEdit()
+      PyFluxPro.logger.consoleHandler.sigLog.connect(log.append)
+      ui = PyFluxPro.pfp_main_ui("test", log)
+      ui.file_open("controlfiles/templates/L1/L1_ozflux_csv.txt")
+      tabs = ui.tabs.count()
+      PyFluxPro.QFileDialog.getOpenFileName = lambda **_: ("controlfiles/standard/mpt.txt", "")
+      # Run is disabled while a run is active, and this error must not change that.
+      ui.actionRunCurrent.setDisabled(True)
+      ui.actionFileOpen.trigger()
+      after_open = (ui.tabs.count(), ui.tabs.currentIndex(), log.toPlainText())
+      run_during_run = ui.actionRunCurrent.isEnabled()
+      ui.actionRunCurrent.setDisabled(False)
+      ui.file_open("controlfiles/templates/L3/L3_ozflux.txt")
+      ui.actionRunCurrent.trigger()
+      after_run = log.toPlainText()
+      run_after_error = ui.actionRunCurrent.isEnabled()
+      PyFluxPro.QFileDialog.getOpenFileName = lambda **_: ("", "")
+      cancelled = {}
+      for name in ("Climatology", "UstarCPDBarr", "UstarCPDMcHugh", "UstarCPDMcNew", "UstarMPT"):
+          ui.actionRunCurrent.setDisabled(False)
+          getattr(ui, f"actionUtilities{name}").trigger()
+          cancelled[name] = ui.actionRunCurrent.isEnabled()
+      # Show a failed assertion here in the test output.
+      sys.excepthook = sys.__excepthook__
+      assert after_open[:2] == (tabs, 0)
+      assert not run_during_run
+      assert "cannot write there" in after_open[2]
+      assert after_run.count("The last action failed") == 2, after_run
+      assert run_after_error
+      assert all(cancelled.values()), cancelled
+      print("still running", flush=True)
+      PY
+    expected_output_contains: "still running"
+
   - name: main window opens
     description: Start the interface on a virtual display and capture its window.
     timeout: 180

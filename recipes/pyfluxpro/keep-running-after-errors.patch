@@ -1,0 +1,142 @@
+diff --git a/PyFluxPro.py b/PyFluxPro.py
+--- a/PyFluxPro.py
++++ b/PyFluxPro.py
+@@ -1,8 +1,10 @@
+ # standard modules
+ import datetime
++import errno
+ import faulthandler
+ import logging
+ import os
++import signal
+ import sys
+ import traceback
+ import warnings
+@@ -224,6 +226,8 @@ class pfp_main_ui(QWidget):
+         self.tabs.tabBar().setTabButton(0, QTabBar.RightSide, None)
+         # connect the tab-in-focus signal to the appropriate slot
+         self.tabs.currentChanged[int].connect(self.tabSelected)
++        # PyQt5 aborts the program on an unhandled error unless there is a hook
++        sys.excepthook = self.log_unhandled_error
+ 
+         # use VBoxLayout to position widgets so they resize with main window
+         layout = QVBoxLayout()
+@@ -280,6 +284,21 @@ class pfp_main_ui(QWidget):
+         # add the L5 GUI
+         self.solo_gui = pfp_gui.solo_gui(self)
+ 
++    def log_unhandled_error(self, exc_type, exc_value, exc_traceback):
++        """ Show an unhandled error in the Log tab and keep running."""
++        logger = logging.getLogger(name=log_file_base)
++        logger.error("".join(traceback.format_exception(exc_type, exc_value, exc_traceback)))
++        logger.error(" The last action failed: " + str(exc_value))
++        if isinstance(exc_value, OSError) and exc_value.errno in (errno.EACCES, errno.EROFS):
++            msg = (" PyFluxPro cannot write there. Save to your own folder with File/Save As,"
++                   " or copy the file there and open the copy.")
++            logger.error(msg)
++        self.tabs.setCurrentIndex(0)
++        # let the user run a corrected control file, other errors can happen during a run
++        if any(f.name == "run_current" for f in traceback.extract_tb(exc_traceback)):
++            self.actionRunCurrent.setDisabled(False)
++        return
++
+     def application_quit(self):
+         # 20250629 PRI
+         # added to avoid "RuntimeError: wrapped C/C++ object of type ConsoleWindowLogHandler has been deleted"
+@@ -830,6 +849,7 @@ class pfp_main_ui(QWidget):
+             self.actionRunCurrent.setDisabled(False)
+         elif cfg["level"] == "L5":
+             if not pfp_compliance.check_l5_controlfile(cfg):
++                self.actionRunCurrent.setDisabled(False)
+                 return
+             pfp_top_level.do_run_l5(self)
+             self.actionRunCurrent.setDisabled(False)
+@@ -915,13 +935,13 @@ class pfp_main_ui(QWidget):
+         return
+     def utilities_climatology_standard(self):
+         # run climatology from the Utilities menu
+-        # disable the Run/Current menu option
+-        self.actionRunCurrent.setDisabled(True)
+         logger = logging.getLogger(name="pfp_log")
+         nc_file_uri = pfp_io.get_filename_dialog(title="Choose a netCDF file", ext="*.nc")
+         if not os.path.exists(nc_file_uri):
+             logger.info( " Climatology: no netCDF file chosen")
+             return
++        # disable the Run/Current menu option
++        self.actionRunCurrent.setDisabled(True)
+         worker = pfp_threading.Worker(pfp_top_level.do_utilities_climatology_standard,
+                                       self, nc_file_uri)
+         self.threadpool.start(worker)
+@@ -931,13 +951,13 @@ class pfp_main_ui(QWidget):
+         self.threadpool.start(worker)
+         return
+     def utilities_ustar_cpd_barr_standard(self):
+-        # disable the Run/Current menu option
+-        self.actionRunCurrent.setDisabled(True)
+         logger = logging.getLogger(name="pfp_log")
+         nc_file_uri = pfp_io.get_filename_dialog(title="Choose a netCDF file", ext="*.nc")
+         if not os.path.exists(nc_file_uri):
+             logger.info( " CPD (Barr): no netCDF file chosen")
+             return
++        # disable the Run/Current menu option
++        self.actionRunCurrent.setDisabled(True)
+         worker = pfp_threading.Worker(pfp_top_level.do_utilities_ustar_cpd_barr_standard,
+                                       self, nc_file_uri)
+         self.threadpool.start(worker)
+@@ -947,13 +967,13 @@ class pfp_main_ui(QWidget):
+         self.threadpool.start(worker)
+         return
+     def utilities_ustar_cpd_mchugh_standard(self):
+-        # disable the Run/Current menu option
+-        self.actionRunCurrent.setDisabled(True)
+         logger = logging.getLogger(name="pfp_log")
+         nc_file_uri = pfp_io.get_filename_dialog(title="Choose a netCDF file", ext="*.nc")
+         if not os.path.exists(nc_file_uri):
+             logger.info( " CPD (McHugh): no netCDF file chosen")
+             return
++        # disable the Run/Current menu option
++        self.actionRunCurrent.setDisabled(True)
+         worker = pfp_threading.Worker(pfp_top_level.do_utilities_ustar_cpd_mchugh_standard,
+                                       self, nc_file_uri)
+         self.threadpool.start(worker)
+@@ -963,13 +983,13 @@ class pfp_main_ui(QWidget):
+         self.threadpool.start(worker)
+         return
+     def utilities_ustar_cpd_mcnew_standard(self):
+-        # disable the Run/Current menu option
+-        self.actionRunCurrent.setDisabled(True)
+         logger = logging.getLogger(name="pfp_log")
+         nc_file_uri = pfp_io.get_filename_dialog(title="Choose a netCDF file", ext="*.nc")
+         if not os.path.exists(nc_file_uri):
+             logger.info( " CPD (McNew): no netCDF file chosen")
+             return
++        # disable the Run/Current menu option
++        self.actionRunCurrent.setDisabled(True)
+         worker = pfp_threading.Worker(pfp_top_level.do_utilities_ustar_cpd_mcnew_standard,
+                                       self, nc_file_uri)
+         self.threadpool.start(worker)
+@@ -979,13 +999,13 @@ class pfp_main_ui(QWidget):
+         self.threadpool.start(worker)
+         return
+     def utilities_ustar_mpt_standard(self):
+-        # disable the Run/Current menu option
+-        self.actionRunCurrent.setDisabled(True)
+         logger = logging.getLogger(name="pfp_log")
+         nc_file_uri = pfp_io.get_filename_dialog(title="Choose a netCDF file", ext="*.nc")
+         if not os.path.exists(nc_file_uri):
+             logger.info( " CPD (MPT): no netCDF file chosen")
+             return
++        # disable the Run/Current menu option
++        self.actionRunCurrent.setDisabled(True)
+         worker = pfp_threading.Worker(pfp_top_level.do_utilities_ustar_mpt_standard,
+                                       self, nc_file_uri)
+         self.threadpool.start(worker)
+@@ -1004,6 +1024,8 @@ if (__name__ == '__main__'):
+     # get the application name and version
+     pfp_version = cfg.version_name + " " + cfg.version_number
+     app = QApplication(["PyFluxPro"])
++    # let Ctrl-C end the program, log_unhandled_error would only report it
++    signal.signal(signal.SIGINT, signal.SIG_DFL)
+     # get a text editor for the log window
+     textBox = QTextEdit()
+     textBox.setReadOnly(True)

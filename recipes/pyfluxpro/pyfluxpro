@@ -29,7 +29,11 @@ if [ ! -e controlfiles/templates ]; then
   copy="$(mktemp -d controlfiles/.templates.XXXXXX)"
   cp -r --no-preserve=mode "$app/controlfiles/templates/." "$copy"
   chmod 755 "$copy"
-  mv -T "$copy" controlfiles/templates
+  # Another first start may have finished its copy in the meantime.
+  mv -T "$copy" controlfiles/templates 2>/dev/null || {
+    rm -rf "$copy"
+    [ -d controlfiles/templates ] || { echo "Cannot create $work/controlfiles/templates" >&2; exit 1; }
+  }
 fi
 for item in controlfiles/standard scripts solo mpt mds; do
   if [ -e "$item" ] && [ ! -L "$item" ]; then
