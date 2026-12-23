@@ -1,5 +1,6 @@
 name: openrefine
 version: 3.10.1
+epoch: 1
 
 architectures:
   - x86_64
