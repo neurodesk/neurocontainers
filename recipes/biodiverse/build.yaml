@@ -80,7 +80,7 @@ build:
         - mkdir -p /opt/biodiverse/app
         - tar -xzf {{ get_file("biodiverse_source") }} -C /opt/biodiverse/app --strip-components=1
         - cp {{ get_file("cpanfile_snapshot") }} /tmp/cpanfile.snapshot
-        - mkdir /tmp/cpm && export HOME=/tmp/cpm MAKEFLAGS="-j$(nproc)"
+        - mkdir /tmp/cpm && export HOME=/tmp/cpm MAKEFLAGS=-j2
         - cd /tmp
         - perl {{ get_file("cpm") }} install -L /opt/biodiverse/local --snapshot /tmp/cpanfile.snapshot --resolver snapshot --no-default-resolvers --show-build-log-on-failure --cpanfile /opt/biodiverse/app/cpanfile --feature GUI
         - perl {{ get_file("cpm") }} install -L /opt/biodiverse/local --snapshot /tmp/cpanfile.snapshot --resolver snapshot --no-default-resolvers --show-build-log-on-failure Alien::proj Alien::geos::af Alien::sqlite Alien::libtiff
