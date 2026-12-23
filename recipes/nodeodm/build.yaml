@@ -50,7 +50,8 @@ build:
         - install -D -m 0644 {{ get_file("config") }} /opt/nodeodm/config.json
         - install -m 0755 {{ get_file("nodeodm_launcher") }} /usr/local/bin/nodeodm
         - install -m 0755 {{ get_file("odm_launcher") }} /usr/local/bin/odm
-        - chmod -R a+rX /code /var/www /usr/local/nvm
+        # Change only the files that need it. A plain chmod -R would copy every file into this layer.
+        - find /code /var/www /usr/local/nvm ! -type l \( ! -perm -o=r -o -type d ! -perm -o=x \) -exec chmod o+rX {} +
 
     - workdir: /
 
