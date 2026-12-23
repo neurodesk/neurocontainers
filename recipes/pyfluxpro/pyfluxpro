@@ -32,7 +32,7 @@ if [ ! -e controlfiles/templates ]; then
   # Another first start may have finished its copy in the meantime.
   mv -T "$copy" controlfiles/templates 2>/dev/null || {
     rm -rf "$copy"
-    [ -d controlfiles/templates ]
+    [ -d controlfiles/templates ] || { echo "Cannot create $work/controlfiles/templates" >&2; exit 1; }
   }
 fi
 for item in controlfiles/standard scripts solo mpt mds; do

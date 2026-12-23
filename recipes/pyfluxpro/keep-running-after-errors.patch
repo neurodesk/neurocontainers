@@ -1,14 +1,18 @@
 diff --git a/PyFluxPro.py b/PyFluxPro.py
 --- a/PyFluxPro.py
 +++ b/PyFluxPro.py
-@@ -1,5 +1,6 @@
+@@ -1,8 +1,10 @@
  # standard modules
  import datetime
 +import errno
  import faulthandler
  import logging
  import os
-@@ -224,6 +225,8 @@ class pfp_main_ui(QWidget):
++import signal
+ import sys
+ import traceback
+ import warnings
+@@ -224,6 +226,8 @@ class pfp_main_ui(QWidget):
          self.tabs.tabBar().setTabButton(0, QTabBar.RightSide, None)
          # connect the tab-in-focus signal to the appropriate slot
          self.tabs.currentChanged[int].connect(self.tabSelected)
@@ -17,7 +21,7 @@ diff --git a/PyFluxPro.py b/PyFluxPro.py
  
          # use VBoxLayout to position widgets so they resize with main window
          layout = QVBoxLayout()
-@@ -280,6 +283,17 @@ class pfp_main_ui(QWidget):
+@@ -280,6 +284,21 @@ class pfp_main_ui(QWidget):
          # add the L5 GUI
          self.solo_gui = pfp_gui.solo_gui(self)
  
@@ -27,11 +31,32 @@ diff --git a/PyFluxPro.py b/PyFluxPro.py
 +        logger.error("".join(traceback.format_exception(exc_type, exc_value, exc_traceback)))
 +        logger.error(" The last action failed: " + str(exc_value))
 +        if isinstance(exc_value, OSError) and exc_value.errno in (errno.EACCES, errno.EROFS):
-+            msg = " PyFluxPro cannot write to this file. Copy it to your own folder and open the copy."
++            msg = (" PyFluxPro cannot write there. Save to your own folder with File/Save As,"
++                   " or copy the file there and open the copy.")
 +            logger.error(msg)
 +        self.tabs.setCurrentIndex(0)
++        # let the user run a corrected control file, unless a run is still active
++        if self.threadpool.activeThreadCount() == 0:
++            self.actionRunCurrent.setDisabled(False)
 +        return
 +
      def application_quit(self):
          # 20250629 PRI
          # added to avoid "RuntimeError: wrapped C/C++ object of type ConsoleWindowLogHandler has been deleted"
+@@ -830,6 +849,7 @@ class pfp_main_ui(QWidget):
+             self.actionRunCurrent.setDisabled(False)
+         elif cfg["level"] == "L5":
+             if not pfp_compliance.check_l5_controlfile(cfg):
++                self.actionRunCurrent.setDisabled(False)
+                 return
+             pfp_top_level.do_run_l5(self)
+             self.actionRunCurrent.setDisabled(False)
+@@ -1004,6 +1024,8 @@ if (__name__ == '__main__'):
+     # get the application name and version
+     pfp_version = cfg.version_name + " " + cfg.version_number
+     app = QApplication(["PyFluxPro"])
++    # let Ctrl-C end the program, log_unhandled_error would only report it
++    signal.signal(signal.SIGINT, signal.SIG_DFL)
+     # get a text editor for the log window
+     textBox = QTextEdit()
+     textBox.setReadOnly(True)

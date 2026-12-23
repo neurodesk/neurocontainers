@@ -111,7 +111,7 @@ tests:
     expected_output_contains: "template ok"
 
   - name: an unexpected error does not close the program
-    description: Opening a read-only control file from the menu fails, and the error is shown in the Log tab.
+    description: Errors from opening a read-only file and from running an unfinished template go to the Log tab, and Run stays available.
     command: |
       set -euo pipefail
       cd ${output_dir}/home/pyfluxpro-work
@@ -130,9 +130,16 @@ tests:
       tabs = ui.tabs.count()
       PyFluxPro.QFileDialog.getOpenFileName = lambda **_: ("controlfiles/standard/mpt.txt", "")
       ui.actionFileOpen.trigger()
-      assert ui.tabs.count() == tabs
-      assert ui.tabs.currentIndex() == 0
-      assert "cannot write to this file" in log.toPlainText()
+      after_open = (ui.tabs.count(), ui.tabs.currentIndex(), log.toPlainText())
+      ui.file_open("controlfiles/templates/L3/L3_ozflux.txt")
+      ui.actionRunCurrent.trigger()
+      after_run = log.toPlainText()
+      # Show a failed assertion here in the test output.
+      sys.excepthook = sys.__excepthook__
+      assert after_open[:2] == (tabs, 0)
+      assert "cannot write there" in after_open[2]
+      assert after_run.count("The last action failed") == 2, after_run
+      assert ui.actionRunCurrent.isEnabled()
       print("still running", flush=True)
       PY
     expected_output_contains: "still running"
