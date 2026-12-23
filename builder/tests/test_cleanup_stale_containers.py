@@ -366,3 +366,69 @@ def test_new_source_without_releases_is_allowed_but_missing_checkout_fails(
     assert cleanup.load_source_release_keys({"Example/empty"}, sources) == set()
     with pytest.raises(SystemExit, match="Source checkout not found"):
         cleanup.load_source_release_keys({"Example/missing"}, sources)
+
+
+NEURO = {
+    "tool": {
+        "apps": {"tool 1.0": {"version": "20261030"}},
+        "categories": ["statistics"],
+    }
+}
+
+
+def eessi_only_domain(root: Path, **changes) -> None:
+    """Add astronomy without source repositories, as the live catalog has it."""
+    domain(root, "neuroimaging", ["Example/neuro"], NEURO)
+    domain(root, "astronomy", [], changes.pop("apps", {}))
+    registry = json.loads((root / "domains.json").read_text())
+    config = registry["domains"]["astronomy"]
+    config["eessi_stacks"] = ["2026.06"]
+    for key, value in changes.items():
+        if value is None:
+            del config[key]
+        else:
+            config[key] = value
+    (root / "domains.json").write_text(json.dumps(registry))
+
+
+def test_eessi_only_domain_does_not_change_what_is_protected(tmp_path: Path) -> None:
+    containers, both = tmp_path / "containers", tmp_path / "both"
+    containers.mkdir()
+    both.mkdir()
+    domain(containers, "neuroimaging", ["Example/neuro"], NEURO)
+    eessi_only_domain(both)
+
+    protected = cleanup.load_domain_catalog(both)
+
+    assert protected == ({"tool_1.0_20261030.simg"}, {"Example/neuro"})
+    assert protected == cleanup.load_domain_catalog(containers)
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ({"eessi_stacks": None}, "No source repositories for astronomy"),
+        ({"eessi_stacks": []}, "No source repositories for astronomy"),
+        ({"eessi_stacks": "2026.06"}, "No source repositories for astronomy"),
+        ({"eessi_stacks": ["latest"]}, "No source repositories for astronomy"),
+        ({"source_repositories": None}, "No source repositories for astronomy"),
+        ({"source_repositories": "Example/neuro"}, "No source repositories for"),
+        ({"apps": NEURO}, "astronomy lists images but no source repositories"),
+    ],
+)
+def test_domain_without_sources_stops_unless_it_is_eessi_only(
+    tmp_path: Path, changes: dict, message: str
+) -> None:
+    eessi_only_domain(tmp_path, **changes)
+
+    with pytest.raises(SystemExit, match=message):
+        cleanup.load_domain_catalog(tmp_path)
+
+
+def test_misspelt_domain_stops(tmp_path: Path) -> None:
+    eessi_only_domain(tmp_path)
+    path = tmp_path / "domains.json"
+    path.write_text(path.read_text().replace('"astronomy"', '"astronmy"'))
+
+    with pytest.raises(SystemExit, match="Cannot read astronmy apps catalog"):
+        cleanup.load_domain_catalog(tmp_path)

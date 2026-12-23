@@ -64,6 +64,18 @@ def parse_iso8601(timestamp: str) -> Optional[datetime]:
     return parsed.astimezone(timezone.utc)
 
 
+def has_eessi_stacks(config: dict) -> bool:
+    stacks = config.get("eessi_stacks")
+    return (
+        isinstance(stacks, list)
+        and bool(stacks)
+        and all(
+            isinstance(stack, str) and re.fullmatch(r"[0-9]{4}\.[0-9]{2}", stack)
+            for stack in stacks
+        )
+    )
+
+
 def load_domain_catalog(catalog_root: Path) -> Tuple[Set[str], Set[str]]:
     """Read image identities from each domain's apps.json."""
     try:
@@ -83,7 +95,10 @@ def load_domain_catalog(catalog_root: Path) -> Tuple[Set[str], Set[str]]:
         if not isinstance(config, dict):
             raise SystemExit(f"[ERROR] Invalid configuration for {domain}")
         sources = config.get("source_repositories")
-        if not isinstance(sources, list) or not sources:
+        # A domain may offer only EESSI software. It must say so, and hold no images.
+        if not isinstance(sources, list) or (
+            not sources and not has_eessi_stacks(config)
+        ):
             raise SystemExit(f"[ERROR] No source repositories for {domain}")
         for repository in sources:
             if not isinstance(repository, str) or not re.fullmatch(
@@ -100,6 +115,10 @@ def load_domain_catalog(catalog_root: Path) -> Tuple[Set[str], Set[str]]:
             ) from exc
         if not isinstance(catalog, dict):
             raise SystemExit(f"[ERROR] Invalid {domain} apps catalog")
+        if not sources and catalog:
+            raise SystemExit(
+                f"[ERROR] {domain} lists images but no source repositories"
+            )
         domain_images: Set[str] = set()
         for tool, entry in catalog.items():
             if (
