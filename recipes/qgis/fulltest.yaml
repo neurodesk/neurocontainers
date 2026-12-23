@@ -131,7 +131,7 @@ tests:
           [ -n "$win" ] && import -window root grass.png \
             && colours=$(identify -format %k grass.png) && [ "$colours" -gt 1000 ] && break
         done
-        sleep 5
+        sleep 15
         echo "colours $colours"
         xdotool getwindowname "$win" && kill -0 $pid && [ "$colours" -gt 1000 ] && echo "grass window ok"
         kill $pid
