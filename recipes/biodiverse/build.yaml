@@ -112,6 +112,7 @@ files:
     filename: biodiverse
 
 categories:
+  - "geospatial"
   - statistics
   - visualization
 domains:
