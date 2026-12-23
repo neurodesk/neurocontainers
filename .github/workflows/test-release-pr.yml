@@ -242,7 +242,7 @@ jobs:
           RECIPE: ${{ matrix.release.name }}
           VERSION: ${{ matrix.release.version }}
           RELEASE_FILE: ${{ matrix.release.file }}
-          DIVE_IMAGE: wagoodman/dive:v0.13.1
+          DIVE_IMAGE: mirror.gcr.io/wagoodman/dive:v0.13.1@sha256:f1886e6c32c094fc41a623c1989f5cb3e48aa766da5f0be233f911fc1d85ce10
         run: |
           set +e
           mkdir -p builder
