@@ -47,7 +47,7 @@ build:
     - run:
         - cd /var/www
         - patch -p1 < {{ get_file("run_from_any_folder_patch") }}
-        - install -D -m 0644 {{ get_file("config") }} /opt/nodeodm/config.json
+        - install -D -m 0644 {{ get_file("run_from_any_folder_patch") }} /opt/nodeodm/run-from-any-folder.patch
         - install -D -m 0644 {{ get_file("firefox_policies") }} /etc/firefox/policies/policies.json
         - install -m 0755 {{ get_file("nodeodm_launcher") }} /usr/local/bin/nodeodm
         - install -m 0755 {{ get_file("odm_launcher") }} /usr/local/bin/odm
@@ -68,8 +68,6 @@ gui_apps:
 files:
   - name: run_from_any_folder_patch
     filename: run-from-any-folder.patch
-  - name: config
-    filename: config.json
   - name: firefox_policies
     contents: |
       {
@@ -118,15 +116,16 @@ readme: |-
   ```
   odm --project-path /data/surveys site1 --dsm
   ```
-  Use an absolute path for --project-path. Results are written to
+  Start odm from a folder that you can write to. Results are written to
   /data/surveys/site1, for example odm_orthophoto/odm_orthophoto.tif.
 
   Large surveys need much memory. ODM's guide gives 4 GB for at most 100 to 200
   photos and 16 GB for a few hundred. To use less, add
   --feature-quality low --pc-quality low.
 
-  Changes to the upstream image: NodeODM can run from any folder, and it listens
-  on 127.0.0.1 by default. The image includes the patch. Source code:
+  Changes to the upstream image: NodeODM can run from any folder, listens on
+  127.0.0.1 by default, and keeps task folders that it does not know after a
+  crash. The patch is /opt/nodeodm/run-from-any-folder.patch. Source code:
   https://github.com/OpenDroneMap/NodeODM/tree/v{{ context.version }} and
   https://github.com/OpenDroneMap/ODM/tree/v{{ context.version }}
 

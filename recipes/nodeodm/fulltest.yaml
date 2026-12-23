@@ -68,7 +68,8 @@ tests:
   - name: web interface processes an upload on a chosen port
     description: >-
       Start the launcher on port 3917, check that only this computer can connect
-      and that a token is required, then upload photos and download the result.
+      and that a token is required, upload photos, download the result, and find
+      the task again after a restart.
     timeout: 2400
     command: |
       set -euo pipefail
@@ -79,13 +80,18 @@ tests:
       timeout 90 bash -c 'until grep -q "NodeODM is ready" web.log; do sleep 1; done' || { cat web.log; exit 1; }
       url=http://127.0.0.1:3917
       token="$(sed -n 's/^NodeODM is ready: .*token=//p' web.log)"
+      printf '%s' "$token" > token.txt
+      if grep -qa -f token.txt /proc/[0-9]*/cmdline 2>/dev/null; then echo "token visible in the process list"; exit 1; fi
+      [ "$(stat -c %a 'web data/.config.json')" = 600 ]
 
       grep -qi ' 0100007F:0F4D 00000000:0000 0A' /proc/net/tcp
       if grep -qi ':0F4D 00000000000000000000000000000000:0000 0A' /proc/net/tcp6; then exit 1; fi
-      ! curl -fs $url/info
+      curl -s $url/info | grep 'Invalid authentication token'
       curl -fs "$url/?token=$token" | grep -i '<title>.*NodeODM'
-      ! nodeodm --port 3917 --data-dir "$PWD/other" --no-browser
-      ! nodeodm --port 3918 --data-dir "$PWD/web data" --no-browser
+      timeout 30 nodeodm --port 3917 --data-dir "$PWD/other" --no-browser 2>&1 | tee port.log || true
+      grep 'port 3917 is in use' port.log
+      timeout 30 nodeodm --port=3918 --data-dir "$PWD/web data" --no-browser 2>&1 | tee lock.log || true
+      grep 'already using' lock.log
 
       photos=()
       for photo in surveys/aukerman/images/DSC0023[2-6].JPG surveys/aukerman/images/DSC0023[7-9].JPG surveys/aukerman/images/DSC0024[01].JPG; do
@@ -108,7 +114,15 @@ tests:
       test -s unpacked/entwine_pointcloud/ept.json
       cp -r "web data/data/$uuid/opensfm" unpacked/
       /code/venv/bin/python check.py unpacked
-    expected_output_contains: "reconstruction ok"
+
+      kill $pid
+      wait $pid || true
+      nodeodm --port 3917 --data-dir "$PWD/web data" --token 1234 --no-browser > web2.log 2>&1 &
+      pid=$!
+      timeout 90 bash -c 'until grep -q "NodeODM is ready" web2.log; do sleep 1; done' || { cat web2.log; exit 1; }
+      curl -fsS "$url/task/$uuid/info?token=1234" | grep '"code":40'
+      echo "results kept after restart"
+    expected_output_contains: "results kept after restart"
 
   - name: launcher opens the interface in a browser
     description: Start the launcher on a virtual display and capture the browser window.

@@ -1,6 +1,0 @@
-{
-  "instance": "nodeodm",
-  "odm_path": "/code",
-  "logger": { "logDirectory": "logs" },
-  "cleanupTasksAfter": 525600
-}

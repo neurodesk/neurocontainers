@@ -2,6 +2,7 @@
 set -euo pipefail
 # Apptainer passes host variables in. PYTHONSAFEPATH would hide ODM's own modules.
 unset PYTHONHOME PYTHONSAFEPATH
+export NVM_DIR=/usr/local/nvm NODE_VERSION=14
 
 usage() {
   cat <<'EOF'
@@ -41,29 +42,51 @@ while [ "$#" -gt 0 ]; do
         --token) token="$2" ;;
       esac
       shift 2 ;;
+    --port=*|--data-dir=*|--token=*) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;;
+    -p) set -- --port "${@:2}" ;;
     *) options+=("$1"); shift ;;
   esac
 done
 [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "invalid port: $port"
 [ -n "$token" ] || token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 
+[[ "$token" =~ ^[A-Za-z0-9._-]+$ ]] || die "the token can contain only letters, digits, '.', '_' and '-'"
+
 mkdir -p "$data_dir"/{data,tmp,logs,.firefox} || die "cannot write to $data_dir"
 cd "$data_dir"
 exec 9> .lock
 flock -n 9 || die "a server is already using $PWD; choose another --data-dir"
-if (exec 3<> "/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+address="${NODEODM_HOST:-127.0.0.1}"
+[ "$address" != 0.0.0.0 ] || address=127.0.0.1
+if (exec 3<> "/dev/tcp/$address/$port") 2>/dev/null; then
   die "port $port is in use; choose another with --port"
 fi
 
-url="http://127.0.0.1:$port/?token=$token"
-node /var/www/index.js --config /opt/nodeodm/config.json \
-  --port "$port" --token "$token" ${options[@]+"${options[@]}"} &
+url="http://$address:$port/?token=$token"
+# Other users can see command lines, so keep the token in files that only this user can read.
+rm -f .config.json .open.html
+(
+  umask 077
+  cat > .config.json <<EOF
+{
+  "instance": "nodeodm",
+  "odm_path": "/code",
+  "logger": { "logDirectory": "logs" },
+  "cleanupTasksAfter": 525600,
+  "token": "$token"
+}
+EOF
+  echo "<meta http-equiv=\"refresh\" content=\"0; url=$url\">" > .open.html
+)
+node /var/www/index.js --config .config.json --port "$port" ${options[@]+"${options[@]}"} &
 server=$!
-trap 'kill "$server" 2>/dev/null || true; wait "$server" || true' EXIT
+firefox=""
+trap 'kill "$server" $firefox 2>/dev/null || true; wait "$server" $firefox || true' EXIT
 trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'exit 143' TERM HUP
 
-until curl -fs -o /dev/null "http://127.0.0.1:$port/info?token=$token"; do
+# Only this server accepts the token, so another program on the port cannot answer for it.
+until curl --noproxy '*' -fs -K - <<< "url = \"http://$address:$port/info?token=$token\"" | grep -q taskQueueCount; do
   kill -0 "$server" 2>/dev/null || die "the server did not start; see $PWD/logs/nodeodm.log"
   sleep 0.5
 done
@@ -73,7 +96,8 @@ echo "Results are kept in $PWD/data for one year. Press Ctrl-C to stop the serve
 
 if [ "$browser" = yes ]; then
   if [ -n "${DISPLAY:-}" ]; then
-    firefox --no-remote --profile "$PWD/.firefox" "$url" > logs/firefox.log 2>&1 9>&- &
+    firefox --no-remote --profile "$PWD/.firefox" "$PWD/.open.html" > logs/firefox.log 2>&1 9>&- &
+    firefox=$!
   else
     echo "No display found. Open the address above in a browser on this computer."
   fi
