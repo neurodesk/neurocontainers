@@ -17,6 +17,7 @@ domains:
   - dermatology
   - genomics
   - omop
+  - ecology
 categories:
   - data organisation
 
