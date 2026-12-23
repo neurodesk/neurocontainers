@@ -54,6 +54,12 @@ build:
         # Change only the files that need it. A plain chmod -R would copy every file into this layer.
         - find /code /var/www /usr/local/nvm ! -type l \( ! -perm -o=r -o -type d ! -perm -o=x \) -exec chmod o+rX {} +
 
+    # On a shared computer, ODM's threads otherwise spend most of their time in busy
+    # waiting: one mesh step used 20 seconds of processor time with this and over 240
+    # without it.
+    - environment:
+        OMP_WAIT_POLICY: passive
+
     - workdir: /
 
 deploy:
