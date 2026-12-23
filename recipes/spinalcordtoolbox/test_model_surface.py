@@ -36,7 +36,7 @@ def test_profile_generates_matching_menu_and_runtime(tmp_path, monkeypatch, prof
         with pytest.raises(ValueError, match="Unsupported SCT analysis"):
             runtime["_resolve_requested_analyses"](excluded)
     if profile == "lite":
-        assert metadata["general"]["id"] == "spinalcordtoolbox_lite"
+        assert metadata["general"]["id"] == "spinalcordtoolboxlite"
         for task in set(FULL_TASKS) - set(LITE_TASKS):
             with pytest.raises(ValueError, match="Unsupported SCT analysis"):
                 runtime["_resolve_requested_analyses"](f"sct_deepseg_{task}")

@@ -48,9 +48,9 @@ def configure(profile: str, label_path: Path, *, gpu: bool = False) -> None:
     if {v["id"] for v in analysis["values"]} != allowed:
         raise ValueError("OpenRecon label is missing supported analyses")
     if profile == "lite":
-        label["general"]["id"] = "spinalcordtoolbox_lite"
-        for field in ("name", "information"):
-            label["general"][field]["en"] = "spinalcordtoolbox_lite"
+        label["general"]["id"] = "spinalcordtoolboxlite"
+        label["general"]["name"]["en"] = "spinalcordtoolboxlite"
+        label["general"]["information"]["en"] = "spinalcordtoolbox_lite"
     label_path.write_text(json.dumps(label, indent=2) + "\n")
     write_manifest(profile, label_path.with_name("sct_model_profile.json"))
 
