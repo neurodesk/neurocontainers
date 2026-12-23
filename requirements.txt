@@ -13,5 +13,5 @@ referencing==0.37.0
 requests==2.33.0
 rich==15.0.0
 rpds-py==0.27.1
-typing-extensions==4.13.0
+typing-extensions==4.16.0
 urllib3==2.8.1
