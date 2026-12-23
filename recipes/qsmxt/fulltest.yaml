@@ -4,7 +4,7 @@ upstream_version: "13.3.0"
 qsmxt_source_sha256: "2fc8386cd740d28782218e48378e4262c703eec0f6092a264b0855a7dc2754ae"
 rust_version: "1.100.1"
 native_build_script_sha256: 960f75a89533ad46268200e76238cf1c53039418e6e9e581cec133b95c607bac
-qsm_core_commit: "13edc2b213b37863151d729d2d00dd37773d266a"
+qsm_core_commit: "631f4f0903ecfb0df32f4edbbf0fc994700e359e"
 niimath_version: "1.0.20261016"
 
 test_data:
