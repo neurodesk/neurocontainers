@@ -22,7 +22,12 @@ Press Ctrl-C to stop the server. To run ODM without the web interface, use: odm 
 EOF
 }
 
-die() { echo "nodeodm: $*" >&2; exit 1; }
+die() {
+  echo "nodeodm: $*" >&2
+  # A terminal that the desktop menu opened closes with this script.
+  if [ -t 0 ] && [ -t 2 ]; then read -r -t 60 -p "Press Enter to close. " || true; fi
+  exit 1
+}
 
 port=3000
 data_dir="${NODEODM_HOME:-$HOME/nodeodm}"
