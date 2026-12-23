@@ -13,7 +13,6 @@ import argparse
 import hashlib
 import hmac
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -190,7 +189,7 @@ def run_cosign_verify_blob(
     try:
         result = subprocess.run(
             [
-                os.path.abspath(cosign),
+                str(Path(cosign).absolute()),
                 "verify-blob",
                 "--certificate-identity",
                 identity,

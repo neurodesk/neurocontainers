@@ -175,6 +175,25 @@ def test_verify_sif_ignores_file_named_like_the_digest(tmp_path: Path, monkeypat
     assert report["status"] == "verified"
 
 
+def test_verify_sif_runs_the_cosign_that_a_linked_path_names(
+    tmp_path: Path, monkeypatch
+):
+    sif_path = _populate_signed_release(tmp_path / "artifacts")
+    stub, log_path = _write_cosign_stub(tmp_path)
+    monkeypatch.setenv("COSIGN_CALL_LOG", str(log_path))
+    monkeypatch.setenv("COSIGN_FAIL_ON", "")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "link").symlink_to(sif_path.parent)
+    decoy = work / stub.name
+    decoy.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    decoy.chmod(0o755)
+    monkeypatch.chdir(work)
+
+    verifier.verify_sif(sif_path, cosign_bin=f"link/../{stub.name}")
+    assert len(log_path.read_text().splitlines()) == 2
+
+
 def test_verify_sif_rejects_tampered_sif_bytes_before_cosign(
     tmp_path: Path, monkeypatch
 ):
