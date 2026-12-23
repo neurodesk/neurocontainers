@@ -10,6 +10,7 @@ case "${1:-}" in
   -h|--help)
     cat <<'EOF'
 Usage: biodiverse [file ...]                 start the graphical interface
+         --extract_trees, --extract_matrices    also open those embedded in the files
        biodiverse run <script.pl> [args]     run a Perl script with the Biodiverse libraries
        biodiverse --version
 Files can be Biodiverse projects (.bps), basedata (.bds), trees (.bts) or matrices (.bms).

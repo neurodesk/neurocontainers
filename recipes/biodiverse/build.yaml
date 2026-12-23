@@ -44,6 +44,7 @@ build:
         - cmake
         - fonts-dejavu-core
         - gir1.2-gtk-3.0
+        - git
         - imagemagick
         - libcairo2-dev
         - libexpat1-dev
@@ -60,18 +61,21 @@ build:
         - libssl-dev
         - libtiff-dev
         - libxml2-dev
+        - patchelf
         - pkg-config
         - proj-bin
         - sqlite3
         - unzip
         - x11-utils
         - xauth
+        - xdg-utils
         - xvfb
         - zlib1g-dev
 
     # Upstream publishes Windows and macOS builds only, so the Perl modules are
     # built here at the versions in cpanfile.snapshot. Alien::gdal needs the
-    # other Alien modules at run time but does not declare them.
+    # other Alien modules at run time but does not declare them. Regenerate the
+    # snapshot when a new Biodiverse release needs other modules.
     - run:
         - mkdir -p /opt/biodiverse/app
         - tar -xzf {{ get_file("biodiverse_source") }} -C /opt/biodiverse/app --strip-components=1
@@ -80,6 +84,8 @@ build:
         - cd /tmp
         - perl {{ get_file("cpm") }} install -L /opt/biodiverse/local --snapshot /tmp/cpanfile.snapshot --resolver snapshot --no-default-resolvers --show-build-log-on-failure --cpanfile /opt/biodiverse/app/cpanfile --feature GUI
         - perl {{ get_file("cpm") }} install -L /opt/biodiverse/local --snapshot /tmp/cpanfile.snapshot --resolver snapshot --no-default-resolvers --show-build-log-on-failure Alien::proj Alien::geos::af Alien::sqlite Alien::libtiff
+        # Fail if a module downloaded its own library instead of using the system one.
+        - PERL5LIB=/opt/biodiverse/local/lib/perl5 perl -e 'for (qw(Alien::gdal Alien::proj Alien::geos::af Alien::sqlite Alien::libtiff)) { eval "require $_" or die $@; die "$_ is not the system library" if $_->install_type ne "system" }'
         - cd /
         - rm -rf /tmp/cpm /tmp/cpanfile.snapshot
         - install -m 0755 {{ get_file("launcher") }} /usr/local/bin/biodiverse
