@@ -1,5 +1,5 @@
 name: whitematterlesions
-version: "0.6.20261218"
+version: "0.7.20261219"
 
 copyright:
   - license: Apache-2.0
@@ -21,7 +21,7 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  flames_version: "0.6.20261218"
+  flames_version: "0.7.20261219"
   pillow_version: "12.3.0"
   onnxruntime_gpu_version: "1.18.0"
 
@@ -164,10 +164,10 @@ deploy:
 
 files:
   - name: flames_archive
-    url: "https://github.com/neurodesk/webapps/releases/download/white-matter-lesions-v0.6.20261218/flames-0.6.20261218-linux-x64.tar.gz"
-    sha256: "645696cc59ef9e0cb35d184cdc23308654f662843e3d10216865a822a26ff466"
+    url: "https://github.com/neurodesk/webapps/releases/download/white-matter-lesions-v0.7.20261219/flames-0.7.20261219-linux-x64.tar.gz"
+    sha256: "e01433af4dca9d2d94b460c7fefad649820f39fe62e3dde825e4b38426edb912"
   - name: onnxruntime_gpu_archive
-    url: "https://github.com/microsoft/onnxruntime/releases/download/v{{ context.onnxruntime_gpu_version }}/onnxruntime-linux-x64-gpu-{{ context.onnxruntime_gpu_version }}.tgz"
+    url: "https://github.com/microsoft/onnxruntime/releases/download/v1.18.0/onnxruntime-linux-x64-gpu-1.18.0.tgz"
     sha256: "e49980108c0b9dd718c14fa2e6ba3cd90b9ff8e9bde8ebac0a2f1aacdc0603ca"
   - name: onnxruntime_node_archive
     url: "https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-{{ context.onnxruntime_gpu_version }}.tgz"
