@@ -82,7 +82,6 @@ jobs:
       VARIANT: ${{ steps.envars.outputs.VARIANT }}
       IMAGENAME: ${{ steps.envars.outputs.IMAGENAME }}
       RELEASE_VERSION: ${{ steps.envars.outputs.RELEASE_VERSION }}
-      IMAGE_FINGERPRINT_CACHE: ${{ steps.getfingerprint.outputs.IMAGE_FINGERPRINT_CACHE }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -224,8 +223,6 @@ jobs:
 
       - name: Set image variables
         id: imgvars
-        env:
-          GH_REGISTRY: ${{ secrets.GH_REGISTRY }}
         run: |
           DOCKERFILE_PATH=$(find "./build/$CONTAINER_NAME/" -type f -iname "*.dockerfile" | head -1)
           # if the dockerfile is not found, exit with error
@@ -238,32 +235,6 @@ jobs:
           echo "IMAGENAME: $IMAGENAME"
           echo "DOCKERFILE=$DOCKERFILE" >> "$GITHUB_ENV"
           echo "IMAGENAME=$IMAGENAME" >> "$GITHUB_ENV"
-
-      - name: Login to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Read latest image fingerprint from registry
-        id: getfingerprint
-        if: inputs.skip_docker_build != 'true'
-        env:
-          GH_REGISTRY: ${{ secrets.GH_REGISTRY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # Registry metadata only: the fingerprint needs the image config
-          # object, not the filesystem layers, so the layers stay in the
-          # registry. An unreadable or missing :latest degrades to an empty
-          # baseline, which takes the normal first-build path (IMGDIFFERS=true).
-          IMAGE_REF="ghcr.io/${GH_REGISTRY}/${{ env.IMAGENAME }}:latest"
-          if ! IMAGE_FINGERPRINT_CACHE=$(python3 builder/image_fingerprint.py \
-            --remote --allow-missing --architecture "$ARCHITECTURE" "$IMAGE_REF"); then
-            echo "::warning::Could not read the remote fingerprint for $IMAGE_REF; treating the image as changed."
-            IMAGE_FINGERPRINT_CACHE=""
-          fi
-          echo "IMAGE_FINGERPRINT_CACHE=$IMAGE_FINGERPRINT_CACHE" >> "$GITHUB_OUTPUT"
 
   build-image:
     if: github.repository == 'neurodesk/neurocontainers'
@@ -281,7 +252,6 @@ jobs:
       APPLICATION: ${{ inputs.application }}
       BUILDDATE: ${{ needs.config.outputs.BUILDDATE }}
       IMAGETAG: ${{ needs.config.outputs.IMAGETAG }}
-      IMAGE_FINGERPRINT_CACHE: ${{ needs.config.outputs.IMAGE_FINGERPRINT_CACHE }}
       SHORT_SHA: ${{ needs.config.outputs.SHORT_SHA }}
       ARCHITECTURE: ${{ needs.config.outputs.ARCHITECTURE }}
       IMAGE_SUFFIX: ${{ needs.config.outputs.IMAGE_SUFFIX }}
@@ -409,6 +379,25 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read latest image fingerprint from registry
+        id: getfingerprint
+        if: inputs.skip_docker_build != 'true'
+        env:
+          GH_REGISTRY: ${{ secrets.GH_REGISTRY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Registry metadata only: the fingerprint needs the image config
+          # object, not the filesystem layers, so the layers stay in the
+          # registry. An unreadable or missing :latest degrades to an empty
+          # baseline, which takes the normal first-build path (IMGDIFFERS=true).
+          IMAGE_REF="ghcr.io/${GH_REGISTRY}/${IMAGENAME}:latest"
+          if ! IMAGE_FINGERPRINT_CACHE=$(python3 builder/image_fingerprint.py \
+            --remote --allow-missing --architecture "$ARCHITECTURE" "$IMAGE_REF"); then
+            echo "::warning::Could not read the remote fingerprint for $IMAGE_REF; treating the image as changed."
+            IMAGE_FINGERPRINT_CACHE=""
+          fi
+          echo "IMAGE_FINGERPRINT_CACHE=$IMAGE_FINGERPRINT_CACHE" >> "$GITHUB_ENV"
 
       # Fusion uses the built-in Buildx driver in the pod's rootless daemon.
       - name: Set up Docker Buildx

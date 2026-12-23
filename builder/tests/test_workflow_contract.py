@@ -366,9 +366,13 @@ def test_secret_bearing_release_jobs_export_only_scalar_outputs() -> None:
             "finalized_count": "${{ steps.select.outputs.finalized_count }}",
             "has_openrecon": "${{ steps.select.outputs.has_openrecon }}",
         },
+        ("build-app.yml", "build-image"): {
+            "IMGDIFFERS": "${{ steps.imgcompare.outputs.IMGDIFFERS }}",
+        },
     }
     observed: dict[tuple[str, str], dict[str, object]] = {}
     for workflow_name in (
+        "build-app.yml",
         "promote-container-candidate.yml",
         "pr-container-candidate.yml",
         "report-container-candidate.yml",
@@ -499,25 +503,32 @@ def test_build_app_workflow_compares_image_config_not_only_rootfs() -> None:
         "  push-dockerhub:", 1
     )[0]
 
-    assert "IMAGE_FINGERPRINT_CACHE" in config_job
+    assert "secrets." not in config_job
+    assert "IMAGE_FINGERPRINT_CACHE" in build_image_job
     assert "IMAGE_FINGERPRINT_NEW" in build_image_job
-    assert "python3 builder/image_fingerprint.py" in config_job
-    assert "python3 builder/image_fingerprint.py" in build_image_job
+    assert build_image_job.count("python3 builder/image_fingerprint.py") == 2
     assert "ROOTFS_CACHE" not in workflow
     assert "ROOTFS_NEW" not in workflow
 
 
-def test_config_job_fingerprints_latest_without_pulling_it() -> None:
+def test_build_image_job_fingerprints_latest_without_pulling_it() -> None:
     # `docker inspect` needs the image locally, so fingerprinting :latest used
-    # to download every layer just to read the small config object.
+    # to download every layer just to read the small config object. Keeping
+    # remote fingerprinting inside build-image also keeps secrets out of config,
+    # whose outputs carry container names that may contain GH_REGISTRY.
     workflow = Path(".github/workflows/build-app.yml").read_text()
-    config_job = workflow.split("  config:", 1)[1].split("  build-image:", 1)[0]
+    build_image_job = workflow.split("  build-image:", 1)[1].split(
+        "  push-dockerhub:", 1
+    )[0]
 
-    assert "docker pull" not in config_job
+    assert "docker pull" not in build_image_job
     assert (
         "python3 builder/image_fingerprint.py \\\n"
         '            --remote --allow-missing --architecture "$ARCHITECTURE" "$IMAGE_REF"'
-    ) in config_job
+    ) in build_image_job
+    assert build_image_job.index("Read latest image fingerprint from registry") < (
+        build_image_job.index("Compare new and cached images")
+    )
 
 
 def test_build_image_job_fingerprints_the_new_image_locally() -> None:
@@ -526,9 +537,12 @@ def test_build_image_job_fingerprints_the_new_image_locally() -> None:
     build_image_job = workflow.split("  build-image:", 1)[1].split(
         "  push-dockerhub:", 1
     )[0]
+    compare_step = build_image_job.split(
+        "      - name: Compare new and cached images", 1
+    )[1].split("      - name: Push to GHCR", 1)[0]
 
-    assert 'python3 builder/image_fingerprint.py "$IMAGE_REF"' in build_image_job
-    assert "--remote" not in build_image_job
+    assert 'python3 builder/image_fingerprint.py "$IMAGE_REF"' in compare_step
+    assert "--remote" not in compare_step
 
 
 def test_create_pr_job_generates_release_without_rebuilding() -> None:
