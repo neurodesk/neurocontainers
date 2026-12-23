@@ -1,0 +1,22 @@
+{
+  "apps": {
+    "biodiverse_arm64 6.0.0": {
+      "version": "20261223",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "Biodiverse-biodiverse_arm64 6.0.0": {
+      "version": "20261223",
+      "exec": "biodiverse",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "geospatial",
+    "statistics",
+    "visualization"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "biodiverse"
+}

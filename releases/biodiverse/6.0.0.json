@@ -1,0 +1,19 @@
+{
+  "apps": {
+    "biodiverse 6.0.0": {
+      "version": "20261223",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "Biodiverse-biodiverse 6.0.0": {
+      "version": "20261223",
+      "exec": "biodiverse",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "geospatial",
+    "statistics",
+    "visualization"
+  ]
+}
