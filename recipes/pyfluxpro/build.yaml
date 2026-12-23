@@ -155,9 +155,10 @@ readme: |-
   ### Fill gaps in real tower data
   - Run level 4 before level 5. Level 5 stops if the meteorological drivers
     still have gaps, and level 4 fills them.
-  - If a flux outage is longer than 14 days, increase `MaxShortGapDays` in the
-    `Options` section of the level 5 control file. Otherwise level 5 stops
-    because the fluxes still "contain missing data".
+  - With MDS, level 5 stops with "contain missing data" if a flux outage is
+    longer than 14 days. Set `MaxShortGapDays` in the `Options` section of the
+    level 5 control file to at least the length of the outage. For an outage of
+    more than 30 days, consider the `GapFillLongSOLO` method.
 
   ### Run without a display
   ```
