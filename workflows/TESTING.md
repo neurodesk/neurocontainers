@@ -162,7 +162,7 @@ Failures are reported rather than worked around. A `container:` that disagrees w
 This workflow runs automatically when a pull request targeting `master` or `main` modifies `releases/*/*.json`.
 
 1. **`detect-changes` job** (Ubuntu runner) checks out the repository with full history and enumerates modified release descriptors. It emits a JSON matrix containing each `{name, version, file}` tuple and a `has-changes` flag.
-2. **`test-containers` job** (self-hosted runner) fans out across the matrix when `has-changes` is true. Each matrix leg:
+2. **`test-containers` job** fans out across the matrix when `has-changes` is true. Each matrix leg:
    - Checks out the repo and installs Python requirements.
    - Verifies container runtimes (`docker`, `apptainer` or `singularity`) so the self-hosted machine has the necessary binaries.
    - Locates `recipes/<name>/fulltest.yaml`. Recipes without fulltests produce a skipped report instead of falling back to legacy test formats.
@@ -188,7 +188,7 @@ This workflow builds recipes from the selected branch and runs their runtime tes
 - `recipes` selects comma-separated recipe names. When empty, `debug=true` selects `niimath` and `debug=false` selects every recipe.
 - `architecture` accepts `x86_64`, `arm64`, or `all`. The matrix includes each selected recipe's declared architectures and variants.
 - `run-tests` defaults to `true`. Setting it to `false` runs validation, staging, and Docker builds only.
-- `x86-runner` selects the existing ARC or Blacksmith pool in the NeuroDesk repository. ARM64 builds use the Fusion OpenShift ARC pool (`ibm-arm-runners`). Forks use GitHub-hosted runners.
+- `x86-runner` selects the existing ARC or Blacksmith pool in the NeuroDesk repository. ARM64 builds use the Fusion OpenShift ARC pool (`ibm-arm-runners`). ARM64 candidates, runtime checks, Apptainer setup and release tests from external fork PRs use GitHub-hosted ARM64 runners. Same-repository ARM64 jobs queue on Fusion regardless of PR labels.
 - ARM64-only dispatches in NeuroDesk allow up to 30 concurrent builds across the shared Fusion pool. Mixed, x86-only and fork matrices keep the eight-job limit.
 
 The `prepare-matrix` job expands the selection with `workflows.recipe_ci`. Each `verify` job installs the builder from the checkout, stages declared downloads, and builds a Docker image. With runtime tests enabled, the job converts that image to a SIF and runs deploy checks plus `recipes/<name>/fulltest.yaml` through `workflows.release_test_runner`. A failed check fails the job. JSON results and diagnostic logs are retained for seven days.

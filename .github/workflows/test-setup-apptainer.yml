@@ -19,7 +19,12 @@ permissions:
 jobs:
   native-smoke:
     name: Apptainer setup (${{ matrix.architecture }})
-    runs-on: ${{ github.repository == 'neurodesk/neurocontainers' && (matrix.architecture == 'aarch64' && 'ibm-arm-runners' || 'blacksmith-8vcpu-ubuntu-2404') || (matrix.architecture == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-22.04') }}
+    runs-on: >-
+      ${{ matrix.architecture == 'aarch64' &&
+          (github.repository == 'neurodesk/neurocontainers' &&
+           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+           'ibm-arm-runners' || 'ubuntu-24.04-arm') ||
+          (github.repository == 'neurodesk/neurocontainers' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-22.04') }}
     timeout-minutes: 20
     strategy:
       fail-fast: false

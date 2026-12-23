@@ -710,9 +710,10 @@ def test_release_tests_select_native_runners_and_keep_artifacts_separate() -> No
 
     workflow = yaml.safe_load(Path(".github/workflows/test-release-pr.yml").read_text())
     job = workflow["jobs"]["test-containers"]
-    assert job["runs-on"] == (
+    assert " ".join(job["runs-on"].split()) == (
         "${{ matrix.release.architecture == 'aarch64' && "
-        "'ibm-arm-runners' || 'neurodesk-arcrunner-release-test' }}"
+        "(github.event.pull_request.head.repo.full_name == github.repository && "
+        "'ibm-arm-runners' || 'ubuntu-24.04-arm') || 'neurodesk-arcrunner-release-test' }}"
     )
     assert job["strategy"]["matrix"]["release"] == (
         "${{ fromJson(needs.detect-changes.outputs.modified-releases) }}"
@@ -789,21 +790,34 @@ def test_release_summary_counts_single_and_multiple_artifact_layouts(tmp_path) -
 def test_fusion_arm64_routing_and_fork_fallback(workflow: str, job_name: str) -> None:
     path = Path(f".github/workflows/{workflow}.yml")
     job = yaml.safe_load(path.read_text())["jobs"][job_name]
-    routing = job["runs-on"]
+    routing = " ".join(job["runs-on"].split())
     assert "github.repository == 'neurodesk/neurocontainers'" in routing
-    assert "matrix.architecture == 'aarch64' && 'ibm-arm-runners'" in routing
-    assert "matrix.architecture == 'aarch64' && 'ubuntu-24.04-arm'" in routing
+    if workflow == "cold-build-validation":
+        assert "matrix.architecture == 'aarch64' && 'ibm-arm-runners'" in routing
+        assert "matrix.architecture == 'aarch64' && 'ubuntu-24.04-arm'" in routing
+    else:
+        assert routing.startswith(
+            "${{ matrix.architecture == 'aarch64' && "
+            "(github.repository == 'neurodesk/neurocontainers' && "
+            "(github.event_name != 'pull_request' || "
+            "github.event.pull_request.head.repo.full_name == github.repository) && "
+            "'ibm-arm-runners' || 'ubuntu-24.04-arm') || "
+        )
     for step in job["steps"]:
         if step.get("uses", "").startswith("useblacksmith/"):
             assert "matrix.architecture != 'aarch64'" in step["if"]
 
 
-def test_candidate_arm64_has_github_override() -> None:
+def test_candidate_arm64_uses_fusion_regardless_of_labels() -> None:
     path = Path(".github/workflows/pr-container-candidate.yml")
     job = yaml.safe_load(path.read_text())["jobs"]["candidate"]
-    assert (
-        "'ci-github-arm') && 'ubuntu-24.04-arm' || 'ibm-arm-runners'" in job["runs-on"]
+    assert " ".join(job["runs-on"].split()).startswith(
+        "${{ matrix.architecture == 'aarch64' && "
+        "(github.event.pull_request.head.repo.full_name == github.repository && "
+        "'ibm-arm-runners' || 'ubuntu-24.04-arm') || "
     )
+    assert "ci-github-arm" not in job["runs-on"]
+    assert "ci-blacksmith-x86" in job["runs-on"]
 
 
 @pytest.mark.parametrize(

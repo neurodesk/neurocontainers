@@ -110,11 +110,14 @@ jobs:
     if: ${{ github.repository == 'neurodesk/neurocontainers' && (needs.detect.outputs.recipes != '[]') }}
     # Maintainers can set ci-blacksmith-x86 before synchronizing or reopening
     # a PR to use the existing alternate pool when the ARC queue is blocked.
-    # ci-github-arm selects native GitHub ARM hardware for CPU-sensitive checks.
     # This changes the runner only; all candidate runtime and image gates remain.
     # Both ARC pools use per-job pods. Fusion ARM64 jobs have their own
     # rootless Docker daemon and ephemeral workspace.
-    runs-on: ${{ matrix.architecture == 'aarch64' && (contains(github.event.pull_request.labels.*.name, 'ci-github-arm') && 'ubuntu-24.04-arm' || 'ibm-arm-runners') || (contains(github.event.pull_request.labels.*.name, 'ci-blacksmith-x86') && 'blacksmith-8vcpu-ubuntu-2404' || 'neurodesk-syd-arcrunner-neurocontainers') }}
+    # Only external ARM pull requests use a GitHub-hosted machine.
+    runs-on: >-
+      ${{ matrix.architecture == 'aarch64' &&
+          (github.event.pull_request.head.repo.full_name == github.repository && 'ibm-arm-runners' || 'ubuntu-24.04-arm') ||
+          (contains(github.event.pull_request.labels.*.name, 'ci-blacksmith-x86') && 'blacksmith-8vcpu-ubuntu-2404' || 'neurodesk-syd-arcrunner-neurocontainers') }}
     timeout-minutes: 720
     strategy:
       fail-fast: false
