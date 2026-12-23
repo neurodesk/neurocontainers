@@ -110,6 +110,33 @@ tests:
       PY
     expected_output_contains: "template ok"
 
+  - name: an unexpected error does not close the program
+    description: Opening a read-only control file from the menu fails, and the error is shown in the Log tab.
+    command: |
+      set -euo pipefail
+      cd ${output_dir}/home/pyfluxpro-work
+      unset PYTHONSAFEPATH
+      QT_QPA_PLATFORM=offscreen /opt/pyfluxpro/env/bin/python - <<'PY'
+      import sys
+
+      sys.path.insert(0, "/opt/pyfluxpro/app")
+      import PyFluxPro
+
+      app = PyFluxPro.QApplication([])
+      log = PyFluxPro.QTextEdit()
+      PyFluxPro.logger.consoleHandler.sigLog.connect(log.append)
+      ui = PyFluxPro.pfp_main_ui("test", log)
+      ui.file_open("controlfiles/templates/L1/L1_ozflux_csv.txt")
+      tabs = ui.tabs.count()
+      PyFluxPro.QFileDialog.getOpenFileName = lambda **_: ("controlfiles/standard/mpt.txt", "")
+      ui.actionFileOpen.trigger()
+      assert ui.tabs.count() == tabs
+      assert ui.tabs.currentIndex() == 0
+      assert "cannot write to this file" in log.toPlainText()
+      print("still running", flush=True)
+      PY
+    expected_output_contains: "still running"
+
   - name: main window opens
     description: Start the interface on a virtual display and capture its window.
     timeout: 180

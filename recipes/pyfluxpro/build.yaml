@@ -66,6 +66,7 @@ build:
         - tar -xzf {{ get_file("pyfluxpro_source") }} -C /opt/pyfluxpro/app --strip-components=1
         - cd /opt/pyfluxpro/app
         - patch -p1 < {{ get_file("text_columns_patch") }}
+        - patch -p1 < {{ get_file("keep_running_patch") }}
         # The bundled executables are Windows and macOS builds.
         - rm -f solo/bin/* mpt/bin/* mds/bin/*
         - chmod +x make_nix
@@ -109,6 +110,8 @@ files:
     filename: conda-aarch64.lock
   - name: text_columns_patch
     filename: pandas-3-text-columns.patch
+  - name: keep_running_patch
+    filename: keep-running-after-errors.patch
   - name: launcher
     filename: pyfluxpro
   - name: make_example
@@ -121,6 +124,7 @@ files:
       exec /opt/pyfluxpro/env/bin/python /opt/pyfluxpro/make_example.py "$@"
 
 categories:
+  - "climate data"
   - "statistics"
   - "quality control"
 
@@ -144,7 +148,9 @@ readme: |-
 
   Log files and default plots are written to `~/pyfluxpro-work`. Set
   `PYFLUXPRO_HOME` to use another folder. The first start copies the template
-  control files to `~/pyfluxpro-work/controlfiles/templates`.
+  control files to `~/pyfluxpro-work/controlfiles/templates`. Open files from
+  that folder. The files in `controlfiles/standard` are read-only settings that
+  PyFluxPro uses itself.
 
   ### Run without a display
   ```
@@ -165,7 +171,8 @@ readme: |-
   Built from https://github.com/OzFlux/PyFluxPro commit
   {{ context.source_commit }} (V{{ context.upstream_version }}). One patch
   restores the reading of timestamps and of columns with text such as #DIV/0!
-  with pandas 3. Upstream's SOLO source says that some of its matrix routines
+  with pandas 3. Another shows unexpected errors in the Log tab, where upstream
+  closes the program. Upstream's SOLO source says that some of its matrix routines
   come from Numerical Recipes.
 
   Documentation: https://github.com/OzFlux/PyFluxPro/wiki

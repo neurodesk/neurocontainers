@@ -1,0 +1,37 @@
+diff --git a/PyFluxPro.py b/PyFluxPro.py
+--- a/PyFluxPro.py
++++ b/PyFluxPro.py
+@@ -1,5 +1,6 @@
+ # standard modules
+ import datetime
++import errno
+ import faulthandler
+ import logging
+ import os
+@@ -224,6 +225,8 @@ class pfp_main_ui(QWidget):
+         self.tabs.tabBar().setTabButton(0, QTabBar.RightSide, None)
+         # connect the tab-in-focus signal to the appropriate slot
+         self.tabs.currentChanged[int].connect(self.tabSelected)
++        # PyQt5 aborts the program on an unhandled error unless there is a hook
++        sys.excepthook = self.log_unhandled_error
+ 
+         # use VBoxLayout to position widgets so they resize with main window
+         layout = QVBoxLayout()
+@@ -280,6 +283,17 @@ class pfp_main_ui(QWidget):
+         # add the L5 GUI
+         self.solo_gui = pfp_gui.solo_gui(self)
+ 
++    def log_unhandled_error(self, exc_type, exc_value, exc_traceback):
++        """ Show an unhandled error in the Log tab and keep running."""
++        logger = logging.getLogger(name=log_file_base)
++        logger.error("".join(traceback.format_exception(exc_type, exc_value, exc_traceback)))
++        logger.error(" The last action failed: " + str(exc_value))
++        if isinstance(exc_value, OSError) and exc_value.errno in (errno.EACCES, errno.EROFS):
++            msg = " PyFluxPro cannot write to this file. Copy it to your own folder and open the copy."
++            logger.error(msg)
++        self.tabs.setCurrentIndex(0)
++        return
++
+     def application_quit(self):
+         # 20250629 PRI
+         # added to avoid "RuntimeError: wrapped C/C++ object of type ConsoleWindowLogHandler has been deleted"
