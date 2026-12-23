@@ -4,6 +4,11 @@
       "version": "20261223",
       "exec": "",
       "apptainer_args": []
+    },
+    "OpenRefine-openrefine_arm64 3.10.1": {
+      "version": "20261223",
+      "exec": "openrefine-desktop",
+      "apptainer_args": []
     }
   },
   "categories": [
