@@ -10,12 +10,12 @@ architectures:
   - aarch64
 
 variables:
-  base_image_digest: "sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
+  base_image_digest: "sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14"
   numpy_version: "2.5.5"
   scipy_version: "1.18.1"
   nibabel_version: "5.5.0"
   pydicom_version: "3.0.2"
-  pyyaml_version: "6.0.4"
+  pyyaml_version: "6.0.5"
   packaging_version: "26.4"
   typing_extensions_version: "4.16.0"
 
