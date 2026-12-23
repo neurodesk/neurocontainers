@@ -119,6 +119,9 @@ tests:
     command: |
       cd ${output_dir}
       export HOME="$PWD/grass-home"; mkdir -p "$HOME"
+      # The PR candidate job sets this for its own code and Apptainer passes it on.
+      # GRASS then cannot import its GUI modules and exits without a message.
+      unset PYTHONSAFEPATH
       xvfb-run -a -s "-screen 0 1400x900x24" bash -c '
         grass --gui </dev/null >grass.log 2>&1 & pid=$!
         colours=0
@@ -129,8 +132,8 @@ tests:
             && colours=$(identify -format %k grass.png) && [ "$colours" -gt 1000 ] && break
         done
         sleep 5
-        xdotool getwindowname "$win"; echo "colours $colours"
-        kill -0 $pid && [ "$colours" -gt 1000 ] && echo "grass window ok"
+        echo "colours $colours"
+        xdotool getwindowname "$win" && kill -0 $pid && [ "$colours" -gt 1000 ] && echo "grass window ok"
         kill $pid
       ' | tee grass-gui.txt
       grep -q "grass window ok" grass-gui.txt || { tail -20 grass.log; exit 1; }
