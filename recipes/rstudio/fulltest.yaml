@@ -809,7 +809,7 @@ tests:
     description: Load every spatial and ecology package the recipe adds
     command: |
       Rscript - <<'EOF'
-      pkgs <- c("terra", "sf", "stars", "raster", "ncdf4", "lwgeom", "exactextractr",
+      pkgs <- c("terra", "sf", "stars", "ncmeta", "raster", "ncdf4", "lwgeom", "exactextractr",
         "gstat", "spdep", "tidyterra", "ggspatial", "leaflet", "tmap", "mapview",
         "vegan", "ausplotsR", "betapart", "iNEXT", "FD", "ape", "glmmTMB",
         "unmarked", "dismo", "rgbif", "galah")
@@ -817,7 +817,7 @@ tests:
       cat("loaded", length(pkgs), "ecology packages\n")
       EOF
     timeout: 300
-    expected_output_contains: "loaded 25 ecology packages"
+    expected_output_contains: "loaded 26 ecology packages"
 
   - name: terra reads and reprojects a GeoTIFF
     description: Write an elevation GeoTIFF, read it back, reproject it and compute slope
@@ -872,7 +872,7 @@ tests:
       nc <- nc_create(f, v); ncvar_put(nc, v, matrix(1:25, 5)); nc_close(nc)
       nc <- nc_open(f); a <- ncvar_get(nc, "tas"); nc_close(nc)
       stopifnot(sum(a) == 325)
-      stopifnot(sum(read_ncdf(f, var = "tas")[["tas"]]) == 325)
+      stopifnot(sum(as.numeric(read_ncdf(f, var = "tas")[["tas"]])) == 325)
       stopifnot(cellStats(raster(f, varname = "tas"), "sum") == 325)
       cat("netcdf ok\n")
       EOF

@@ -291,8 +291,9 @@ files:
         "Rcpp", "reticulate", "fastICA", "forge", "rmarkdown", "plotly", "shiny",
         "tidyverse", "RColorBrewer", "paletteer", "ggpubr", "ggthemes", "RcppCNPy",
         "R.matlab", "car", "hexbin", "maps",
-        # Spatial data and maps
-        "terra", "sf", "stars", "raster", "ncdf4", "lwgeom", "exactextractr",
+        # Spatial data and maps. stars::read_ncdf() needs ncmeta, which stars
+        # only suggests.
+        "terra", "sf", "stars", "ncmeta", "raster", "ncdf4", "lwgeom", "exactextractr",
         "gstat", "spdep", "tidyterra", "ggspatial", "leaflet", "tmap", "mapview",
         # Ecology, including TERN's AusPlots plot data
         "vegan", "ausplotsR", "betapart", "iNEXT", "FD", "ape", "glmmTMB",
