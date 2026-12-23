@@ -137,6 +137,14 @@ readme: |-
   photos and 16 GB for a few hundred. To use less, add
   --feature-quality low --pc-quality low --max-concurrency 4.
 
+  This container sets OMP_WAIT_POLICY=passive, so that ODM's waiting threads leave
+  the processor free for other users of a shared computer. On a computer that only
+  you use, you can go back to active waiting. Run this command before you start
+  nodeodm or odm:
+  ```
+  export APPTAINERENV_OMP_WAIT_POLICY=active
+  ```
+
   Changes to the upstream image: NodeODM can run from any folder, listens on
   127.0.0.1 by default, and keeps task folders that it does not know after a
   crash. The patch is /opt/nodeodm/run-from-any-folder.patch. Source code:
