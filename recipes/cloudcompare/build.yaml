@@ -79,6 +79,10 @@ build:
         - install -m 0644 /usr/share/common-licenses/GPL-2 /opt/cloudcompare/share/licenses/GPL-2.0.txt
         - install -m 0644 {{ get_file("gpl_source_notice") }} /opt/cloudcompare/share/licenses/GPL-SOURCE-NOTICE.txt
         - chmod -R a+rX /opt/cloudcompare
+        # CloudCompare looks for plugins here, but the package installs them in the
+        # multiarch folder.
+        - mkdir -p /usr/lib/cloudcompare
+        - ln -s "/usr/lib/$(uname -m)-linux-gnu/cloudcompare/plugins" /usr/lib/cloudcompare/plugins
 
 files:
   - name: gpl_source_notice
@@ -145,6 +149,10 @@ readme: |-
 
   # Headless batch processing (under Xvfb when no X display is attached)
   xvfb-run -a CloudCompare -SILENT -O visit1.asc -C_EXPORT_FMT PLY -SAVE_CLOUDS
+
+  # Convert a lidar tile from LAS to compressed LAZ. Write "laz" in lowercase:
+  # CloudCompare does not compress a file that ends in ".LAZ".
+  xvfb-run -a CloudCompare -SILENT -O -GLOBAL_SHIFT AUTO tile.las -C_EXPORT_FMT LAS -EXT laz -SAVE_CLOUDS
   ```
 
   In headless or software-rendered desktop environments, set
