@@ -12,7 +12,7 @@ Usage: nodeodm [--port N] [--data-dir DIR] [--token TOKEN] [--no-browser] [NodeO
        nodeodm --stop [--data-dir DIR]
 
 Start the NodeODM web interface on this computer and open it in a browser. If it
-is already running, open its page again.
+is already running, open its page again with the port and token it has.
 
   --port N        Local port (default: the first free port from 3000)
   --data-dir DIR  Folder for uploads, results and logs (default: ~/nodeodm)
@@ -36,7 +36,8 @@ die() {
     read -r -t 60 -p "Press Enter to close. " || true
   elif [ "$browser" = yes ] && [ -n "${DISPLAY:-}" ]; then
     # The desktop menu does not show the output, so show the reason in a window.
-    timeout 60 xmessage -center "NodeODM: $*" > /dev/null 2>&1 9>&- || true
+    exec 9>&-
+    timeout 60 xmessage -center "NodeODM: $*" > /dev/null 2>&1 || true
   fi
   exit 1
 }
@@ -122,17 +123,16 @@ if [ "$stop" = yes ]; then
 fi
 
 # The server holds the lock until it ends. A second start opens the page of that server.
-for _ in {1..60}; do
-  if flock -n 9; then locked=yes; break; fi
+until flock -n 9; do
   url="$(sed -n 's/.*url=\(http[^"]*\)".*/\1/p' .open.html 2>/dev/null || true)"
   if [ -n "$url" ] && answers "$url"; then
     [ "$browser" = yes ] && [ -n "${DISPLAY:-}" ] || die "a server is already using $PWD; choose another --data-dir"
     echo "NodeODM is already running: $url"
     open_page
   fi
+  [ "$SECONDS" -lt 60 ] || die "a server is already using $PWD but does not answer. To stop it, run: nodeodm --stop"
   sleep 1
 done
-[ "${locked:-}" = yes ] || die "a server is already using $PWD but does not answer. To stop it, run: nodeodm --stop"
 
 address="${NODEODM_HOST:-127.0.0.1}"
 [ "$address" != 0.0.0.0 ] || address=127.0.0.1
@@ -164,8 +164,9 @@ server=$!
 echo "$server" > .server.pid
 firefox=""
 trap 'kill "$server" $firefox 2>/dev/null || true; wait "$server" $firefox || true' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
+# Apptainer can deliver a signal twice, and the second one would cut the clean-up short.
+trap 'trap "" INT TERM HUP; exit 130' INT
+trap 'trap "" INT TERM HUP; exit 143' TERM HUP
 
 until answers "$url"; do
   kill -0 "$server" 2>/dev/null || die "the server did not start; see $PWD/logs/nodeodm.log"
