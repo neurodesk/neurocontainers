@@ -123,12 +123,14 @@ tests:
     timeout: 180
 
   - name: Desktop launcher keeps an edited project after a restart
-    description: Open the browser window, import a CSV, edit it, close the window, start again and require the edited project
+    description: With broken ~/.cache and ~/.config links, open the browser window, import a CSV, edit it, bring the covered window back with a second start, close it, start again and require the edited project
     command: |
       set -euo pipefail
       workspace="$(mktemp -d "$(realpath ${output_dir})/desktop.XXXXXXXX")"
       export HOME="$workspace/home"
       mkdir -p "$HOME"
+      ln -s /nonexistent/cache "$HOME/.cache"
+      ln -s /nonexistent/config "$HOME/.config"
       cat > "$workspace/session.sh" <<'EOF'
       set -euo pipefail
       cd "$1"
@@ -162,6 +164,15 @@ tests:
       fi
       sleep 5
       import -window root "gui$2.png"
+      if [ "$2" = 1 ]; then
+        top() { xwininfo -root -children | grep -m 1 '^ *0x'; }
+        xmessage -geometry 1280x900+0+0 cover &
+        for _ in $(seq 1 10); do if top | grep xmessage; then break; fi; sleep 1; done
+        top | grep xmessage
+        timeout 20 openrefine-desktop
+        top | grep -i firefox
+        kill -0 $launcher
+      fi
       xdotool search --name 'OpenRefine.*Firefox' windowclose
       for _ in $(seq 1 60); do
         if ! kill -0 $launcher 2>/dev/null; then exit 0; fi

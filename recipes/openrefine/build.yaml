@@ -41,6 +41,7 @@ build:
         - fonts-dejavu-core
         - imagemagick
         - openjdk-17-jre-headless
+        - x11-utils
         - xauth
         - xdotool
         - xvfb
@@ -105,7 +106,7 @@ readme: |
   openrefine-desktop
   ```
 
-  This keeps the projects in `~/openrefine`, or in the folder that `--data-dir` or `OPENREFINE_DATA_DIR` names. Do not run `openrefine start` on the same folder at the same time. Close the window to save the projects and stop OpenRefine.
+  This keeps the projects in `~/openrefine`, or in the folder that `--data-dir` or `OPENREFINE_DATA_DIR` names. Do not run `openrefine start` on the same folder at the same time. Close the window to save the projects and stop OpenRefine. If you start it again while the window is open, that window comes to the front.
 
   More documentation can be found here: https://openrefine.org/docs
 
