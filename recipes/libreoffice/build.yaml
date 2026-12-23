@@ -1,5 +1,5 @@
 name: libreoffice
-version: "26.8.3.1"
+version: "26.8.4.1"
 
 copyright:
   - license: MPL-2.0
@@ -12,9 +12,9 @@ architectures:
   - aarch64
 
 variables:
-  upstream_version: "26.8.3.1"
-  x86_64_sha256: "e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf"
-  aarch64_sha256: "378a0766e4a815a5a96fb7473f346d072e23e3cc28606bdc8cd6f834cfaa14db"
+  upstream_version: "26.8.4.1"
+  x86_64_sha256: "85f94dd96f82406b84270e3818666ef3a906a5963105fcf4c8e7724d3e6bff75"
+  aarch64_sha256: "8e9b795a09cd27ada8c588e2427485b6fa69d2bd672a733f0811e798b949bc86"
   libreoffice_archive:
     try:
       - value: libreoffice_x86_64_deb
