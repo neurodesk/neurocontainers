@@ -278,7 +278,7 @@ jobs:
           docker run --rm \
             -v "${PWD}/candidate/${CONTAINER}:/candidate:ro" \
             -v "${PWD}/../trusted/.github/.dive-ci.yml:/.dive-ci.yml:ro" \
-            wagoodman/dive:v0.13.1 "docker-archive:///candidate/${DOCKER_ARCHIVE}" --ci --ci-config /.dive-ci.yml \
+            mirror.gcr.io/wagoodman/dive:v0.13.1@sha256:f1886e6c32c094fc41a623c1989f5cb3e48aa766da5f0be233f911fc1d85ce10 "docker-archive:///candidate/${DOCKER_ARCHIVE}" --ci --ci-config /.dive-ci.yml \
             2>&1 | tee "candidate/${CONTAINER}/dive-report.txt" || status=failure
           # dive cannot express "judge the ratio only once the waste is worth
           # judging", so the outcome of this step is the size-aware decision.
