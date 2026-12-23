@@ -1,0 +1,21 @@
+{
+  "apps": {
+    "pyfluxpro_arm64 3.4.24": {
+      "version": "20261223",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "PyFluxPro-pyfluxpro_arm64 3.4.24": {
+      "version": "20261223",
+      "exec": "pyfluxpro",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "statistics",
+    "quality control"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "pyfluxpro"
+}

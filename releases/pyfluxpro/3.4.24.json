@@ -1,0 +1,18 @@
+{
+  "apps": {
+    "pyfluxpro 3.4.24": {
+      "version": "20261223",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "PyFluxPro-pyfluxpro 3.4.24": {
+      "version": "20261223",
+      "exec": "pyfluxpro",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "statistics",
+    "quality control"
+  ]
+}
