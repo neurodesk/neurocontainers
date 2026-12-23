@@ -117,36 +117,72 @@ tests:
 
       kill $pid
       wait $pid || true
-      nodeodm --port 3917 --data-dir "$PWD/web data" --token 1234 --no-browser > web2.log 2>&1 &
+      setsid nodeodm --port 3917 --data-dir "$PWD/web data" --token 1234 --no-browser > web2.log 2>&1 &
       pid=$!
       timeout 90 bash -c 'until grep -q "NodeODM is ready" web2.log; do sleep 1; done' || { cat web2.log; exit 1; }
       curl -fsS "$url/task/$uuid/info?token=1234" | grep '"code":40'
+
+      # Closing the terminal during a run stops ODM, starts no other task and keeps the list.
+      for name in running queued; do
+        curl -fsS "${photos[@]}" -F name=$name "$url/task/new?token=1234" | sed -E 's/.*"uuid":"([^"]+)".*/\1/'
+        echo
+      done > stopped.txt
+      [ "$(wc -l < stopped.txt)" -eq 2 ]
+      # The id is in the arguments of each ODM process.
+      odm_running() { grep -qsaF -f stopped.txt /proc/[0-9]*/cmdline; }
+      for _ in $(seq 120); do odm_running && break; sleep 1; done
+      odm_running
+      sleep 5
+      # A closed terminal sends HUP to every process in its group.
+      kill -HUP -- "-$pid"
+      wait $pid || true
+      for _ in $(seq 20); do odm_running || break; sleep 1; done
+      if odm_running; then echo "ODM still runs after the server stopped"; exit 1; fi
+      for id in "$uuid" $(cat stopped.txt); do grep -q "$id" "web data/data/tasks.json"; done
       echo "results kept after restart"
     expected_output_contains: "results kept after restart"
 
-  - name: launcher opens the interface in a browser
-    description: Start the launcher on a virtual display and capture the browser window.
+  - name: launcher opens the interface in a browser and opens it again
+    description: >-
+      Start the launcher on a virtual display and capture the browser window.
+      Close the browser, start the launcher again to get the same server back,
+      and stop it. The home folder has broken links that Firefox cannot use.
     timeout: 240
     command: |
       set -euo pipefail
       cd ${output_dir}
       export HOME="$PWD/home"
       mkdir -p "$HOME"
+      ln -sfn /nowhere "$HOME/.cache"
+      ln -sfn /nowhere "$HOME/.config"
       cat > gui.sh <<'EOF'
       set -eu
       nodeodm --port 3927 > gui.log 2>&1 &
       pid=$!
       trap 'kill $pid 2>/dev/null || true; wait $pid || true' EXIT
-      for _ in $(seq 1 120); do
-        kill -0 $pid
-        if xwininfo -root -tree | grep 'NodeODM.*Firefox'; then
-          sleep 8
-          import -window root gui.png
-          exit 0
-        fi
-        sleep 1
-      done
-      xwininfo -root -tree
+      window_open() { xwininfo -root -tree | grep 'NodeODM.*Firefox'; }
+      wait_for_window() {
+        for _ in $(seq 1 90); do
+          kill -0 $pid
+          if window_open; then return; fi
+          sleep 1
+        done
+        xwininfo -root -tree
+        exit 1
+      }
+      wait_for_window
+      sleep 8
+      import -window root gui.png
+
+      pkill -f -- "--profile $HOME/nodeodm/.firefox/"
+      for _ in $(seq 1 30); do window_open || break; sleep 1; done
+      if window_open; then echo "the browser did not close"; exit 1; fi
+      nodeodm > again.log 2>&1 &
+      wait_for_window
+      grep 'already running: http://127.0.0.1:3927/' again.log
+      nodeodm --stop
+      for _ in $(seq 1 30); do kill -0 $pid 2>/dev/null || exit 0; sleep 1; done
+      echo "the launcher did not end"
       exit 1
       EOF
       xvfb-run -a -s "-screen 0 1280x900x24" bash gui.sh || { cat gui.log home/nodeodm/logs/firefox.log; exit 1; }

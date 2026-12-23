@@ -54,6 +54,12 @@ build:
         # Change only the files that need it. A plain chmod -R would copy every file into this layer.
         - find /code /var/www /usr/local/nvm ! -type l \( ! -perm -o=r -o -type d ! -perm -o=x \) -exec chmod o+rX {} +
 
+    # On a shared computer, ODM's threads otherwise spend most of their time in busy
+    # waiting: one mesh step used 20 seconds of processor time with this and over 240
+    # without it.
+    - environment:
+        OMP_WAIT_POLICY: passive
+
     - workdir: /
 
 deploy:
@@ -85,6 +91,7 @@ files:
     filename: odm
 
 categories:
+  - geospatial
   - image reconstruction
   - image registration
 domains:
@@ -98,7 +105,7 @@ readme: |-
   models, point clouds and textured 3D models. This container has the ODM command
   line and NodeODM, its web interface. It runs on the CPU. No GPU is needed.
 
-  Start the web interface and open it in a browser:
+  ### Start the web interface and open it in a browser
   ```
   nodeodm
   ```
@@ -109,7 +116,14 @@ readme: |-
   The default folder is ~/nodeodm. Results stay there for one year, in the "data"
   folder. Copy the results that you want to keep. The server accepts connections
   from this computer only, and each start makes a new access token, which is part
-  of the address that it prints. Press Ctrl-C in the terminal to stop the server.
+  of the address that it prints.
+
+  The server and its jobs keep running when you close the browser window. Start
+  NodeODM again to go back to them. To stop the server and a running job, press
+  Ctrl-C in its terminal or run this command. Your results are kept:
+  ```
+  nodeodm --stop
+  ```
 
   Process a folder of photos without the web interface. The photos must be in
   /data/surveys/site1/images:
@@ -121,7 +135,15 @@ readme: |-
 
   Large surveys need much memory. ODM's guide gives 4 GB for at most 100 to 200
   photos and 16 GB for a few hundred. To use less, add
-  --feature-quality low --pc-quality low.
+  --feature-quality low --pc-quality low --max-concurrency 4.
+
+  This container sets OMP_WAIT_POLICY=passive, so that ODM's waiting threads leave
+  the processor free for other users of a shared computer. On a computer that only
+  you use, you can go back to active waiting. Run this command before you start
+  nodeodm or odm:
+  ```
+  export APPTAINERENV_OMP_WAIT_POLICY=active
+  ```
 
   Changes to the upstream image: NodeODM can run from any folder, listens on
   127.0.0.1 by default, and keeps task folders that it does not know after a
