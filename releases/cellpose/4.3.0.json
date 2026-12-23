@@ -1,0 +1,24 @@
+{
+  "apps": {
+    "cellpose 4.3.0": {
+      "version": "20261223",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "Cellpose-cellpose 4.3.0": {
+      "version": "20261223",
+      "exec": "cellpose",
+      "apptainer_args": []
+    },
+    "Cellpose 3D-cellpose 4.3.0": {
+      "version": "20261223",
+      "exec": "cellpose-3d",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "machine learning",
+    "visualization"
+  ]
+}
