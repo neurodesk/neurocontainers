@@ -1,13 +1,18 @@
 {
   "apps": {
     "qgis 3.44.17": {
-      "version": "20261223",
+      "version": "20261224",
       "exec": "",
       "apptainer_args": []
     },
     "qgisGUI-qgis 3.44.17": {
-      "version": "20261223",
+      "version": "20261224",
       "exec": "qgis",
+      "apptainer_args": []
+    },
+    "grassGUI-qgis 3.44.17": {
+      "version": "20261224",
+      "exec": "grass --gui",
       "apptainer_args": []
     }
   },
