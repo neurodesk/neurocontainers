@@ -48,6 +48,8 @@ tests:
           assert l2.processing_level == "L2", l2.processing_level
           assert len(l2.dimensions["time"]) == 17520
           assert numpy.ma.max(l1["Fe"][:]) == 5000
+          pressure = numpy.ma.masked_less(l1["ps"][:], -9990).ravel()
+          assert numpy.ma.count(pressure) == 17519, "one text cell must not blank the column"
           assert numpy.ma.max(l2["Fe"][:]) < 800
       sheet = openpyxl.load_workbook("Example_L2_MPT.xlsx")["Annual"]
       year, threshold = sheet["A2"].value, sheet["B2"].value
@@ -86,6 +88,27 @@ tests:
       PY
       ls plots/L5/*.png plots/fingerprints/*.png
     expected_output_contains: "gap filling ok"
+
+  - name: a template control file opens
+    description: PyFluxPro rewrites a template when it opens one, so this needs the user's copy.
+    command: |
+      set -euo pipefail
+      cd ${output_dir}/home/pyfluxpro-work
+      unset PYTHONSAFEPATH
+      QT_QPA_PLATFORM=offscreen /opt/pyfluxpro/env/bin/python - <<'PY'
+      import sys
+
+      sys.path.insert(0, "/opt/pyfluxpro/app")
+      import PyFluxPro
+
+      app = PyFluxPro.QApplication([])
+      ui = PyFluxPro.pfp_main_ui("test", PyFluxPro.QTextEdit())
+      before = ui.tabs.count()
+      ui.file_open("controlfiles/templates/L1/L1_ozflux_csv.txt")
+      assert ui.tabs.count() == before + 1
+      print("template ok", flush=True)
+      PY
+    expected_output_contains: "template ok"
 
   - name: main window opens
     description: Start the interface on a virtual display and capture its window.

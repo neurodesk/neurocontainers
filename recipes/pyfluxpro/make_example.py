@@ -64,6 +64,9 @@ def make_tower_data(year: int) -> pandas.DataFrame:
         data.iloc[start : start + 96, data.columns.get_loc(label)] = numpy.nan
         spikes = rng.choice(n, 20, replace=False)
         data.iloc[spikes, data.columns.get_loc(label)] = 5000.0
+    # Spreadsheets leave text like this in exported data.
+    data["ps"] = data["ps"].round(5).astype(object)
+    data.iloc[100, data.columns.get_loc("ps")] = "#DIV/0!"
     return data
 
 

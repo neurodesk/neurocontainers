@@ -23,7 +23,15 @@ esac
 work="${PYFLUXPRO_HOME:-$HOME/pyfluxpro-work}"
 mkdir -p "$work/logfiles" "$work/plots"
 cd "$work"
-for item in controlfiles scripts solo mpt mds; do
+if [ ! -e controlfiles/templates ]; then
+  # PyFluxPro rewrites a template when it opens one, so each user needs a copy.
+  mkdir -p controlfiles
+  copy="$(mktemp -d controlfiles/.templates.XXXXXX)"
+  cp -r --no-preserve=mode "$app/controlfiles/templates/." "$copy"
+  chmod 755 "$copy"
+  mv -T "$copy" controlfiles/templates
+fi
+for item in controlfiles/standard scripts solo mpt mds; do
   if [ -e "$item" ] && [ ! -L "$item" ]; then
     echo "$work/$item is not a link made by this launcher. Set PYFLUXPRO_HOME to an empty folder." >&2
     exit 1
@@ -33,6 +41,7 @@ done
 
 # Apptainer passes host variables in. PYTHONSAFEPATH would hide PyFluxPro's own modules.
 unset PYTHONHOME PYTHONPATH PYTHONSAFEPATH QT_PLUGIN_PATH
+export PYTHONNOUSERSITE=1
 if [ "$mode" = gui ]; then
   exec /opt/pyfluxpro/env/bin/python "$app/PyFluxPro.py"
 fi
