@@ -38,7 +38,6 @@ build:
         DEBIAN_FRONTEND: noninteractive
         LANG: C.UTF-8
         LC_ALL: C.UTF-8
-        GRASS_GUI: text
 
     - install:
         - ca-certificates
@@ -52,6 +51,7 @@ build:
         - "qgis-plugin-grass=1:{{ context.qgis_version }}+44resolute"
         - "python3-qgis=1:{{ context.qgis_version }}+44resolute"
         - gdal-bin
+        - grass-gui
         - imagemagick
         - libgl1-mesa-dri
         - python3-gdal
@@ -64,6 +64,7 @@ build:
 
     - run:
         - install -m 0755 {{ get_file("qgis_process_wrapper") }} /usr/local/bin/qgis_process
+        - install -m 0755 {{ get_file("bwrap_stub") }} /usr/local/bin/bwrap
 
 deploy:
   bins:
@@ -85,7 +86,7 @@ readme: |-
   grass --tmp-project dem.tif --exec g.region -p
   ```
 
-  GRASS GIS is included as a command line tool and inside QGIS. Its own desktop is not included.
+  The GRASS GIS desktop is included too. Start it with `grass --gui`.
 
   Settings and extra plugins are stored in your home directory under `.local/share/QGIS`.
 
@@ -128,6 +129,16 @@ files:
       fi
       exec /usr/bin/qgis_process "$@"
 
+  - name: bwrap_stub
+    contents: |
+      #!/bin/sh
+      # GTK loads icons through Glycin, which sandboxes its loaders with bwrap.
+      # bwrap cannot mount inside Apptainer, and Glycin does not recognise that
+      # error, so GTK aborts at its first icon. This message makes Glycin load
+      # icons without its own sandbox.
+      echo "bwrap: No permissions to create new namespace" >&2
+      exit 1
+
 domains:
   - ecology
 categories:
@@ -139,3 +150,5 @@ icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADwAAAA8CAYAAAA6/NlyAAAAAXNS
 gui_apps:
   - name: "qgisGUI"
     exec: "qgis"
+  - name: "grassGUI"
+    exec: "grass --gui"
