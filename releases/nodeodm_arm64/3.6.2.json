@@ -1,17 +1,18 @@
 {
   "apps": {
     "nodeodm_arm64 3.6.2": {
-      "version": "20261223",
+      "version": "20261224",
       "exec": "",
       "apptainer_args": []
     },
     "NodeODM-nodeodm_arm64 3.6.2": {
-      "version": "20261223",
+      "version": "20261224",
       "exec": "nodeodm",
       "apptainer_args": []
     }
   },
   "categories": [
+    "geospatial",
     "image reconstruction",
     "image registration"
   ],
