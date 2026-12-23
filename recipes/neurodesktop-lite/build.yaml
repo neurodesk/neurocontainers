@@ -806,6 +806,9 @@ build:
         - DEBIAN_FRONTEND=noninteractive apt-get purge --yes build-essential libx11-dev
         - apt-get clean
         - rm -rf /var/lib/apt/lists/*
+        # Pre-bake Matplotlib's font cache after all fonts and Python packages are installed so
+        # read-only CVMFS / browser WASM runs do not spend several minutes rescanning fonts.
+        - mkdir -p /opt/matplotlib-cache && MPLBACKEND=Agg MPLCONFIGDIR=/opt/matplotlib-cache /opt/conda/bin/python -c "import matplotlib.font_manager" && chmod -R a+rX /opt/matplotlib-cache
 
     - workdir: /home/${NB_USER}
 

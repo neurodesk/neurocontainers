@@ -578,6 +578,23 @@ tests:
       - output_exists: ${output_dir}/nilearn_smoke.png
       - output_exists: ${output_dir}/seaborn_smoke.png
 
+  - name: Pre-baked Matplotlib font cache exists
+    description: Verify /opt/matplotlib-cache contains a non-empty world-readable fontlist cache.
+    command: |
+      set -euo pipefail
+      /opt/conda/bin/python - <<'PY'
+      import json
+      from pathlib import Path
+
+      cache_dir = Path("/opt/matplotlib-cache")
+      fontlists = sorted(cache_dir.glob("fontlist-*.json"))
+      assert fontlists, f"No fontlist-*.json in {cache_dir}"
+      data = json.loads(fontlists[0].read_text(encoding="utf-8"))
+      assert data.get("ttflist"), f"Empty ttflist in {fontlists[0]}"
+      print(f"mpl-cache-ok {fontlists[0].name} ({len(data['ttflist'])} fonts)")
+      PY
+    expected_output_contains: "mpl-cache-ok"
+
   - name: Python environments have consistent dependencies
     description: Check every installed distribution in the Jupyter and Snakemake environments.
     command: |
