@@ -114,6 +114,29 @@ tests:
     timeout: 180
     expected_output_contains: "mean=45"
 
+  - name: GRASS GUI opens
+    description: Run the grassGUI launcher command without a terminal and check that its window is drawn and stays open
+    command: |
+      cd ${output_dir}
+      export HOME="$PWD/grass-home"; mkdir -p "$HOME"
+      xvfb-run -a -s "-screen 0 1400x900x24" bash -c '
+        grass --gui </dev/null >grass.log 2>&1 & pid=$!
+        colours=0
+        for i in $(seq 60); do
+          sleep 2
+          win=$(xdotool search --onlyvisible --name "GRASS" | tail -1)
+          [ -n "$win" ] && import -window root grass.png \
+            && colours=$(identify -format %k grass.png) && [ "$colours" -gt 1000 ] && break
+        done
+        sleep 5
+        xdotool getwindowname "$win"; echo "colours $colours"
+        kill -0 $pid && [ "$colours" -gt 1000 ] && echo "grass window ok"
+        kill $pid
+      ' | tee grass-gui.txt
+      grep -q "grass window ok" grass-gui.txt || { tail -20 grass.log; exit 1; }
+    timeout: 240
+    expected_output_contains: "grass window ok"
+
   - name: QGIS desktop opens its main window
     description: Start the desktop launcher with the raster and points under a virtual display and check that a full-size main window is drawn
     command: |
