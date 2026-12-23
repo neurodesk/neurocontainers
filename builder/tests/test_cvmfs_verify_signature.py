@@ -60,18 +60,19 @@ def _write_cosign_stub(tmp_path: Path, *, fail_on: str = "") -> tuple[Path, Path
     stub = tmp_path / "cosign"
     stub.write_text(
         f"#!{sys.executable}\n"
-        + """import json, os, pathlib, sys
+        + """import json, os, pathlib, re, sys
 args = sys.argv[1:]
 with open(os.environ["COSIGN_CALL_LOG"], "a", encoding="utf-8") as stream:
     stream.write(json.dumps(args) + "\\n")
 fail_on = os.environ.get("COSIGN_FAIL_ON", "")
-if fail_on and fail_on in args[-1]:
+bundle = pathlib.Path(args[args.index("--bundle") + 1])
+if fail_on and bundle.name.endswith(fail_on):
     sys.stderr.write("signature verification rejected by stub\\n")
     raise SystemExit(1)
-bundle = pathlib.Path(args[args.index("--bundle") + 1])
-artifact = pathlib.Path(args[-1])
 assert bundle.is_file(), f"missing bundle: {bundle}"
-assert artifact.is_file(), f"missing artifact: {artifact}"
+is_digest = re.fullmatch("sha256:[0-9a-f]{64}", args[-1]) is not None
+# Like cosign, prefer a file of that name over reading the argument as a digest.
+assert pathlib.Path(args[-1]).is_file() != is_digest, f"wrong artifact: {args[-1]}"
 """,
         encoding="utf-8",
     )
@@ -156,8 +157,41 @@ def test_verify_sif_verifies_both_bundles_with_exact_oidc_constraints(
             call[call.index("--certificate-oidc-issuer") + 1]
             == verifier.PROMOTION_ISSUER
         )
-    assert Path(calls[0][-1]) == sif_path.resolve()
+    # Cosign loads a blob file into memory, so it must get the SIF's digest.
+    assert calls[0][-1] == f"sha256:{hashlib.sha256(sif_bytes).hexdigest()}"
     assert Path(calls[1][-1]).name == f"{SIF_FILENAME}.promotion.json"
+
+
+def test_verify_sif_ignores_file_named_like_the_digest(tmp_path: Path, monkeypatch):
+    sif_bytes = b"authentic SIF bytes"
+    sif_path = _populate_signed_release(tmp_path / "artifacts", sif_bytes)
+    stub, log_path = _write_cosign_stub(tmp_path)
+    monkeypatch.setenv("COSIGN_CALL_LOG", str(log_path))
+    monkeypatch.setenv("COSIGN_FAIL_ON", "")
+    monkeypatch.chdir(sif_path.parent)
+    Path(f"sha256:{hashlib.sha256(sif_bytes).hexdigest()}").write_bytes(b"planted")
+
+    report = verifier.verify_sif(sif_path, cosign_bin=os.path.relpath(stub))
+    assert report["status"] == "verified"
+
+
+def test_verify_sif_runs_the_cosign_that_a_linked_path_names(
+    tmp_path: Path, monkeypatch
+):
+    sif_path = _populate_signed_release(tmp_path / "artifacts")
+    stub, log_path = _write_cosign_stub(tmp_path)
+    monkeypatch.setenv("COSIGN_CALL_LOG", str(log_path))
+    monkeypatch.setenv("COSIGN_FAIL_ON", "")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "link").symlink_to(sif_path.parent)
+    decoy = work / stub.name
+    decoy.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    decoy.chmod(0o755)
+    monkeypatch.chdir(work)
+
+    verifier.verify_sif(sif_path, cosign_bin=f"link/../{stub.name}")
+    assert len(log_path.read_text().splitlines()) == 2
 
 
 def test_verify_sif_rejects_tampered_sif_bytes_before_cosign(
@@ -173,7 +207,9 @@ def test_verify_sif_rejects_tampered_sif_bytes_before_cosign(
     assert not log_path.exists()
 
 
-@pytest.mark.parametrize("fail_target", [SIF_FILENAME, ".promotion.json"])
+@pytest.mark.parametrize(
+    "fail_target", [f"{SIF_FILENAME}.sigstore.json", ".promotion.sigstore.json"]
+)
 def test_verify_sif_fails_closed_when_either_cosign_check_fails(
     tmp_path: Path, monkeypatch, fail_target: str
 ):
