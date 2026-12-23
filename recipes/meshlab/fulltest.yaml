@@ -3,6 +3,9 @@ version: "2025.07.0"
 meshlab_amd64_version: "2025.07~dfsg-2"
 meshlab_arm64_version: "2025.07~dfsg-2"
 
+test_data:
+  output_dir: test_output
+
 tests:
   - name: meshlab binary available on PATH
     description: Verify the MeshLab executable is installed on PATH.
