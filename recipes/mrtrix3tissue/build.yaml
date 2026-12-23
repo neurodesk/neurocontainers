@@ -51,6 +51,9 @@ build:
         - mkdir -p /opt/mrtrix3tissue-{{ context.version }} /tmp/eigen-{{ context.eigen_version }}
         - tar -xzf {{ get_file("mrtrix3tissue_source") }} --strip-components=1 -C /opt/mrtrix3tissue-{{ context.version }}
         - tar -xzf {{ get_file("eigen_source") }} --strip-components=1 -C /tmp/eigen-{{ context.eigen_version }}
+        # Recognize 9P (0x01021997, used by WSL and browser WASM unkernel) as a
+        # delayed-writeback filesystem in core/file/mmap.cpp, matching upstream MRtrix3.
+        - python3 -c 'from pathlib import Path; p = Path("/opt/mrtrix3tissue-{{ context.version }}/core/file/mmap.cpp"); s = p.read_text(); old = "fsbuf.f_type == 0xbd00bd0 /* LUSTRE */"; assert old in s, "Expected LUSTRE check in mmap.cpp"; p.write_text(s.replace(old, old + " ||\n            fsbuf.f_type == 0x1021997 /* 9P */", 1))'
         - cd /opt/mrtrix3tissue-{{ context.version }} && QT_SELECT=qt5 EIGEN_CFLAGS="-isystem /tmp/eigen-{{ context.eigen_version }}" python3 configure
         - cd /opt/mrtrix3tissue-{{ context.version }} && JOBS=$(nproc) && if [ "$JOBS" -gt 2 ]; then JOBS=2; fi && NUMBER_OF_PROCESSORS="$JOBS" python3 build -nopaginate
         - rm -rf /opt/mrtrix3tissue-{{ context.version }}/tmp /tmp/eigen-{{ context.eigen_version }}
