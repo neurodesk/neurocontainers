@@ -121,3 +121,61 @@ tests:
     expected_output_contains: OPENREFINE_IMPORT_TRANSFORM_EXPORT_EXACT_OK
     expected_exit_code: 0
     timeout: 180
+
+  - name: Desktop launcher keeps an edited project after a restart
+    description: Open the browser window, import a CSV, edit it, close the window, start again and require the edited project
+    command: |
+      set -euo pipefail
+      workspace="$(mktemp -d "$(realpath ${output_dir})/desktop.XXXXXXXX")"
+      export HOME="$workspace/home"
+      mkdir -p "$HOME"
+      cat > "$workspace/session.sh" <<'EOF'
+      set -euo pipefail
+      cd "$1"
+      base=http://127.0.0.1:3417
+      openrefine-desktop --port 3417 > "launcher$2.log" 2>&1 &
+      launcher=$!
+      trap 'kill $launcher 2>/dev/null || true; wait $launcher || true' EXIT
+      for _ in $(seq 1 120); do
+        kill -0 $launcher
+        window="$(xdotool search --name 'OpenRefine.*Firefox' 2>/dev/null | head -n 1 || true)"
+        if [ -n "$window" ]; then break; fi
+        sleep 1
+      done
+      [ -n "$window" ]
+      if [ "$2" = 1 ]; then
+        token="$(curl -fsS $base/command/core/get-csrf-token | sed -E 's/.*"token" *: *"([^"]+)".*/\1/')"
+        printf 'site,species\nA,wattle\nB,banksia\n' > input.csv
+        curl -fsS -D import.headers -o /dev/null -F 'project-file=@input.csv;type=text/csv' \
+          -F 'project-name=Field survey' -F 'format=text/line-based/*sv' \
+          -F 'options={"encoding":"UTF-8","separator":",","ignoreLines":-1,"headerLines":1}' \
+          "$base/command/core/create-project-from-upload?csrf_token=$token"
+        sed -n 's/^[Ll]ocation:.*[?&]project=\([0-9]*\).*/\1/p' import.headers | tr -d '\r' > project
+        curl -fsS --data-urlencode "project=$(cat project)" --data-urlencode 'columnName=species' \
+          --data-urlencode 'expression=grel:value.toUppercase()' --data-urlencode 'onError=keep-original' \
+          --data-urlencode 'repeat=false' --data-urlencode 'engine={"facets":[],"mode":"row-based"}' \
+          "$base/command/core/text-transform?csrf_token=$token" | grep '"ok"'
+      else
+        token="$(curl -fsS $base/command/core/get-csrf-token | sed -E 's/.*"token" *: *"([^"]+)".*/\1/')"
+        curl -fsS --data-urlencode 'engine={"facets":[],"mode":"row-based"}' \
+          "$base/command/core/export-rows/x.csv?project=$(cat project)&format=csv&csrf_token=$token" | tr -d '\r' > after.csv
+      fi
+      sleep 5
+      import -window root "gui$2.png"
+      xdotool search --name 'OpenRefine.*Firefox' windowclose
+      for _ in $(seq 1 60); do
+        if ! kill -0 $launcher 2>/dev/null; then exit 0; fi
+        sleep 1
+      done
+      echo "the launcher did not stop after its window closed"
+      exit 1
+      EOF
+      for start in 1 2; do
+        xvfb-run -a -s "-screen 0 1280x900x24" bash "$workspace/session.sh" "$workspace" $start || {
+          cat "$workspace"/launcher*.log "$HOME"/openrefine/*.log; exit 1; }
+      done
+      ls -d "$HOME"/openrefine/*.project
+      printf 'site,species\nA,WATTLE\nB,BANKSIA\n' | cmp - "$workspace/after.csv"
+      echo OPENREFINE_DESKTOP_PROJECT_KEPT
+    expected_output_contains: OPENREFINE_DESKTOP_PROJECT_KEPT
+    timeout: 420

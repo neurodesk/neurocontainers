@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Open OpenRefine in its own browser window. Closing the window stops the server.
+set -euo pipefail
+# A closed terminal or log must not stop the clean-up.
+trap : PIPE
+
+usage() {
+  cat <<'EOF'
+Usage: openrefine-desktop [--port N] [--data-dir DIR]
+
+Start OpenRefine for this user and open it in a browser window. Close the
+window to save the projects and stop OpenRefine.
+
+  --port N        Local port (default: a free port)
+  --data-dir DIR  Folder for the projects (default: $OPENREFINE_DATA_DIR if it
+                  is set, otherwise ~/openrefine)
+
+Do not run "openrefine start" on the same folder at the same time.
+EOF
+}
+
+die() {
+  echo "openrefine-desktop: $*" >&2 || true
+  # A terminal that the desktop menu opened closes with this script.
+  if [ -t 0 ] && [ -t 2 ]; then read -r -t 60 -p "Press Enter to close. " || true; fi
+  exit 1
+}
+in_use() { (exec 3<> "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+# Print "ours" or "other" when a program listens on the port. OpenRefine has no
+# login, so another user's server on the same port must not be opened.
+port_owner() {
+  local hex inode
+  hex="$(printf ':%04X' "$port")"
+  for inode in $(awk -v port="$hex" '$4 == "0A" && substr($2, length($2) - 4) == port { print $10 }' /proc/net/tcp /proc/net/tcp6 2>/dev/null); do
+    if find "/proc/$server/fd" -lname "socket:\[$inode\]" 2>/dev/null | grep -q .; then echo ours; else echo other; fi
+    return
+  done
+}
+
+port=""
+data_dir="${OPENREFINE_DATA_DIR:-$HOME/openrefine}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --port|--data-dir)
+      [ "$#" -ge 2 ] || die "$1 needs a value"
+      if [ "$1" = --port ]; then port="$2"; else data_dir="$2"; fi
+      shift 2 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+[ -n "${DISPLAY:-}" ] || die "no display found; use 'openrefine start' instead"
+if [ -z "$port" ]; then
+  port="$(shuf -i 20000-32000 -n 1)"
+  while in_use "$port"; do port="$(shuf -i 20000-32000 -n 1)"; done
+fi
+[[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "invalid port: $port"
+if in_use "$port"; then die "port $port is in use; choose another with --port"; fi
+
+mkdir -p "$data_dir/.firefox" || die "cannot write to $data_dir"
+data_dir="$(realpath "$data_dir")"
+chmod 700 "$data_dir/.firefox"
+exec 9> "$data_dir/.lock"
+flock -n 9 || die "OpenRefine is already open with the projects in $data_dir"
+
+NEURODESK_WEBAPP_PORT="$port" OPENREFINE_INTERFACE=127.0.0.1 OPENREFINE_DATA_DIR="$data_dir" \
+  openrefine start > "$data_dir/server.log" 2>&1 &
+server=$!
+browser=""
+stop() {
+  trap - EXIT
+  kill "$server" $browser 2>/dev/null || true
+  echo "Saving the projects in $data_dir ..." 2>/dev/null || true
+  wait "$server" $browser || true
+}
+trap stop EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+url="http://127.0.0.1:$port/"
+echo "Starting OpenRefine ..." || true
+until [ "$(port_owner)" = ours ] && curl --noproxy '*' -fs -o /dev/null "$url"; do
+  if [ "$(port_owner)" = other ]; then die "another program took port $port; start OpenRefine again"; fi
+  kill -0 "$server" 2>/dev/null || die "OpenRefine did not start; see $data_dir/server.log"
+  sleep 0.5
+done
+echo "OpenRefine is open at $url. Close its browser window to stop it." || true
+firefox --no-remote --profile "$data_dir/.firefox" "$url" > "$data_dir/firefox.log" 2>&1 9>&- &
+browser=$!
+wait "$browser" || true
