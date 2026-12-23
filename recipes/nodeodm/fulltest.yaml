@@ -121,6 +121,21 @@ tests:
       pid=$!
       timeout 90 bash -c 'until grep -q "NodeODM is ready" web2.log; do sleep 1; done' || { cat web2.log; exit 1; }
       curl -fsS "$url/task/$uuid/info?token=1234" | grep '"code":40'
+
+      # Stopping the server during a run stops ODM and keeps the task.
+      second="$(curl -fsS "${photos[@]}" -F name=stopped "$url/task/new?token=1234" | sed -E 's/.*"uuid":"([^"]+)".*/\1/')"
+      printf '%s' "$second" > second.txt
+      # The id is in the arguments of each ODM process.
+      odm_running() { grep -qsaF -f second.txt /proc/[0-9]*/cmdline; }
+      for _ in $(seq 120); do odm_running && break; sleep 1; done
+      odm_running
+      sleep 5
+      kill $pid
+      wait $pid || true
+      for _ in $(seq 20); do odm_running || break; sleep 1; done
+      if odm_running; then echo "ODM still runs after the server stopped"; exit 1; fi
+      grep -q "$second" "web data/data/tasks.json"
+      grep -q "$uuid" "web data/data/tasks.json"
       echo "results kept after restart"
     expected_output_contains: "results kept after restart"
 

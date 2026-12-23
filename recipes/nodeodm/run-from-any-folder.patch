@@ -1,8 +1,8 @@
 diff --git a/index.js b/index.js
-index 78078b4..cc9b6bd 100644
+index 78078b4..84e9d3f 100644
 --- a/index.js
 +++ b/index.js
-@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
+@@ -20,10 +20,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
  const fs = require('fs');
  const path = require('path');
  const config = require('./config.js');
@@ -11,7 +11,11 @@ index 78078b4..cc9b6bd 100644
  
  const logger = require('./libs/logger');
  const async = require('async');
-@@ -45,8 +45,8 @@ const taskNew = require('./libs/taskNew');
++const kill = require('tree-kill');
+ const mime = require('mime');
+ 
+ const cors = require('cors')
+@@ -45,8 +46,8 @@ const taskNew = require('./libs/taskNew');
  app.use(cors())
  app.options('*', cors())
  
@@ -22,18 +26,32 @@ index 78078b4..cc9b6bd 100644
  
  const formDataParser = multer().none();
  const urlEncodedBodyParser = bodyParser.urlencoded({extended: false});
-@@ -883,7 +883,10 @@ app.use((err, req, res, next) => {
+@@ -883,13 +884,22 @@ app.use((err, req, res, next) => {
      res.json({error: err.message});
  });
  
 +let shuttingDown = false;
++let tasksRestored = false;
  let gracefulShutdown = done => {
 +    if (shuttingDown) return;
 +    shuttingDown = true;
      async.series([
-         cb => taskManager.dumpTaskList(cb),
+-        cb => taskManager.dumpTaskList(cb),
++        // Before the saved tasks are read, a dump would replace them with an empty list
++        cb => tasksRestored ? taskManager.dumpTaskList(cb) : cb(),
          cb => auth.cleanup(cb),
-@@ -899,6 +902,9 @@ let gracefulShutdown = done => {
++        // Stop ODM too. The dumped task starts again with the next server.
++        cb => async.each(taskManager ? taskManager.runningQueue : [], (task, cb) => {
++            async.each(task.runningProcesses.filter(proc => proc), (proc, cb) => kill(proc.pid, 'SIGTERM', () => cb()), cb);
++        }, cb),
+         cb => {
+             logger.info("Closing server");
+-            server.close();
++            if (server) server.close();
+             logger.info("Exiting...");
+             process.exit(0);
+         }
+@@ -899,6 +909,9 @@ let gracefulShutdown = done => {
  // listen for TERM signal .e.g. kill
  process.on('SIGTERM', gracefulShutdown);
  
@@ -43,7 +61,16 @@ index 78078b4..cc9b6bd 100644
  // listen for INT signal e.g. Ctrl-C
  process.on('SIGINT', gracefulShutdown);
  
-@@ -924,7 +930,7 @@ let commands = [
+@@ -919,12 +932,15 @@ let commands = [
+     cb => auth.initialize(cb),
+     cb => S3.initialize(cb),
+     cb => { 
+-        TaskManager.initialize(cb);
++        TaskManager.initialize(err => {
++            tasksRestored = true;
++            cb(err);
++        });
+         taskManager = TaskManager.singleton();
      },
      cb => {
          const startServer = (port, cb) => {

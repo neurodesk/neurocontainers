@@ -85,6 +85,7 @@ files:
     filename: odm
 
 categories:
+  - geospatial
   - image reconstruction
   - image registration
 domains:

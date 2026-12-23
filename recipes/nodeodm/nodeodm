@@ -2,6 +2,8 @@
 set -euo pipefail
 # Apptainer passes host variables in. PYTHONSAFEPATH would hide ODM's own modules.
 unset PYTHONHOME PYTHONSAFEPATH
+# nvm stops with an error when one of these is set.
+unset PREFIX NPM_CONFIG_PREFIX npm_config_prefix
 export NVM_DIR=/usr/local/nvm NODE_VERSION=14
 
 usage() {
@@ -58,6 +60,8 @@ done
 [[ "$token" =~ ^[A-Za-z0-9._-]+$ ]] || die "the token can contain only letters, digits, '.', '_' and '-'"
 
 mkdir -p "$data_dir"/{data,tmp,logs,.firefox} || die "cannot write to $data_dir"
+# The browser history contains the token.
+chmod 700 "$data_dir/.firefox"
 cd "$data_dir"
 exec 9> .lock
 flock -n 9 || die "a server is already using $PWD; choose another --data-dir"
