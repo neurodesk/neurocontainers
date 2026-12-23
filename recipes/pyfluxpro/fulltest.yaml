@@ -129,14 +129,19 @@ tests:
       ui.file_open("controlfiles/templates/L1/L1_ozflux_csv.txt")
       tabs = ui.tabs.count()
       PyFluxPro.QFileDialog.getOpenFileName = lambda **_: ("controlfiles/standard/mpt.txt", "")
+      # Run is disabled while a run is active, and this error must not change that.
+      ui.actionRunCurrent.setDisabled(True)
       ui.actionFileOpen.trigger()
       after_open = (ui.tabs.count(), ui.tabs.currentIndex(), log.toPlainText())
+      run_during_run = ui.actionRunCurrent.isEnabled()
+      ui.actionRunCurrent.setDisabled(False)
       ui.file_open("controlfiles/templates/L3/L3_ozflux.txt")
       ui.actionRunCurrent.trigger()
       after_run = log.toPlainText()
       # Show a failed assertion here in the test output.
       sys.excepthook = sys.__excepthook__
       assert after_open[:2] == (tabs, 0)
+      assert not run_during_run
       assert "cannot write there" in after_open[2]
       assert after_run.count("The last action failed") == 2, after_run
       assert ui.actionRunCurrent.isEnabled()

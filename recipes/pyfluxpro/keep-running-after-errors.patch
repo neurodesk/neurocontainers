@@ -35,8 +35,8 @@ diff --git a/PyFluxPro.py b/PyFluxPro.py
 +                   " or copy the file there and open the copy.")
 +            logger.error(msg)
 +        self.tabs.setCurrentIndex(0)
-+        # let the user run a corrected control file, unless a run is still active
-+        if self.threadpool.activeThreadCount() == 0:
++        # let the user run a corrected control file, other errors can happen during a run
++        if any(f.name == "run_current" for f in traceback.extract_tb(exc_traceback)):
 +            self.actionRunCurrent.setDisabled(False)
 +        return
 +
