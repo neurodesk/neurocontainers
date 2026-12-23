@@ -51,6 +51,86 @@ diff --git a/PyFluxPro.py b/PyFluxPro.py
                  return
              pfp_top_level.do_run_l5(self)
              self.actionRunCurrent.setDisabled(False)
+@@ -915,13 +935,13 @@ class pfp_main_ui(QWidget):
+         return
+     def utilities_climatology_standard(self):
+         # run climatology from the Utilities menu
+-        # disable the Run/Current menu option
+-        self.actionRunCurrent.setDisabled(True)
+         logger = logging.getLogger(name="pfp_log")
+         nc_file_uri = pfp_io.get_filename_dialog(title="Choose a netCDF file", ext="*.nc")
+         if not os.path.exists(nc_file_uri):
+             logger.info( " Climatology: no netCDF file chosen")
+             return
++        # disable the Run/Current menu option
++        self.actionRunCurrent.setDisabled(True)
+         worker = pfp_threading.Worker(pfp_top_level.do_utilities_climatology_standard,
+                                       self, nc_file_uri)
+         self.threadpool.start(worker)
+@@ -931,13 +951,13 @@ class pfp_main_ui(QWidget):
+         self.threadpool.start(worker)
+         return
+     def utilities_ustar_cpd_barr_standard(self):
+-        # disable the Run/Current menu option
+-        self.actionRunCurrent.setDisabled(True)
+         logger = logging.getLogger(name="pfp_log")
+         nc_file_uri = pfp_io.get_filename_dialog(title="Choose a netCDF file", ext="*.nc")
+         if not os.path.exists(nc_file_uri):
+             logger.info( " CPD (Barr): no netCDF file chosen")
+             return
++        # disable the Run/Current menu option
++        self.actionRunCurrent.setDisabled(True)
+         worker = pfp_threading.Worker(pfp_top_level.do_utilities_ustar_cpd_barr_standard,
+                                       self, nc_file_uri)
+         self.threadpool.start(worker)
+@@ -947,13 +967,13 @@ class pfp_main_ui(QWidget):
+         self.threadpool.start(worker)
+         return
+     def utilities_ustar_cpd_mchugh_standard(self):
+-        # disable the Run/Current menu option
+-        self.actionRunCurrent.setDisabled(True)
+         logger = logging.getLogger(name="pfp_log")
+         nc_file_uri = pfp_io.get_filename_dialog(title="Choose a netCDF file", ext="*.nc")
+         if not os.path.exists(nc_file_uri):
+             logger.info( " CPD (McHugh): no netCDF file chosen")
+             return
++        # disable the Run/Current menu option
++        self.actionRunCurrent.setDisabled(True)
+         worker = pfp_threading.Worker(pfp_top_level.do_utilities_ustar_cpd_mchugh_standard,
+                                       self, nc_file_uri)
+         self.threadpool.start(worker)
+@@ -963,13 +983,13 @@ class pfp_main_ui(QWidget):
+         self.threadpool.start(worker)
+         return
+     def utilities_ustar_cpd_mcnew_standard(self):
+-        # disable the Run/Current menu option
+-        self.actionRunCurrent.setDisabled(True)
+         logger = logging.getLogger(name="pfp_log")
+         nc_file_uri = pfp_io.get_filename_dialog(title="Choose a netCDF file", ext="*.nc")
+         if not os.path.exists(nc_file_uri):
+             logger.info( " CPD (McNew): no netCDF file chosen")
+             return
++        # disable the Run/Current menu option
++        self.actionRunCurrent.setDisabled(True)
+         worker = pfp_threading.Worker(pfp_top_level.do_utilities_ustar_cpd_mcnew_standard,
+                                       self, nc_file_uri)
+         self.threadpool.start(worker)
+@@ -979,13 +999,13 @@ class pfp_main_ui(QWidget):
+         self.threadpool.start(worker)
+         return
+     def utilities_ustar_mpt_standard(self):
+-        # disable the Run/Current menu option
+-        self.actionRunCurrent.setDisabled(True)
+         logger = logging.getLogger(name="pfp_log")
+         nc_file_uri = pfp_io.get_filename_dialog(title="Choose a netCDF file", ext="*.nc")
+         if not os.path.exists(nc_file_uri):
+             logger.info( " CPD (MPT): no netCDF file chosen")
+             return
++        # disable the Run/Current menu option
++        self.actionRunCurrent.setDisabled(True)
+         worker = pfp_threading.Worker(pfp_top_level.do_utilities_ustar_mpt_standard,
+                                       self, nc_file_uri)
+         self.threadpool.start(worker)
 @@ -1004,6 +1024,8 @@ if (__name__ == '__main__'):
      # get the application name and version
      pfp_version = cfg.version_name + " " + cfg.version_number

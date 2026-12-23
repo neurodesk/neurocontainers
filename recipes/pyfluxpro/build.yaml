@@ -152,6 +152,13 @@ readme: |-
   that folder. The files in `controlfiles/standard` are read-only settings that
   PyFluxPro uses itself.
 
+  ### Fill gaps in real tower data
+  - Run level 4 before level 5. Level 5 stops if the meteorological drivers
+    still have gaps, and level 4 fills them.
+  - If a flux outage is longer than 14 days, increase `MaxShortGapDays` in the
+    `Options` section of the level 5 control file. Otherwise level 5 stops
+    because the fluxes still "contain missing data".
+
   ### Run without a display
   ```
   pyfluxpro batch my_batch_control_file.txt
@@ -172,7 +179,8 @@ readme: |-
   {{ context.source_commit }} (V{{ context.upstream_version }}). One patch
   restores the reading of timestamps and of columns with text such as #DIV/0!
   with pandas 3. Another shows unexpected errors in the Log tab, where upstream
-  closes the program. Upstream's SOLO source says that some of its matrix routines
+  closes the program, and keeps Run available after a cancelled file dialog in the
+  Utilities menu. Upstream's SOLO source says that some of its matrix routines
   come from Numerical Recipes.
 
   Documentation: https://github.com/OzFlux/PyFluxPro/wiki
