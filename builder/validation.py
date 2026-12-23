@@ -51,6 +51,8 @@ CATEGORIES = [
     "molecular imaging",
     "digital pathology",
     "optical imaging",
+    "geospatial",
+    "climate data",
     "data organisation",
     "diffusion imaging",
     "structural imaging",
