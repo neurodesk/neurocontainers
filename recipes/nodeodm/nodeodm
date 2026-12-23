@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Apptainer passes host variables in. PYTHONSAFEPATH would hide ODM's own modules.
+unset PYTHONHOME PYTHONSAFEPATH
+export NVM_DIR=/usr/local/nvm NODE_VERSION=14
+
+usage() {
+  cat <<'EOF'
+Usage: nodeodm [--port N] [--data-dir DIR] [--token TOKEN] [--no-browser] [NodeODM options]
+
+Start the NodeODM web interface on this computer and open it in a browser.
+
+  --port N        Local port (default: 3000)
+  --data-dir DIR  Folder for uploads, results and logs (default: ~/nodeodm)
+  --token TOKEN   Access token (default: a new random token for each start)
+  --no-browser    Print the address without opening a browser
+
+Other options go to NodeODM, for example --max_concurrency 4.
+The server accepts connections from this computer only. Set NODEODM_HOST=0.0.0.0
+to accept connections from other computers.
+Press Ctrl-C to stop the server. To run ODM without the web interface, use: odm --help
+EOF
+}
+
+die() {
+  echo "nodeodm: $*" >&2
+  # A terminal that the desktop menu opened closes with this script.
+  if [ -t 0 ] && [ -t 2 ]; then read -r -t 60 -p "Press Enter to close. " || true; fi
+  exit 1
+}
+
+port=3000
+data_dir="${NODEODM_HOME:-$HOME/nodeodm}"
+token=""
+browser=yes
+options=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --version) node -p 'require("/var/www/package.json").version'; exit 0 ;;
+    --no-browser) browser=no; shift ;;
+    --port|--data-dir|--token)
+      [ "$#" -ge 2 ] || die "$1 needs a value"
+      case "$1" in
+        --port) port="$2" ;;
+        --data-dir) data_dir="$2" ;;
+        --token) token="$2" ;;
+      esac
+      shift 2 ;;
+    --port=*|--data-dir=*|--token=*) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;;
+    -p) set -- --port "${@:2}" ;;
+    *) options+=("$1"); shift ;;
+  esac
+done
+[[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "invalid port: $port"
+[ -n "$token" ] || token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+
+[[ "$token" =~ ^[A-Za-z0-9._-]+$ ]] || die "the token can contain only letters, digits, '.', '_' and '-'"
+
+mkdir -p "$data_dir"/{data,tmp,logs,.firefox} || die "cannot write to $data_dir"
+cd "$data_dir"
+exec 9> .lock
+flock -n 9 || die "a server is already using $PWD; choose another --data-dir"
+address="${NODEODM_HOST:-127.0.0.1}"
+[ "$address" != 0.0.0.0 ] || address=127.0.0.1
+if (exec 3<> "/dev/tcp/$address/$port") 2>/dev/null; then
+  die "port $port is in use; choose another with --port"
+fi
+
+url="http://$address:$port/?token=$token"
+# Other users can see command lines, so keep the token in files that only this user can read.
+rm -f .config.json .open.html
+(
+  umask 077
+  cat > .config.json <<EOF
+{
+  "instance": "nodeodm",
+  "odm_path": "/code",
+  "logger": { "logDirectory": "logs" },
+  "cleanupTasksAfter": 525600,
+  "token": "$token"
+}
+EOF
+  echo "<meta http-equiv=\"refresh\" content=\"0; url=$url\">" > .open.html
+)
+node /var/www/index.js --config .config.json --port "$port" ${options[@]+"${options[@]}"} &
+server=$!
+firefox=""
+trap 'kill "$server" $firefox 2>/dev/null || true; wait "$server" $firefox || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+# Only this server accepts the token, so another program on the port cannot answer for it.
+until curl --noproxy '*' -fs -K - <<< "url = \"http://$address:$port/info?token=$token\"" | grep -q taskQueueCount; do
+  kill -0 "$server" 2>/dev/null || die "the server did not start; see $PWD/logs/nodeodm.log"
+  sleep 0.5
+done
+echo
+echo "NodeODM is ready: $url"
+echo "Results are kept in $PWD/data for one year. Press Ctrl-C to stop the server."
+
+if [ "$browser" = yes ]; then
+  if [ -n "${DISPLAY:-}" ]; then
+    firefox --no-remote --profile "$PWD/.firefox" "$PWD/.open.html" > logs/firefox.log 2>&1 9>&- &
+    firefox=$!
+  else
+    echo "No display found. Open the address above in a browser on this computer."
+  fi
+fi
+wait "$server"

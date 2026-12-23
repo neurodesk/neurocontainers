@@ -1,0 +1,93 @@
+diff --git a/index.js b/index.js
+index 78078b4..cc9b6bd 100644
+--- a/index.js
++++ b/index.js
+@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ const fs = require('fs');
+ const path = require('path');
+ const config = require('./config.js');
+-const packageJson = JSON.parse(fs.readFileSync('./package.json'));
++const packageJson = JSON.parse(fs.readFileSync(__dirname + '/package.json'));
+ 
+ const logger = require('./libs/logger');
+ const async = require('async');
+@@ -45,8 +45,8 @@ const taskNew = require('./libs/taskNew');
+ app.use(cors())
+ app.options('*', cors())
+ 
+-app.use(express.static('public'));
+-app.use('/swagger.json', express.static('docs/swagger.json'));
++app.use(express.static(__dirname + '/public'));
++app.use('/swagger.json', express.static(__dirname + '/docs/swagger.json'));
+ 
+ const formDataParser = multer().none();
+ const urlEncodedBodyParser = bodyParser.urlencoded({extended: false});
+@@ -883,7 +883,10 @@ app.use((err, req, res, next) => {
+     res.json({error: err.message});
+ });
+ 
++let shuttingDown = false;
+ let gracefulShutdown = done => {
++    if (shuttingDown) return;
++    shuttingDown = true;
+     async.series([
+         cb => taskManager.dumpTaskList(cb),
+         cb => auth.cleanup(cb),
+@@ -899,6 +902,9 @@ let gracefulShutdown = done => {
+ // listen for TERM signal .e.g. kill
+ process.on('SIGTERM', gracefulShutdown);
+ 
++// listen for HUP signal, sent when the terminal window closes
++process.on('SIGHUP', gracefulShutdown);
++
+ // listen for INT signal e.g. Ctrl-C
+ process.on('SIGINT', gracefulShutdown);
+ 
+@@ -924,7 +930,7 @@ let commands = [
+     },
+     cb => {
+         const startServer = (port, cb) => {
+-            server = app.listen(parseInt(port), (err) => {
++            server = app.listen(parseInt(port), process.env.NODEODM_HOST || '127.0.0.1', (err) => {
+                 if (!err) logger.info('Server has started on port ' + String(port));
+                 cb(err);
+             });
+diff --git a/libs/TaskManager.js b/libs/TaskManager.js
+index f74ee9d..3732f6b 100644
+--- a/libs/TaskManager.js
++++ b/libs/TaskManager.js
+@@ -46,7 +46,6 @@ class TaskManager{
+         async.series([
+             cb => this.restoreTaskListFromDump(cb),
+             cb => this.removeOldTasks(cb),
+-            cb => this.removeOrphanedDirectories(cb),
+             cb => this.removeStaleUploads(cb),
+             cb => {
+                 this.processNextTask();
+diff --git a/libs/odmRunner.js b/libs/odmRunner.js
+index 5018b68..3f5db38 100644
+--- a/libs/odmRunner.js
++++ b/libs/odmRunner.js
+@@ -84,7 +84,7 @@ module.exports = {
+         // Launch
+         const env = utils.clone(process.env);
+         env.ODM_NONINTERACTIVE = 1;
+-        let childProcess = spawn(command, params, {cwd: config.odm_path, env, shell: true });
++        let childProcess = spawn(command, params, {cwd: path.join(options["project-path"], projectName), env, shell: true });
+ 
+         childProcess
+             .on('exit', (code, signal) => done(null, code, signal))
+diff --git a/scripts/postprocess.sh b/scripts/postprocess.sh
+index 8148e21..d584207 100755
+--- a/scripts/postprocess.sh
++++ b/scripts/postprocess.sh
+@@ -15,8 +15,7 @@ if [ -z "$1" ]; then
+ fi
+ 
+ # Switch to project path folder (data/<uuid>/)
+-script_path=$(realpath $(dirname "$0"))
+-cd "$script_path/../$1"
++cd "$1"
+ echo "Postprocessing: $(pwd)"
+ 
+ # Generate point cloud (if entwine, untwine or potreeconverter is available)

@@ -1,0 +1,138 @@
+name: nodeodm
+version: 3.6.2
+
+copyright:
+  - license: AGPL-3.0-only
+    url: https://github.com/OpenDroneMap/NodeODM/blob/v{{ context.version }}/LICENSE
+  - license: AGPL-3.0-only
+    url: https://github.com/OpenDroneMap/ODM/blob/v{{ context.version }}/LICENSE
+
+architectures:
+  - x86_64
+  - aarch64
+
+auto_update:
+  method: dockerhub
+  repo: opendronemap/nodeodm
+  version_regex: ^(?P<version>[0-9]+\.[0-9]+\.[0-9]+)$
+
+build:
+  kind: neurodocker
+  base-image: opendronemap/nodeodm:{{ context.version }}
+  pkg-manager: apt
+
+  directives:
+    - user: root
+
+    - install:
+        - ca-certificates
+        - curl
+        - fonts-dejavu-core
+        - imagemagick
+        - patch
+        - x11-utils
+        - xauth
+        - xvfb
+
+    # Ubuntu's firefox package is a snap launcher that does not work in containers.
+    - run:
+        - install -d -m 0755 /etc/apt/keyrings
+        - curl -fsSL https://packages.mozilla.org/apt/repo-signing-key.gpg -o /etc/apt/keyrings/packages.mozilla.org.asc
+        - echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" > /etc/apt/sources.list.d/mozilla.list
+        - "printf 'Package: *\\nPin: origin packages.mozilla.org\\nPin-Priority: 1000\\n' > /etc/apt/preferences.d/mozilla"
+        - apt-get update -qq
+        - apt-get install -y --no-install-recommends firefox
+        - rm -rf /var/lib/apt/lists/*
+
+    - run:
+        - cd /var/www
+        - patch -p1 < {{ get_file("run_from_any_folder_patch") }}
+        - install -D -m 0644 {{ get_file("run_from_any_folder_patch") }} /opt/nodeodm/run-from-any-folder.patch
+        - install -D -m 0644 {{ get_file("firefox_policies") }} /etc/firefox/policies/policies.json
+        - install -m 0755 {{ get_file("nodeodm_launcher") }} /usr/local/bin/nodeodm
+        - install -m 0755 {{ get_file("odm_launcher") }} /usr/local/bin/odm
+        # Change only the files that need it. A plain chmod -R would copy every file into this layer.
+        - find /code /var/www /usr/local/nvm ! -type l \( ! -perm -o=r -o -type d ! -perm -o=x \) -exec chmod o+rX {} +
+
+    - workdir: /
+
+deploy:
+  bins:
+    - nodeodm
+    - odm
+
+gui_apps:
+  - name: "NodeODM"
+    exec: "nodeodm"
+
+files:
+  - name: run_from_any_folder_patch
+    filename: run-from-any-folder.patch
+  - name: firefox_policies
+    contents: |
+      {
+        "policies": {
+          "DisableTelemetry": true,
+          "DontCheckDefaultBrowser": true,
+          "OverrideFirstRunPage": "",
+          "OverridePostUpdatePage": "",
+          "SkipTermsOfUse": true
+        }
+      }
+  - name: nodeodm_launcher
+    filename: nodeodm
+  - name: odm_launcher
+    filename: odm
+
+categories:
+  - image reconstruction
+  - image registration
+domains:
+  - ecology
+
+readme: |-
+  ----------------------------------
+  ## nodeodm/{{ context.version }} ##
+
+  OpenDroneMap (ODM) turns overlapping drone photos into orthophotos, elevation
+  models, point clouds and textured 3D models. This container has the ODM command
+  line and NodeODM, its web interface. It runs on the CPU. No GPU is needed.
+
+  Start the web interface and open it in a browser:
+  ```
+  nodeodm
+  ```
+  Use another port, or another folder for the uploads and results:
+  ```
+  nodeodm --port 3500 --data-dir /data/my-survey
+  ```
+  The default folder is ~/nodeodm. Results stay there for one year, in the "data"
+  folder. Copy the results that you want to keep. The server accepts connections
+  from this computer only, and each start makes a new access token, which is part
+  of the address that it prints. Press Ctrl-C in the terminal to stop the server.
+
+  Process a folder of photos without the web interface. The photos must be in
+  /data/surveys/site1/images:
+  ```
+  odm --project-path /data/surveys site1 --dsm
+  ```
+  Start odm from a folder that you can write to. Results are written to
+  /data/surveys/site1, for example odm_orthophoto/odm_orthophoto.tif.
+
+  Large surveys need much memory. ODM's guide gives 4 GB for at most 100 to 200
+  photos and 16 GB for a few hundred. To use less, add
+  --feature-quality low --pc-quality low.
+
+  Changes to the upstream image: NodeODM can run from any folder, listens on
+  127.0.0.1 by default, and keeps task folders that it does not know after a
+  crash. The patch is /opt/nodeodm/run-from-any-folder.patch. Source code:
+  https://github.com/OpenDroneMap/NodeODM/tree/v{{ context.version }} and
+  https://github.com/OpenDroneMap/ODM/tree/v{{ context.version }}
+
+  Documentation: https://docs.opendronemap.org
+
+  To run container outside of this environment: ml nodeodm/{{ context.version }}
+
+  ----------------------------------
+
+icon: data:image/png;base64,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

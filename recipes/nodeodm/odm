@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Apptainer passes host variables in. PYTHONSAFEPATH would hide ODM's own modules.
+unset PYTHONHOME PYTHONSAFEPATH
+[ -w . ] || echo "odm: ODM writes temporary files here, but $PWD is not writable. Change to another folder." >&2
+exec /code/run.sh "$@"
