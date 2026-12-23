@@ -13,7 +13,9 @@ import argparse
 import hashlib
 import hmac
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -168,17 +170,27 @@ def validate_promotion_statement(
 
 
 def run_cosign_verify_blob(
-    artifact: Path,
+    blob: str,
     bundle: Path,
     *,
     identity: str = PROMOTION_IDENTITY,
     issuer: str = PROMOTION_ISSUER,
     cosign_bin: str = "cosign",
 ) -> None:
+    """Verify a bundle against an absolute file path or ``sha256:<hex>`` digest.
+
+    Cosign first tries to open a digest as a file in its working directory, so
+    ``bundle`` must be in a private directory.
+    """
+    cosign = shutil.which(cosign_bin)
+    if cosign is None:
+        raise SignatureVerificationError(
+            f"Required verifier binary not found: {cosign_bin}"
+        )
     try:
         result = subprocess.run(
             [
-                cosign_bin,
+                os.path.abspath(cosign),
                 "verify-blob",
                 "--certificate-identity",
                 identity,
@@ -186,26 +198,23 @@ def run_cosign_verify_blob(
                 issuer,
                 "--bundle",
                 str(bundle.resolve()),
-                str(artifact.resolve()),
+                blob,
             ],
             capture_output=True,
             text=True,
             timeout=120,
             check=False,
+            cwd=bundle.parent,
         )
-    except FileNotFoundError as error:
-        raise SignatureVerificationError(
-            f"Required verifier binary not found: {cosign_bin}"
-        ) from error
     except subprocess.TimeoutExpired as error:
         raise SignatureVerificationError(
-            f"cosign verify-blob timed out for {artifact.name}"
+            f"cosign verify-blob timed out for {bundle.name}"
         ) from error
 
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         raise SignatureVerificationError(
-            f"cosign verify-blob failed for {artifact.name}: {detail or f'exit {result.returncode}'}"
+            f"cosign verify-blob failed for {bundle.name}: {detail or f'exit {result.returncode}'}"
         )
 
 
@@ -261,7 +270,7 @@ def verify_release(
         statement_path.write_bytes(statement_bytes)
         statement_bundle_path.write_bytes(statement_bundle_bytes)
         run_cosign_verify_blob(
-            statement_path, statement_bundle_path, cosign_bin=cosign_bin
+            str(statement_path), statement_bundle_path, cosign_bin=cosign_bin
         )
 
     return {
@@ -329,9 +338,13 @@ def verify_sif(
         statement_path.write_bytes(statement_bytes)
         statement_bundle_path.write_bytes(statement_bundle_bytes)
 
-        run_cosign_verify_blob(sif_path, sif_bundle_path, cosign_bin=cosign_bin)
+        # Cosign loads a blob file fully into memory, which fails for SIFs of
+        # several gigabytes. The signature covers this digest.
         run_cosign_verify_blob(
-            statement_path, statement_bundle_path, cosign_bin=cosign_bin
+            f"sha256:{actual_sha256}", sif_bundle_path, cosign_bin=cosign_bin
+        )
+        run_cosign_verify_blob(
+            str(statement_path), statement_bundle_path, cosign_bin=cosign_bin
         )
 
     return {
