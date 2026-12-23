@@ -1,0 +1,352 @@
+{
+  "general": {
+    "name": {
+      "en": "ME-ICA RS"
+    },
+    "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+    "vendor": "neurodesk",
+    "information": {
+      "en": "Multi-echo fMRI motion correction and TE-dependent ICA denoising with meica-rs, the Rust port of tedana. Returns denoised BOLD and optional T2*, S0, good echo count and ICA component series."
+    },
+    "id": "meica-rs",
+    "regulatory_information": {
+      "device_trade_name": "ME-ICA RS",
+      "production_identifier": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "manufacturer_address": "Erlangen, Germany",
+      "made_in": "DE",
+      "manufacture_date": "2026/12/23",
+      "material_number": "meica-rs_VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "gtin": "00860000171212",
+      "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "safety_advices": "Research use only",
+      "special_operating_instructions": "ME-ICA RS multi-echo fMRI OpenRecon processing",
+      "additional_relevant_information": "Not intended for standard clinical use"
+    }
+  },
+  "reconstruction": {
+    "transfer_protocol": {
+      "protocol": "ISMRMRD",
+      "version": "1.4.1"
+    },
+    "port": 9002,
+    "emitter": "image",
+    "injector": "image",
+    "can_process_adjustment_data": false,
+    "can_use_gpu": false,
+    "min_count_required_gpus": 0,
+    "min_required_gpu_memory": 0,
+    "min_required_memory": 16384,
+    "min_count_required_cpu_cores": 8,
+    "content_qualification_type": "RESEARCH"
+  },
+  "parameters": [
+    {
+      "id": "config",
+      "label": {
+        "en": "config"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "meica_rs",
+          "name": {
+            "en": "ME-ICA RS"
+          }
+        }
+      ],
+      "default": "meica_rs",
+      "information": {
+        "en": "Run the ME-ICA RS OpenRecon image adapter."
+      }
+    },
+    {
+      "id": "sendoriginal",
+      "label": {
+        "en": "Send original images"
+      },
+      "type": "boolean",
+      "default": true,
+      "information": {
+        "en": "Return the incoming echo images before processing starts."
+      }
+    },
+    {
+      "id": "moco",
+      "label": {
+        "en": "Motion correction"
+      },
+      "type": "boolean",
+      "default": true,
+      "information": {
+        "en": "Correct head motion in all echoes and detect dummy scans before denoising. Takes about 2 minutes longer."
+      }
+    },
+    {
+      "id": "tree",
+      "label": {
+        "en": "Decision tree"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "tedana_orig",
+          "name": {
+            "en": "tedana default"
+          }
+        },
+        {
+          "id": "meica",
+          "name": {
+            "en": "MEICA v2.5"
+          }
+        },
+        {
+          "id": "minimal",
+          "name": {
+            "en": "Minimal"
+          }
+        },
+        {
+          "id": "motion_aroma",
+          "name": {
+            "en": "AROMA motion"
+          }
+        },
+        {
+          "id": "motion_f",
+          "name": {
+            "en": "Motion F-test"
+          }
+        }
+      ],
+      "default": "tedana_orig",
+      "information": {
+        "en": "Rules that accept or reject ICA components. AROMA motion and Motion F-test also reject motion components and need Motion correction."
+      }
+    },
+    {
+      "id": "tedpca",
+      "label": {
+        "en": "PCA components"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "aic",
+          "name": {
+            "en": "AIC (most)"
+          }
+        },
+        {
+          "id": "kic",
+          "name": {
+            "en": "KIC"
+          }
+        },
+        {
+          "id": "mdl",
+          "name": {
+            "en": "MDL (fewest)"
+          }
+        }
+      ],
+      "default": "aic",
+      "information": {
+        "en": "Criterion that sets the number of components."
+      }
+    },
+    {
+      "id": "dummyscans",
+      "label": {
+        "en": "Dummy scans"
+      },
+      "type": "int",
+      "minimum": 0,
+      "maximum": 9999,
+      "default": 0,
+      "information": {
+        "en": "Volumes to drop from the start. 0 detects them with Motion correction and drops none without it."
+      }
+    },
+    {
+      "id": "seed",
+      "label": {
+        "en": "ICA seed"
+      },
+      "type": "int",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "default": 42,
+      "information": {
+        "en": "Random seed for the ICA. The same seed repeats a result."
+      }
+    },
+    {
+      "id": "maxit",
+      "label": {
+        "en": "ICA iterations"
+      },
+      "type": "int",
+      "minimum": 1,
+      "maximum": 5000,
+      "default": 500,
+      "information": {
+        "en": "Maximum iterations for one ICA attempt."
+      }
+    },
+    {
+      "id": "maxrestart",
+      "label": {
+        "en": "ICA restarts"
+      },
+      "type": "int",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 10,
+      "information": {
+        "en": "Maximum further ICA attempts with a new seed when one does not converge or finds no BOLD component."
+      }
+    },
+    {
+      "id": "nthreads",
+      "label": {
+        "en": "CPU threads"
+      },
+      "type": "int",
+      "minimum": 0,
+      "maximum": 64,
+      "default": 0,
+      "information": {
+        "en": "Threads for the ICA denoising. 0 uses all available cores."
+      }
+    },
+    {
+      "id": "sendoptcom",
+      "label": {
+        "en": "Send optimal combination"
+      },
+      "type": "boolean",
+      "default": false,
+      "information": {
+        "en": "Also return the optimally combined BOLD series before denoising, with the same scaling as the denoised series."
+      }
+    },
+    {
+      "id": "sendmaps",
+      "label": {
+        "en": "Send maps"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "none",
+          "name": {
+            "en": "None"
+          }
+        },
+        {
+          "id": "t2star",
+          "name": {
+            "en": "T2*"
+          }
+        },
+        {
+          "id": "s0",
+          "name": {
+            "en": "S0"
+          }
+        },
+        {
+          "id": "mask",
+          "name": {
+            "en": "Good echo count"
+          }
+        },
+        {
+          "id": "t2star_s0",
+          "name": {
+            "en": "T2* and S0"
+          }
+        },
+        {
+          "id": "t2star_mask",
+          "name": {
+            "en": "T2* and good echo count"
+          }
+        },
+        {
+          "id": "s0_mask",
+          "name": {
+            "en": "S0 and good echo count"
+          }
+        },
+        {
+          "id": "all",
+          "name": {
+            "en": "All maps"
+          }
+        }
+      ],
+      "default": "t2star",
+      "information": {
+        "en": "Return parameter maps: T2* in ms, S0, or the number of echoes with good signal."
+      }
+    },
+    {
+      "id": "sendcomponents",
+      "label": {
+        "en": "Send ICA components"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "none",
+          "name": {
+            "en": "None"
+          }
+        },
+        {
+          "id": "accepted",
+          "name": {
+            "en": "Accepted"
+          }
+        },
+        {
+          "id": "all",
+          "name": {
+            "en": "All"
+          }
+        }
+      ],
+      "default": "none",
+      "information": {
+        "en": "Return the standardized regression weight maps of the ICA components."
+      }
+    },
+    {
+      "id": "maskmode",
+      "label": {
+        "en": "Mask"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "auto",
+          "name": {
+            "en": "Automatic (brain)"
+          }
+        },
+        {
+          "id": "phantom",
+          "name": {
+            "en": "Phantom"
+          }
+        }
+      ],
+      "default": "auto",
+      "information": {
+        "en": "Phantom keeps everything brighter than the background noise (triangle threshold) and fills enclosed holes. Use it for phantoms, where brain masking fails."
+      }
+    }
+  ]
+}

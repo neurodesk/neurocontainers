@@ -3,6 +3,10 @@
 # The host setup downloads upstream's pinned 3-echo motor example (51x68x46x100) from
 # the neurodeskorg/webapps Hugging Face dataset. Upstream's DEVELOPMENT.md records 7
 # accepted and 6 rejected components for tedana's default tree on it.
+#
+# The OpenRecon tests are x86_64 only, as is the server. They send that example and
+# synthetic phantoms to the running server as MRD images, and use a stand-in for meica
+# to reach scanner edge cases quickly.
 
 name: meica-rs
 version: 0.1.20261021
@@ -31,6 +35,609 @@ setup:
     891ec11d19ddb3270d0a464bb1d81e2d237c361bc2ea2982d42f1c885a29bb6f  ${echo2}
     f523bf5ef8c543c54cb51107b45dcea1d27841cb12d55ff082a6afd88b7010e0  ${echo3}
     EOF
+  script: |
+    set -e
+    cat > "${output_dir}/openrecon_harness.py" <<'PY'
+    """Send multi-echo images to the ME-ICA RS OpenRecon server and decode its replies."""
+    import base64
+    import contextlib
+    import json
+    import socket
+    import subprocess
+    from pathlib import Path
+    import time
+
+    import ismrmrd
+    import ismrmrd.xsd as xsd
+    import nibabel as nib
+    import numpy as np
+
+    from connection import Connection
+
+    SERVER_DIR = Path("/opt/code/python-ismrmrd-server")
+
+    TICKS = 400  # 2.5 ms ticks per second
+    FIRST_STAMP = 10_000_000
+
+
+    def header_xml(echo_times_ms, tr_ms):
+        space = xsd.encodingSpaceType(
+            matrixSize=xsd.matrixSizeType(x=1, y=1, z=1),
+            fieldOfView_mm=xsd.fieldOfViewMm(x=1, y=1, z=1),
+        )
+        sequence = xsd.sequenceParametersType()
+        sequence.TE.extend(echo_times_ms)
+        sequence.TR.extend([] if tr_ms is None else [tr_ms])
+        header = xsd.ismrmrdHeader(
+            # The server treats a header without system information as plain text.
+            acquisitionSystemInformation=xsd.acquisitionSystemInformationType(
+                systemVendor="SIEMENS", systemFieldStrength_T=2.89
+            ),
+            experimentalConditions=xsd.experimentalConditionsType(
+                H1resonanceFrequency_Hz=123200000
+            ),
+            encoding=[xsd.encodingType(
+                encodedSpace=space, reconSpace=space, encodingLimits=xsd.encodingLimitsType(),
+                trajectory=xsd.trajectoryType.CARTESIAN,
+            )],
+            sequenceParameters=sequence,
+        )
+        return xsd.ToXML(header)
+
+
+    def scanner_images(volumes, affine, tr_seconds, name="cmrr_mbep2d_me3"):
+        """One uint16 image per slice, echo and volume, with Siemens-like metadata."""
+        lps = np.diag([-1.0, -1.0, 1.0, 1.0]) @ affine
+        nx, ny, nz, nt = volumes[0].shape
+        voxel = np.linalg.norm(lps[:3, :3], axis=0)
+        images = []
+        for t in range(nt):
+            for echo, data in enumerate(volumes):
+                for z in range(nz):
+                    image = ismrmrd.Image.from_array(
+                        data[:, :, z, t].T[np.newaxis].astype(np.uint16), transpose=False
+                    )
+                    head = image.getHead()
+                    head.image_type = ismrmrd.IMTYPE_MAGNITUDE
+                    head.image_series_index = 5
+                    head.image_index = len(images) + 1
+                    head.contrast, head.slice, head.repetition = echo, z, t
+                    head.acquisition_time_stamp = FIRST_STAMP + z + round(t * tr_seconds * TICKS)
+                    head.field_of_view[:] = [nx * voxel[0], ny * voxel[1], voxel[2]]
+                    center = lps @ [(nx - 1) / 2, (ny - 1) / 2, z, 1]
+                    head.position[:] = center[:3].tolist()
+                    for field, axis in (("read_dir", 0), ("phase_dir", 1), ("slice_dir", 2)):
+                        getattr(head, field)[:] = (lps[:3, axis] / voxel[axis]).tolist()
+                    image.setHead(head)
+                    uids = {
+                        "SeriesInstanceUID": "1.3.12.2.5",
+                        "SOPInstanceUID": f"1.3.12.2.5.{len(images) + 1}",
+                    }
+                    minihead = "".join(
+                        f'<ParamString."{key}">{{ "{value}" }}\n'
+                        for key, value in {**uids, "SequenceDescription": name}.items()
+                    )
+                    image.attribute_string = ismrmrd.Meta({
+                        **uids,
+                        "SequenceDescription": name,
+                        "ImageType": "ORIGINAL\\PRIMARY\\M\\ND",
+                        "IceMiniHead": base64.b64encode(minihead.encode()).decode(),
+                    }).serialize()
+                    images.append(image)
+        return images
+
+
+    @contextlib.contextmanager
+    def server(log_path):
+        """Run the container's OpenRecon launcher on a free local port."""
+        with socket.create_server(("127.0.0.1", 0)) as probe:
+            port = probe.getsockname()[1]
+        with open(log_path, "w") as log:
+            process = subprocess.Popen(
+                ["openrecon-meica-rs", "--host", "127.0.0.1", "--port", str(port)],
+                stdout=log, stderr=subprocess.STDOUT,
+            )
+            try:
+                for _ in range(300):
+                    if _listening(port):
+                        break
+                    assert process.poll() is None, Path(log_path).read_text()
+                    time.sleep(0.2)
+                else:
+                    raise TimeoutError("the OpenRecon server did not start")
+                yield port
+            finally:
+                process.terminate()
+                process.wait(timeout=30)
+
+
+    def _listening(port):
+        # /proc lists the listening socket without opening a connection to the server.
+        with open("/proc/net/tcp") as table:
+            return any(
+                line.split()[1].endswith(f":{port:04X}") and line.split()[3] == "0A"
+                for line in list(table)[1:]
+            )
+
+
+    def reconstruct(port, images, xml, parameters):
+        """Send one measurement as an MRD client; return the image and text replies."""
+        connection = Connection(socket.create_connection(("127.0.0.1", port)), False)
+        connection.send_config_file("meica_rs")
+        connection.send_metadata(xml)
+        connection.send_text(json.dumps({"parameters": {"config": "meica_rs", **parameters}}))
+        connection.send_image(images)
+        connection.send_close()
+        replies, texts = [], []
+        for item in connection:
+            if item is None:
+                break
+            (replies if isinstance(item, ismrmrd.Image) else texts).append(item)
+        connection.shutdown_close()
+        return replies, texts
+
+
+    def reconstruct_with_client(port, images, xml, parameters, stem):
+        """Send one measurement from an MRD file with the server's own client.py."""
+        source, result = Path(f"{stem}-input.h5"), Path(f"{stem}-output.h5")
+        settings = Path(f"{stem}.json")
+        for path in (source, result):
+            path.unlink(missing_ok=True)
+        settings.write_text(json.dumps({"parameters": {"config": "meica_rs", **parameters}}))
+        dataset = ismrmrd.Dataset(str(source), "dataset")
+        dataset.write_xml_header(xml)
+        for image in images:
+            dataset.append_image("image_0", image)
+        dataset.close()
+        subprocess.run([
+            "python3", str(SERVER_DIR / "client.py"), str(source), "-a", "127.0.0.1",
+            "-p", str(port), "-c", "meica_rs", "-C", str(settings), "-o", str(result),
+            "-G", "dataset",
+        ], check=True, timeout=300, capture_output=True)
+        dataset = ismrmrd.Dataset(str(result), "dataset", False)
+        groups = [name for name in dataset.list() if name.startswith("image_")]
+        replies = [
+            dataset.read_image(name, index)
+            for name in groups for index in range(dataset.number_of_images(name))
+        ]
+        dataset.close()
+        return replies
+
+
+    class Series:
+        """One derived series, decoded with its published DICOM rescale."""
+
+        def __init__(self, token, images):
+            self.images = images
+            self.token = token
+            self.heads = [image.getHead() for image in images]
+            self.metas = [ismrmrd.Meta.deserialize(image.attribute_string) for image in images]
+            self.meta = self.metas[0]
+            self.slope = float(self.meta["RescaleSlope"])
+            self.intercept = float(self.meta["RescaleIntercept"])
+            nz = 1 + max(head.slice for head in self.heads)
+            nv = 1 + max(head.repetition for head in self.heads)
+            assert len(images) == nz * nv, (token, len(images), nz, nv)
+            ny, nx = images[0].data.shape[-2:]
+            self.pixels = np.full((nx, ny, nz, nv), 65535, dtype=np.uint16)
+            for image, head in zip(images, self.heads):
+                assert image.data.dtype == np.uint16
+                self.pixels[:, :, head.slice, head.repetition] = image.data[0, 0].T
+            assert self.pixels.max() <= 4095, token
+            self.data = self.pixels * self.slope + self.intercept
+            self.volumes = nv
+            for meta in self.metas:
+                # The scanner would normalize other pixels, which breaks their rescaling.
+                assert meta["DataRole"] == ["Image", "Quantitative"], (token, meta["DataRole"])
+                assert meta["MeicaRsRepetitionTimeSource"]
+                # No single echo describes a combined image.
+                assert not meta.keys() & {
+                    "EchoTime", "TE", "EchoNumber", "EchoNo", "EchoIndex"
+                }, (token, list(meta))
+
+        def gray(self):
+            """Displayed brightness from 0 to 1, as DICOM PS3.3 C.11.2.1 defines it."""
+            center, width = (float(self.meta[f"Window{name}"]) for name in ("Center", "Width"))
+            if self.meta.get("VOILUTFunction", "LINEAR") == "LINEAR_EXACT":
+                return np.clip((self.data - center) / width + 0.5, 0, 1)
+            if width == 1:
+                return (self.data > center - 0.5).astype(float)
+            return np.clip((self.data - (center - 0.5)) / (width - 1) + 0.5, 0, 1)
+
+        def check(self, description):
+            assert len({head.image_series_index for head in self.heads}) == 1
+            assert [head.image_index for head in self.heads] == list(range(1, len(self.heads) + 1))
+            assert len({meta["SeriesInstanceUID"] for meta in self.metas}) == 1
+            assert len({meta["OpenReconImageUID"] for meta in self.metas}) == len(self.metas)
+            for meta in self.metas:
+                for key in ("SeriesDescription", "SequenceDescription", "ProtocolName"):
+                    assert meta[key] == description, (key, meta[key])
+                assert meta["SequenceDescriptionAdditional"] == "openrecon"
+                assert meta["ImageType"] == ["DERIVED", "PRIMARY", "M", self.token]
+                assert meta["DicomImageType"] == "\\".join(meta["ImageType"])
+                assert "IceMiniHead" not in meta and "SOPInstanceUID" not in meta
+                assert f"product={self.token}" in meta["DerivationDescription"]
+                assert meta["OpenReconGeometrySourceSeriesInstanceUID"].startswith("1.")
+                assert meta["RescaleType"] == "US"
+                int(meta["WindowCenter"])
+                assert int(meta["WindowWidth"]) >= 1
+            return self
+
+        def matches(self, expected, low, high):
+            """Every value within the pixel range decodes to within half a slope."""
+            expected = np.asarray(expected, dtype=np.float64)
+            expected = expected.reshape(*expected.shape[:3], -1)
+            assert expected.shape == self.data.shape, (expected.shape, self.data.shape)
+            clipped = (expected < low - self.slope / 2) | (expected > high + self.slope / 2)
+            error = np.abs(self.data - np.clip(expected, low, high)).max()
+            assert error <= self.slope * 0.501, (self.token, error, self.slope)
+            assert int(self.meta["MeicaRsDisplayClippedVoxels"]) == clipped.sum(), (
+                self.token, self.meta["MeicaRsDisplayClippedVoxels"], clipped.sum()
+            )
+            print(f"{self.token}: max error {error / self.slope:.3f} slope, "
+                  f"slope {self.slope:g}, {clipped.sum()} clipped")
+
+
+    def derived(replies):
+        """Group derived replies by product token, in arrival order."""
+        groups = {}
+        for image in replies:
+            meta = ismrmrd.Meta.deserialize(image.attribute_string)
+            if "OpenReconProduct" in meta:
+                groups.setdefault(meta["OpenReconProduct"], []).append(image)
+        series = {token: Series(token, images) for token, images in groups.items()}
+        uids = [item.meta["SeriesInstanceUID"] for item in series.values()]
+        indices = [item.heads[0].image_series_index for item in series.values()]
+        assert len(set(uids)) == len(uids) and len(set(indices)) == len(indices)
+        return series
+
+
+    def check_originals(replies, images):
+        """Originals come first, unchanged except for their labels and UIDs."""
+        source_uids, sop_uids, series_uids = set(), set(), {}
+        assert len(replies) >= len(images)
+        for reply, source in zip(replies, images):
+            assert np.array_equal(reply.data, source.data)
+            reply_head, source_head = reply.getHead(), source.getHead()
+            # The new labels change the length of the metadata text, nothing else.
+            reply_head.attribute_string_len = source_head.attribute_string_len
+            assert reply_head == source_head
+            before = ismrmrd.Meta.deserialize(source.attribute_string)
+            after = ismrmrd.Meta.deserialize(reply.attribute_string)
+            assert after["SeriesDescription"].startswith("MEICARS original ")
+            assert len(after["SeriesDescription"]) <= 54
+            assert after["ImageType"] == before["ImageType"]
+            source_uids |= {
+                before[key] for key in ("SeriesInstanceUID", "SOPInstanceUID") if key in before
+            }
+            sop_uids.add(after["SOPInstanceUID"])
+            series_uids.setdefault(after["SeriesNumberRangeNameUID"], set()).add(
+                after["SeriesInstanceUID"]
+            )
+            if "IceMiniHead" in after:
+                minihead = base64.b64decode(after["IceMiniHead"]).decode()
+                for key in ("SeriesInstanceUID", "SOPInstanceUID", "SeriesDescription",
+                            "SequenceDescription", "SeriesNumberRangeNameUID"):
+                    assert minihead.count(f'<ParamString."{key}">') == 1, key
+                    assert f'"{after[key]}"' in minihead, key
+        assert len(sop_uids) == len(images)
+        assert all(len(uids) == 1 for uids in series_uids.values())
+        assert len(set().union(*series_uids.values())) == len(series_uids)
+        assert not (sop_uids | set().union(*series_uids.values())) & source_uids
+        return series_uids
+
+
+    def check_time_axis(series, images, dummies):
+        """Output volume t keeps slice geometry and time stamp of source volume t + dummies."""
+        source = {
+            (head.slice, head.repetition): head
+            for head in (image.getHead() for image in images) if head.contrast == 0
+        }
+        for head in series.heads:
+            origin = source[head.slice, head.repetition + dummies]
+            assert head.acquisition_time_stamp == origin.acquisition_time_stamp
+            assert list(head.position) == list(origin.position)
+
+
+    def load_echoes(paths):
+        images = [nib.load(path) for path in paths]
+        volumes = [np.asarray(image.dataobj) for image in images]
+        for data in volumes:
+            assert data.min() >= 0 and data.max() <= 65535 and np.array_equal(data, np.rint(data))
+        return volumes, images[0].affine, float(images[0].header["pixdim"][4])
+    PY
+    cat > "${output_dir}/openrecon_cases.py" <<'PY'
+    """Run the adapter in process with a stand-in for meica that finishes at once."""
+    import base64
+    import copy
+    import json
+    import logging
+    import os
+    import re
+
+    import ismrmrd
+    import nibabel as nib
+    import numpy as np
+
+    import meica_rs
+    import openrecon_harness as mrd
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    OUT = os.environ["OUTPUT_DIR"]
+    meica_rs.OPENRECON_WORK_ROOT = meica_rs.Path(OUT) / "openrecon-work"
+    os.environ["MEICA_RS_BINARY"] = f"{OUT}/fake-meica"
+    CALL = f"{OUT}/fake-call.json"
+    SHAPE = (5, 4, 3)
+    AFFINE = np.array([[-2.0, 0, 0, 4], [0, 2, 0, -3], [0, 0, 2.5, 1], [0, 0, 0, 1]])
+
+
+    class Header:
+        def __init__(self, te=(10.0, 25.0, 40.0), tr=(1500.0,)):
+            self.sequenceParameters = type("Sequence", (), {"TE": list(te), "TR": list(tr)})
+
+
+    class Scanner:
+        def __init__(self, images):
+            self.images, self.sent, self.logs, self.closed = images, [], [], False
+
+        def __iter__(self):
+            yield from self.images
+            yield None
+
+        def send_image(self, images):
+            self.sent.append(images)
+
+        def send_logging(self, level, message):
+            self.logs.append(message)
+
+        def send_close(self):
+            self.closed = True
+
+
+    def bold(echoes=3, times=6, tr=1.5, name="cmrr_mbep2d_me3"):
+        grid = np.arange(np.prod(SHAPE)).reshape(SHAPE)[..., None] + np.arange(times) * 100
+        return mrd.scanner_images([grid + 1000 * (echo + 1) for echo in range(echoes)], AFFINE, tr, name)
+
+
+    def edit(images, head=None, meta=None, **values):
+        """Copy images with new header fields and metadata, given as values or f(header)."""
+        images = copy.deepcopy(images)
+        for image in images:
+            before, header = image.getHead(), image.getHead()
+            for key, value in {**(head or {}), **values}.items():
+                value = value(before) if callable(value) else value
+                if isinstance(value, (list, tuple, np.ndarray)):
+                    getattr(header, key)[:] = [float(item) for item in value]
+                else:
+                    setattr(header, key, value)
+            entries = ismrmrd.Meta.deserialize(image.attribute_string)
+            for key, value in (meta or {}).items():
+                if value is None:
+                    entries.pop(key, None)
+                else:
+                    entries[key] = value(before) if callable(value) else value
+            image.setHead(header)
+            image.attribute_string = entries.serialize()
+        return images
+
+
+    def run(images, parameters=None, header=None, mode="normal"):
+        os.environ["FAKE_MODE"] = mode
+        if os.path.exists(CALL):
+            os.remove(CALL)
+        scanner = Scanner(images)
+        meica_rs.process(
+            scanner, {"parameters": {"moco": False, **(parameters or {})}}, header or Header()
+        )
+        assert scanner.closed
+        assert not list(meica_rs.OPENRECON_WORK_ROOT.glob("*")), "work directory left behind"
+        return scanner
+
+
+    def succeeds(images, parameters=None, header=None, mode="normal"):
+        scanner = run(images, parameters, header, mode)
+        assert not scanner.logs, scanner.logs
+        originals = []
+        if (parameters or {}).get("sendoriginal", True):
+            originals, *_ = scanner.sent
+            mrd.check_originals(originals, images)
+        series = mrd.derived([
+            image for sent in scanner.sent[bool(originals):] for image in sent
+        ])
+        return series, json.load(open(CALL)), originals
+
+
+    def fails(pattern, images, parameters=None, header=None, mode="normal"):
+        """The scanner gets one clear error and still receives the originals."""
+        scanner = run(images, parameters, header, mode)
+        assert len(scanner.logs) == 1 and re.search(pattern, scanner.logs[0]), scanner.logs
+        assert "Traceback" not in scanner.logs[0]
+        assert len(scanner.sent) == 1, len(scanner.sent)
+        mrd.check_originals(scanner.sent[0], images)
+        print("error as expected:", scanner.logs[0].splitlines()[0])
+
+
+    def pack(frames, slices):
+        """Join each volume's slice images into one packed volume."""
+        packed = []
+        for start in range(0, len(frames), slices):
+            group = frames[start:start + slices]
+            image = ismrmrd.Image.from_array(
+                np.concatenate([item.data[0] for item in group])[None], transpose=False
+            )
+            head = group[0].getHead()
+            head.matrix_size[2] = slices
+            head.position[:] = np.mean([item.getHead().position for item in group], axis=0).tolist()
+            head.field_of_view[2] *= slices
+            head.slice = 0
+            head.image_index = len(packed) + 1
+            image.setHead(head)
+            image.attribute_string = group[0].attribute_string
+            packed.append(image)
+        return packed
+    PY
+    cat > "${output_dir}/openrecon_phantom.py" <<'PY'
+    """Send a synthetic phantom to the server: phantom mask with moco, or automatic mask."""
+    import os
+    from pathlib import Path
+    import re
+    import sys
+
+    import numpy as np
+
+    import openrecon_harness as mrd
+
+    out = os.environ["OUTPUT_DIR"]
+    mode, moco, through_client = {
+        "phantom": ("phantom", True, False), "auto": ("auto", False, True),
+    }[sys.argv[1]]
+    stem = f"{out}/openrecon-phantom-{mode}"
+    TE = (12.0, 28.0, 44.0)
+    shape, times = (40, 40, 20), 60
+
+    # A sphere with an air bubble: T2* 50 ms, two T2*-weighted and one S0-weighted signal.
+    rng = np.random.default_rng(1)
+    x, y, z = np.meshgrid(*(np.arange(n) - (n - 1) / 2 for n in shape), indexing="ij")
+    radius = np.sqrt(x**2 + y**2 + (1.5 * z) ** 2)
+    sphere = radius < 14
+    bubble = np.sqrt((x - 5) ** 2 + y**2 + (1.5 * z) ** 2) < 3
+    solid = sphere & ~bubble
+    t = np.arange(times)
+    decay = 1 / 50 + (
+        0.0008 * (x > 3)[..., None] * np.sin(2 * np.pi * t / 20)
+        + 0.0008 * (y > 3)[..., None] * np.sign(np.sin(2 * np.pi * t / 13))
+    )
+    s0 = 1500 * (1 + 0.02 * (x < -3)[..., None] * np.cos(2 * np.pi * t / 7)) * (1 + 0.01 * y)[..., None]
+    # Magnitude images have Rician noise everywhere, including the air around the phantom.
+    volumes = []
+    for te in TE:
+        real, imaginary = rng.normal(0, 5, (2, *shape, times))
+        signal = s0 * np.exp(-te * decay) * solid[..., None]
+        volumes.append(np.rint(np.hypot(signal + real, imaginary)))
+    assert all(np.median(data[~sphere]) > 4 for data in volumes)
+    affine = np.diag([-4.0, 4.0, 6.0, 1.0])
+    affine[:3, 3] = [78, -78, -57]
+    images = mrd.scanner_images(volumes, affine, 2.0, "phantom_me3")
+    xml = mrd.header_xml(TE, 2000.0)
+    parameters = {
+        "sendoriginal": False, "moco": moco, "maskmode": mode, "sendmaps": "all",
+        "nthreads": 4,
+    }
+    with mrd.server(f"{stem}.log") as port:
+        if through_client:
+            replies = mrd.reconstruct_with_client(port, images, xml, parameters, stem)
+        else:
+            replies, texts = mrd.reconstruct(port, images, xml, parameters)
+            assert not texts, texts
+    log = Path(f"{stem}.log").read_text()
+    series = mrd.derived(replies)
+    assert set(series) == {
+        "OR_MEICARS_BOLD", "OR_MEICARS_T2S", "OR_MEICARS_S0", "OR_MEICARS_MASK",
+    }, (list(series), log[-3000:])
+    assert series["OR_MEICARS_BOLD"].check("MEICARS denoised BOLD").volumes == times
+    mrd.check_time_axis(series["OR_MEICARS_BOLD"], images, 0)
+    good = series["OR_MEICARS_MASK"].data[..., 0] == 3
+    kept, leaked = good[solid].mean(), (series["OR_MEICARS_MASK"].data[..., 0][~sphere] > 0).mean()
+    t2star = series["OR_MEICARS_T2S"].data[..., 0]
+    s0_map = series["OR_MEICARS_S0"].data[..., 0]
+    assert leaked < 0.001, leaked
+    assert abs(np.median(t2star[good]) - 50) < 0.5, np.median(t2star[good])
+    assert abs(np.median(s0_map[good]) - 1500) < 15, np.median(s0_map[good])
+    if mode == "phantom":
+        # The mask fills the bubble.
+        mask_voxels = int(re.search(r"Phantom mask: (\d+) of", log).group(1))
+        assert abs(mask_voxels - sphere.sum()) < 0.001 * sphere.sum(), mask_voxels
+        assert " --mask " in log and " --moco" in log and "brainchop" not in log
+        assert kept > 0.999, kept
+    else:
+        assert " --mask " not in log and " --moco" not in log
+        assert kept > 0.9, kept
+    print(f"{mode} mask: {100 * kept:.1f}% of {solid.sum()} phantom voxels and "
+          f"{100 * leaked:.2f}% of {(~sphere).sum()} background voxels, "
+          f"median T2* {np.median(t2star[good]):.1f} ms")
+    PY
+    cat > "${output_dir}/fake-meica" <<'PY'
+    #!/usr/bin/env python3
+    """Stand-in for meica: record the call and write small outputs with its names."""
+    import json
+    import os
+    import sys
+    from pathlib import Path
+
+    import nibabel as nib
+    import numpy as np
+
+    arguments = sys.argv[1:]
+    mode = os.environ["FAKE_MODE"]
+    if mode == "error":
+        print("[   0.0s] Loading input data\nmeica: something broke", file=sys.stderr)
+        sys.exit(3)
+    if mode == "mask-error":
+        print("meica: the brain mask is empty", file=sys.stderr)
+        sys.exit(1)
+
+
+    def after(flag):
+        return arguments[arguments.index(flag) + 1]
+
+
+    echoes = [nib.load(path) for path in arguments[1:arguments.index("-e")]]
+    out = Path(after("--out-dir"))
+    assert Path(os.environ["TMPDIR"]).is_dir() and Path(os.environ["TMPDIR"]).parent == out.parent
+    call = {
+        "arguments": arguments,
+        "echo_times": [float(te) for te in arguments[arguments.index("-e") + 1:arguments.index("--out-dir")]],
+        "shape": echoes[0].shape,
+        "affine": echoes[0].affine.tolist(),
+        "peak": [int(i) for i in np.unravel_index(
+            np.asarray(echoes[0].dataobj)[..., 0].argmax(), echoes[0].shape[:3]
+        )],
+        "slices": np.asarray(echoes[0].dataobj)[0, 0, :, 0].tolist() if echoes[0].shape[2] < 99 else None,
+        "tr": float(echoes[0].header["pixdim"][4]),
+        "first_voxels": [float(echo.dataobj[0, 0, 0, 0]) for echo in echoes],
+        "mask": np.asarray(nib.load(after("--mask")).dataobj).tolist() if "--mask" in arguments else None,
+    }
+    (Path(__file__).parent / "fake-call.json").write_text(json.dumps(call))
+    if mode == "no-output":
+        sys.exit(0)
+
+
+    def write(name, data):
+        image = nib.Nifti1Image(np.asarray(data, dtype=np.float32), echoes[0].affine)
+        if mode == "reoriented":
+            # The same voxels in another axis order: z, reversed x, y.
+            image = image.as_reoriented([[1, -1], [2, 1], [0, 1]])
+        nib.save(image, str(out / f"{name}.nii.gz"))
+
+
+    bold = echoes[0].get_fdata()[..., int(after("--dummy-scans")) + (mode == "unexpected-dummy"):]
+    t2star = np.full(bold.shape[:3], 0.05)
+    weights = np.ones((*bold.shape[:3], 4)) * [0.1, 0.2, 0.3, 0.4]
+    if mode == "saturate":
+        bold[0, 0, 0, 0], bold[1, 0, 0, :2] = 60000, -50
+        t2star[0, 0, 0] = 600
+        weights[0, 0, 0, 0], weights[1, 0, 0, 0] = 2.5, -2.5
+    if mode == "weights":
+        weights[0, 0, 0] = [-0.5, 0, 0.25, 0.5]
+    write("desc-denoised_bold", bold)
+    write("desc-optcom_bold", bold)
+    write("T2starmap", t2star)
+    write("S0map", bold.mean(axis=3).clip(0))
+    write("desc-adaptiveGoodSignal_mask", np.full(bold.shape[:3], 3))
+    write("desc-ICA_stat-z_components", weights)
+    classes = ["rejected"] * 4 if mode == "none-accepted" else ["accepted", "rejected"] * 2
+    (out / "desc-tedana_metrics.tsv").write_text(
+        "Component\tkappa\tclassification\n"
+        + "".join(f"ICA_{i:02d}\t1\t{name}\n" for i, name in enumerate(classes))
+    )
+    if "--moco" in arguments:
+        names = ["trans_x", "trans_y", "trans_z", "rot_x", "rot_y", "rot_z"]
+        row = "\t".join(["0.1"] * 6) + "\n"
+        (out / "desc-mocoConfounds_timeseries.tsv").write_text(
+            "\t".join(names) + "\n" + row * echoes[0].shape[3]
+        )
+    PY
+    chmod +x "${output_dir}/fake-meica"
 
 tests:
   - name: meica reports its version
@@ -96,3 +703,817 @@ tests:
     expected_output_contains:
       - "trans_x"
       - "rot_z"
+
+  - name: OpenRecon label matches the adapter
+    description: Verify the scanner label offers exactly the parameters, defaults and ranges that the adapter accepts.
+    architectures: [x86_64]
+    command: |
+      export OUTPUT_DIR="${output_dir}"
+      export PYTHONPATH="/opt/code/python-ismrmrd-server:${output_dir}"
+      python3 - <<'PY'
+      import json
+
+      import meica_rs
+
+      with open("/opt/code/python-ismrmrd-server/OpenReconLabel.json") as stream:
+          label = json.load(stream)
+      assert label["general"]["id"] == "meica-rs"
+      parameters = {}
+      for item in label["parameters"]:
+          allowed = {
+              "choice": lambda: tuple(value["id"] for value in item["values"]),
+              "boolean": lambda: bool,
+              "int": lambda: range(item["minimum"], item["maximum"] + 1),
+          }[item["type"]]()
+          parameters[item["id"]] = (item["default"], allowed)
+      assert parameters == meica_rs.PARAMETERS, parameters
+      print(len(parameters), "label parameters match")
+      PY
+    expected_output_contains:
+      - "14 label parameters match"
+
+  - name: OpenRecon launcher and adapter import
+    description: Verify the launcher starts the MRD server and the adapter imports with its dependencies.
+    architectures: [x86_64]
+    command: |
+      set -e
+      test "$(command -v openrecon-meica-rs)" = /opt/meica-rs/bin/openrecon-meica-rs
+      openrecon-meica-rs --help 2>&1
+      # Python settings that Apptainer can pass in from the host.
+      mkdir -p "${output_dir}/host-python"
+      echo 'raise ImportError("host package used")' > "${output_dir}/host-python/numpy.py"
+      env -u PYTHONPATH PYTHONSAFEPATH=1 openrecon-meica-rs --help > /dev/null
+      PYTHONSAFEPATH=1 PYTHONPATH="${output_dir}/host-python" openrecon-meica-rs --help > /dev/null
+      test "$OPENRECON_SOFTWARE_VERSION" = "${upstream_version}"
+      test "$OPENRECON_CONTAINER_VERSION" = "${version}"
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 -c "import meica_rs; print(meica_rs.__file__)"
+    expected_output_contains:
+      - "Example server for MRD streaming format"
+      - "/opt/code/python-ismrmrd-server/meica_rs.py"
+
+  - name: OpenRecon scanner edge cases
+    description: Process small MRD streams with a stand-in for meica to check input filtering, slice, echo and TR validation, parameter validation, failures that keep the originals, and pixel clipping.
+    architectures: [x86_64]
+    timeout: 300
+    command: |
+      export OUTPUT_DIR="${output_dir}"
+      export PYTHONPATH="/opt/code/python-ismrmrd-server:${output_dir}"
+      python3 - <<'PY'
+      import base64
+      import copy
+
+      import ismrmrd
+      import numpy as np
+
+      import openrecon_harness as mrd
+      from openrecon_cases import AFFINE, SHAPE, Header, bold, edit, fails, pack, run, succeeds
+
+      # Reference, noise and phase images are returned as originals but not processed.
+      frames = bold()
+      minihead_only = base64.b64encode(
+          b'<ParamString."SequenceDescription">{ "me3_SBRef" }'
+      ).decode()
+      noise_minihead = base64.b64encode(
+          b'<ParamArray."ImageTypeValue4"> { <DefaultSize> 4\n { "MB" }{ "NOISE" }{ "DIS2D" } }'
+      ).decode()
+      first = [image for image in frames if image.getHead().repetition == 0]
+      reference = edit(first, image_series_index=2, meta={"SequenceDescription": "me3_SBRef"})
+      hidden_reference = edit(first, image_series_index=3, meta={
+          "SequenceDescription": None, "IceMiniHead": minihead_only,
+      })
+      tagged_reference = edit(first, image_series_index=4, meta={"ImageTypeValue4": "SBRef"})
+      noise = edit(first, repetition=6, meta={"IceMiniHead": noise_minihead})
+      tagged_noise = edit(first, repetition=7, meta={"ImageTypeValue4": ["MB", "noise"]})
+      phase = edit(frames, image_type=ismrmrd.IMTYPE_PHASE, image_series_index=6)
+      stream = reference + hidden_reference + tagged_reference + frames + noise + tagged_noise + phase
+      series, call, originals = succeeds(stream)
+      assert list(series) == ["OR_MEICARS_BOLD", "OR_MEICARS_T2S"]
+      assert call["shape"] == [*SHAPE, 6] and np.allclose(call["affine"], AFFINE)
+      assert call["first_voxels"] == [1000, 2000, 3000]
+      labels = {
+          ismrmrd.Meta.deserialize(image.attribute_string)["SeriesDescription"]
+          for image in originals
+      }
+      for label in (
+          "MEICARS original SBRef magnitude te1", "MEICARS original noise magnitude te2",
+          "MEICARS original phase te3", "MEICARS original magnitude te1",
+      ):
+          assert any(item.startswith(label) for item in labels), (label, labels)
+      mrd.check_time_axis(series["OR_MEICARS_BOLD"], frames, 0)
+
+      # The arguments are the validated settings; no scanner value selects the program.
+      series, call, _ = succeeds(frames, {
+          "tree": "meica", "tedpca": "mdl", "dummyscans": 2, "seed": "7", "maxit": 99,
+          "maxrestart": 0, "nthreads": 4.0, "meicabinary": "/bin/false", "binary": "/bin/false",
+      })
+      arguments = call["arguments"]
+      for flag, value in {
+          "--tree": "meica", "--tedpca": "mdl", "--dummy-scans": "2", "--seed": "7",
+          "--maxit": "99", "--maxrestart": "0", "--n-threads": "4",
+      }.items():
+          assert arguments[arguments.index(flag) + 1] == value, (flag, arguments)
+      assert "--moco" not in arguments and "--mask" not in arguments
+      assert series["OR_MEICARS_BOLD"].volumes == 4
+      mrd.check_time_axis(series["OR_MEICARS_BOLD"], frames, 2)
+      assert series["OR_MEICARS_BOLD"].meta["MeicaRsTimeOffsetSeconds"] == "3"
+      for name, value in {
+          "tree": "tree.json", "tedpca": "aic; id", "seed": -1, "maxit": 0, "dummyscans": 1.5,
+          "nthreads": 65, "sendmaps": "t2", "maskmode": "", "sendoptcom": "maybe", "config": "x",
+          "sendoriginal": "maybe",
+      }.items():
+          fails(f"^ME-ICA RS failed: {name} must be", frames, {name: value})
+      fails("dummyscans=6 leaves no volumes of 6", frames, {"dummyscans": 6})
+      fails("expected 6", frames, mode="unexpected-dummy")
+      for tree in ("motion_aroma", "motion_f"):
+          fails(f"tree={tree} requires moco=true", frames, {"tree": tree})
+
+      # Missing and duplicate slices, including slice zero.
+      fails("1 missing", frames[:-1])
+      again = {"SOPInstanceUID": lambda head: f"1.3.12.9.{head.image_index}"}
+      fails("contains duplicate images", frames[:-1] + edit(frames[-2:-1], meta=again))
+      fails("missing|unexpected", frames[1:])
+      fails(r"Slices \[0\] are missing", [f for f in frames if f.getHead().slice != 0])
+      fails("contains duplicate images", frames + edit(first, image_series_index=9))
+
+      # Echo identity and echo times.
+      fails("At least three echoes are required; detected 2", bold(echoes=2), header=Header(te=(10, 25)))
+      fails("Could not separate the echoes", bold(echoes=1), header=Header(te=(10,)))
+      _, call, _ = succeeds(frames, header=Header(te=(40, 10, 25)))
+      assert call["echo_times"] == [10, 25, 40] and call["first_voxels"] == [2000, 3000, 1000]
+      times = (40.04, 10.0, 25.0)
+      by_time = edit(frames, meta={"EchoTime": lambda head: str(times[head.contrast])}, contrast=0)
+      _, call, _ = succeeds(by_time, header=Header(te=(10, 25, 40)))
+      assert call["echo_times"] == [10, 25, 40]
+      _, call, _ = succeeds(by_time, header=Header(te=()))
+      assert call["echo_times"] == [10, 25, 40.04]
+      for te in ((), (10, 25), (10, 10, 40), (0, 25, 40), (10, float("nan"), 40)):
+          fails("[Ee]cho times", frames, header=Header(te=te))
+
+      # Packed volumes and streams without repetition counters.
+      packed = pack(frames, SHAPE[2])
+      packed_series, call, _ = succeeds(packed)
+      assert call["shape"] == [*SHAPE, 6] and np.allclose(call["affine"], AFFINE)
+      series, _, _ = succeeds(frames)
+      for ours, theirs in zip(
+          packed_series["OR_MEICARS_BOLD"].heads, series["OR_MEICARS_BOLD"].heads
+      ):
+          assert np.allclose(ours.position, theirs.position)
+          assert np.allclose(ours.field_of_view, theirs.field_of_view)
+      fails("contains duplicate images", packed + edit(packed[:1], meta=again))
+      _, call, _ = succeeds(edit(frames, repetition=0))
+      assert call["shape"] == [*SHAPE, 6]
+      _, call, _ = succeeds(edit(frames, slice=0))
+      assert call["shape"] == [*SHAPE, 6] and np.allclose(call["affine"], AFFINE)
+
+      # Repetition time: time stamps first, then the header in milliseconds.
+      still = {"acquisition_time_stamp": 0}
+      moco = {"moco": True}
+      _, call, _ = succeeds(bold(tr=1.9464), moco, Header(tr=(81.1,)))
+      assert abs(call["tr"] - 1.9464) < 1e-3 and "--moco" in call["arguments"]
+      _, call, _ = succeeds(edit(frames, still), moco, Header(tr=(81.1,)))
+      assert abs(call["tr"] - 0.0811) < 1e-6
+      _, call, _ = succeeds(edit(frames, still), moco, Header(tr=(2000.0,)))
+      assert call["tr"] == 2
+      fails("repetition time, but it is missing", edit(frames, still), moco, Header(tr=()))
+      fails("61 s, over 60 s", edit(frames, still), moco, Header(tr=(61000.0,)))
+      series, call, _ = succeeds(edit(frames, still), {}, Header(tr=()))
+      assert series["OR_MEICARS_BOLD"].meta["MeicaRsTimeOffsetSeconds"] == "unknown"
+
+      # Phantom mode passes an explicit filled mask and keeps motion correction.
+      hollow = []
+      for image in frames:
+          image = copy.deepcopy(image)
+          head = image.getHead()
+          image.data[..., 0] = 0
+          if head.slice == 1:
+              image.data[0, 0, 1:3, 2:4] = 0
+          hollow.append(image)
+      _, call, _ = succeeds(hollow, {"maskmode": "phantom", "moco": True})
+      assert "--moco" in call["arguments"] and "--mask" in call["arguments"]
+      mask = np.array(call["mask"])
+      assert mask.shape == SHAPE and not mask[0].any() and mask[1:].all(), mask
+      blank = edit(frames)
+      for image in blank:
+          image.data[:] = 0
+      fails("no nonzero voxels", blank, {"maskmode": "phantom"})
+      fails("set maskmode=phantom", frames, mode="mask-error")
+
+      # Failures and empty results.
+      fails("code 3: meica: something broke", frames, mode="error")
+      fails("did not write desc-denoised_bold", frames, mode="no-output")
+      scanner = run(frames, {"sendoriginal": False}, mode="error")
+      assert len(scanner.logs) == 1 and not scanner.sent
+      scanner = run([], {})
+      assert "No reconstructed magnitude" in scanner.logs[0] and not scanner.sent
+      series, _, _ = succeeds(
+          frames, {"sendoriginal": False, "sendcomponents": "accepted"}, mode="none-accepted"
+      )
+      assert list(series) == ["OR_MEICARS_BOLD", "OR_MEICARS_T2S"]
+      assert series["OR_MEICARS_BOLD"].meta["MeicaRsAcceptedComponents"] == "0"
+
+      # Component subsets keep their names and values.
+      everything = {"sendmaps": "all", "sendoptcom": True}
+      series, _, _ = succeeds(frames, {**everything, "sendcomponents": "accepted"})
+      ica = series["OR_MEICARS_ACC"]
+      assert [ica.metas[z * SHAPE[2]]["MeicaRsComponentName"] for z in range(2)] == ["ICA_00", "ICA_02"]
+      assert np.allclose(ica.data[0, 0, 0], [0.1, 0.3], atol=5e-4)
+
+      # Large and out-of-range values: BOLD is scaled to its maximum, T2* saturates.
+      series, _, _ = succeeds(frames, {**everything, "sendcomponents": "all"}, mode="saturate")
+      peak = series["OR_MEICARS_BOLD"]
+      assert abs(peak.data.max() - 60000) <= peak.slope and peak.slope > 1
+      assert peak.data.min() == 0 and peak.meta["MeicaRsDisplayClippedVoxels"] == "2"
+      t2star = series["OR_MEICARS_T2S"]
+      assert np.allclose(t2star.data[0, 0, 0], 409.5) and np.allclose(t2star.data[1, 0, 0], 50)
+      assert t2star.meta["MeicaRsDisplayClippedVoxels"] == "1"
+      assert int(t2star.meta["WindowCenter"]) + int(t2star.meta["WindowWidth"]) / 2 <= 410
+      ica = series["OR_MEICARS_ICA"]
+      assert ica.pixels[0, 0, 0, 0] == 4095 and ica.pixels[1, 0, 0, 0] == 1
+      assert ica.meta["MeicaRsDisplayClippedVoxels"] == "2"
+
+      print("OpenRecon scanner edge cases passed")
+      PY
+    expected_output_contains:
+      - "OpenRecon scanner edge cases passed"
+
+  - name: OpenRecon geometry, echo identity and masks
+    description: With the same stand-in, check pixel directions, slice order, one grid and time axis for all echoes, contradictory echo times, midnight, component display, original UIDs, the series length limit and phantom masks.
+    architectures: [x86_64]
+    timeout: 300
+    command: |
+      export OUTPUT_DIR="${output_dir}"
+      export PYTHONPATH="/opt/code/python-ismrmrd-server:${output_dir}"
+      python3 - <<'PY'
+      import base64
+      import json
+      import os
+      import tempfile
+
+      import ismrmrd
+      import numpy as np
+
+      import meica_rs
+      import openrecon_harness as mrd
+      from openrecon_cases import AFFINE, SHAPE, Header, bold, edit, fails, pack, run, succeeds
+
+      frames = bold()
+
+
+      def with_echo(images, echo, **changes):
+          """Edit the images of one echo."""
+          return [
+              edit([image], **changes)[0] if image.getHead().contrast == echo else image
+              for image in images
+          ]
+
+
+      def ras(head, meta, column, row):
+          """World position of a pixel, from the MRD definition of position and directions."""
+          x, y = (
+              np.array(meta.get(name, getattr(head, field)), dtype=float)
+              for name, field in (("ImageRowDir", "read_dir"), ("ImageColumnDir", "phase_dir"))
+          )
+          lps = (
+              np.array(head.position)
+              + (column - (head.matrix_size[0] - 1) / 2) * head.field_of_view[0] / head.matrix_size[0] * x
+              + (row - (head.matrix_size[1] - 1) / 2) * head.field_of_view[1] / head.matrix_size[1] * y
+          )
+          return lps * [-1, -1, 1]
+
+
+      # Pixel directions in the metadata override the acquisition directions in the header.
+      marked = bold()
+      for image in marked:
+          if image.getHead().slice == 0:
+              image.data[0, 0, 3, 1] = 9000
+      marked = edit(marked, read_dir=(1, 0, 0))
+      for meta in (
+          {},
+          {"ImageRowDir": [-1, 0, 0]},
+          {"ImageRowDir": [-1, 0, 0], "ImageColumnDir": [0, 1, 0]},
+          {"ImageRowDir": [0, 1, 0], "ImageColumnDir": [1, 0, 0]},
+          {"ImageRowDir": [-1, 0, 0], "ImageColumnDir": [0, 1, 0], "ImageSliceDir": [0, 0, -1]},
+      ):
+          images = edit(marked, meta=meta)
+          expected = ras(images[0].getHead(), meta, 1, 3)
+          flat = succeeds(images)
+          volumes = edit(pack(images, SHAPE[2])) if "ImageSliceDir" not in meta else None
+          for series, call, _ in [flat] + ([succeeds(volumes)] if volumes else []):
+              found = np.array(call["affine"]) @ [*call["peak"], 1]
+              assert np.allclose(found[:3], expected, atol=1e-4), (meta, found, expected)
+              # The derived image with the landmark is at the same place.
+              output = series["OR_MEICARS_BOLD"]
+              index = next(i for i, image in enumerate(output.images) if image.data.max() == 4095)
+              row, column = np.unravel_index(output.images[index].data[0, 0].argmax(), SHAPE[1::-1])
+              found = ras(output.heads[index], output.metas[index], column, row)
+              assert np.allclose(found, expected, atol=1e-4), (meta, found, expected)
+      # In a packed volume, ImageSliceDir gives the direction of increasing slice index.
+      volumes = edit(pack(marked, SHAPE[2]), meta={"ImageSliceDir": [0, 0, -1]})
+      series, call, _ = succeeds(volumes)
+      assert np.allclose(np.array(call["affine"])[:3, 2], [0, 0, -2.5])
+      output = series["OR_MEICARS_BOLD"]
+      first = next(head for image, head in zip(output.images, output.heads) if image.data.max() == 4095)
+      assert first.slice == 0
+      assert np.allclose(first.position, np.add(volumes[0].getHead().position, (0, 0, 2.5)))
+      for name, value in {
+          "ImageRowDir": ["NaN", 0, 0], "ImageColumnDir": [0, 0, 0], "ImageSliceDir": ["x", 0, 1],
+      }.items():
+          fails(f"{name} is not a direction", edit(frames, meta={name: value}))
+      fails("not perpendicular", edit(frames, meta={"ImageColumnDir": [1, 0, 0]}))
+      print("pixel directions: landmark at the right world position")
+
+      # Slices follow their position, whatever their number.
+      four = mrd.scanner_images(
+          [np.arange(80).reshape(5, 4, 4)[..., None] + np.arange(6) * 100 + 1000 * (e + 1) for e in range(3)],
+          AFFINE, 1.5,
+      )
+      order = (30, 36, 33, 39)
+      interleaved = edit(four, position=lambda head: (*head.position[:2], order[head.slice]))
+      jitter = np.random.default_rng(0)
+      for images in (
+          interleaved,
+          edit(interleaved, slice=0),
+          edit(four, slice=0, position=lambda head: np.add(
+              (*head.position[:2], 30 + 3 * head.slice), jitter.uniform(-0.02, 0.02, 3)
+          )),
+      ):
+          series, call, _ = succeeds(images)
+          slices = [
+              image.data[0, 0, 0, 0] for image in sorted(images[:4], key=lambda i: i.getHead().position[2])
+          ]
+          assert call["slices"] == slices, (call["slices"], slices)
+          assert np.allclose(np.array(call["affine"])[:3, 2], [0, 0, 3], atol=0.02)
+          output = series["OR_MEICARS_BOLD"]
+          source = {
+              (head.repetition, round(head.position[2])): image
+              for image in images if (head := image.getHead()).contrast == 0
+          }
+          for image, head in zip(output.images, output.heads):
+              original = source[head.repetition, round(head.position[2])]
+              assert np.allclose(image.data * output.slope, original.data, atol=output.slope)
+              assert head.position[:] == original.getHead().position[:]
+              assert head.acquisition_time_stamp == original.getHead().acquisition_time_stamp
+      uneven = (30, 36, 33, 40)
+      fails("not evenly spaced", edit(four, position=lambda head: (*head.position[:2], uneven[head.slice])))
+      fails("not evenly spaced", edit(
+          [image for image in four if image.getHead().slice != 1], slice=0
+      ))
+      fails("not evenly spaced", edit(four, position=lambda head: (head.slice, *head.position[1:])))
+      print("slice order: 30, 33, 36, 39 mm from slices numbered 30, 36, 33, 39 mm")
+
+      # Every volume of every echo is on the same grid.
+      moved = lambda x, z: lambda head: np.add(head.position, (x, 0, z))
+      for pattern, changes in {
+          "echo 2 time point 1 is 2.50 mm away": {"position": moved(0, 2.5)},
+          "echo 2 time point 1 is 0.50 mm away": {"position": moved(0.5, 0)},
+          "field of view of image": {"field_of_view": (11, 8, 2.5)},
+          "directions of image": {"slice_dir": (0, 0, -1)},
+      }.items():
+          fails(pattern, with_echo(frames, 1, **changes))
+      fails("echo 1 time point 5 is 0.50 mm away", [
+          edit([image], position=moved(0.5, 0))[0] if image.getHead().repetition == 4 else image
+          for image in frames
+      ])
+      fails("matrix size of image", [
+          image for image in frames if image.getHead().contrast != 1
+      ] + [
+          image for image in mrd.scanner_images([np.ones((4, 4, 3, 6))] * 3, AFFINE, 1.5)
+          if image.getHead().contrast == 1
+      ])
+      fails("same number of slices", [
+          image for image in frames
+          if (image.getHead().contrast, image.getHead().slice) != (1, 2)
+      ])
+
+      # Echoes have the same repetitions.
+      def repetitions(*echoes):
+          images = [image for image in frames if image.getHead().repetition < 3]
+          return edit(images, repetition=lambda head: echoes[head.contrast][head.repetition])
+
+
+      fails("time point 2 has repetition 1 in echo 1, but repetition 2 in echo 2",
+            repetitions((0, 1, 3), (0, 2, 3), (0, 1, 3)))
+      fails("time point 2 has repetition 1 in echo 1, but repetition 0 in echo 2",
+            repetitions((0, 1, 2), (0, 0, 0), (0, 1, 2)))
+      # A repetition that is constant within each echo can still differ between echoes.
+      fails("time point 1 has repetition 1 in echo 1, but repetition 2 in echo 2",
+            edit(frames, repetition=lambda head: head.contrast + 1))
+      fails("echo 1 has 6, but echo 3 has 5", [
+          image for image in frames
+          if (image.getHead().contrast, image.getHead().repetition) != (2, 5)
+      ])
+      succeeds(repetitions(*[(4, 5, 6)] * 3))
+      succeeds(edit(frames, set=lambda head: head.contrast))
+
+
+      def shifted(ticks, **changes):
+          """Move the time stamps of echo 2; one volume takes 600 ticks."""
+          return edit(frames, acquisition_time_stamp=lambda head: (
+              head.acquisition_time_stamp + ticks * (head.contrast == 1)
+          ), **changes)
+
+
+      # Time stamps reveal a shifted echo without repetition counters, and with wrong ones.
+      for changes in ({"repetition": 0}, {}):
+          for ticks, seconds in ((600, r"\+1.5"), (-600, "-1.5"), (300, r"\+0.75")):
+              fails(f"echo 2 time point 1 was acquired {seconds} s from echo 1, .* time of 1.5 s",
+                    shifted(ticks, **changes))
+          succeeds(shifted(24, **changes))  # 60 ms, a later echo of the same excitation
+      succeeds(edit(frames, repetition=0, acquisition_time_stamp=lambda head: (
+          0 if head.contrast == 1 else head.acquisition_time_stamp
+      )))
+
+      # The header does not replace contradictory image echo times.
+      header = Header(te=(12, 28, 44))
+
+
+      def image_times(*times, **meta):
+          return edit(frames, meta={"EchoTime": lambda head: str(times[head.contrast]), **meta})
+
+
+      number = {"EchoNumber": lambda head: str(head.contrast + 1)}
+      for meta in ({}, number):
+          fails(r"must increase .* \[12.0, 12.0, 44.0\]", image_times(12, 12, 44, **meta), header=header)
+          fails(r"must increase", image_times(44, 28, 12, **meta), header=header)
+          fails("images of echo 1 have EchoTime 12, 14 ms", edit(frames, meta={
+              "EchoTime": lambda head: str((12, 28, 44)[head.contrast] + 2 * (head.image_index == 1)),
+              **meta,
+          }), header=header)
+          fails("only some echoes have", [
+              edit([image], meta={"EchoTime": None})[0] if image.getHead().contrast == 2 else image
+              for image in image_times(12, 28, 44, **meta)
+          ], header=header)
+      fails("inconsistent", image_times(12, "nan", 44), header=header)
+      series, call, _ = succeeds(image_times(12.02, 28, 43.9, **number), header=header)
+      assert call["echo_times"] == [12, 28, 44]
+      assert json.loads(series["OR_MEICARS_BOLD"].meta["OpenReconParameters"])["echo_times_ms"] == [12, 28, 44]
+      _, call, _ = succeeds(image_times(12, 28, 44), header=Header(te=(10, 25, 40)))
+      assert call["echo_times"] == [12, 28, 44]
+      _, call, _ = succeeds(edit(frames, meta={
+          "EchoTime": lambda head: str((12, 28, 44)[head.contrast] + 0.001 * (head.slice == 1)),
+      }, contrast=0), header=header)
+      assert call["echo_times"] == [12, 28, 44]
+      # dicom2mrd.py attaches the source header, whose echo time also describes one echo.
+      attached = {"DicomJson": lambda head: base64.b64encode(json.dumps({
+          "00180081": {"vr": "DS", "Value": [(12, 28, 44)[head.contrast]]},
+          "00100020": {"vr": "LO", "Value": ["phantom"]},
+      }).encode()).decode()}
+      series, call, _ = succeeds(edit(frames, meta=attached), header=Header(te=()))
+      assert call["echo_times"] == [12, 28, 44]
+      attached = json.loads(base64.b64decode(series["OR_MEICARS_T2S"].meta["DicomJson"]))
+      assert list(attached) == ["00100020"]
+      print("echo times and repetitions: contradictions rejected")
+
+      # A run across midnight, where the time stamps restart at zero.
+      day = 86400 * mrd.TICKS
+      late = edit(frames, acquisition_time_stamp=lambda head: (
+          day - 2 * 600 + head.repetition * 600 + head.slice
+      ) % day)
+      assert 0 in {image.getHead().acquisition_time_stamp for image in late}
+      series, call, _ = succeeds(late, {"moco": True}, Header(tr=(81.1,)))
+      assert call["tr"] == 1.5
+      assert series["OR_MEICARS_BOLD"].meta["MeicaRsRepetitionTimeSource"] == "acquisition time stamps"
+      series, *_ = succeeds(edit(frames, acquisition_time_stamp=0))
+      assert series["OR_MEICARS_BOLD"].meta["MeicaRsRepetitionTimeSource"] == "MRD header"
+
+      # Component weights around zero are shown as distinct gray levels.
+      series, *_ = succeeds(frames, {"sendcomponents": "all"}, mode="weights")
+      ica = series["OR_MEICARS_ICA"]
+      assert ica.meta["VOILUTFunction"] == "LINEAR_EXACT"
+      assert np.allclose(ica.data[0, 0, 0], [-0.5, 0, 0.25, 0.5])
+      assert np.allclose(ica.gray()[0, 0, 0], [0, 0.5, 0.75, 1])
+
+      # Outputs with reordered axes return to the scanner grid without interpolation.
+      everything = {"sendoriginal": False, "sendmaps": "all", "sendcomponents": "all"}
+      plain, *_ = succeeds(frames, everything)
+      turned, *_ = succeeds(frames, everything, mode="reoriented")
+      assert list(plain) == list(turned)
+      for token in plain:
+          assert np.array_equal(plain[token].pixels, turned[token].pixels), token
+
+      # Originals: the same source UIDs give the same new ones, and missing ones never repeat.
+      def uids(images):
+          metas = [
+              ismrmrd.Meta.deserialize(image.attribute_string)
+              for image in run(images, mode="error").sent[0]
+          ]
+          result = {meta[key] for meta in metas for key in ("SeriesInstanceUID", "SOPInstanceUID")}
+          assert len(result) == len(images) + 3
+          return result
+
+
+      assert uids(frames) == uids(frames)
+      for missing in (("SeriesInstanceUID", "SOPInstanceUID"), ("SeriesInstanceUID",)):
+          # Nothing but the position separates these images.
+          bare = edit(frames, slice=0, image_index=0, measurement_uid=7, meta={
+              "IceMiniHead": None, **dict.fromkeys(missing),
+          })
+          assert not uids(bare) & uids(bare), missing
+      bare = edit(frames, slice=0, image_index=0, meta={"IceMiniHead": None, "SOPInstanceUID": None})
+      assert uids(bare) == uids(bare)
+      print("original UIDs: repeatable with source UIDs, unique without")
+
+      # image_index is uint16, so a longer series is refused before meica starts.
+      long = pack(mrd.scanner_images([np.ones((2, 2, 2, 6)) * (e + 1) for e in range(3)], AFFINE, 1.5), 2)
+      for index, image in enumerate(long):
+          head = image.getHead()
+          head.matrix_size[2] = 11000
+          head.field_of_view[2] = 11000
+          image = ismrmrd.Image.from_array(np.ones((1, 11000, 2, 2), np.uint16), transpose=False)
+          image.setHead(head)
+          image.attribute_string = long[index].attribute_string
+          long[index] = image
+      fails("66000 images .11000 slices x 6 volumes.*65535", long)
+      assert not os.path.exists(f"{os.environ['OUTPUT_DIR']}/fake-call.json")
+      with tempfile.TemporaryDirectory() as folder:
+          inputs = meica_rs.write_inputs(
+              [meica_rs.Frame(image) for image in long], Header(), meica_rs.Path(folder),
+              meica_rs._settings({"moco": False, "dummyscans": 1}),
+          )
+      assert inputs.timepoints == 6
+
+      # Phantom masks. The background is Rician noise, as in magnitude images.
+      x, y, z = np.meshgrid(*(np.arange(n) - (n - 1) / 2 for n in (48, 48, 24)), indexing="ij")
+      radius = np.sqrt(x**2 + y**2 + (1.5 * z) ** 2)
+      dim = np.hypot(x - 5, y) < 4
+      box = (abs(x) < 23) & (abs(y) < 23) & (abs(z) < 11)
+      tubes = (np.hypot(x - 12, y) < 4) | (np.hypot(x + 12, y) < 3)
+      noise = np.random.default_rng(2)
+      for name, phantom, scale in (
+          ("sphere", radius < 15, 1 + 0.3 * x / 24), ("small sphere", radius < 6, 1),
+          ("box over 80% of the image", box, 1), ("two tubes", tubes, 1),
+          ("uniform box", box & ~dim, 1),
+      ):
+          signal = 1000 * scale * phantom * np.where(dim, 0.3, 1)
+          for sigma in (0, 5, 15):
+              real, imaginary = noise.normal(0, sigma, (2, 40, *x.shape))
+              mask = meica_rs._phantom_mask(np.hypot(signal + real, imaginary).mean(axis=0)) > 0
+              kept, leaked = mask[phantom].mean(), mask[~phantom].mean()
+              assert kept > 0.999 and leaked < 0.001, (name, sigma, kept, leaked)
+      # A weak signal: the noise background has a mean of 6, the phantom of 30.
+      large = np.abs(x) < 23
+      for name, phantom in (("sphere", radius < 15), ("small sphere", radius < 6), ("large", large)):
+          real, imaginary = noise.normal(0, 5, (2, 40, *x.shape))
+          mean = np.hypot(30.0 * phantom + real, imaginary).mean(axis=0)
+          mask = meica_rs._phantom_mask(mean) > 0
+          kept, leaked = mask[phantom].mean(), mask[~phantom].mean()
+          print(f"weak {name}: background to {mean[~phantom].max():.1f}, phantom from "
+                f"{mean[phantom].min():.1f}, kept {kept:.4f}, leaked {leaked:.4f}")
+          assert kept > 0.999 and leaked < 0.001, (name, kept, leaked)
+      # Without background, uneven brightness is not mistaken for it.
+      for scale in (1, 1 + 0.4 * x / 24):
+          real, imaginary = noise.normal(0, 5, (2, 40, *x.shape))
+          assert meica_rs._phantom_mask(np.hypot(30 * scale + real, imaginary).mean(axis=0)).all()
+      full = np.full((9, 8, 7), 500.0)
+      assert meica_rs._phantom_mask(full).all()
+      assert meica_rs._phantom_mask(full + noise.normal(0, 5, full.shape)).all()
+      speckled = np.zeros((9, 8, 7))
+      speckled[1:4, 1:4, 1:4], speckled[7, 6, 5] = 100, 100
+      assert meica_rs._phantom_mask(speckled).sum() == 27
+      print("phantom masks keep the phantom and drop the background")
+      print("OpenRecon consistency checks passed")
+      PY
+    expected_output_contains:
+      - "landmark at the right world position"
+      - "OpenRecon consistency checks passed"
+
+  - name: OpenRecon round trip matches meica without motion correction
+    description: Send the motor example to the server with every output enabled, and compare the decoded pixels with the direct meica run.
+    architectures: [x86_64]
+    depends_on: default tree reproduces tedana on the motor example
+    command: |
+      export OUTPUT_DIR="${output_dir}"
+      export PYTHONPATH="/opt/code/python-ismrmrd-server:${output_dir}"
+      python3 - "${echo1}" "${echo2}" "${echo3}" <<'PY'
+      import csv
+      import os
+      import sys
+
+      import nibabel as nib
+      import numpy as np
+
+      import openrecon_harness as mrd
+
+      out = os.environ["OUTPUT_DIR"]
+      volumes, affine, tr = mrd.load_echoes(sys.argv[1:])
+      images = mrd.scanner_images(volumes, affine, tr)
+      xml = mrd.header_xml([15.2, 35.32, 55.42], 1000 * tr)
+      with mrd.server(f"{out}/openrecon-plain.log") as port:
+          replies, texts = mrd.reconstruct(port, images, xml, {
+              "moco": False, "sendoptcom": True, "sendmaps": "all", "sendcomponents": "all",
+          })
+      assert not texts, texts
+      assert len(mrd.check_originals(replies, images)) == 3
+      series = mrd.derived(replies[len(images):])
+      assert list(series) == [
+          "OR_MEICARS_BOLD", "OR_MEICARS_OPTCM", "OR_MEICARS_T2S",
+          "OR_MEICARS_S0", "OR_MEICARS_MASK", "OR_MEICARS_ICA",
+      ], list(series)
+
+
+      def cli(name):
+          return nib.load(f"{out}/out/{name}.nii.gz").get_fdata()
+
+
+      bold = series["OR_MEICARS_BOLD"].check("MEICARS denoised BOLD")
+      optcom = series["OR_MEICARS_OPTCM"].check("MEICARS optcom BOLD")
+      top = bold.slope * 4095
+      bold.matches(cli("desc-denoised_bold"), 0, top)
+      optcom.matches(cli("desc-optcom_bold"), 0, top)
+      assert bold.slope == optcom.slope and bold.volumes == optcom.volumes == 100
+      assert optcom.pixels.max() == 4095
+      for item in (bold, optcom):
+          mrd.check_time_axis(item, images, 0)
+
+      t2star = series["OR_MEICARS_T2S"].check("MEICARS T2* map")
+      assert t2star.slope == 0.1
+      assert t2star.meta["MeicaRsUnits"] == "ms"
+      t2star.matches(cli("T2starmap") * 1000, 0, 409.5)
+      low = int(t2star.meta["WindowCenter"]) - int(t2star.meta["WindowWidth"]) / 2
+      assert abs(low) <= 1 and int(t2star.meta["WindowWidth"]) <= 409
+      s0 = series["OR_MEICARS_S0"].check("MEICARS S0 map")
+      s0.matches(cli("S0map"), 0, s0.slope * 4095)
+      mask = series["OR_MEICARS_MASK"].check("MEICARS good echo count")
+      assert (mask.slope, mask.intercept) == (1, 0)
+      assert np.array_equal(mask.data, cli("desc-adaptiveGoodSignal_mask")[..., None])
+      assert set(np.unique(mask.pixels)) == {0, 1, 2, 3}
+
+      ica = series["OR_MEICARS_ICA"].check("MEICARS ICA all")
+      assert ica.slope == 0.001 and ica.pixels.min() >= 1 and ica.data.min() < 0 < ica.data.max()
+      assert (ica.meta["WindowCenter"], ica.meta["WindowWidth"]) == ("0", "1")
+      assert ica.meta["PixelPaddingValue"] == "0"
+      gray = ica.gray()
+      for weight, level in ((-0.5, 0), (0, 0.5), (0.5, 1)):
+          shown = gray[np.abs(ica.data - weight) < 0.0005]
+          assert shown.size and np.allclose(shown, level, atol=1e-3), (weight, shown)
+      assert all(np.ptp(gray[..., index]) > 0.1 for index in range(ica.volumes))
+      ica.matches(cli("desc-ICA_stat-z_components"), -2.047, 2.047)
+      with open(f"{out}/out/desc-tedana_metrics.tsv", newline="") as stream:
+          expected = [
+              (row["Component"], row["classification"])
+              for row in csv.DictReader(stream, delimiter="\t")
+          ]
+      assert len(expected) == ica.volumes == 13
+      for head, meta in zip(ica.heads, ica.metas):
+          assert expected[head.repetition] == (
+              meta["MeicaRsComponentName"], meta["MeicaRsComponentClassification"]
+          )
+      for item in series.values():
+          for key, value in {
+              "MeicaRsInputTimepoints": "100", "MeicaRsDummyScans": "0",
+              "MeicaRsOutputTimepoints": "100", "MeicaRsTimeOffsetSeconds": "0",
+              "MeicaRsAcceptedComponents": "7", "MeicaRsRejectedComponents": "6",
+          }.items():
+              assert item.meta[key] == value, (item.token, key, item.meta[key])
+      print("plain round trip matches the direct meica run: accepted=7 rejected=6")
+      PY
+    expected_output_contains:
+      - "accepted=7 rejected=6"
+
+  - name: OpenRecon round trip with motion correction
+    description: Send the motor example with moco and the motion_aroma tree. Check the detected dummy scan, time stamps, motion rejections, and the optimal combination against the direct meica --moco run.
+    architectures: [x86_64]
+    depends_on: moco masks with mindgrab and corrects motion with niimath
+    command: |
+      export OUTPUT_DIR="${output_dir}"
+      export PYTHONPATH="/opt/code/python-ismrmrd-server:${output_dir}"
+      python3 - "${echo1}" "${echo2}" "${echo3}" <<'PY'
+      import json
+      import os
+      from pathlib import Path
+      import sys
+
+      import nibabel as nib
+      import numpy as np
+
+      import openrecon_harness as mrd
+
+      out = os.environ["OUTPUT_DIR"]
+      volumes, affine, tr = mrd.load_echoes(sys.argv[1:])
+      images = mrd.scanner_images(volumes, affine, tr)
+      # The header holds a wrong TR, as for 3D EPI, so the time stamps must win.
+      xml = mrd.header_xml([15.2, 35.32, 55.42], 81.1)
+      with mrd.server(f"{out}/openrecon-moco.log") as port:
+          replies, texts = mrd.reconstruct(port, images, xml, {
+              "moco": True, "tree": "motion_aroma", "sendoptcom": True, "sendmaps": "all",
+              "sendcomponents": "accepted",
+          })
+      log = Path(f"{out}/openrecon-moco.log").read_text()
+      assert not texts, (texts, log[-3000:])
+      assert len(mrd.check_originals(replies, images)) == 3
+      series = mrd.derived(replies[len(images):])
+      assert list(series) == [
+          "OR_MEICARS_BOLD", "OR_MEICARS_OPTCM", "OR_MEICARS_T2S",
+          "OR_MEICARS_S0", "OR_MEICARS_MASK", "OR_MEICARS_ACC",
+      ], list(series)
+      bold = series["OR_MEICARS_BOLD"].check("MEICARS denoised BOLD")
+      optcom = series["OR_MEICARS_OPTCM"].check("MEICARS optcom BOLD")
+      for item in (bold, optcom):
+          assert sorted({head.repetition for head in item.heads}) == list(range(99))
+          mrd.check_time_axis(item, images, 1)
+      assert bold.heads[0].acquisition_time_stamp == mrd.FIRST_STAMP + round(tr * mrd.TICKS)
+
+      # The optimal combination does not depend on the tree, so compare it with the direct
+      # `meica --moco` run on the source NIfTI files. MRD stores positions as float32, which can
+      # move MindGrab's mask edge by a few voxels. That shifts tedana's signal threshold, so a
+      # few voxels combine a different number of echoes. All others must match exactly.
+      def cli(name):
+          return nib.load(f"{out}/moco/{name}.nii.gz").get_fdata()
+
+
+      same = series["OR_MEICARS_MASK"].data[..., 0] == cli("desc-adaptiveGoodSignal_mask")
+      error = np.abs(optcom.data - cli("desc-optcom_bold")).max(axis=3) / optcom.slope
+      print(f"good echo count differs from the direct run in {(~same).sum()} of {same.size} voxels; "
+            f"elsewhere the largest optcom error is {error[same].max():.3f} slope")
+      assert (~same).sum() <= 0.01 * same.size and error[same].max() <= 0.501
+
+      meta = bold.meta
+      accepted, rejected = (
+          int(meta[f"MeicaRs{name}Components"]) for name in ("Accepted", "Rejected")
+      )
+      assert rejected > 0 and not np.array_equal(bold.pixels, optcom.pixels)
+      change = np.abs(bold.data - optcom.data).max() / bold.slope
+      assert change > 10, change
+      assert series["OR_MEICARS_ACC"].check("MEICARS ICA accepted").volumes == accepted
+      assert {m["MeicaRsComponentClassification"] for m in series["OR_MEICARS_ACC"].metas} == {
+          "accepted"
+      }
+      for item in series.values():
+          for key, value in {
+              "MeicaRsInputTimepoints": "100", "MeicaRsDummyScans": "1",
+              "MeicaRsOutputTimepoints": "99", "MeicaRsTimeOffsetSeconds": "2",
+              "OpenReconSoftware": "ME-ICA RS",
+              "OpenReconSoftwareVersion": os.environ["OPENRECON_SOFTWARE_VERSION"],
+              "OpenReconContainerVersion": os.environ["OPENRECON_CONTAINER_VERSION"],
+          }.items():
+              assert item.meta[key] == value, (item.token, key, item.meta[key])
+      parameters = json.loads(meta["OpenReconParameters"])
+      assert parameters["tree"] == "motion_aroma" and parameters["moco"] is True
+      assert parameters["repetition_time_s"] == tr
+      assert parameters["repetition_time_source"] == "acquisition time stamps"
+      assert parameters["echo_times_ms"] == [15.2, 35.32, 55.42]
+      assert meta["MeicaRsRepetitionTimeSource"] == "acquisition time stamps"
+      assert "Motion confounds for 100 volumes" in log
+      print(f"moco round trip: 99 volumes, accepted={accepted} rejected={rejected}, "
+            f"largest denoising change {change:.0f} pixels")
+      PY
+    expected_output_contains:
+      - "moco round trip: 99 volumes"
+
+  - name: OpenRecon removes requested dummy scans
+    description: Drop three volumes without motion correction and check the volume count and time stamps.
+    architectures: [x86_64]
+    command: |
+      export OUTPUT_DIR="${output_dir}"
+      export PYTHONPATH="/opt/code/python-ismrmrd-server:${output_dir}"
+      python3 - "${echo1}" "${echo2}" "${echo3}" <<'PY'
+      import os
+      import sys
+
+      import openrecon_harness as mrd
+
+      out = os.environ["OUTPUT_DIR"]
+      volumes, affine, tr = mrd.load_echoes(sys.argv[1:])
+      images = mrd.scanner_images(volumes, affine, tr)
+      xml = mrd.header_xml([15.2, 35.32, 55.42], 1000 * tr)
+      with mrd.server(f"{out}/openrecon-dummy.log") as port:
+          # Scanners can send every value as text.
+          replies, texts = mrd.reconstruct(port, images, xml, {
+              "sendoriginal": "false", "moco": "false", "dummyscans": "3",
+          })
+      assert not texts, texts
+      series = mrd.derived(replies)
+      assert list(series) == ["OR_MEICARS_BOLD", "OR_MEICARS_T2S"], list(series)
+      bold, t2star = series["OR_MEICARS_BOLD"], series["OR_MEICARS_T2S"]
+      assert len(replies) == (97 + 1) * 46
+      assert sorted({head.repetition for head in bold.heads}) == list(range(97))
+      assert bold.pixels.shape == (51, 68, 46, 97) and t2star.volumes == 1
+      mrd.check_time_axis(bold, images, 3)
+      mrd.check_time_axis(t2star, images, 3)
+      assert bold.meta["MeicaRsDummyScans"] == "3"
+      assert bold.meta["MeicaRsTimeOffsetSeconds"] == "6"
+      print("dummy scans: 97 volumes of 46 slices, offset 6 s")
+      PY
+    expected_output_contains:
+      - "97 volumes of 46 slices, offset 6 s"
+
+  - name: OpenRecon phantom mask with motion correction
+    description: Process a synthetic sphere in Rician background noise with maskmode=phantom. Check that the phantom is kept, the background is dropped and T2* is recovered.
+    architectures: [x86_64]
+    command: |
+      export OUTPUT_DIR="${output_dir}"
+      export PYTHONPATH="/opt/code/python-ismrmrd-server:${output_dir}"
+      python3 "${output_dir}/openrecon_phantom.py" phantom
+    expected_output_contains:
+      - "phantom mask: 100.0% of 7568 phantom voxels and 0.00%"
+      - "T2* 50"
+
+  - name: OpenRecon automatic mask on a phantom through client.py
+    description: Send the sphere from an MRD file with the server's client.py, with the automatic mask and no motion correction.
+    architectures: [x86_64]
+    command: |
+      export OUTPUT_DIR="${output_dir}"
+      export PYTHONPATH="/opt/code/python-ismrmrd-server:${output_dir}"
+      python3 "${output_dir}/openrecon_phantom.py" auto
+    expected_output_contains:
+      - "auto mask:"

@@ -21,6 +21,10 @@ variables:
   mindgrab_version: 0.1.20261008
   mindgrab_sha256: bb03c3bcf20975fd5cb0741d44c4f93f844b45a8822c8b312679258509f1bf3c
   webapps_commit: 5b5ff35a0acb58680f9a0a1787a986872c663ee8
+  openrecon_ismrmrd_version: "1.15.0"
+  openrecon_siemens_commit: 055eefc09dfa77fbf11fff85979dea9ef2879ba5
+  openrecon_python_tools_commit: 17fe6fbf1bb645112e2ad0023eb4f42afb36421e
+  openrecon_server_commit: 33362f2139701fbf5ea855808a325eb59b7db2ae
 
 auto_update:
   method: sources
@@ -85,6 +89,36 @@ auto_update:
       url: https://nodejs.org/dist/v{{ context.node_version }}/node-v{{ context.node_version }}-linux-arm64.tar.xz
       target:
         variable: node_aarch64_sha256
+    - id: openrecon_ismrmrd
+      dependency: true
+      method: github_release
+      repo: ismrmrd/ismrmrd
+      target:
+        variable: openrecon_ismrmrd_version
+        value: version
+    - id: openrecon_siemens
+      dependency: true
+      method: github_commit
+      repo: ismrmrd/siemens_to_ismrmrd
+      ref: HEAD
+      target:
+        variable: openrecon_siemens_commit
+    - id: openrecon_python_tools
+      dependency: true
+      method: github_commit
+      repo: ismrmrd/ismrmrd-python-tools
+      ref: HEAD
+      target:
+        variable: openrecon_python_tools_commit
+    - id: openrecon_server
+      dependency: true
+      method: github_commit
+      repo: astewartau/python-ismrmrd-server
+      ref: fix/ismrmrd-compatibility
+      target:
+        variable: openrecon_server_commit
+  local:
+    - macros/openrecon
 
 build:
   kind: neurodocker
@@ -130,6 +164,38 @@ build:
         - apt-get purge -y -q --auto-remove build-essential zlib1g-dev xz-utils
         - rm -rf /var/lib/apt/lists/*
 
+    # OpenRecon runs on x86_64 scanner hosts, so the aarch64 image has the
+    # command line tools only. These steps follow the purge above because
+    # libhdf5-dev needs the zlib1g-dev it removes.
+    - variables:
+        openrecon_ubuntu_version: "24.04"
+
+    - condition: arch == "x86_64"
+      install:
+        - ca-certificates
+        - python3-pip
+        - python-is-python3
+
+    - condition: arch == "x86_64"
+      include: macros/openrecon/neurodocker.yaml
+
+    - condition: arch == "x86_64"
+      environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.upstream_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+
+    - condition: arch == "x86_64"
+      run:
+        - install -m 0644 {{ get_file("meica_rs.py") }} /opt/code/python-ismrmrd-server/meica_rs.py
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - install -m 0755 {{ get_file("openrecon-meica-rs") }} /opt/meica-rs/bin/openrecon-meica-rs
+        - mkdir -p /tmp/share/meica_rs_openrecon
+        - chmod 1777 /tmp/share /tmp/share/meica_rs_openrecon
+
+    - condition: arch == "x86_64"
+      workdir: /
+
 deploy:
   path:
     - /opt/meica-rs/bin
@@ -170,6 +236,14 @@ files:
     url: https://static.rust-lang.org/rustup/archive/{{ context.rustup_version }}/aarch64-unknown-linux-gnu/rustup-init
     sha256: 15f6e4ce9f583b929c996c91562bad6d4454f3281de858b02cdfdef615fac433
     executable: true
+  - name: meica_rs.py
+    filename: meica_rs.py
+  - name: openrecon-meica-rs
+    filename: openrecon-meica-rs
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
 
 domains:
   - neuroimaging
@@ -194,16 +268,17 @@ readme: |-
   Python nor Matlab, and its results match tedana's to floating-point rounding with identical
   component classifications.
 
-  This container is distinct from the `meica` container, which packages the original ME-ICA v3
+  This container is distinct from the `meica` container, which packages the original ME-ICA v4
   (`meica.py`) by Kundu et al.
 
-  The container provides three programs in /opt/meica-rs/bin:
+  The container provides these programs in /opt/meica-rs/bin:
   - `meica`: the ME-ICA command line tool (source commit {{ context.meica_rs_commit }})
   - `niimath` {{ context.niimath_version }}: used by `meica --moco` for motion correction
   - `brainchop-mindgrab`: used by `meica --moco` to mask the BOLD reference. It is the
     `@brainchop/mindgrab` {{ context.mindgrab_version }} CPU WebAssembly build, run by Node.js
     {{ context.node_version }} through the neurodesk/webapps node-drivers command line. A run
     takes about 40 s on 8 cores and about 2.4 GB of memory.
+  - `openrecon-meica-rs` (x86_64 only): the Siemens OpenRecon server described below
 
   Usage:
 
@@ -238,6 +313,13 @@ readme: |-
   ```
   meica -d $E -e 15.2 35.32 55.42 --moco --out-dir out_moco
   ```
+
+  OpenRecon (x86_64 only): the container also runs as a Siemens OpenRecon image
+  reconstruction. `openrecon-meica-rs` starts the MRD server on port 9002 with the `meica_rs`
+  configuration. It takes reconstructed multi-echo magnitude images and returns the denoised
+  BOLD series, and optionally the optimal combination, T2*, S0 and good echo count maps, and
+  ICA component maps. OpenReconREADME.md in /opt/code/python-ismrmrd-server describes the
+  scanner parameters and outputs. Research use only.
 
   More documentation can be found here: https://github.com/niivue/meica-rs
 

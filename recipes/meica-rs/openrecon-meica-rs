@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Apptainer passes the host's Python settings into the container. PYTHONSAFEPATH stops
+# main.py from finding the modules next to it, and a host PYTHONPATH can replace the
+# container's packages.
+export PYTHONPATH=/opt/code/python-ismrmrd-server
+exec python3 "$PYTHONPATH/main.py" --defaultConfig meica_rs "$@"
