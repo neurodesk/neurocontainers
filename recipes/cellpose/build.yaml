@@ -33,6 +33,7 @@ auto_update:
       package: cellpose
       target:
         variable: cellpose_version
+        fulltest_variable: cellpose_version
     - id: torch
       dependency: true
       method: webpage

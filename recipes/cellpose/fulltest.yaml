@@ -1,5 +1,6 @@
 name: cellpose
 version: "4.3.0"
+cellpose_version: "4.3"
 torch_version: "2.14.1"
 torchvision_version: "0.29.1"
 
@@ -15,7 +16,7 @@ tests:
   - name: cellpose reports packaged version without HOME
     description: Verify cellpose CLI reports the packaged version when HOME is unset.
     command: env -u HOME cellpose --version
-    expected_output_contains: "${version}"
+    expected_output_contains: "${cellpose_version}"
 
   - name: cellpose CLI help includes 3D Zstack option
     description: Verify cellpose CLI prints usage help including --Zstack.
@@ -50,10 +51,10 @@ tests:
       import pyqtgraph
       from PyQt6.QtWidgets import QApplication
 
-      assert version("cellpose") == "${version}", version("cellpose")
+      assert version("cellpose") == "${cellpose_version}", version("cellpose")
       assert version("torch").split("+")[0] == "${torch_version}", version("torch")
       assert version("torchvision").split("+")[0] == "${torchvision_version}", version("torchvision")
       app = QApplication.instance() or QApplication([])
       print("CELLPOSE_IMPORTS_OK=" + version("cellpose"))
       PY
-    expected_output_contains: "CELLPOSE_IMPORTS_OK=${version}"
+    expected_output_contains: "CELLPOSE_IMPORTS_OK=${cellpose_version}"
