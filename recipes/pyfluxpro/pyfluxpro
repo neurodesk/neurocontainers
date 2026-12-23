@@ -1,0 +1,39 @@
+#!/bin/bash
+# PyFluxPro expects its own files and its log and plot folders in the current
+# directory, so run it from a user-owned work folder that links to the install.
+set -euo pipefail
+
+app=/opt/pyfluxpro/app
+usage="Usage: pyfluxpro                          start the graphical interface
+       pyfluxpro batch <control_file>     run a batch control file without a display
+Log files and default plots go to \$PYFLUXPRO_HOME (default: ~/pyfluxpro-work)."
+
+mode="${1:-gui}"
+case "$mode" in
+  gui) ;;
+  batch)
+    [ "$#" -eq 2 ] || { echo "$usage" >&2; exit 2; }
+    [ -f "$2" ] || { echo "Batch control file not found: $2" >&2; exit 1; }
+    control_file="$(realpath "$2")"
+    ;;
+  -h|--help) echo "$usage"; exit 0 ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
+
+work="${PYFLUXPRO_HOME:-$HOME/pyfluxpro-work}"
+mkdir -p "$work/logfiles" "$work/plots"
+cd "$work"
+for item in controlfiles scripts solo mpt mds; do
+  if [ -e "$item" ] && [ ! -L "$item" ]; then
+    echo "$work/$item is not a link made by this launcher. Set PYFLUXPRO_HOME to an empty folder." >&2
+    exit 1
+  fi
+  ln -sfn "$app/$item" "$item"
+done
+
+unset PYTHONHOME PYTHONPATH QT_PLUGIN_PATH
+if [ "$mode" = gui ]; then
+  exec /opt/pyfluxpro/env/bin/python "$app/PyFluxPro.py"
+fi
+export MPLBACKEND=agg QT_QPA_PLATFORM=offscreen
+exec /opt/pyfluxpro/env/bin/python "$app/batch.py" "$control_file"

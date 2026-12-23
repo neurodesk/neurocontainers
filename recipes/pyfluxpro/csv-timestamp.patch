@@ -1,0 +1,22 @@
+diff --git a/scripts/pfp_io.py b/scripts/pfp_io.py
+index ae51322..039257c 100644
+--- a/scripts/pfp_io.py
++++ b/scripts/pfp_io.py
+@@ -732,10 +732,13 @@ def ReadCSVFile(l1_info):
+         # try and automatically find a timestamp
+         else:
+             # otherwise, try and automatically detect the datetime column
+-            df = df.apply(lambda col: pandas.to_datetime(col, dayfirst=True, errors='ignore')
+-                          if col.dtypes == object
+-                          else col,
+-                          axis=0)
++            for label in df.select_dtypes(include=["object", "string"]).columns:
++                for style in ({"format": "ISO8601"}, {"dayfirst": True}):
++                    try:
++                        df[label] = pandas.to_datetime(df[label], **style)
++                        break
++                    except (TypeError, ValueError):
++                        pass
+         # check that we found a datetime column
+         timestamps = list(df.select_dtypes(include=['datetime64']))
+         if len(timestamps) < 1:

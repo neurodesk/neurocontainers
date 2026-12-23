@@ -1,0 +1,120 @@
+name: pyfluxpro
+version: 3.4.24
+upstream_version: "3.4.24"
+
+test_data:
+  output_dir: test_output
+
+setup:
+  script: |
+    set -e
+    mkdir -p ${output_dir}
+
+tests:
+  - name: installed release matches the recipe
+    command: grep '^version_number' /opt/pyfluxpro/app/scripts/cfg.py
+    expected_output_contains: '"V${upstream_version}"'
+
+  - name: batch run from CSV to gap-filled fluxes
+    description: >-
+      Process a synthetic year of tower data through levels 1 and 2, the MPT u*
+      threshold, and level 5 gap filling with MDS and with SOLO. The commands run
+      from the read-only image and write only to the test folder.
+    timeout: 600
+    command: |
+      set -euo pipefail
+      test ! -w /opt/pyfluxpro/app
+      export HOME="$(realpath ${output_dir})/home"
+      mkdir -p "$HOME"
+      pyfluxpro-example ${output_dir}/example
+      cd ${output_dir}
+      pyfluxpro batch example/batch.txt > batch.log 2>&1 || { tail -60 batch.log; exit 1; }
+      if grep 'Error occurred' batch.log; then tail -60 batch.log; exit 1; fi
+      grep 'Finished batch processing' batch.log
+      ls "$HOME"/pyfluxpro-work/logfiles/*.log
+    expected_output_contains: "Finished batch processing"
+
+  - name: level 2 removes spikes and MPT finds the u* threshold
+    description: The input has 5000 W/m2 spikes, and CO2 flux falls off below u* = 0.2 m/s.
+    command: |
+      set -e
+      cd ${output_dir}/example
+      /opt/pyfluxpro/env/bin/python - <<'PY'
+      import netCDF4
+      import numpy
+      import openpyxl
+
+      with netCDF4.Dataset("Example_L1.nc") as l1, netCDF4.Dataset("Example_L2.nc") as l2:
+          assert l2.processing_level == "L2", l2.processing_level
+          assert len(l2.dimensions["time"]) == 17520
+          assert numpy.ma.max(l1["Fe"][:]) == 5000
+          assert numpy.ma.max(l2["Fe"][:]) < 800
+      sheet = openpyxl.load_workbook("Example_L2_MPT.xlsx")["Annual"]
+      year, threshold = sheet["A2"].value, sheet["B2"].value
+      print("MPT", year, threshold)
+      assert year == 2023 and 0.15 < threshold < 0.32
+      print("level 2 and MPT ok")
+      PY
+    expected_output_contains: "level 2 and MPT ok"
+
+  - name: MDS and SOLO fill the gaps with realistic values
+    description: Every gap must be filled, and filled latent heat must follow the known radiation response.
+    command: |
+      set -e
+      cd ${output_dir}/example
+      /opt/pyfluxpro/env/bin/python - <<'PY'
+      import netCDF4
+      import numpy
+
+      def values(dataset, label):
+          data = numpy.ma.filled(dataset[label][:].astype(float), numpy.nan).ravel()
+          return numpy.where(data < -9990, numpy.nan, data)
+
+      with netCDF4.Dataset("Example_L2.nc") as l2:
+          fsd = values(l2, "Fsd")
+          before = {label: numpy.isnan(values(l2, label)) for label in ("Fco2", "Fe", "Fh")}
+      for method in ("MDS", "SOLO"):
+          with netCDF4.Dataset(f"Example_L5_{method}.nc") as l5:
+              for label, gaps in before.items():
+                  assert gaps.sum() > 1500
+                  assert not numpy.isnan(values(l5, label)).any(), (method, label)
+              filled = values(l5, "Fe")[before["Fe"]]
+          r = numpy.corrcoef(filled, 0.35 * fsd[before["Fe"]])[0, 1]
+          print(method, "correlation with truth", round(r, 4))
+          assert r > 0.98
+      print("gap filling ok")
+      PY
+      ls plots/L5/*.png plots/fingerprints/*.png
+    expected_output_contains: "gap filling ok"
+
+  - name: main window opens
+    description: Start the interface on a virtual display and capture its window.
+    timeout: 180
+    command: |
+      set -euo pipefail
+      export HOME="$(realpath ${output_dir})/home"
+      mkdir -p "$HOME"
+      cd ${output_dir}
+      cat > gui.sh <<'EOF'
+      set -eu
+      pyfluxpro > gui.log 2>&1 &
+      pid=$!
+      trap 'kill $pid 2>/dev/null || true' EXIT
+      for _ in $(seq 1 90); do
+        kill -0 $pid
+        if xwininfo -root -tree | grep -i 'PyFluxPro V${upstream_version}'; then
+          sleep 4
+          import -window root gui.png
+          exit 0
+        fi
+        sleep 1
+      done
+      xwininfo -root -tree
+      exit 1
+      EOF
+      xvfb-run -a -s "-screen 0 1280x900x24" bash gui.sh || { cat gui.log; exit 1; }
+      colours="$(identify -format '%k' gui.png)"
+      echo "screenshot colours: $colours"
+      [ "$colours" -gt 20 ]
+      echo "main window ok"
+    expected_output_contains: "main window ok"
