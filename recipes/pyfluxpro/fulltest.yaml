@@ -159,8 +159,10 @@ tests:
       PY
     expected_output_contains: "still running"
 
-  - name: main window opens
-    description: Start the interface on a virtual display and capture its window.
+  - name: main window opens, and opens again after it was closed
+    description: >-
+      Start the interface on a virtual display, capture its window, open a second
+      one, close both and start once more.
     timeout: 180
     command: |
       set -euo pipefail
@@ -169,20 +171,28 @@ tests:
       cd ${output_dir}
       cat > gui.sh <<'EOF'
       set -eu
+      trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+      wait_for_windows() {
+        for _ in $(seq 1 60); do
+          [ "$(xwininfo -root -tree | grep -c '"PyFluxPro V${upstream_version}')" -ne "$1" ] || return 0
+          sleep 1
+        done
+        echo "expected $1 windows"
+        xwininfo -root -tree
+        exit 1
+      }
       pyfluxpro > gui.log 2>&1 &
-      pid=$!
-      trap 'kill $pid 2>/dev/null || true' EXIT
-      for _ in $(seq 1 90); do
-        kill -0 $pid
-        if xwininfo -root -tree | grep -i 'PyFluxPro V${upstream_version}'; then
-          sleep 4
-          import -window root gui.png
-          exit 0
-        fi
-        sleep 1
-      done
-      xwininfo -root -tree
-      exit 1
+      first=$!
+      wait_for_windows 1
+      sleep 4
+      import -window root gui.png
+      pyfluxpro >> gui.log 2>&1 &
+      second=$!
+      wait_for_windows 2
+      kill $first $second
+      wait_for_windows 0
+      pyfluxpro >> gui.log 2>&1 &
+      wait_for_windows 1
       EOF
       xvfb-run -a -s "-screen 0 1280x900x24" bash gui.sh || { cat gui.log; exit 1; }
       colours="$(identify -format '%k' gui.png)"
