@@ -909,7 +909,9 @@ def test_pet_and_preclinical_categories_are_accepted(category):
     assert validated.categories == [category]
 
 
-@pytest.mark.parametrize("category", ["digital pathology", "optical imaging"])
+@pytest.mark.parametrize(
+    "category", ["digital pathology", "optical imaging", "geospatial", "climate data"]
+)
 def test_dermatology_and_optical_categories_are_accepted(category):
     recipe = {
         "name": "demo-derm",
