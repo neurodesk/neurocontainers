@@ -1,5 +1,5 @@
 name: nextflow
-version: "26.10.8"
+version: "26.10.9"
 
 copyright:
   - license: Apache-2.0
@@ -10,7 +10,7 @@ architectures:
   - aarch64
 
 variables:
-  upstream_version: "26.10.8"
+  upstream_version: "26.10.9"
 
 auto_update:
   method: sources
@@ -44,8 +44,8 @@ structured_readme:
 
 files:
   - name: nextflow_dist
-    url: "https://github.com/nextflow-io/nextflow/releases/download/v26.10.8/nextflow-26.10.8-dist"
-    sha256: "12c725c78cc4b2c30a7b9c8694af18f0bb3bb969cc54d4cf5c24b7130bc4462c"
+    url: "https://github.com/nextflow-io/nextflow/releases/download/v26.10.9/nextflow-26.10.9-dist"
+    sha256: "cc24eb05d78e9b52c5f786bc679e5d786c78fc2ef27b3cececf64032c5404a1d"
   - name: nextflow-wrapper
     executable: true
     contents: |-
