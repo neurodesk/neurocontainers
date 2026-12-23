@@ -83,6 +83,8 @@ const github = {
     artifactRun = query.run_id;
     return [
       {id: 100, name: 'candidate-demo-' + input.head, expired: false},
+      // An earlier attempt of the same job, before a rerun.
+      {id: 90, name: 'candidate-demo-' + input.head, expired: false},
       {id: 101, name: 'candidate-report-demo-' + input.head, expired: false},
       {id: 102, name: 'candidate-demo-' + 'b'.repeat(40), expired: false},
       {id: 103, name: 'candidate-expired-' + input.head, expired: true}

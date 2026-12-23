@@ -370,10 +370,13 @@ jobs:
                   {owner: context.repo.owner, repo: context.repo.repo, run_id: run.id, per_page: 100}
                 );
                 const suffix = `-${headSha}`;
-                const candidates = artifacts.filter(item =>
+                const bundles = artifacts.filter(item =>
                   !item.expired && item.name.startsWith('candidate-') &&
                   !item.name.startsWith('candidate-report-') && item.name.endsWith(suffix)
-                );
+                ).sort((left, right) => left.id - right.id);
+                // A rerun job uploads its bundle again under the same name. Only the
+                // newest one belongs to the attempt that passed.
+                const candidates = [...new Map(bundles.map(item => [item.name, item])).values()];
                 if (candidates.length === 0) {
                   core.setOutput('unavailable', 'missing');
                   throw new Error(
