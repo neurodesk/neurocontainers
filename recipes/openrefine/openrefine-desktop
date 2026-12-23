@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Open OpenRefine in its own browser window. Closing the window stops the server.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: openrefine-desktop [--port N] [--data-dir DIR]
+
+Start OpenRefine for this user and open it in a browser window. Close the
+window to save the projects and stop OpenRefine.
+
+  --port N        Local port (default: the first free port from 3333)
+  --data-dir DIR  Folder for the projects (default: ~/openrefine)
+EOF
+}
+
+die() { echo "openrefine-desktop: $*" >&2; exit 1; }
+in_use() { (exec 3<> "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+port=""
+data_dir="${OPENREFINE_DATA_DIR:-$HOME/openrefine}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --port|--data-dir)
+      [ "$#" -ge 2 ] || die "$1 needs a value"
+      if [ "$1" = --port ]; then port="$2"; else data_dir="$2"; fi
+      shift 2 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+[ -n "${DISPLAY:-}" ] || die "no display found; use 'openrefine start' instead"
+if [ -z "$port" ]; then
+  port=3333
+  while in_use "$port"; do port=$((port + 1)); done
+fi
+[[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "invalid port: $port"
+if in_use "$port"; then die "port $port is in use; choose another with --port"; fi
+
+mkdir -p "$data_dir/.firefox" || die "cannot write to $data_dir"
+data_dir="$(realpath "$data_dir")"
+exec 9> "$data_dir/.lock"
+flock -n 9 || die "OpenRefine is already open with the projects in $data_dir"
+
+NEURODESK_WEBAPP_PORT="$port" OPENREFINE_INTERFACE=127.0.0.1 OPENREFINE_DATA_DIR="$data_dir" \
+  openrefine start > "$data_dir/server.log" 2>&1 &
+server=$!
+browser=""
+stop() {
+  trap - EXIT
+  if [ -n "$browser" ]; then kill "$browser" 2>/dev/null || true; fi
+  echo "Saving the projects in $data_dir ..."
+  kill "$server" 2>/dev/null || true
+  wait "$server" || true
+}
+trap stop EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+url="http://127.0.0.1:$port/"
+echo "Starting OpenRefine ..."
+until curl --noproxy '*' -fs -o /dev/null "$url"; do
+  kill -0 "$server" 2>/dev/null || die "OpenRefine did not start; see $data_dir/server.log"
+  sleep 0.5
+done
+echo "OpenRefine is open at $url. Close its browser window to stop it."
+firefox --no-remote --profile "$data_dir/.firefox" "$url" > "$data_dir/firefox.log" 2>&1 9>&- &
+browser=$!
+wait "$browser" || true

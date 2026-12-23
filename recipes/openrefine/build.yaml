@@ -17,6 +17,7 @@ domains:
   - dermatology
   - genomics
   - omop
+  - ecology
 categories:
   - data organisation
 
@@ -37,7 +38,25 @@ build:
     - install:
         - ca-certificates
         - curl
+        - fonts-dejavu-core
+        - imagemagick
         - openjdk-17-jre-headless
+        - x11-utils
+        - xauth
+        - xdotool
+        - xvfb
+
+    # Ubuntu's firefox package is a snap launcher that does not work in containers.
+    - run:
+        - install -d -m 0755 /etc/apt/keyrings
+        - curl -fsSL https://packages.mozilla.org/apt/repo-signing-key.gpg -o /etc/apt/keyrings/packages.mozilla.org.asc
+        - echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" > /etc/apt/sources.list.d/mozilla.list
+        - "printf 'Package: *\\nPin: origin packages.mozilla.org\\nPin-Priority: 1000\\n' > /etc/apt/preferences.d/mozilla"
+        - apt-get update -qq
+        - apt-get install -y --no-install-recommends firefox
+        - rm -rf /var/lib/apt/lists/*
+        - install -D -m 0644 {{ get_file("firefox_policies") }} /etc/firefox/policies/policies.json
+        - install -m 0755 {{ get_file("desktop_launcher") }} /usr/local/bin/openrefine-desktop
 
     - workdir: /opt
 
@@ -56,6 +75,7 @@ deploy:
   bins:
     - openrefine
     - refine
+    - openrefine-desktop
   webapp:
     title: OpenRefine
     icon: icon.svg
@@ -63,6 +83,10 @@ deploy:
     startup_timeout: 180
     description: "Data cleaning and transformation tool"
     port: 3333
+
+gui_apps:
+  - name: "OpenRefine"
+    exec: "openrefine-desktop"
 
 readme: |
   ----------------------------------
@@ -77,6 +101,13 @@ readme: |
 
   This starts the OpenRefine server on `${NEURODESK_WEBAPP_PORT}` when set, otherwise on `${OPENREFINE_PORT}` or port `3333`. Runtime project data is stored in `${OPENREFINE_DATA_DIR}` when set, otherwise in `/tmp/openrefine-workspace`.
 
+  On a desktop, open OpenRefine in its own browser window:
+  ```
+  openrefine-desktop
+  ```
+
+  This keeps the projects in `~/openrefine`, or in the folder that `--data-dir` names. Close the window to save the projects and stop OpenRefine.
+
   More documentation can be found here: https://openrefine.org/docs
 
   To run container outside of this environment: ml openrefine/{{ context.version }}
@@ -86,6 +117,21 @@ readme: |
 files:
   - name: openrefine_tar
     url: https://github.com/OpenRefine/OpenRefine/releases/download/{{ context.version }}/openrefine-linux-{{ context.version }}.tar.gz
+
+  - name: desktop_launcher
+    filename: openrefine-desktop
+
+  - name: firefox_policies
+    contents: |
+      {
+        "policies": {
+          "DisableTelemetry": true,
+          "DontCheckDefaultBrowser": true,
+          "OverrideFirstRunPage": "",
+          "OverridePostUpdatePage": "",
+          "SkipTermsOfUse": true
+        }
+      }
 
   - name: openrefine
     contents: |
