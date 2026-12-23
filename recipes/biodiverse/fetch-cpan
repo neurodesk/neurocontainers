@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Download the Perl packages listed in a sha256sum file to authors/id in a folder,
+# which cpm can then use as its mirror. Authors delete old versions from CPAN, so
+# BackPAN, the archive that keeps them, is the second source.
+# Usage: fetch-cpan <checksum file> <folder>
+set -euo pipefail
+
+if [ "$#" -eq 3 ]; then
+  file="$3/authors/id/$2"
+  mkdir -p "$(dirname "$file")"
+  for host in https://cpan.metacpan.org https://backpan.perl.org; do
+    if curl -fsSL --retry 3 --max-time 120 -o "$file" "$host/authors/id/$2" &&
+      echo "$1  $file" | sha256sum --check --quiet; then exit 0; fi
+    echo "fetch-cpan: $host does not have $2 with the expected checksum" >&2
+  done
+  exit 1
+fi
+xargs -P 4 -I{} bash -c 'exec bash "$0" {} "$1"' "$0" "$2" < "$1"
