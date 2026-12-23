@@ -375,7 +375,7 @@ def test_cpu_and_gpu_labels_only_differ_in_identity_and_gpu_requirements():
         gpu_general.pop(field)
     assert cpu_general == gpu_general
     assert cpu_label["general"]["id"] == "spinalcordtoolbox"
-    assert gpu_label["general"]["id"] == "spinalcordtoolbox_gpu"
+    assert gpu_label["general"]["id"] == "spinalcordtoolboxgpu"
 
     cpu_reconstruction = copy.deepcopy(cpu_label["reconstruction"])
     gpu_reconstruction = copy.deepcopy(gpu_label["reconstruction"])
