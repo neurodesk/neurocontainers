@@ -43,8 +43,9 @@ jobs:
             | max_by(.created_at) | select(.) | .id' > report-ids.txt
           while read -r id; do
             mkdir -p "candidate-reports/${id}"
-            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > report.zip
-            unzip -p report.zip candidate-report.json > "candidate-reports/${id}/candidate-report.json"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > report.zip &&
+              unzip -p report.zip candidate-report.json > "candidate-reports/${id}/candidate-report.json" ||
+              echo "::warning::Could not read candidate report ${id}"
           done < report-ids.txt
 
       - name: Post one container approval summary

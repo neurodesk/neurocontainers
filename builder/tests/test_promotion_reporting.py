@@ -233,20 +233,35 @@ def test_reports_come_from_the_latest_attempt_of_each_job(tmp_path):
 
     jobs = [
         {"name": "detect", "started_at": "2026-10-16T16:00:00Z"},
-        {"name": "candidate (demo | 1.0 | x86_64)", "started_at": "2026-10-16T16:00:00Z"},
-        {"name": "candidate (demo_arm64 | 1.0 | aarch64)", "started_at": "2026-10-16T18:00:00Z"},
-        {"name": "candidate (failed | 1.0 | x86_64)", "started_at": "2026-10-16T18:00:00Z"},
+        {
+            "name": "candidate (broken | 1.0 | x86_64)",
+            "started_at": "2026-10-16T16:00:00Z",
+        },
+        {
+            "name": "candidate (demo | 1.0 | x86_64)",
+            "started_at": "2026-10-16T16:00:00Z",
+        },
+        {
+            "name": "candidate (demo_arm64 | 1.0 | aarch64)",
+            "started_at": "2026-10-16T18:00:00Z",
+        },
+        {
+            "name": "candidate (failed | 1.0 | x86_64)",
+            "started_at": "2026-10-16T18:00:00Z",
+        },
     ]
     artifacts = [
         report(1, "demo", "2026-10-16T16:10:00Z"),
         report(9, "demo_arm64", "2026-10-16T16:10:00Z"),
         report(2, "demo_arm64", "2026-10-16T18:10:00Z"),
         report(3, "failed", "2026-10-16T16:10:00Z"),
+        report(4, "broken", "2026-10-16T16:10:00Z"),
     ]
     (tmp_path / "bin").mkdir()
     for name, items in (("jobs", jobs), ("artifacts", artifacts)):
         (tmp_path / f"api-{name}").write_text("\n".join(map(json.dumps, items)))
-    for artifact in artifacts:
+    (tmp_path / "4.zip").write_text("not a zip")
+    for artifact in artifacts[:-1]:
         with zipfile.ZipFile(tmp_path / f"{artifact['id']}.zip", "w") as archive:
             archive.writestr("candidate-report.json", str(artifact["id"]))
     gh = tmp_path / "bin" / "gh"
@@ -276,7 +291,7 @@ esac; done
         timeout=10,
     )
     found = tmp_path.glob("candidate-reports/*/candidate-report.json")
-    assert sorted(path.read_text() for path in found) == ["1", "2"]
+    assert sorted(filter(None, (path.read_text() for path in found))) == ["1", "2"]
 
 
 def test_delayed_candidate_reporter_uses_recovery_on_newer_main(tmp_path, recovery):
