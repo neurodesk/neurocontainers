@@ -1,0 +1,25 @@
+#!/bin/bash
+# Start the Biodiverse interface, or run a Perl script that uses its libraries.
+set -euo pipefail
+
+app=/opt/biodiverse/app
+unset PERL5OPT PERL_LOCAL_LIB_ROOT
+export PERL5LIB="$app/lib:/opt/biodiverse/local/lib/perl5"
+
+case "${1:-}" in
+  -h|--help)
+    cat <<'EOF'
+Usage: biodiverse [file ...]                 start the graphical interface
+         --extract_trees, --extract_matrices    also open those embedded in the files
+       biodiverse run <script.pl> [args]     run a Perl script with the Biodiverse libraries
+       biodiverse --version
+Files can be Biodiverse projects (.bps), basedata (.bds), trees (.bts) or matrices (.bms).
+Example data: /opt/biodiverse/app/data
+EOF
+    exit 0 ;;
+  run)
+    [ "$#" -ge 2 ] || { echo "biodiverse run needs a script" >&2; exit 2; }
+    shift
+    exec /usr/bin/perl "$@" ;;
+esac
+exec /usr/bin/perl "$app/bin/BiodiverseGUI.pl" "$@"
