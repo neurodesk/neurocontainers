@@ -136,7 +136,7 @@ MRD metadata assertions alone cannot establish the final DICOM contract.
 
 ## Initial adapter changes
 
-QSMxT, FLAMeS white matter lesion segmentation, and ME-ICA use the shared
+QSMxT, FLAMeS white matter lesion segmentation, ME-ICA, and ME-ICA RS use the shared
 `macros/openrecon/openrecon_metadata.py` helper for processed output metadata.
 It retains the existing four-value Siemens MRD layout,
 `DERIVED\PRIMARY\M\<product>`. The MRD image header remains magnitude.
@@ -159,6 +159,14 @@ derived pixels. They are uppercase and fit within 16 characters:
   and rendered lesion measurements.
 - `OR_MEICA_DR2S` and `OR_MEICA_T2S` identify denoised apparent dR2* images
   and T2* maps.
+- `OR_MEICARS_BOLD` and `OR_MEICARS_OPTCM` identify the denoised and the
+  optimally combined multi-echo BOLD series, stored with one common slope.
+- `OR_MEICARS_T2S` identifies T2* maps in milliseconds; `OR_MEICARS_S0`
+  identifies S0 maps; `OR_MEICARS_MASK` identifies integer counts of the
+  echoes with good signal.
+- `OR_MEICARS_ACC` and `OR_MEICARS_ICA` identify the accepted and the complete
+  set of ICA component maps. Their values are signed standardized regression
+  weights, not z-statistics, and each repetition is one component.
 
 The exported SOP Class determines whether these values are retained,
 mapped to standard Image Flavor and Derived Pixel Contrast terms, or
@@ -170,7 +178,7 @@ on the target scanner before declaring conformance.
 Each emitted output series gets a random Series Instance UID, and each
 processed MRD message gets a separate `OpenReconImageUID`. QSMxT retains
 its established mapping of that identifier to `SOPInstanceUID`, with fresh
-identities on each run. ME-ICA and FLAMeS leave final SOP Instance UID
+identities on each run. ME-ICA, ME-ICA RS and FLAMeS leave final SOP Instance UID
 allocation to the scanner, preserving their existing behavior: several
 MRD messages can become frames of one Enhanced MR instance. Original
 copies retain their existing classification and storage handling.
