@@ -93,7 +93,7 @@ exec 9> "$data_dir/.lock"
 # The lock is held while OpenRefine starts, runs and saves its projects.
 until flock -n 9; do
   if show_window 2>/dev/null; then echo "OpenRefine is already open with the projects in $data_dir"; exit 0; fi
-  [ "$SECONDS" -lt 60 ] || die "OpenRefine is already open with the projects in $data_dir, but not on this desktop"
+  [ "$SECONDS" -lt 60 ] || die "still starting, or open on another desktop, with the projects in $data_dir"
   sleep 1
 done
 rm -f "$data_dir/.browser.pid"
