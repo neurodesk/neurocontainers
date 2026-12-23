@@ -1,0 +1,40 @@
+diff --git a/scripts/pfp_io.py b/scripts/pfp_io.py
+index ae51322..cf7081c 100644
+--- a/scripts/pfp_io.py
++++ b/scripts/pfp_io.py
+@@ -732,10 +732,13 @@ def ReadCSVFile(l1_info):
+         # try and automatically find a timestamp
+         else:
+             # otherwise, try and automatically detect the datetime column
+-            df = df.apply(lambda col: pandas.to_datetime(col, dayfirst=True, errors='ignore')
+-                          if col.dtypes == object
+-                          else col,
+-                          axis=0)
++            for label in df.select_dtypes(include=["object", "string"]).columns:
++                for style in ({"format": "ISO8601"}, {"dayfirst": True}):
++                    try:
++                        df[label] = pandas.to_datetime(df[label], **style)
++                        break
++                    except (TypeError, ValueError):
++                        pass
+         # check that we found a datetime column
+         timestamps = list(df.select_dtypes(include=['datetime64']))
+         if len(timestamps) < 1:
+@@ -756,7 +759,7 @@ def ReadCSVFile(l1_info):
+         # drop columns except those wanted by the user
+         df = df[csv_labels]
+         # coerce all columns with dtype "object" to "float64"
+-        cols = df.columns[df.dtypes.eq(object)]
++        cols = df.select_dtypes(include=["object", "string"]).columns
+         df[cols] = df[cols].apply(pandas.to_numeric, errors='coerce')
+         # rename the data frame columns
+         dfs[file_name] = df.rename(columns=column_name_map)
+@@ -873,7 +876,7 @@ def ReadExcelWorkbook(l1_info):
+         # drop columns except those wanted by the user
+         dfs[df_name] = dfs[df_name][list(l1ire["xl_sheets"][df_name]["xl_labels"])]
+         # coerce all columns with dtype "object" to "float64"
+-        cols = dfs[df_name].columns[dfs[df_name].dtypes.eq(object)]
++        cols = dfs[df_name].select_dtypes(include=["object", "string"]).columns
+         dfs[df_name][cols] = dfs[df_name][cols].apply(pandas.to_numeric, errors='coerce')
+     # check to see if we have anything left to work with
+     df_names = sorted(list(dfs))

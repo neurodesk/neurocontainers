@@ -1,0 +1,180 @@
+name: pyfluxpro
+version: 3.4.24
+
+copyright:
+  - license: GPL-3.0-only
+    url: https://github.com/OzFlux/PyFluxPro/blob/769ab8f24787a56eeec37d53708e37813e23e99e/LICENSE
+
+architectures:
+  - x86_64
+  - aarch64
+
+variables:
+  source_commit: 769ab8f24787a56eeec37d53708e37813e23e99e
+  upstream_version: "3.4.24"
+
+auto_update:
+  method: sources
+  container_version:
+    variable: upstream_version
+  sources:
+    - id: pyfluxpro
+      method: github_commit
+      repo: OzFlux/PyFluxPro
+      ref: main
+      version_file: scripts/cfg.py
+      version_regex: 'version_number = "V(?P<version>[0-9.]+)"'
+      target:
+        variable: source_commit
+        variables:
+          upstream_version: version
+    - id: pyfluxpro-archive
+      method: http_digest
+      url: https://github.com/OzFlux/PyFluxPro/archive/{{ context.source_commit }}.tar.gz
+      target:
+        file: pyfluxpro_source
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - install:
+        - bzip2
+        - ca-certificates
+        - fonts-dejavu-core
+        - g++
+        - gcc
+        - imagemagick
+        - libegl1
+        - libgl1
+        - make
+        - patch
+        - x11-utils
+        - xauth
+        - xvfb
+
+    - run:
+        - mkdir -p /opt/pyfluxpro/app /tmp/mamba
+        - tar -xjf {{ get_file("micromamba") }} -C /tmp/mamba bin/micromamba
+        - MAMBA_ROOT_PREFIX=/tmp/mamba/root /tmp/mamba/bin/micromamba create -y -q -p /opt/pyfluxpro/env --file {{ get_file("conda_lock") }}
+        - find /opt/pyfluxpro/env -name "*.a" -delete
+        - rm -rf /tmp/mamba
+
+    - run:
+        - tar -xzf {{ get_file("pyfluxpro_source") }} -C /opt/pyfluxpro/app --strip-components=1
+        - cd /opt/pyfluxpro/app
+        - patch -p1 < {{ get_file("text_columns_patch") }}
+        # The bundled executables are Windows and macOS builds.
+        - rm -f solo/bin/* mpt/bin/* mds/bin/*
+        - chmod +x make_nix
+        - ./make_nix
+        - test -x solo/bin/sofm && test -x solo/bin/solo && test -x solo/bin/seqsolo
+        - test -x mpt/bin/ustar_mp && test -x mds/bin/gf_mds
+        - rm -rf solo/sofm solo/solo solo/seqsolo mpt/src mds/src
+        - /opt/pyfluxpro/env/bin/python -m compileall -q PyFluxPro.py batch.py scripts
+        - install -m 0755 {{ get_file("launcher") }} /usr/local/bin/pyfluxpro
+        - install -m 0755 {{ get_file("make_example") }} /opt/pyfluxpro/make_example.py
+        - install -m 0755 {{ get_file("example_launcher") }} /usr/local/bin/pyfluxpro-example
+        - chmod -R a+rX /opt/pyfluxpro/app
+        - test -z "$(find /opt/pyfluxpro/env ! -type l ! -perm -o=r -print -quit)"
+
+deploy:
+  bins:
+    - pyfluxpro
+    - pyfluxpro-example
+
+gui_apps:
+  - name: "PyFluxPro"
+    exec: "pyfluxpro"
+
+files:
+  - name: pyfluxpro_source
+    url: https://github.com/OzFlux/PyFluxPro/archive/{{ context.source_commit }}.tar.gz
+    sha256: 46e2d7a99d624a1b5455bc599d2ec9dc9b11af5395132aeb5e29b0e4f0354b4c
+  - name: micromamba
+    condition: arch=="x86_64"
+    url: https://micro.mamba.pm/api/micromamba/linux-64/2.3.2
+    sha256: 5512233cdd8564a671626081026dc861537a963baa06706baab08fac6f3bb9d2
+  - name: micromamba
+    condition: arch=="aarch64"
+    url: https://micro.mamba.pm/api/micromamba/linux-aarch64/2.3.2
+    sha256: 7ded447a291cd1a05efe42c895a43f11fa3446011957cffe899aeabda8c3ee25
+  - name: conda_lock
+    condition: arch=="x86_64"
+    filename: conda-x86_64.lock
+  - name: conda_lock
+    condition: arch=="aarch64"
+    filename: conda-aarch64.lock
+  - name: text_columns_patch
+    filename: pandas-3-text-columns.patch
+  - name: launcher
+    filename: pyfluxpro
+  - name: make_example
+    filename: make_example.py
+  - name: example_launcher
+    contents: |
+      #!/bin/bash
+      unset PYTHONHOME PYTHONPATH
+      export PYTHONNOUSERSITE=1
+      exec /opt/pyfluxpro/env/bin/python /opt/pyfluxpro/make_example.py "$@"
+
+categories:
+  - "statistics"
+  - "quality control"
+
+domains:
+  - ecology
+
+readme: |-
+  ----------------------------------
+  ## pyfluxpro/{{ context.version }} ##
+
+  PyFluxPro quality controls, gap fills and partitions data from eddy
+  covariance flux towers. It was developed by the OzFlux community. This
+  container includes the compiled SOLO neural network, the MPT u* threshold
+  detection and the MDS gap filling programs.
+
+  ### Start the graphical interface
+  ```
+  ml pyfluxpro/{{ context.version }}
+  pyfluxpro
+  ```
+
+  Log files and default plots are written to `~/pyfluxpro-work`. Set
+  `PYFLUXPRO_HOME` to use another folder. The first start copies the template
+  control files to `~/pyfluxpro-work/controlfiles/templates`.
+
+  ### Run without a display
+  ```
+  pyfluxpro batch my_batch_control_file.txt
+  ```
+  Use absolute paths in the batch control file. Check the log for errors
+  afterwards, because the exit status does not report a level that failed.
+
+  ### Try it on synthetic data
+  `pyfluxpro-example` writes one year of synthetic half-hourly tower data and
+  control files for levels 1, 2 and 5 and the MPT u* threshold:
+  ```
+  pyfluxpro-example ~/pyfluxpro-example
+  pyfluxpro batch ~/pyfluxpro-example/batch.txt
+  ```
+
+  ### Source
+  Built from https://github.com/OzFlux/PyFluxPro commit
+  {{ context.source_commit }} (V{{ context.upstream_version }}). One patch
+  restores the reading of timestamps and of columns with text such as #DIV/0!
+  with pandas 3. Upstream's SOLO source says that some of its matrix routines
+  come from Numerical Recipes.
+
+  Documentation: https://github.com/OzFlux/PyFluxPro/wiki
+
+  Citation: Isaac P., Cleverly J., McHugh I., et al. (2017) OzFlux data: network
+  integration from collection to curation. Biogeosciences 14, 2903-2928.
+  https://doi.org/10.5194/bg-14-2903-2017
+
+  License: GPL-3.0. The full text is in /opt/pyfluxpro/app/LICENSE.
+  ----------------------------------
+
+icon: data:image/png;base64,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
