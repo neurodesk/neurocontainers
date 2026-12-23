@@ -1,0 +1,146 @@
+name: biodiverse
+version: 6.0.0
+upstream_version: "6.0"
+
+test_data:
+  output_dir: test_output
+
+setup:
+  script: |
+    set -e
+    mkdir -p ${output_dir}
+
+tests:
+  - name: reports its version
+    command: biodiverse --version
+    expected_output_contains: "${upstream_version}"
+
+  - name: calculates diversity from imported occurrences
+    description: >-
+      Import the example occurrence records and tree, then compare richness and
+      weighted endemism in every cell with values counted directly from the CSV.
+    command: |
+      set -euo pipefail
+      cat > ${output_dir}/check.pl <<'PERL'
+      use strict;
+      use warnings;
+      use 5.036;
+      use Biodiverse::BaseData;
+      use Biodiverse::ReadNexus;
+      use List::Util qw/sum0 uniq/;
+
+      my ($data, $out) = @ARGV;
+      my $size = 100_000;
+
+      my $bd = Biodiverse::BaseData->new (CELL_SIZES => [$size, $size], NAME => 'example');
+      $bd->import_data (
+          input_files   => ["$data/Example_site_data.csv"],
+          label_columns => [1, 2],
+          group_columns => [3, 4],
+      );
+
+      my $nexus = Biodiverse::ReadNexus->new;
+      $nexus->import_data (file => "$data/Example_tree.nex");
+      my ($tree) = $nexus->get_tree_array;
+
+      my $sp = $bd->add_spatial_output (name => 'diversity');
+      $sp->run_analysis (
+          spatial_conditions => ['sp_self_only()'],
+          calculations       => [qw/calc_richness calc_endemism_whole calc_pd/],
+          tree_ref           => $tree,
+      );
+      $bd->save (filename => "$out/example.bds");
+
+      #  The same richness and weighted endemism, counted directly from the CSV file.
+      my (%cells, %range);
+      open my $fh, '<', "$data/Example_site_data.csv" or die $!;
+      <$fh>;
+      while (my $line = <$fh>) {
+          $line =~ s/\s+$//;
+          my (undef, $genus, $species, $x, $y) = split /,/, $line;
+          my $cell = join ':', map { (int ($_ / $size) + 0.5) * $size } $x, $y;
+          $cells{$cell}{"$genus:$species"} = 1;
+      }
+      for my $labels (values %cells) { $range{$_}++ for keys %$labels }
+
+      my $reloaded = Biodiverse::BaseData->new (file => "$out/example.bds");
+      my $results  = $reloaded->get_spatial_output_ref (name => 'diversity');
+      my ($checked, $max_pd) = (0, 0);
+      for my $cell (sort keys %cells) {
+          my $got = $results->get_list_ref (element => $cell, list => 'SPATIAL_RESULTS');
+          my $richness = keys %{$cells{$cell}};
+          my $endemism = sum0 map { 1 / $range{$_} } keys %{$cells{$cell}};
+          die "$cell richness $got->{RICHNESS_ALL}, expected $richness" if $got->{RICHNESS_ALL} != $richness;
+          die "$cell endemism $got->{ENDW_WE}, expected $endemism" if abs ($got->{ENDW_WE} - $endemism) > 1e-9;
+          die "$cell has no phylogenetic diversity" if !($got->{PD} > 0);
+          $max_pd = $got->{PD} if $got->{PD} > $max_pd;
+          $checked++;
+      }
+      die "cells differ" if $checked != $reloaded->get_group_count;
+      printf "%d species, %d cells, highest PD %.3f\n", scalar (keys %range), $checked, $max_pd;
+      say 'diversity ok';
+      PERL
+      biodiverse run ${output_dir}/check.pl /opt/biodiverse/app/data ${output_dir}
+    expected_output_contains: "diversity ok"
+
+  - name: reads a raster and a shapefile
+    description: Check the GDAL and shapefile libraries that the import dialogs use.
+    command: |
+      set -euo pipefail
+      cat > ${output_dir}/spatial.pl <<'PERL'
+      use strict;
+      use warnings;
+      use 5.036;
+      use Biodiverse::BaseData;
+      use Geo::GDAL::FFI;
+
+      my ($data, $out) = @ARGV;
+      my $raster = Geo::GDAL::FFI::GetDriver('GTiff')->Create("$out/r.tif", {Width => 4, Height => 3, Type => 'Float32'});
+      $raster->SetGeoTransform([0, 10, 0, 30, 0, -10]);
+      $raster->GetBand->Write([[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]);
+      undef $raster;
+      my $from_raster = Biodiverse::BaseData->new (CELL_SIZES => [10, 10]);
+      $from_raster->import_data_raster (input_files => ["$out/r.tif"], labels_as_bands => 1);
+      die "raster groups" if $from_raster->get_group_count != 12;
+
+      my $from_shape = Biodiverse::BaseData->new (CELL_SIZES => [100_000, 100_000]);
+      $from_shape->import_data_shapefile (
+          input_files        => ["$data/Example_site_data.shp"],
+          group_field_names  => [':shape_x', ':shape_y'],
+          label_field_names  => ['genus', 'species'],
+      );
+      die "shapefile labels" if $from_shape->get_label_count != 31;
+      say 'spatial import ok';
+      PERL
+      biodiverse run ${output_dir}/spatial.pl /opt/biodiverse/app/data ${output_dir}
+    expected_output_contains: "spatial import ok"
+
+  - name: main window opens with a dataset
+    description: Open the calculated dataset on a virtual display and capture the window.
+    timeout: 180
+    command: |
+      set -euo pipefail
+      cd ${output_dir}
+      cat > gui.sh <<'EOF'
+      set -eu
+      biodiverse example.bds > gui.log 2>&1 &
+      pid=$!
+      trap 'kill $pid 2>/dev/null || true' EXIT
+      for _ in $(seq 1 90); do
+        kill -0 $pid
+        if xwininfo -root -tree | grep '"Biodiverse ${upstream_version}' && grep -q 'loading data from' gui.log; then
+          sleep 5
+          import -window root gui.png
+          exit 0
+        fi
+        sleep 1
+      done
+      xwininfo -root -tree
+      exit 1
+      EOF
+      xvfb-run -a -s "-screen 0 1280x900x24" bash gui.sh || { cat gui.log; exit 1; }
+      colours="$(identify -format '%k' gui.png)"
+      echo "screenshot colours: $colours"
+      [ "$colours" -gt 50 ]
+      echo "main window ok"
+    expected_output_contains: "main window ok"
