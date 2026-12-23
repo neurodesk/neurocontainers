@@ -1,0 +1,142 @@
+name: qgis
+version: 3.44.17
+qgis_version: "3.44.17"
+
+test_data:
+  output_dir: test_output
+
+setup:
+  script: |
+    #!/usr/bin/env bash
+    set -e
+    mkdir -p ${output_dir}
+
+tests:
+  - name: Generate an elevation raster and survey sites
+    description: Write a GeoTIFF of a plane sloping up to the east and a GeoPackage of three points
+    command: |
+      cd ${output_dir}
+      python3 - <<'EOF'
+      import numpy as np
+      from osgeo import gdal, ogr, osr
+      gdal.UseExceptions()
+      srs = osr.SpatialReference(); srs.ImportFromEPSG(32756)
+      ds = gdal.GetDriverByName("GTiff").Create("dem.tif", 100, 100, 1, gdal.GDT_Float32)
+      ds.SetGeoTransform((500000, 10, 0, 6951000, 0, -10)); ds.SetProjection(srs.ExportToWkt())
+      ds.GetRasterBand(1).WriteArray(np.tile(np.arange(100) * 10.0, (100, 1))); ds = None
+      gpkg = ogr.GetDriverByName("GPKG").CreateDataSource("sites.gpkg")
+      layer = gpkg.CreateLayer("sites", srs, ogr.wkbPoint)
+      layer.CreateField(ogr.FieldDefn("name", ogr.OFTString))
+      for name, x in (("creek", 500205), ("slope", 500505), ("ridge", 500805)):
+          f = ogr.Feature(layer.GetLayerDefn()); f["name"] = name
+          f.SetGeometry(ogr.CreateGeometryFromWkt(f"POINT ({x} 6950505)")); layer.CreateFeature(f)
+      gpkg = None
+      print("inputs written")
+      EOF
+    expected_output_contains: "inputs written"
+    validate:
+      - output_exists: ${output_dir}/dem.tif
+      - output_exists: ${output_dir}/sites.gpkg
+
+  - name: QGIS reports its version
+    command: qgis_process --version
+    expected_output_contains: "QGIS ${qgis_version}"
+
+  - name: GRASS provider is available without any setup
+    description: A new user must see the GRASS algorithms from the command line
+    command: |
+      export HOME="$PWD/new-user"; rm -rf "$HOME"; mkdir -p "$HOME"
+      qgis_process list | grep "grass:r.slope.aspect"
+    timeout: 180
+    expected_output_contains: "grass:r.slope.aspect"
+
+  - name: qgis_process samples a raster at vector points
+    description: Run native buffer and zonal statistics on the raster and points, then check the values
+    command: |
+      cd ${output_dir}
+      qgis_process run native:buffer -- INPUT=sites.gpkg DISTANCE=30 SEGMENTS=8 DISSOLVE=false OUTPUT=buffers.gpkg
+      qgis_process run native:zonalstatisticsfb -- INPUT=buffers.gpkg INPUT_RASTER=dem.tif RASTER_BAND=1 STATISTICS=2 COLUMN_PREFIX=elev_ OUTPUT=zonal.gpkg
+      python3 - <<'EOF'
+      from osgeo import ogr
+      ogr.UseExceptions()
+      ds = ogr.Open("zonal.gpkg")
+      got = {f["name"]: f["elev_mean"] for f in ds.GetLayer()}
+      print(got)
+      assert all(abs(got[k] - v) < 0.5 for k, v in {"creek": 200, "slope": 500, "ridge": 800}.items())
+      print("zonal statistics ok")
+      EOF
+    timeout: 300
+    expected_output_contains: "zonal statistics ok"
+
+  - name: qgis_process runs a GRASS algorithm
+    description: The plane rises 10 m every 10 m, so GRASS must return a 45 degree slope
+    command: |
+      cd ${output_dir}
+      qgis_process run grass:r.slope.aspect -- elevation=dem.tif slope=slope.tif
+      python3 - <<'EOF'
+      from osgeo import gdal
+      gdal.UseExceptions()
+      ds = gdal.Open("slope.tif")
+      low, high, mean, _ = ds.GetRasterBand(1).ComputeStatistics(False)
+      print(low, high, mean)
+      assert abs(low - 45) < 0.01 and abs(high - 45) < 0.01
+      print("grass slope ok")
+      EOF
+    timeout: 300
+    expected_output_contains: "grass slope ok"
+
+  - name: GRASS computes slope on its own
+    description: Import the raster in a temporary GRASS project and compute its slope
+    command: |
+      cd ${output_dir}
+      grass --tmp-location dem.tif --exec bash -ec '
+        r.in.gdal input=dem.tif output=dem --quiet
+        g.region raster=dem
+        r.slope.aspect elevation=dem slope=slope --quiet
+        r.univar -g map=slope'
+    timeout: 180
+    expected_output_contains: "mean=45"
+
+  - name: GRASS GUI opens
+    description: Run the grassGUI launcher command without a terminal and check that its window is drawn
+    command: |
+      cd ${output_dir}
+      export HOME="$PWD/grass-home"; mkdir -p "$HOME"
+      xvfb-run -a -s "-screen 0 1400x900x24" bash -c '
+        grass --gui </dev/null >grass.log 2>&1 & pid=$!
+        colours=0
+        for i in $(seq 60); do
+          sleep 2
+          win=$(xdotool search --onlyvisible --name "GRASS GIS$" | tail -1)
+          [ -n "$win" ] && import -window root grass.png \
+            && colours=$(identify -format %k grass.png) && [ "$colours" -gt 1000 ] && break
+        done
+        xdotool getwindowname "$win"; echo "colours $colours"
+        kill -0 $pid && [ "$colours" -gt 1000 ] && echo "grass window ok"
+        kill $pid
+      ' | tee grass-gui.txt
+      grep -q "grass window ok" grass-gui.txt || { tail -20 grass.log; exit 1; }
+    timeout: 240
+    expected_output_contains: "grass window ok"
+
+  - name: QGIS desktop opens and draws the layers
+    description: Start the desktop launcher with the raster and points under a virtual display and check that the main window is drawn
+    command: |
+      cd ${output_dir}
+      export HOME="$PWD/gui-home"; mkdir -p "$HOME"
+      xvfb-run -a -s "-screen 0 1400x900x24" bash -c '
+        qgis --nologo --noversioncheck dem.tif sites.gpkg >qgis.log 2>&1 & pid=$!
+        colours=0
+        for i in $(seq 60); do
+          sleep 2
+          win=$(xdotool search --onlyvisible --name "QGIS" | tail -1)
+          [ -n "$win" ] && import -window root qgis.png \
+            && colours=$(identify -format %k qgis.png) && [ "$colours" -gt 1000 ] && break
+        done
+        sleep 5; import -window root qgis.png
+        xdotool getwindowname "$win"; xdotool getwindowgeometry "$win"; echo "colours $colours"
+        kill $pid
+        [ "$colours" -gt 1000 ] && echo "qgis window ok"
+      ' || { tail -20 qgis.log; exit 1; }
+    timeout: 240
+    expected_output_contains: "qgis window ok"
