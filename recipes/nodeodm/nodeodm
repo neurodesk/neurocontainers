@@ -61,7 +61,7 @@ done
 
 mkdir -p "$data_dir"/{data,tmp,logs,.firefox} || die "cannot write to $data_dir"
 # The browser history contains the token.
-chmod 700 "$data_dir/.firefox"
+chmod 700 "$data_dir/.firefox" || true
 cd "$data_dir"
 exec 9> .lock
 flock -n 9 || die "a server is already using $PWD; choose another --data-dir"

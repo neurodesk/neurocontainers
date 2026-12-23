@@ -1,5 +1,5 @@
 diff --git a/index.js b/index.js
-index 78078b4..84e9d3f 100644
+index 78078b4..16312b3 100644
 --- a/index.js
 +++ b/index.js
 @@ -20,10 +20,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
@@ -26,7 +26,7 @@ index 78078b4..84e9d3f 100644
  
  const formDataParser = multer().none();
  const urlEncodedBodyParser = bodyParser.urlencoded({extended: false});
-@@ -883,13 +884,22 @@ app.use((err, req, res, next) => {
+@@ -883,13 +884,27 @@ app.use((err, req, res, next) => {
      res.json({error: err.message});
  });
  
@@ -35,6 +35,11 @@ index 78078b4..84e9d3f 100644
  let gracefulShutdown = done => {
 +    if (shuttingDown) return;
 +    shuttingDown = true;
++    // Do not start the next task when the running one stops
++    if (taskManager) taskManager.processNextTask = () => {};
++    // The terminal may be closed already
++    process.stdout.on('error', () => {});
++    process.stderr.on('error', () => {});
      async.series([
 -        cb => taskManager.dumpTaskList(cb),
 +        // Before the saved tasks are read, a dump would replace them with an empty list
@@ -51,7 +56,7 @@ index 78078b4..84e9d3f 100644
              logger.info("Exiting...");
              process.exit(0);
          }
-@@ -899,6 +909,9 @@ let gracefulShutdown = done => {
+@@ -899,6 +914,9 @@ let gracefulShutdown = done => {
  // listen for TERM signal .e.g. kill
  process.on('SIGTERM', gracefulShutdown);
  
@@ -61,7 +66,7 @@ index 78078b4..84e9d3f 100644
  // listen for INT signal e.g. Ctrl-C
  process.on('SIGINT', gracefulShutdown);
  
-@@ -919,12 +932,15 @@ let commands = [
+@@ -919,12 +937,15 @@ let commands = [
      cb => auth.initialize(cb),
      cb => S3.initialize(cb),
      cb => { 
@@ -80,7 +85,7 @@ index 78078b4..84e9d3f 100644
                  cb(err);
              });
 diff --git a/libs/TaskManager.js b/libs/TaskManager.js
-index f74ee9d..3732f6b 100644
+index f74ee9d..70e7a92 100644
 --- a/libs/TaskManager.js
 +++ b/libs/TaskManager.js
 @@ -46,7 +46,6 @@ class TaskManager{
@@ -91,16 +96,31 @@ index f74ee9d..3732f6b 100644
              cb => this.removeStaleUploads(cb),
              cb => {
                  this.processNextTask();
+@@ -295,7 +294,12 @@ class TaskManager{
+             output.push(this.tasks[uuid].serialize());
+         }
+ 
+-        fs.writeFile(TASKS_DUMP_FILE, JSON.stringify(output), err => {
++        // Replace the list in one step, so that a crash cannot leave half of it
++        const save = cb => fs.writeFile(TASKS_DUMP_FILE + ".tmp", JSON.stringify(output), err => {
++            if (err) cb(err);
++            else fs.rename(TASKS_DUMP_FILE + ".tmp", TASKS_DUMP_FILE, cb);
++        });
++        save(err => {
+             if (err) logger.error(`Could not dump tasks: ${err.message}`);
+             else logger.debug("Dumped tasks list.");
+             if (done !== undefined) done();
 diff --git a/libs/odmRunner.js b/libs/odmRunner.js
-index 5018b68..3f5db38 100644
+index 5018b68..61f3b15 100644
 --- a/libs/odmRunner.js
 +++ b/libs/odmRunner.js
-@@ -84,7 +84,7 @@ module.exports = {
+@@ -84,7 +84,8 @@ module.exports = {
          // Launch
          const env = utils.clone(process.env);
          env.ODM_NONINTERACTIVE = 1;
 -        let childProcess = spawn(command, params, {cwd: config.odm_path, env, shell: true });
-+        let childProcess = spawn(command, params, {cwd: path.join(options["project-path"], projectName), env, shell: true });
++        // Detached, so that Ctrl-C reaches only the server, which then stops ODM
++        let childProcess = spawn(command, params, {cwd: path.join(options["project-path"], projectName), env, shell: true, detached: true });
  
          childProcess
              .on('exit', (code, signal) => done(null, code, signal))

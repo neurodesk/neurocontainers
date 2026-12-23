@@ -117,25 +117,27 @@ tests:
 
       kill $pid
       wait $pid || true
-      nodeodm --port 3917 --data-dir "$PWD/web data" --token 1234 --no-browser > web2.log 2>&1 &
+      setsid nodeodm --port 3917 --data-dir "$PWD/web data" --token 1234 --no-browser > web2.log 2>&1 &
       pid=$!
       timeout 90 bash -c 'until grep -q "NodeODM is ready" web2.log; do sleep 1; done' || { cat web2.log; exit 1; }
       curl -fsS "$url/task/$uuid/info?token=1234" | grep '"code":40'
 
-      # Stopping the server during a run stops ODM and keeps the task.
-      second="$(curl -fsS "${photos[@]}" -F name=stopped "$url/task/new?token=1234" | sed -E 's/.*"uuid":"([^"]+)".*/\1/')"
-      printf '%s' "$second" > second.txt
+      # Closing the terminal during a run stops ODM, starts no other task and keeps the list.
+      for name in running queued; do
+        curl -fsS "${photos[@]}" -F name=$name "$url/task/new?token=1234" | sed -E 's/.*"uuid":"([^"]+)".*/\1/'
+      done > stopped.txt
+      [ "$(grep -c . stopped.txt)" -eq 2 ]
       # The id is in the arguments of each ODM process.
-      odm_running() { grep -qsaF -f second.txt /proc/[0-9]*/cmdline; }
+      odm_running() { grep -qsaF -f stopped.txt /proc/[0-9]*/cmdline; }
       for _ in $(seq 120); do odm_running && break; sleep 1; done
       odm_running
       sleep 5
-      kill $pid
+      # A closed terminal sends HUP to every process in its group.
+      kill -HUP -- "-$pid"
       wait $pid || true
       for _ in $(seq 20); do odm_running || break; sleep 1; done
       if odm_running; then echo "ODM still runs after the server stopped"; exit 1; fi
-      grep -q "$second" "web data/data/tasks.json"
-      grep -q "$uuid" "web data/data/tasks.json"
+      for id in "$uuid" $(cat stopped.txt); do grep -q "$id" "web data/data/tasks.json"; done
       echo "results kept after restart"
     expected_output_contains: "results kept after restart"
 
