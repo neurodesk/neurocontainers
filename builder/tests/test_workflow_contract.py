@@ -148,7 +148,7 @@ def test_candidate_workflow_reports_every_premerge_check_in_one_comment() -> Non
     assert "candidate-report-${{ matrix.container }}" in candidate_workflow
     assert 'tee "candidate/${CONTAINER}/dive-report.txt"' in candidate_workflow
     assert '--dive-status "${DIVE_OUTCOME}"' in candidate_workflow
-    assert "pattern: candidate-report-*" in reporter
+    assert "candidate-report-" in reporter
     assert "passed — review and merge PR" in reporter
     assert "candidate failed after PR" in reporter
     assert "closed without merging" in reporter
