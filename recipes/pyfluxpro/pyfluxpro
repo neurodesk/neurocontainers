@@ -31,7 +31,8 @@ for item in controlfiles scripts solo mpt mds; do
   ln -sfn "$app/$item" "$item"
 done
 
-unset PYTHONHOME PYTHONPATH QT_PLUGIN_PATH
+# Apptainer passes host variables in. PYTHONSAFEPATH would hide PyFluxPro's own modules.
+unset PYTHONHOME PYTHONPATH PYTHONSAFEPATH QT_PLUGIN_PATH
 if [ "$mode" = gui ]; then
   exec /opt/pyfluxpro/env/bin/python "$app/PyFluxPro.py"
 fi
