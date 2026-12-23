@@ -1,7 +1,7 @@
 {
   "apps": {
     "spinalcordtoolbox_lite 7.3.0": {
-      "version": "20261222",
+      "version": "20261223",
       "exec": "",
       "apptainer_args": []
     }
