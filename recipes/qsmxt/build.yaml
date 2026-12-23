@@ -1,5 +1,5 @@
 name: qsmxt
-version: "13.2.0"
+version: "13.4.0"
 copyright:
   - license: GPL-3.0-only
     url: https://github.com/QSMxT/QSMxT/blob/main/LICENSE
@@ -21,16 +21,16 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  upstream_version: "13.2.0"
-  qsmxt_source_sha256: "c2c4d779b745e00a5e517a442d93af90617d3cd5068b2ea6c7a9d46a5d929067"
+  upstream_version: "13.4.0"
+  qsmxt_source_sha256: "6a2449084dc11501619c2de16f350b69b480fd855befeb65269939ca805e5861"
   qsm_core_commit: "13edc2b213b37863151d729d2d00dd37773d266a"
   native_build_script_sha256: 960f75a89533ad46268200e76238cf1c53039418e6e9e581cec133b95c607bac
   rust_version: "1.100.1"
   rust_x86_64_sha256: "cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea"
   rust_aarch64_sha256: "480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153"
-  qsmxt_x86_64_sha256: "58c2de0cb5503c546351f802237269bad703ed3012a62f89141a00299c7ca44d"
-  qsmxt_aarch64_url: "https://github.com/QSMxT/QSMxT/releases/download/v13.2.0/qsmxt-v13.2.0-aarch64-unknown-linux-gnu.tar.gz"
-  qsmxt_aarch64_sha256: "b8cb1e3f9090904b7a0592375a7b049b1d804a60c249caa8e2b17fb17a54568e"
+  qsmxt_x86_64_sha256: "04c0435d712e6058a930b0e8cd0b7db9b726003553f62bf0fb34953e3ab8d818"
+  qsmxt_aarch64_url: "https://github.com/QSMxT/QSMxT/releases/download/v13.4.0/qsmxt-v13.4.0-aarch64-unknown-linux-gnu.tar.gz"
+  qsmxt_aarch64_sha256: "ed53b5b8cfffaf17dbdd5537d5467ce2c7997f7a062515e2eed0b72c6cf9445a"
   mni_template_revision: "1ce9602a5cde67af4dbb8566180b3ce906c5a376"
   mni_template_sha256: 0585cd056bf5ccfb8bf97a5f6a66082d4e7caad525718fc11e40d80a827fcb92
   model_revision: 317cae43d809ba8d3a474d56692e6d0190b65cb0
