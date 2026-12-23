@@ -24,13 +24,29 @@ jobs:
       # logs remain untrusted data artifacts and are never opened here.
       - name: Download compact candidate reports
         continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: ${{ github.event.workflow_run.id }}
-          pattern: candidate-report-*
-          path: candidate-reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        # A rerun job uploads its report again under the same name, and
+        # download-artifact picks by id, which does not follow the upload time.
+        # Take the newest report of each job's latest attempt.
+        run: |
+          gh api --paginate "${RUN}/jobs?per_page=100" --jq '.jobs[]' > jobs.json
+          gh api --paginate "${RUN}/artifacts?per_page=100" --jq '.artifacts[]' > artifacts.json
+          jq -rn --arg sha "${HEAD_SHA}" --slurpfile jobs jobs.json --slurpfile artifacts artifacts.json '
+            $jobs[] | .started_at as $started
+            | (.name | capture("^candidate \\((?<container>[A-Za-z0-9._-]+) ").container) as $container
+            | [$artifacts[] | select(
+                .name == "candidate-report-\($container)-\($sha)" and
+                (.expired | not) and .created_at >= $started)]
+            | max_by(.created_at) | select(.) | .id' > report-ids.txt
+          while read -r id; do
+            mkdir -p "candidate-reports/${id}"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > report.zip &&
+              unzip -p report.zip candidate-report.json > "candidate-reports/${id}/candidate-report.json" ||
+              echo "::warning::Could not read candidate report ${id}"
+          done < report-ids.txt
 
       - name: Post one container approval summary
         uses: actions/github-script@v9
@@ -388,9 +404,11 @@ jobs:
                 `${icon(bundle)} ${bundle}`,
               ]);
               const expectedArtifactName = `candidate-${container}-${run.head_sha}`;
-              const artifact = candidateArtifacts.find(
-                item => item.name === expectedArtifactName
-              );
+              // A rerun job uploads its bundle again under the same name.
+              const artifact = candidateArtifacts
+                .filter(item => item.name === expectedArtifactName &&
+                  (!job?.started_at || item.created_at >= job.started_at))
+                .sort((left, right) => right.created_at.localeCompare(left.created_at))[0];
               candidateSummaries.push({
                 recipe: report?.recipe || container,
                 container,

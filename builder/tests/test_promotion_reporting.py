@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
+import zipfile
 
 import pytest
 import yaml
@@ -123,7 +125,10 @@ const github = {
       return input.identities[args.run_id] || [];
     }
     if (method === 'jobs') {
-      if (args.run_id === 800) return [{name: 'candidate (qsmxt | 10.0.0 | x86_64)', steps: []}];
+      if (args.run_id === 800) return [{
+        name: 'candidate (qsmxt | 10.0.0 | x86_64)', steps: [],
+        started_at: '2026-10-16T17:00:00Z',
+      }];
       if (args.filter !== 'latest') throw new Error('Must read the latest job attempts');
       return input.promotion_jobs[args.run_id] || [];
     }
@@ -163,7 +168,7 @@ const github = {
     return json.loads(result.stdout)
 
 
-def test_delayed_candidate_reporter_uses_recovery_on_newer_main(tmp_path, recovery):
+def write_report(tmp_path):
     reports = tmp_path / "candidate-reports"
     reports.mkdir()
     (reports / "candidate-report.json").write_text(
@@ -190,6 +195,107 @@ def test_delayed_candidate_reporter_uses_recovery_on_newer_main(tmp_path, recove
             }
         )
     )
+
+
+def bundle(artifact_id, created_at):
+    return {
+        "id": artifact_id,
+        "name": f"candidate-qsmxt-{HEAD}",
+        "expired": False,
+        "created_at": created_at,
+        "size_in_bytes": 1,
+        "expires_at": "2026-11-15T00:00:00Z",
+    }
+
+
+def test_summary_links_the_bundle_of_the_latest_attempt(tmp_path, recovery):
+    write_report(tmp_path)
+    recovery["identities"]["800"] = [
+        bundle(70, "2026-10-16T16:30:00Z"),
+        bundle(50, "2026-10-16T17:30:00Z"),
+        bundle(60, "2026-10-16T16:00:00Z"),
+    ]
+    body = run_reporter(tmp_path, recovery)["updated"]
+    assert "/runs/800/artifacts/50)" in body
+
+    recovery["identities"]["800"].pop(1)
+    assert "/runs/800/artifacts/" not in run_reporter(tmp_path, recovery)["updated"]
+
+
+def test_reports_come_from_the_latest_attempt_of_each_job(tmp_path):
+    def report(artifact_id, container, created_at):
+        return {
+            "id": artifact_id,
+            "name": f"candidate-report-{container}-{HEAD}",
+            "created_at": created_at,
+            "expired": False,
+        }
+
+    jobs = [
+        {"name": "detect", "started_at": "2026-10-16T16:00:00Z"},
+        {
+            "name": "candidate (broken | 1.0 | x86_64)",
+            "started_at": "2026-10-16T16:00:00Z",
+        },
+        {
+            "name": "candidate (demo | 1.0 | x86_64)",
+            "started_at": "2026-10-16T16:00:00Z",
+        },
+        {
+            "name": "candidate (demo_arm64 | 1.0 | aarch64)",
+            "started_at": "2026-10-16T18:00:00Z",
+        },
+        {
+            "name": "candidate (failed | 1.0 | x86_64)",
+            "started_at": "2026-10-16T18:00:00Z",
+        },
+    ]
+    artifacts = [
+        report(1, "demo", "2026-10-16T16:10:00Z"),
+        report(9, "demo_arm64", "2026-10-16T16:10:00Z"),
+        report(2, "demo_arm64", "2026-10-16T18:10:00Z"),
+        report(3, "failed", "2026-10-16T16:10:00Z"),
+        report(4, "broken", "2026-10-16T16:10:00Z"),
+    ]
+    (tmp_path / "bin").mkdir()
+    for name, items in (("jobs", jobs), ("artifacts", artifacts)):
+        (tmp_path / f"api-{name}").write_text("\n".join(map(json.dumps, items)))
+    (tmp_path / "4.zip").write_text("not a zip")
+    for artifact in artifacts[:-1]:
+        with zipfile.ZipFile(tmp_path / f"{artifact['id']}.zip", "w") as archive:
+            archive.writestr("candidate-report.json", str(artifact["id"]))
+    gh = tmp_path / "bin" / "gh"
+    gh.write_text(
+        """#!/bin/bash
+for arg; do case "$arg" in
+  */jobs\\?*) cat api-jobs ;;
+  */artifacts\\?*) cat api-artifacts ;;
+  */zip) id="${arg%/zip}"; cat "${id##*/}.zip" ;;
+esac; done
+"""
+    )
+    gh.chmod(0o755)
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/report-container-candidate.yml").read_text()
+    )
+    subprocess.run(
+        ["bash", "-e", "-c", workflow["jobs"]["report"]["steps"][0]["run"]],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "RUN": "repos/o/r/actions/runs/800",
+            "GITHUB_REPOSITORY": "o/r",
+            "HEAD_SHA": HEAD,
+        },
+        check=True,
+        timeout=10,
+    )
+    found = tmp_path.glob("candidate-reports/*/candidate-report.json")
+    assert sorted(filter(None, (path.read_text() for path in found))) == ["1", "2"]
+
+
+def test_delayed_candidate_reporter_uses_recovery_on_newer_main(tmp_path, recovery):
+    write_report(tmp_path)
     result = run_reporter(tmp_path, recovery)
     assert "promotion completed" in result["updated"]
     assert "[run 901]" in result["updated"]
