@@ -1,5 +1,5 @@
 name: cellpose
-version: "4.2.1.1"
+version: "4.3.0"
 
 copyright:
   - license: BSD-3-Clause
@@ -10,7 +10,7 @@ architectures:
   - aarch64
 
 variables:
-  cellpose_version: "4.2.1.1"
+  cellpose_version: "4.3"
   venv_path: /opt/cellpose-{{ context.version }}/venv
   pip_version: "26.1.1"
   setuptools_version: "82.0.1"
@@ -33,6 +33,7 @@ auto_update:
       package: cellpose
       target:
         variable: cellpose_version
+        fulltest_variable: cellpose_version
     - id: torch
       dependency: true
       method: webpage
