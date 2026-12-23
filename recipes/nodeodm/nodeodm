@@ -9,38 +9,86 @@ export NVM_DIR=/usr/local/nvm NODE_VERSION=14
 usage() {
   cat <<'EOF'
 Usage: nodeodm [--port N] [--data-dir DIR] [--token TOKEN] [--no-browser] [NodeODM options]
+       nodeodm --stop [--data-dir DIR]
 
-Start the NodeODM web interface on this computer and open it in a browser.
+Start the NodeODM web interface on this computer and open it in a browser. If it
+is already running, open its page again.
 
-  --port N        Local port (default: 3000)
+  --port N        Local port (default: the first free port from 3000)
   --data-dir DIR  Folder for uploads, results and logs (default: ~/nodeodm)
   --token TOKEN   Access token (default: a new random token for each start)
   --no-browser    Print the address without opening a browser
+  --stop          Stop the server, and a job that is running
 
 Other options go to NodeODM, for example --max_concurrency 4.
 The server accepts connections from this computer only. Set NODEODM_HOST=0.0.0.0
 to accept connections from other computers.
-Press Ctrl-C to stop the server. To run ODM without the web interface, use: odm --help
+The server and its jobs keep running when you close the browser window. To stop
+them, press Ctrl-C or run: nodeodm --stop
+To run ODM without the web interface, use: odm --help
 EOF
 }
 
 die() {
   echo "nodeodm: $*" >&2
   # A terminal that the desktop menu opened closes with this script.
-  if [ -t 0 ] && [ -t 2 ]; then read -r -t 60 -p "Press Enter to close. " || true; fi
+  if [ -t 0 ] && [ -t 2 ]; then
+    read -r -t 60 -p "Press Enter to close. " || true
+  elif [ "$browser" = yes ] && [ -n "${DISPLAY:-}" ]; then
+    # The desktop menu does not show the output, so show the reason in a window.
+    timeout 60 xmessage -center "NodeODM: $*" > /dev/null 2>&1 9>&- || true
+  fi
   exit 1
 }
 
-port=3000
+port_free() { ! (exec 3<> "/dev/tcp/$address/$1") 2>/dev/null; }
+
+# Only this user's server accepts the token, so another program on the port cannot answer for it.
+answers() { curl --noproxy '*' -m 5 -fs -K - <<< "url = \"${1/\/?token=/\/info?token=}\"" | grep -q taskQueueCount; }
+
+# Firefox cannot open a profile twice, so each open window locks a profile of its own.
+open_page() {
+  local var dir profile number=1
+  # The browser history contains the token.
+  umask 077
+  while profile="$PWD/.firefox/$number"; do
+    mkdir -p "$profile"
+    exec 8>> "$profile.lock"
+    if flock -n 8; then break; fi
+    number=$((number + 1))
+  done
+  for var in XDG_CACHE_HOME:.cache XDG_CONFIG_HOME:.config; do
+    dir="${var%:*}"
+    dir="${!dir:-$HOME/${var#*:}}"
+    # Firefox does not start when one of these folders is a broken link.
+    mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ] || export "${var%:*}=$profile/${var#*:}"
+  done
+  exec firefox --no-remote --profile "$profile" "$PWD/.open.html" > logs/firefox.log 2>&1 9>&-
+}
+
+# The processors that this session may use. ODM itself counts all those of the computer.
+processors() {
+  local count quota period
+  count="$(nproc)"
+  if read -r quota period < /sys/fs/cgroup/cpu.max && [ "$quota" != max ]; then
+    quota=$(((quota + period - 1) / period))
+    [ "$quota" -ge "$count" ] || count="$quota"
+  fi 2>/dev/null
+  echo "$count"
+}
+
+port=""
 data_dir="${NODEODM_HOME:-$HOME/nodeodm}"
 token=""
 browser=yes
+stop=no
 options=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --version) node -p 'require("/var/www/package.json").version'; exit 0 ;;
     --no-browser) browser=no; shift ;;
+    --stop) stop=yes; browser=no; shift ;;
     --port|--data-dir|--token)
       [ "$#" -ge 2 ] || die "$1 needs a value"
       case "$1" in
@@ -54,22 +102,44 @@ while [ "$#" -gt 0 ]; do
     *) options+=("$1"); shift ;;
   esac
 done
-[[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "invalid port: $port"
+[ -z "$port" ] || { [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ]; } || die "invalid port: $port"
 [ -n "$token" ] || token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 
 [[ "$token" =~ ^[A-Za-z0-9._-]+$ ]] || die "the token can contain only letters, digits, '.', '_' and '-'"
 
-mkdir -p "$data_dir"/{data,tmp,logs,.firefox} || die "cannot write to $data_dir"
-# The browser history contains the token.
-chmod 700 "$data_dir/.firefox" || true
+mkdir -p "$data_dir"/{data,tmp,logs} || die "cannot write to $data_dir"
 cd "$data_dir"
-exec 9> .lock
-flock -n 9 || die "a server is already using $PWD; choose another --data-dir"
+exec 9>> .lock
+
+if [ "$stop" = yes ]; then
+  if flock -n 9; then echo "No NodeODM server is running in $PWD"; exit 0; fi
+  server="$(cat .server.pid 2>/dev/null)" && [ "/proc/$server/cwd" -ef . ] ||
+    die "cannot find the server that uses $PWD; it may run on another computer"
+  kill "$server"
+  flock -w 60 9 || die "the server is still stopping"
+  echo "NodeODM has stopped"
+  exit 0
+fi
+
+# The server holds the lock until it ends. A second start opens the page of that server.
+for _ in {1..60}; do
+  if flock -n 9; then locked=yes; break; fi
+  url="$(sed -n 's/.*url=\(http[^"]*\)".*/\1/p' .open.html 2>/dev/null || true)"
+  if [ -n "$url" ] && answers "$url"; then
+    [ "$browser" = yes ] && [ -n "${DISPLAY:-}" ] || die "a server is already using $PWD; choose another --data-dir"
+    echo "NodeODM is already running: $url"
+    open_page
+  fi
+  sleep 1
+done
+[ "${locked:-}" = yes ] || die "a server is already using $PWD but does not answer. To stop it, run: nodeodm --stop"
+
 address="${NODEODM_HOST:-127.0.0.1}"
 [ "$address" != 0.0.0.0 ] || address=127.0.0.1
-if (exec 3<> "/dev/tcp/$address/$port") 2>/dev/null; then
-  die "port $port is in use; choose another with --port"
+if [ -z "$port" ]; then
+  for port in {3000..3020}; do if port_free "$port"; then break; fi; done
 fi
+port_free "$port" || die "port $port is in use; choose another with --port"
 
 url="http://$address:$port/?token=$token"
 # Other users can see command lines, so keep the token in files that only this user can read.
@@ -82,6 +152,7 @@ rm -f .config.json .open.html
   "odm_path": "/code",
   "logger": { "logDirectory": "logs" },
   "cleanupTasksAfter": 525600,
+  "maxConcurrency": $(processors),
   "token": "$token"
 }
 EOF
@@ -90,13 +161,13 @@ EOF
 # Its own session keeps a repeated Ctrl-C from ending the ps that finds ODM's processes.
 setsid node /var/www/index.js --config .config.json --port "$port" ${options[@]+"${options[@]}"} &
 server=$!
+echo "$server" > .server.pid
 firefox=""
 trap 'kill "$server" $firefox 2>/dev/null || true; wait "$server" $firefox || true' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
-# Only this server accepts the token, so another program on the port cannot answer for it.
-until curl --noproxy '*' -fs -K - <<< "url = \"http://$address:$port/info?token=$token\"" | grep -q taskQueueCount; do
+until answers "$url"; do
   kill -0 "$server" 2>/dev/null || die "the server did not start; see $PWD/logs/nodeodm.log"
   sleep 0.5
 done
@@ -106,7 +177,7 @@ echo "Results are kept in $PWD/data for one year. Press Ctrl-C to stop the serve
 
 if [ "$browser" = yes ]; then
   if [ -n "${DISPLAY:-}" ]; then
-    firefox --no-remote --profile "$PWD/.firefox" "$PWD/.open.html" > logs/firefox.log 2>&1 9>&- &
+    open_page &
     firefox=$!
   else
     echo "No display found. Open the address above in a browser on this computer."
