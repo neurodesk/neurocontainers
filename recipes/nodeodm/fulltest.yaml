@@ -125,8 +125,9 @@ tests:
       # Closing the terminal during a run stops ODM, starts no other task and keeps the list.
       for name in running queued; do
         curl -fsS "${photos[@]}" -F name=$name "$url/task/new?token=1234" | sed -E 's/.*"uuid":"([^"]+)".*/\1/'
+        echo
       done > stopped.txt
-      [ "$(grep -c . stopped.txt)" -eq 2 ]
+      [ "$(wc -l < stopped.txt)" -eq 2 ]
       # The id is in the arguments of each ODM process.
       odm_running() { grep -qsaF -f stopped.txt /proc/[0-9]*/cmdline; }
       for _ in $(seq 120); do odm_running && break; sleep 1; done

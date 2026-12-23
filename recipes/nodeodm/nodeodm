@@ -87,7 +87,8 @@ rm -f .config.json .open.html
 EOF
   echo "<meta http-equiv=\"refresh\" content=\"0; url=$url\">" > .open.html
 )
-node /var/www/index.js --config .config.json --port "$port" ${options[@]+"${options[@]}"} &
+# Its own session keeps a repeated Ctrl-C from ending the ps that finds ODM's processes.
+setsid node /var/www/index.js --config .config.json --port "$port" ${options[@]+"${options[@]}"} &
 server=$!
 firefox=""
 trap 'kill "$server" $firefox 2>/dev/null || true; wait "$server" $firefox || true' EXIT
