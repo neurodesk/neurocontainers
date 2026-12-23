@@ -152,6 +152,9 @@ readme: |-
   that folder. The files in `controlfiles/standard` are read-only settings that
   PyFluxPro uses itself.
 
+  Close the window to end PyFluxPro. If you start it again while a window is
+  open, a second, separate window opens. Both use the same work folder.
+
   ### Fill gaps in real tower data
   - Run level 4 before level 5. Level 5 stops if the meteorological drivers
     still have gaps, and level 4 fills them.
