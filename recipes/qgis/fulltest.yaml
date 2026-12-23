@@ -50,6 +50,18 @@ tests:
     timeout: 180
     expected_output_contains: "grass:r.slope.aspect"
 
+  - name: qgis_process keeps a user's plugin choices
+    description: Enabling GRASS by hand must succeed, and a disabled provider must stay off
+    command: |
+      export HOME="$PWD/choosy-user" XDG_DATA_HOME="$PWD/choosy-user/data"
+      rm -rf "$HOME"; mkdir -p "$XDG_DATA_HOME"
+      qgis_process plugins enable grassprovider
+      qgis_process plugins disable grassprovider
+      if qgis_process list | grep "grass:"; then exit 1; fi
+      echo "plugin choice kept"
+    timeout: 240
+    expected_output_contains: "plugin choice kept"
+
   - name: qgis_process samples a raster at vector points
     description: Run native buffer and zonal statistics on the raster and points, then check the values
     command: |
@@ -89,7 +101,7 @@ tests:
     description: Import the raster in a temporary GRASS project and compute its slope
     command: |
       cd ${output_dir}
-      grass --tmp-location dem.tif --exec bash -ec '
+      grass --tmp-project dem.tif --exec bash -ec '
         r.in.gdal input=dem.tif output=dem --quiet
         g.region raster=dem
         r.slope.aspect elevation=dem slope=slope --quiet
@@ -107,7 +119,7 @@ tests:
         colours=0
         for i in $(seq 60); do
           sleep 2
-          win=$(xdotool search --onlyvisible --name "GRASS GIS$" | tail -1)
+          win=$(xdotool search --onlyvisible --name "GRASS" | tail -1)
           [ -n "$win" ] && import -window root grass.png \
             && colours=$(identify -format %k grass.png) && [ "$colours" -gt 1000 ] && break
         done
@@ -119,24 +131,27 @@ tests:
     timeout: 240
     expected_output_contains: "grass window ok"
 
-  - name: QGIS desktop opens and draws the layers
-    description: Start the desktop launcher with the raster and points under a virtual display and check that the main window is drawn
+  - name: QGIS desktop opens its main window
+    description: Start the desktop launcher with the raster and points under a virtual display and check that a full-size main window is drawn
     command: |
       cd ${output_dir}
       export HOME="$PWD/gui-home"; mkdir -p "$HOME"
       xvfb-run -a -s "-screen 0 1400x900x24" bash -c '
         qgis --nologo --noversioncheck dem.tif sites.gpkg >qgis.log 2>&1 & pid=$!
-        colours=0
+        ok=
         for i in $(seq 60); do
           sleep 2
           win=$(xdotool search --onlyvisible --name "QGIS" | tail -1)
-          [ -n "$win" ] && import -window root qgis.png \
-            && colours=$(identify -format %k qgis.png) && [ "$colours" -gt 1000 ] && break
+          [ -n "$win" ] || continue
+          eval "$(xdotool getwindowgeometry --shell "$win")"
+          import -window root qgis.png
+          colours=$(identify -format %k qgis.png)
+          [ "$WIDTH" -ge 800 ] && [ "$colours" -gt 1000 ] && ok=1 && break
         done
-        sleep 5; import -window root qgis.png
-        xdotool getwindowname "$win"; xdotool getwindowgeometry "$win"; echo "colours $colours"
+        xdotool getwindowname "$win"; echo "width $WIDTH colours $colours"
+        kill -0 $pid && [ -n "$ok" ] && echo "qgis window ok"
         kill $pid
-        [ "$colours" -gt 1000 ] && echo "qgis window ok"
-      ' || { tail -20 qgis.log; exit 1; }
+      ' | tee qgis-gui.txt
+      grep -q "qgis window ok" qgis-gui.txt || { tail -20 qgis.log; exit 1; }
     timeout: 240
     expected_output_contains: "qgis window ok"

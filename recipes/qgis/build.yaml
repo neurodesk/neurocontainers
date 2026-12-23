@@ -19,8 +19,8 @@ auto_update:
   sources:
     - id: qgis
       method: webpage
-      url: https://qgis.org/ubuntu-ltr/dists/noble/main/binary-amd64/Packages
-      version_regex: 'Version: 1:(?P<version>\d+\.\d+\.\d+)\+40noble'
+      url: https://qgis.org/ubuntu-ltr/dists/resolute/main/binary-amd64/Packages
+      version_regex: 'Version: 1:(?P<version>\d+\.\d+\.\d+)\+44resolute'
       target:
         variable: qgis_version
         fulltest_variable: qgis_version
@@ -28,7 +28,9 @@ auto_update:
 build:
   kind: neurodocker
 
-  base-image: ubuntu:24.04
+  # qgis.org builds the LTR for 24.04 too, but QGIS 4, which becomes the LTR in
+  # 2027, needs newer dependencies than 24.04 has.
+  base-image: ubuntu:26.04
   pkg-manager: apt
 
   directives:
@@ -45,9 +47,9 @@ build:
         - install -m 0644 {{ get_file("qgis_sources") }} /etc/apt/sources.list.d/qgis.sources
 
     - install:
-        - "qgis=1:{{ context.qgis_version }}+40noble"
-        - "qgis-plugin-grass=1:{{ context.qgis_version }}+40noble"
-        - "python3-qgis=1:{{ context.qgis_version }}+40noble"
+        - "qgis=1:{{ context.qgis_version }}+44resolute"
+        - "qgis-plugin-grass=1:{{ context.qgis_version }}+44resolute"
+        - "python3-qgis=1:{{ context.qgis_version }}+44resolute"
         - gdal-bin
         - grass-gui
         - imagemagick
@@ -80,7 +82,7 @@ readme: |-
   qgis_process list                   # List the processing algorithms
   qgis_process run native:buffer -- INPUT=sites.gpkg DISTANCE=100 OUTPUT=buffer.gpkg
   qgis_process run grass:r.slope.aspect -- elevation=dem.tif slope=slope.tif
-  grass --tmp-location dem.tif --exec g.region -p
+  grass --tmp-project dem.tif --exec g.region -p
   ```
 
   The GRASS GIS desktop is included too. Start it with `grass --gui`.
@@ -89,7 +91,7 @@ readme: |-
 
   The container is x86_64 only, because qgis.org publishes the Long Term Release for amd64 only.
 
-  More documentation can be found here: https://docs.qgis.org/3.44/en/docs/
+  More documentation can be found here: https://docs.qgis.org/
 
   To run container outside of this environment: ml qgis/{{ context.version }}
 
@@ -98,12 +100,13 @@ readme: |-
 files:
   - name: qgis_keyring
     url: https://download.qgis.org/downloads/qgis-archive-keyring.gpg
+    sha256: 73ad65737e591415d2f1984d48960fef625b6657f9d061d9f10b8c09cf271102
 
   - name: qgis_sources
     contents: |
       Types: deb
       URIs: https://qgis.org/ubuntu-ltr
-      Suites: noble
+      Suites: resolute
       Architectures: amd64
       Components: main
       Signed-By: /etc/apt/keyrings/qgis-archive-keyring.gpg
@@ -115,9 +118,13 @@ files:
       export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}"
       # The desktop enables the GRASS provider on its first start, but
       # qgis_process does not. A user's own choice in the profile is kept.
-      profile="${QGIS_CUSTOM_CONFIG_PATH:-$HOME/.local/share/QGIS/QGIS3}/profiles/default"
-      if ! grep -qs '^grassprovider=' "$profile/QGIS/QGIS3.ini"; then
-        /usr/bin/qgis_process plugins enable grassprovider >/dev/null 2>&1
+      app=QGIS{{ context.qgis_version.split(".")[0] }}
+      profiles="${QGIS_CUSTOM_CONFIG_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/QGIS/$app}/profiles"
+      # "plugins enable" fails when the plugin is already enabled.
+      if [[ " $* " != *" plugins enable "* ]] &&
+        ! grep -qs '^grassprovider=' "$profiles/default/QGIS/$app.ini"; then
+        /usr/bin/qgis_process plugins enable grassprovider </dev/null >/dev/null 2>&1 ||
+          echo "qgis_process: could not enable the GRASS provider in $profiles" >&2
       fi
       exec /usr/bin/qgis_process "$@"
 
