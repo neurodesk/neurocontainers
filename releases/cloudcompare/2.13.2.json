@@ -1,12 +1,12 @@
 {
   "apps": {
     "cloudcompare 2.13.2": {
-      "version": "20261125",
+      "version": "20261223",
       "exec": "",
       "apptainer_args": []
     },
     "CloudCompare-cloudcompare 2.13.2": {
-      "version": "20261125",
+      "version": "20261223",
       "exec": "CloudCompare",
       "apptainer_args": []
     }
