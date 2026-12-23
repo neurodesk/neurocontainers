@@ -59,7 +59,10 @@ jobs:
   test-containers:
     needs: detect-changes
     if: ${{ github.repository == 'neurodesk/neurocontainers' && (needs.detect-changes.outputs.has-changes == 'true') }}
-    runs-on: ${{ matrix.release.architecture == 'aarch64' && 'ibm-arm-runners' || 'neurodesk-arcrunner-release-test' }}
+    runs-on: >-
+      ${{ matrix.release.architecture == 'aarch64' &&
+          (github.event.pull_request.head.repo.full_name == github.repository && 'ibm-arm-runners' || 'ubuntu-24.04-arm') ||
+          'neurodesk-arcrunner-release-test' }}
     # The self-hosted pool shares nodes with privileged fork-PR jobs.
     # Only the PR comment step needs a write scope.
     permissions:

@@ -81,7 +81,12 @@ jobs:
   verify:
     name: ${{ matrix.container }} | ${{ matrix.architecture }}
     needs: prepare-matrix
-    runs-on: ${{ github.repository == 'neurodesk/neurocontainers' && (matrix.architecture == 'aarch64' && 'ibm-arm-runners' || inputs.x86-runner) || (matrix.architecture == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-22.04') }}
+    runs-on: >-
+      ${{ matrix.architecture == 'aarch64' &&
+          (github.repository == 'neurodesk/neurocontainers' &&
+           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+           'ibm-arm-runners' || 'ubuntu-24.04-arm') ||
+          (github.repository == 'neurodesk/neurocontainers' && inputs.x86-runner || 'ubuntu-22.04') }}
     timeout-minutes: 360
     strategy:
       fail-fast: false
