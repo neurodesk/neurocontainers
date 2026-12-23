@@ -373,9 +373,10 @@ jobs:
                 const bundles = artifacts.filter(item =>
                   !item.expired && item.name.startsWith('candidate-') &&
                   !item.name.startsWith('candidate-report-') && item.name.endsWith(suffix)
-                ).sort((left, right) => left.id - right.id);
+                ).sort((left, right) => left.created_at.localeCompare(right.created_at));
                 // A rerun job uploads its bundle again under the same name. Only the
-                // newest one belongs to the attempt that passed.
+                // newest one belongs to the attempt that passed. Ids do not follow the
+                // upload time.
                 const candidates = [...new Map(bundles.map(item => [item.name, item])).values()];
                 if (candidates.length === 0) {
                   core.setOutput('unavailable', 'missing');

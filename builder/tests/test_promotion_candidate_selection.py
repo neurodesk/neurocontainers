@@ -82,9 +82,13 @@ const github = {
   paginate: async (method, query) => {
     artifactRun = query.run_id;
     return [
-      {id: 100, name: 'candidate-demo-' + input.head, expired: false},
-      // An earlier attempt of the same job, before a rerun.
-      {id: 90, name: 'candidate-demo-' + input.head, expired: false},
+      {id: 100, name: 'candidate-demo-' + input.head, expired: false,
+       created_at: '2026-12-23T17:45:28Z'},
+      // Earlier attempts of the same job, before a rerun. Ids can be out of order.
+      {id: 90, name: 'candidate-demo-' + input.head, expired: false,
+       created_at: '2026-12-23T14:44:41Z'},
+      {id: 110, name: 'candidate-demo-' + input.head, expired: false,
+       created_at: '2026-12-23T15:44:41Z'},
       {id: 101, name: 'candidate-report-demo-' + input.head, expired: false},
       {id: 102, name: 'candidate-demo-' + 'b'.repeat(40), expired: false},
       {id: 103, name: 'candidate-expired-' + input.head, expired: true}
