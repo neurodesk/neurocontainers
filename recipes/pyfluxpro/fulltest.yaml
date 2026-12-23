@@ -30,6 +30,7 @@ tests:
       cd ${output_dir}
       pyfluxpro batch example/batch.txt > batch.log 2>&1 || { tail -60 batch.log; exit 1; }
       if grep 'Error occurred' batch.log; then tail -60 batch.log; exit 1; fi
+      if grep -A 30 'Exception ignored' batch.log; then exit 1; fi
       grep 'Finished batch processing' batch.log
       ls "$HOME"/pyfluxpro-work/logfiles/*.log
     expected_output_contains: "Finished batch processing"

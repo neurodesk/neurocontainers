@@ -1,0 +1,13 @@
+diff --git a/batch.py b/batch.py
+--- a/batch.py
++++ b/batch.py
+@@ -31,7 +31,8 @@ if (__name__ == '__main__'):
+     from scripts import pfp_batch
+     from scripts import pfp_log
+ 
+-    logger = pfp_log.CreateLogger(log_file_base, log_file_name=log_file_url, to_screen=True)
++    # without a log window, its handler only causes an error message at exit
++    logger = pfp_log.CreateLogger(log_file_base, log_file_name=log_file_url, to_log_window=False, to_screen=True)
+ 
+     cfg_batch = ConfigObj(cfg_file_url, indent_type="    ", list_values=False, write_empty_values=True)
+ 

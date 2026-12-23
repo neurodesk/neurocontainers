@@ -67,6 +67,7 @@ build:
         - cd /opt/pyfluxpro/app
         - patch -p1 < {{ get_file("text_columns_patch") }}
         - patch -p1 < {{ get_file("keep_running_patch") }}
+        - patch -p1 < {{ get_file("batch_log_patch") }}
         # The bundled executables are Windows and macOS builds.
         - rm -f solo/bin/* mpt/bin/* mds/bin/*
         - chmod +x make_nix
@@ -112,6 +113,8 @@ files:
     filename: pandas-3-text-columns.patch
   - name: keep_running_patch
     filename: keep-running-after-errors.patch
+  - name: batch_log_patch
+    filename: batch-without-log-window.patch
   - name: launcher
     filename: pyfluxpro
   - name: make_example
@@ -187,7 +190,8 @@ readme: |-
   restores the reading of timestamps and of columns with text such as #DIV/0!
   with pandas 3. Another shows unexpected errors in the Log tab, where upstream
   closes the program, and keeps Run available after a cancelled file dialog in the
-  Utilities menu. Upstream's SOLO source says that some of its matrix routines
+  Utilities menu. A third removes an error message at the end of a batch run.
+  Upstream's SOLO source says that some of its matrix routines
   come from Numerical Recipes.
 
   Documentation: https://github.com/OzFlux/PyFluxPro/wiki
