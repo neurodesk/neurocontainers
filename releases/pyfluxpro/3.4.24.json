@@ -1,17 +1,18 @@
 {
   "apps": {
     "pyfluxpro 3.4.24": {
-      "version": "20261223",
+      "version": "20261224",
       "exec": "",
       "apptainer_args": []
     },
     "PyFluxPro-pyfluxpro 3.4.24": {
-      "version": "20261223",
+      "version": "20261224",
       "exec": "pyfluxpro",
       "apptainer_args": []
     }
   },
   "categories": [
+    "climate data",
     "statistics",
     "quality control"
   ]
