@@ -3,6 +3,9 @@ version: "2025.07.0"
 meshlab_amd64_version: "2025.07~dfsg-2"
 meshlab_arm64_version: "2025.07~dfsg-2"
 
+test_data:
+  output_dir: test_output
+
 tests:
   - name: meshlab binary available on PATH
     description: Verify the MeshLab executable is installed on PATH.
@@ -64,3 +67,106 @@ tests:
       env -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR \
         HOME=/sys LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a meshlab --help
     expected_output_contains: "Usage"
+
+  - name: every plugin finds its libraries
+    description: The Ubuntu package only recommends some plugin libraries, so check each plugin.
+    command: |
+      set -euo pipefail
+      libdir="/usr/lib/$(uname -m)-linux-gnu/meshlab"
+      count=0
+      missing=""
+      for plugin in "$libdir"/plugins/*.so; do
+        count=$((count + 1))
+        # MeshLab loads libmeshlab-common from this folder before its plugins.
+        found="$(LD_LIBRARY_PATH="$libdir" ldd "$plugin" | grep 'not found' || true)"
+        [ -z "$found" ] || missing="$missing$(basename "$plugin"):$found"$'\n'
+      done
+      printf '%s' "$missing"
+      [ -z "$missing" ]
+      [ "$count" -ge 50 ]
+      echo "all $count plugins ok"
+    expected_output_contains: "plugins ok"
+
+  - name: opens, filters and exports a mesh without a plugin error
+    description: Open a sphere with separate triangles, merge its duplicate vertices from the menu search and export it.
+    timeout: 300
+    command: |
+      set -euo pipefail
+      cd ${output_dir}
+      export HOME="$PWD/home" LIBGL_ALWAYS_SOFTWARE=1
+      mkdir -p "$HOME"
+      rm -f cleaned.obj
+      # 528 faces with their own corners: 1584 vertices, 266 of them distinct.
+      perl -e '
+        use strict; my ($n, $m, $pi) = (24, 12, atan2(1, 1) * 4); my @t;
+        sub p { my ($i, $j) = @_; $i %= $n; my $r = sin($pi * $j / $m);
+          $r = 0 if $j % $m == 0;
+          sprintf "%.6f %.6f %.6f", $r * cos(2 * $pi * $i / $n), $r * sin(2 * $pi * $i / $n), cos($pi * $j / $m) }
+        for my $i (0 .. $n - 1) { for my $j (0 .. $m - 1) {
+          my ($a, $b, $c, $d) = (p($i, $j), p($i + 1, $j), p($i + 1, $j + 1), p($i, $j + 1));
+          push @t, [$a, $b, $c] if $j; push @t, [$a, $c, $d] if $j < $m - 1 } }
+        s/-(0\.000000)/$1/g for map { @$_ } @t;
+        print "v $_\n" for map { @$_ } @t;
+        print "f ", join(" ", 3 * $_ + 1, 3 * $_ + 2, 3 * $_ + 3), "\n" for 0 .. $#t;
+      ' > sphere.obj
+      cat > gui.sh <<'EOF'
+      set -eu
+      meshlab "$PWD/sphere.obj" > meshlab.log 2>&1 &
+      pid=$!
+      trap 'kill $pid 2>/dev/null || true' EXIT
+      titles() {
+        for w in $(xdotool search --onlyvisible --name . 2>/dev/null); do
+          xdotool getwindowname "$w" 2>/dev/null || true
+        done
+      }
+      wait_for() {
+        for _ in $(seq 60); do
+          kill -0 $pid
+          now="$(titles)"
+          case "$now" in
+            *Error*) echo "error window: $now"; exit 1 ;;
+            *"$1"*) sleep 2; return ;;
+          esac
+          sleep 1
+        done
+        echo "no window called '$1', only: $now"; exit 1
+      }
+      wait_for_log() {
+        for _ in $(seq 60); do
+          grep -q "$1" meshlab.log && { sleep 1; return; }
+          sleep 1
+        done
+        echo "log has no '$1'"; exit 1
+      }
+      wait_for "MeshLab"
+      wait_for_log "All files opened"
+      wait_for "MeshLab"
+      xdotool windowfocus --sync "$(xdotool search --onlyvisible --name 'MeshLab' | head -n 1)"
+      xdotool key ctrl+f
+      sleep 1
+      xdotool type --delay 50 "Remove Duplicate Vertices"
+      sleep 2
+      xdotool key Down
+      sleep 1
+      xdotool key Return
+      wait_for_log "Applied filter: Remove Duplicate Vertices"
+      xdotool key ctrl+shift+e
+      wait_for "Save \"sphere.obj\" Layer"
+      xdotool key ctrl+a
+      xdotool type --delay 50 "$PWD/cleaned.obj"
+      sleep 1
+      xdotool key Return
+      wait_for "Choose Saving Options"
+      xdotool key Return
+      for _ in $(seq 30); do
+        [ "$(grep -c '^f ' cleaned.obj 2>/dev/null)" = 528 ] && exit 0
+        sleep 1
+      done
+      echo "no complete export"; exit 1
+      EOF
+      xvfb-run -a -s "-screen 0 1280x900x24" bash gui.sh || { cat meshlab.log; exit 1; }
+      echo "vertices $(grep -c '^v ' sphere.obj) to $(grep -c '^v ' cleaned.obj)"
+      [ "$(grep -c '^v ' sphere.obj)" = 1584 ]
+      [ "$(grep -c '^v ' cleaned.obj)" = 266 ]
+      echo "mesh work ok"
+    expected_output_contains: "mesh work ok"

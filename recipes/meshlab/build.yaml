@@ -60,11 +60,18 @@ build:
 
     - install:
         - "meshlab={{ context.package_version }}"
+        # The plugins need these libraries, but the package only recommends them.
+        - lib3ds-1-3
+        - libgomp1
+        - libmuparser2v5
+        - libopenctm1
+        - libqhull-r8.0
         - libegl-mesa0
         - libgl1
         - libgl1-mesa-dri
         - libglx-mesa0
         - xauth
+        - xdotool
         - xvfb
 
     - run:
