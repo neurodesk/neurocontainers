@@ -36,7 +36,7 @@ tests:
       test ! -w /code
       cd ${output_dir}
       odm --project-path "$PWD/surveys" aukerman --no-gpu --dsm \
-        --feature-quality lowest --pc-quality lowest --mesh-size 20000 \
+        --feature-quality medium --pc-quality lowest --mesh-size 20000 \
         --orthophoto-resolution 20 --dem-resolution 20 > odm.log 2>&1 || { tail -60 odm.log; exit 1; }
       cat > check.py <<'PY'
       import json
@@ -92,7 +92,7 @@ tests:
         photos+=(-F "images=@$photo")
       done
       uuid="$(curl -fsS "${photos[@]}" -F name=aukerman \
-        -F 'options=[{"name":"fast-orthophoto","value":true},{"name":"feature-quality","value":"lowest"},{"name":"pc-quality","value":"lowest"},{"name":"orthophoto-resolution","value":20}]' \
+        -F 'options=[{"name":"fast-orthophoto","value":true},{"name":"feature-quality","value":"medium"},{"name":"pc-quality","value":"lowest"},{"name":"orthophoto-resolution","value":20}]' \
         "$url/task/new?token=$token" | sed -E 's/.*"uuid":"([^"]+)".*/\1/')"
       echo "task $uuid"
       while true; do

@@ -48,6 +48,7 @@ build:
         - cd /var/www
         - patch -p1 < {{ get_file("run_from_any_folder_patch") }}
         - install -D -m 0644 {{ get_file("config") }} /opt/nodeodm/config.json
+        - install -D -m 0644 {{ get_file("firefox_policies") }} /etc/firefox/policies/policies.json
         - install -m 0755 {{ get_file("nodeodm_launcher") }} /usr/local/bin/nodeodm
         - install -m 0755 {{ get_file("odm_launcher") }} /usr/local/bin/odm
         # Change only the files that need it. A plain chmod -R would copy every file into this layer.
@@ -69,6 +70,17 @@ files:
     filename: run-from-any-folder.patch
   - name: config
     filename: config.json
+  - name: firefox_policies
+    contents: |
+      {
+        "policies": {
+          "DisableTelemetry": true,
+          "DontCheckDefaultBrowser": true,
+          "OverrideFirstRunPage": "",
+          "OverridePostUpdatePage": "",
+          "SkipTermsOfUse": true
+        }
+      }
   - name: nodeodm_launcher
     filename: nodeodm
   - name: odm_launcher

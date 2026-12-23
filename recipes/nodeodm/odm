@@ -1,2 +1,4 @@
 #!/usr/bin/env bash
+# Apptainer passes host variables in. PYTHONSAFEPATH would hide ODM's own modules.
+unset PYTHONHOME PYTHONSAFEPATH
 exec /code/run.sh "$@"

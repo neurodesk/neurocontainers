@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Apptainer passes host variables in. PYTHONSAFEPATH would hide ODM's own modules.
+unset PYTHONHOME PYTHONSAFEPATH
 
 usage() {
   cat <<'EOF'
@@ -45,7 +47,7 @@ done
 [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "invalid port: $port"
 [ -n "$token" ] || token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 
-mkdir -p "$data_dir"/{data,tmp,logs} || die "cannot write to $data_dir"
+mkdir -p "$data_dir"/{data,tmp,logs,.firefox} || die "cannot write to $data_dir"
 cd "$data_dir"
 exec 9> .lock
 flock -n 9 || die "a server is already using $PWD; choose another --data-dir"
