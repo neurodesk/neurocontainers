@@ -53,11 +53,16 @@ tests:
   - name: qgis_process keeps a user's plugin choices
     description: Enabling GRASS by hand must succeed, and a disabled provider must stay off
     command: |
+      set -e
       export HOME="$PWD/choosy-user" XDG_DATA_HOME="$PWD/choosy-user/data"
       rm -rf "$HOME"; mkdir -p "$XDG_DATA_HOME"
       qgis_process plugins enable grassprovider
+      qgis_process list >enabled.txt
+      grep -q "grass:r.slope.aspect" enabled.txt
       qgis_process plugins disable grassprovider
-      if qgis_process list | grep "grass:"; then exit 1; fi
+      qgis_process list >disabled.txt
+      grep -q "native:buffer" disabled.txt
+      if grep "grass:" disabled.txt; then exit 1; fi
       echo "plugin choice kept"
     timeout: 240
     expected_output_contains: "plugin choice kept"
