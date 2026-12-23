@@ -1,0 +1,144 @@
+name: nodeodm
+version: 3.6.2
+
+test_data:
+  output_dir: test_output
+
+setup:
+  script: |
+    set -e
+    mkdir -p ${output_dir}
+
+tests:
+  - name: installed release matches the recipe
+    command: nodeodm --version && cat /code/VERSION
+    expected_output_contains: "${version}"
+
+  - name: drone photos are available
+    description: Ten overlapping photos from two flight lines of OpenDroneMap's public Aukerman survey (CC0).
+    timeout: 600
+    command: |
+      set -euo pipefail
+      mkdir -p ${output_dir}/surveys/aukerman/images
+      cd ${output_dir}/surveys/aukerman/images
+      base=https://raw.githubusercontent.com/OpenDroneMap/odm_data_aukerman/4e8031630f4193494c79b1c1d3524108826d1ba9/images
+      printf "$base/DSC00%s.JPG\n" $(seq 232 241) |
+        xargs -P 4 -n 1 curl -fsSLO --retry 5 --retry-all-errors
+      [ "$(ls *.JPG | wc -l)" -eq 10 ]
+      echo "photos ok"
+    expected_output_contains: "photos ok"
+
+  - name: odm makes an orthophoto and a surface model
+    description: Run the full reconstruction on the CPU from the read-only image.
+    timeout: 2400
+    command: |
+      set -euo pipefail
+      test ! -w /code
+      cd ${output_dir}
+      odm --project-path "$PWD/surveys" aukerman --no-gpu --dsm \
+        --feature-quality lowest --pc-quality lowest --mesh-size 20000 \
+        --orthophoto-resolution 20 --dem-resolution 20 > odm.log 2>&1 || { tail -60 odm.log; exit 1; }
+      cat > check.py <<'PY'
+      import json
+      import sys
+      import numpy
+      import rasterio
+
+      folder = sys.argv[1]
+      shots = json.load(open(f"{folder}/opensfm/reconstruction.json"))[0]["shots"]
+      print("photos placed", len(shots))
+      assert len(shots) >= 9
+      with rasterio.open(f"{folder}/odm_orthophoto/odm_orthophoto.tif") as image:
+          assert image.crs.to_epsg() == 32617, image.crs
+          seen = image.read(4) > 0
+          area = seen.sum() * image.res[0] * image.res[1]
+          contrast = image.read(2)[seen].std()
+          print("orthophoto", image.shape, "area m2", round(area), "contrast", round(float(contrast), 1))
+          assert area > 5000 and contrast > 5
+      if "--dsm" in sys.argv:
+          with rasterio.open(f"{folder}/odm_dem/dsm.tif") as dsm:
+              heights = dsm.read(1, masked=True).compressed()
+              print("ground height m", round(float(numpy.median(heights)), 1))
+              assert heights.size > 1000 and 100 < numpy.median(heights) < 500
+      print("reconstruction ok")
+      PY
+      /code/venv/bin/python check.py surveys/aukerman --dsm
+    expected_output_contains: "reconstruction ok"
+
+  - name: web interface processes an upload on a chosen port
+    description: >-
+      Start the launcher on port 3917, check that only this computer can connect
+      and that a token is required, then upload photos and download the result.
+    timeout: 2400
+    command: |
+      set -euo pipefail
+      cd ${output_dir}
+      nodeodm --port 3917 --data-dir "$PWD/web data" --no-browser > web.log 2>&1 &
+      pid=$!
+      trap 'kill $pid 2>/dev/null || true; wait $pid || true' EXIT
+      timeout 90 bash -c 'until grep -q "NodeODM is ready" web.log; do sleep 1; done' || { cat web.log; exit 1; }
+      url=http://127.0.0.1:3917
+      token="$(sed -n 's/^NodeODM is ready: .*token=//p' web.log)"
+
+      grep -qi ' 0100007F:0F4D 00000000:0000 0A' /proc/net/tcp
+      if grep -qi ':0F4D 00000000000000000000000000000000:0000 0A' /proc/net/tcp6; then exit 1; fi
+      ! curl -fs $url/info
+      curl -fs "$url/?token=$token" | grep -i '<title>.*NodeODM'
+      ! nodeodm --port 3917 --data-dir "$PWD/other" --no-browser
+      ! nodeodm --port 3918 --data-dir "$PWD/web data" --no-browser
+
+      photos=()
+      for photo in surveys/aukerman/images/DSC0023[2-6].JPG surveys/aukerman/images/DSC0023[7-9].JPG surveys/aukerman/images/DSC0024[01].JPG; do
+        photos+=(-F "images=@$photo")
+      done
+      uuid="$(curl -fsS "${photos[@]}" -F name=aukerman \
+        -F 'options=[{"name":"fast-orthophoto","value":true},{"name":"feature-quality","value":"lowest"},{"name":"pc-quality","value":"lowest"},{"name":"orthophoto-resolution","value":20}]' \
+        "$url/task/new?token=$token" | sed -E 's/.*"uuid":"([^"]+)".*/\1/')"
+      echo "task $uuid"
+      while true; do
+        code="$(curl -fsS "$url/task/$uuid/info?token=$token" | sed -E 's/.*"status":\{"code":([0-9]+).*/\1/')"
+        case "$code" in
+          10|20) sleep 5 ;;
+          40) break ;;
+          *) curl -s "$url/task/$uuid/output?token=$token" | tail -c 4000; exit 1 ;;
+        esac
+      done
+      curl -fsS -o all.zip "$url/task/$uuid/download/all.zip?token=$token"
+      rm -rf unpacked && mkdir unpacked && unzip -q all.zip -d unpacked
+      test -s unpacked/entwine_pointcloud/ept.json
+      cp -r "web data/data/$uuid/opensfm" unpacked/
+      /code/venv/bin/python check.py unpacked
+    expected_output_contains: "reconstruction ok"
+
+  - name: launcher opens the interface in a browser
+    description: Start the launcher on a virtual display and capture the browser window.
+    timeout: 240
+    command: |
+      set -euo pipefail
+      cd ${output_dir}
+      export HOME="$PWD/home"
+      mkdir -p "$HOME"
+      cat > gui.sh <<'EOF'
+      set -eu
+      nodeodm --port 3927 > gui.log 2>&1 &
+      pid=$!
+      trap 'kill $pid 2>/dev/null || true; wait $pid || true' EXIT
+      for _ in $(seq 1 120); do
+        kill -0 $pid
+        if xwininfo -root -tree | grep 'NodeODM.*Firefox'; then
+          sleep 8
+          import -window root gui.png
+          exit 0
+        fi
+        sleep 1
+      done
+      xwininfo -root -tree
+      exit 1
+      EOF
+      xvfb-run -a -s "-screen 0 1280x900x24" bash gui.sh || { cat gui.log home/nodeodm/logs/firefox.log; exit 1; }
+      test -d home/nodeodm/data
+      colours="$(identify -format '%k' gui.png)"
+      echo "screenshot colours: $colours"
+      [ "$colours" -gt 50 ]
+      echo "browser window ok"
+    expected_output_contains: "browser window ok"

@@ -1,0 +1,47 @@
+diff --git a/index.js b/index.js
+index 78078b4..ba61a65 100644
+--- a/index.js
++++ b/index.js
+@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ const fs = require('fs');
+ const path = require('path');
+ const config = require('./config.js');
+-const packageJson = JSON.parse(fs.readFileSync('./package.json'));
++const packageJson = JSON.parse(fs.readFileSync(__dirname + '/package.json'));
+ 
+ const logger = require('./libs/logger');
+ const async = require('async');
+@@ -45,8 +45,8 @@ const taskNew = require('./libs/taskNew');
+ app.use(cors())
+ app.options('*', cors())
+ 
+-app.use(express.static('public'));
+-app.use('/swagger.json', express.static('docs/swagger.json'));
++app.use(express.static(__dirname + '/public'));
++app.use('/swagger.json', express.static(__dirname + '/docs/swagger.json'));
+ 
+ const formDataParser = multer().none();
+ const urlEncodedBodyParser = bodyParser.urlencoded({extended: false});
+@@ -924,7 +924,7 @@ let commands = [
+     },
+     cb => {
+         const startServer = (port, cb) => {
+-            server = app.listen(parseInt(port), (err) => {
++            server = app.listen(parseInt(port), process.env.NODEODM_HOST || '127.0.0.1', (err) => {
+                 if (!err) logger.info('Server has started on port ' + String(port));
+                 cb(err);
+             });
+diff --git a/scripts/postprocess.sh b/scripts/postprocess.sh
+index 8148e21..d584207 100755
+--- a/scripts/postprocess.sh
++++ b/scripts/postprocess.sh
+@@ -15,8 +15,7 @@ if [ -z "$1" ]; then
+ fi
+ 
+ # Switch to project path folder (data/<uuid>/)
+-script_path=$(realpath $(dirname "$0"))
+-cd "$script_path/../$1"
++cd "$1"
+ echo "Postprocessing: $(pwd)"
+ 
+ # Generate point cloud (if entwine, untwine or potreeconverter is available)
