@@ -1,5 +1,5 @@
 # rstudio container test suite
-# Tests for RStudio with pinned R from CRAN's Ubuntu repository and 335 packages
+# Tests for RStudio with pinned R from CRAN's Ubuntu repository and packages
 # from a pinned CRAN snapshot
 #
 # This container provides RStudio IDE (Desktop and Server) with a comprehensive
@@ -801,6 +801,142 @@ tests:
     description: Test k-means clustering
     command: Rscript -e "set.seed(42); km <- kmeans(iris[,1:4], centers=3); print(km$size)"
     expected_exit_code: 0
+
+  # ==========================================================================
+  # SPATIAL AND ECOLOGY PACKAGES
+  # ==========================================================================
+  - name: Spatial and ecology packages load
+    description: Load every spatial and ecology package the recipe adds
+    command: |
+      Rscript - <<'EOF'
+      pkgs <- c("terra", "sf", "stars", "raster", "ncdf4", "lwgeom", "exactextractr",
+        "gstat", "spdep", "tidyterra", "ggspatial", "leaflet", "tmap", "mapview",
+        "vegan", "ausplotsR", "betapart", "iNEXT", "FD", "ape", "glmmTMB",
+        "unmarked", "dismo", "rgbif", "galah")
+      for (p in pkgs) suppressPackageStartupMessages(library(p, character.only = TRUE))
+      cat("loaded", length(pkgs), "ecology packages\n")
+      EOF
+    timeout: 300
+    expected_output_contains: "loaded 25 ecology packages"
+
+  - name: terra reads and reprojects a GeoTIFF
+    description: Write an elevation GeoTIFF, read it back, reproject it and compute slope
+    command: |
+      Rscript - <<'EOF'
+      library(terra)
+      f <- "${output_dir}/dem.tif"
+      r <- rast(nrows = 50, ncols = 50, xmin = 500000, xmax = 505000,
+        ymin = 6950000, ymax = 6955000, crs = "EPSG:32756")
+      values(r) <- crds(r)[, 1] - 500000
+      writeRaster(r, f, overwrite = TRUE)
+      d <- rast(f)
+      stopifnot(all(dim(d) == c(50, 50, 1)), global(d, "mean")[[1]] == 2500)
+      stopifnot(abs(global(terrain(d, "slope"), "mean", na.rm = TRUE)[[1]] - 45) < 0.01)
+      ll <- project(d, "EPSG:4326")
+      stopifnot(is.lonlat(ll), abs(xmin(ll) - 153) < 0.01)
+      cat("terra raster ok\n")
+      EOF
+    timeout: 300
+    expected_output_contains: "terra raster ok"
+
+  - name: sf and exactextractr summarise a raster by polygon
+    description: Write plot polygons to GeoPackage, read them with sf and extract raster means
+    command: |
+      Rscript - <<'EOF'
+      suppressPackageStartupMessages({library(sf); library(terra)})
+      g <- "${output_dir}/plots.gpkg"
+      pts <- st_as_sf(data.frame(plot = c("A", "B"), x = c(1000, 3000), y = c(2000, 2000)),
+        coords = c("x", "y"), crs = 32756)
+      st_write(st_buffer(pts, 100, endCapStyle = "SQUARE"), g, delete_dsn = TRUE, quiet = TRUE)
+      v <- st_read(g, quiet = TRUE)
+      stopifnot(nrow(v) == 2, all(abs(as.numeric(st_area(v)) - 40000) < 1e-6))
+      r <- rast(nrows = 40, ncols = 40, xmin = 0, xmax = 4000, ymin = 0, ymax = 4000,
+        crs = "EPSG:32756")
+      values(r) <- crds(r)[, 1]
+      m <- exactextractr::exact_extract(r, v, "mean", progress = FALSE)
+      stopifnot(all(abs(m - c(1000, 3000)) < 1e-3))
+      cat("sf vector ok\n")
+      EOF
+    timeout: 300
+    expected_output_contains: "sf vector ok"
+
+  - name: ncdf4, stars and raster read the same NetCDF
+    description: Write a small climate NetCDF and read identical values with three packages
+    command: |
+      Rscript - <<'EOF'
+      suppressPackageStartupMessages({library(ncdf4); library(stars); library(raster)})
+      f <- "${output_dir}/temp.nc"
+      lon <- ncdim_def("lon", "degrees_east", 150:154)
+      lat <- ncdim_def("lat", "degrees_north", -30:-26)
+      v <- ncvar_def("tas", "degC", list(lon, lat), -999)
+      nc <- nc_create(f, v); ncvar_put(nc, v, matrix(1:25, 5)); nc_close(nc)
+      nc <- nc_open(f); a <- ncvar_get(nc, "tas"); nc_close(nc)
+      stopifnot(sum(a) == 325)
+      stopifnot(sum(read_ncdf(f, var = "tas")[["tas"]]) == 325)
+      stopifnot(cellStats(raster(f, varname = "tas"), "sum") == 325)
+      cat("netcdf ok\n")
+      EOF
+    timeout: 300
+    expected_output_contains: "netcdf ok"
+
+  - name: vegan ordinations of the dune meadow data
+    description: Run NMDS, constrained ordination and PERMANOVA on a real vegetation dataset
+    command: |
+      Rscript - <<'EOF'
+      suppressPackageStartupMessages(library(vegan))
+      data(dune); data(dune.env); set.seed(1)
+      n <- metaMDS(dune, trace = 0)
+      stopifnot(nrow(scores(n, "sites")) == 20, n$stress > 0.05, n$stress < 0.15)
+      r <- rda(decostand(dune, "hellinger") ~ Management + A1, dune.env)
+      stopifnot(r$CCA$rank == 4)
+      p <- adonis2(dune ~ Management, dune.env, permutations = 199)
+      stopifnot(p[1, "Pr(>F)"] < 0.05)
+      cat("vegan ordination ok\n")
+      EOF
+    timeout: 300
+    expected_output_contains: "vegan ordination ok"
+
+  - name: ausplotsR builds a species table
+    description: Turn AusPlots-style point-intercept records into a percent cover matrix offline
+    command: |
+      Rscript - <<'EOF'
+      suppressPackageStartupMessages(library(ausplotsR))
+      hits <- expand.grid(point_number = 0:9, transect = c("N1-S1", "N2-S2"),
+        site_unique = c("SITE1-1", "SITE2-2"), stringsAsFactors = FALSE)
+      hits$hits_unique <- paste(hits$transect, hits$point_number)
+      hits$in_canopy_sky <- FALSE; hits$dead <- FALSE
+      hits$growth_form <- "Tree/Palm"; hits$height <- 5
+      hits$standardised_name <- ifelse(hits$point_number < 5, "Eucalyptus populnea", "Acacia aneura")
+      hits$genus_species <- hits$standardised_name
+      m <- species_table(hits, m_kind = "percent_cover", cover_type = "PFC", species_name = "GS")
+      print(m)
+      stopifnot(nrow(m) == 2, ncol(m) == 2, all(as.matrix(m) == 50))
+      cat("ausplotsR ok\n")
+      EOF
+    timeout: 300
+    expected_output_contains: "ausplotsR ok"
+
+  - name: RStudio Desktop opens its main window
+    description: Start the desktop under a virtual display and check the main window is drawn
+    command: |
+      export HOME="$PWD/rstudio-home"; mkdir -p "$HOME"
+      flags=; [ "$(id -u)" -ne 0 ] || flags=--no-sandbox
+      shot="$PWD/rstudio.png"; export flags shot
+      xvfb-run -a -s "-screen 0 1400x900x24" bash -c '
+        rstudio $flags >rstudio.log 2>&1 & pid=$!
+        for i in $(seq 60); do
+          sleep 2
+          win=$(xdotool search --onlyvisible --name "^RStudio$" | tail -1)
+          [ -n "$win" ] && import -window root "$shot" \
+            && [ "$(identify -format %k "$shot")" -gt 500 ] && break
+        done
+        xdotool getwindowname "$win" && xdotool getwindowgeometry "$win"
+        colours=$(identify -format %k "$shot"); echo "colours $colours"
+        kill $pid
+        [ -n "$win" ] && [ "$colours" -gt 500 ] && echo "rstudio window ok"
+      ' || { tail -20 rstudio.log; exit 1; }
+    timeout: 240
+    expected_output_contains: "rstudio window ok"
 
   # ==========================================================================
   # TOTAL PACKAGE COUNT VERIFICATION
