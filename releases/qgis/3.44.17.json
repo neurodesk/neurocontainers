@@ -1,0 +1,18 @@
+{
+  "apps": {
+    "qgis 3.44.17": {
+      "version": "20261223",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "qgisGUI-qgis 3.44.17": {
+      "version": "20261223",
+      "exec": "qgis",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "geospatial",
+    "visualization"
+  ]
+}
