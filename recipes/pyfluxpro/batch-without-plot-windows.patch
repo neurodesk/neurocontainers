@@ -1,0 +1,56 @@
+--- a/PyFluxPro.py
++++ b/PyFluxPro.py
+@@ -17,6 +17,7 @@
+ import netCDF4
+ import matplotlib
+ matplotlib.use("QT5Agg")
++import matplotlib.pyplot as plt
+ from PyQt5.QtGui import *
+ from PyQt5.QtWidgets import *
+ from PyQt5.QtCore import *
+@@ -810,6 +811,8 @@
+             # add stop to run menu
+             self.menuRun.addAction(self.actionStopCurrent)
+             self.actionStopCurrent.triggered.connect(self.stop_current)
++            # close the plot windows here, the worker thread would draw in them
++            plt.close("all")
+             # get a worker thread
+             worker = pfp_threading.Worker(pfp_top_level.do_run_batch, self)
+             # start the worker
+--- a/scripts/pfp_top_level.py
++++ b/scripts/pfp_top_level.py
+@@ -5,6 +5,7 @@
+ # 3rd party modules
+ import netCDF4
+ import matplotlib
++import matplotlib.pyplot as plt
+ from PyQt5 import QtWidgets
+ # PFP modules
+ from scripts import pfp_batch
+@@ -463,6 +464,9 @@
+     Author: PRI
+     Date: September 2020
+     """
++    # this runs in a worker thread, where drawing in a window can crash the program
++    backend = plt.get_backend()
++    plt.switch_backend("agg")
+     try:
+         if self.file["level"] in ["batch", "batch_levels"]:
+             pfp_batch.do_levels_batch(self)
+@@ -471,11 +475,16 @@
+         else:
+             msg = " Unrecognised batch type: " + str(self.file["level"])
+             logger.error(msg)
++    except SystemExit:
++        # do_levels_batch has logged the reason
++        pass
+     except Exception:
+         msg = " Error running batch processing, see below for details ..."
+         logger.error(msg)
+         error_message = traceback.format_exc()
+         logger.error(error_message)
++    plt.close("all")
++    plt.switch_backend(backend)
+     self.actionStopCurrent.disconnect()
+     self.menuRun.removeAction(self.actionStopCurrent)
+     self.actionRunCurrent.setDisabled(False)

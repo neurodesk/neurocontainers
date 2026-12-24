@@ -205,6 +205,71 @@ tests:
       PY
     expected_output_contains: "still running"
 
+  - name: batch runs from the window do not use plot windows
+    description: >-
+      A batch runs in a worker thread, and drawing in a window from there can crash the
+      program. Leave a plot open, run a faulty batch and a level 5 batch, and plot again.
+    timeout: 300
+    command: |
+      set -euo pipefail
+      cd ${output_dir}/example
+      sed '/\[Options\]/,/levels =/d' batch.txt > window-no-options.txt
+      sed 's/levels = .*/levels = L5/; /1 = .*SOLO/d' batch.txt > window-L5.txt
+      example="$PWD"
+      cd ../home/pyfluxpro-work
+      unset PYTHONSAFEPATH
+      QT_QPA_PLATFORM=offscreen /opt/pyfluxpro/env/bin/python - "$example" <<'PY'
+      import sys
+      import threading
+      import time
+
+      sys.path.insert(0, "/opt/pyfluxpro/app")
+      import PyFluxPro
+      from matplotlib import pyplot
+      from matplotlib.backends.backend_qt import FigureCanvasQT
+
+      wrong_thread = set()
+
+      def watch(name):
+          original = getattr(FigureCanvasQT, name)
+
+          def call(self, *args, **kwargs):
+              if threading.current_thread() is not threading.main_thread():
+                  wrong_thread.add(name)
+              return original(self, *args, **kwargs)
+
+          setattr(FigureCanvasQT, name, call)
+
+      for name in ("__init__", "draw_idle", "flush_events", "start_event_loop"):
+          watch(name)
+      app = PyFluxPro.QApplication([])
+      log = PyFluxPro.QTextEdit()
+      PyFluxPro.logger.consoleHandler.sigLog.connect(log.append)
+      ui = PyFluxPro.pfp_main_ui("test", log)
+
+      def run(name):
+          ui.file_open(f"{sys.argv[1]}/{name}")
+          ui.tabs.setCurrentIndex(ui.tabs.count() - 1)
+          ui.actionRunCurrent.trigger()
+          end = time.time() + 90
+          while not ui.actionRunCurrent.isEnabled() and time.time() < end:
+              app.processEvents()
+              time.sleep(0.01)
+          app.processEvents()
+          assert ui.actionRunCurrent.isEnabled(), f"{name}: Run stays disabled"
+
+      pyplot.figure(1)
+      run("window-no-options.txt")
+      assert "No [Options] section" in log.toPlainText()
+      pyplot.figure(1)
+      run("window-L5.txt")
+      assert "Finished batch processing" in log.toPlainText(), log.toPlainText()
+      assert not wrong_thread, wrong_thread
+      assert isinstance(pyplot.figure(1).canvas, FigureCanvasQT)
+      print("batch in the window ok", flush=True)
+      PY
+    expected_output_contains: "batch in the window ok"
+
   - name: main window opens, and opens again after it was closed
     description: >-
       Start the interface on a virtual display, capture its window, open a second

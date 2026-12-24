@@ -68,6 +68,7 @@ build:
         - patch -p1 < {{ get_file("text_columns_patch") }}
         - patch -p1 < {{ get_file("keep_running_patch") }}
         - patch -p1 < {{ get_file("batch_exit_patch") }}
+        - patch -p1 < {{ get_file("batch_plot_patch") }}
         # The bundled executables are Windows and macOS builds.
         - rm -f solo/bin/* mpt/bin/* mds/bin/*
         - chmod +x make_nix
@@ -115,6 +116,8 @@ files:
     filename: keep-running-after-errors.patch
   - name: batch_exit_patch
     filename: batch-exit-status.patch
+  - name: batch_plot_patch
+    filename: batch-without-plot-windows.patch
   - name: launcher
     filename: pyfluxpro
   - name: make_example
