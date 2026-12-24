@@ -79,7 +79,9 @@ build:
           -DCCCORELIB_USE_SYSTEM_NANOFLANN=ON
           -DOPTION_USE_GDAL=ON
           -DPLUGIN_IO_QLAS=ON
-        - cmake --build /tmp/build
+        # Without a limit, Ninja starts a job for each CPU that it sees. On the arm64 runners,
+        # these are the CPUs of the whole host.
+        - cmake --build /tmp/build --parallel 4
         - cmake --install /tmp/build --strip
         # The GPL requires the source of the installed programs. They contain code from the
         # headers of CGAL (GPL-3.0-or-later) and nanoflann.
