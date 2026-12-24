@@ -565,11 +565,13 @@ def _make_debian_suffix_apt_recipe(tmp_path, *, version: str, package_version: s
 
 
 @pytest.mark.skipif(shutil.which("dpkg") is None, reason="requires dpkg")
-def test_apt_planner_strips_stacked_suffixes_and_labels_tilde_git_snapshots(tmp_path):
+def test_apt_planner_strips_stacked_suffixes_and_labels_git_snapshots(tmp_path):
     from builder.update_observations import debian_upstream_version
 
     path = _make_debian_suffix_apt_recipe(
-        tmp_path, version="2.13.2", package_version="2.13.2+ds+git20240821-4"
+        tmp_path,
+        version="2.13.2-git20240821",
+        package_version="2.13.2+ds+git20240821-4",
     )
     # Packaging-only rebuild on stacked suffixes keeps the clean OCI label.
     rebuild = "2.13.2+ds+git20240821-5"
@@ -584,7 +586,7 @@ def test_apt_planner_strips_stacked_suffixes_and_labels_tilde_git_snapshots(tmp_
         },
     )
     assert plan is not None
-    assert plan.next_version == "2.13.2"
+    assert plan.next_version == "2.13.2-git20240821"
     plan.apply()
 
     # Pre-release ~git snapshot is newer than 2.13.2+... and gets an OCI-valid label.
@@ -681,7 +683,7 @@ def test_multiarch_apt_planner_requires_matching_upstream_versions(tmp_path):
     pin = "2.13.2+git20240821+ds-4"
     recipe = {
         "name": "multiapt",
-        "version": "2.13.2",
+        "version": "2.13.2-git20240821",
         "variables": {
             "pkg_amd64_version": pin,
             "pkg_arm64_version": pin,
@@ -735,7 +737,7 @@ def test_multiarch_apt_planner_requires_matching_upstream_versions(tmp_path):
         yaml.safe_dump(
             {
                 "name": "multiapt",
-                "version": "2.13.2",
+                "version": "2.13.2-git20240821",
                 "pkg_amd64_version": pin,
                 "pkg_arm64_version": pin,
                 "tests": [{"name": "ok", "command": "true"}],
@@ -758,14 +760,14 @@ def test_multiarch_apt_planner_requires_matching_upstream_versions(tmp_path):
     assert plan_sources(path, observations=obs("2.13.3-1", pin)) is None
     assert plan_sources(path, observations=obs(pin, "2.13.3-1")) is None
 
-    # Different upstream VCS snapshots under the same release label are also held back.
+    # Different upstream VCS snapshots after the same release are also held back.
     assert plan_sources(path, observations=obs("2.13.2+git20240822+ds-4", pin)) is None
     assert plan_sources(path, observations=obs(pin, "2.13.2+git20240822+ds-4")) is None
 
     # Architecture-specific packaging-only revision is still allowed.
     pkg_only = plan_sources(path, observations=obs("2.13.2+git20240821+ds-5", pin))
     assert pkg_only is not None
-    assert pkg_only.next_version == "2.13.2"
+    assert pkg_only.next_version == "2.13.2-git20240821"
     pkg_only.apply()
 
     # Once both architectures reach 2.13.3 (even with differing packaging revisions),
@@ -782,7 +784,7 @@ def test_multiarch_apt_planner_requires_matching_upstream_versions(tmp_path):
         validate_container_version(bad)
 
     bad_snap = yaml.safe_load(path.read_text())
-    bad_snap["version"] = "2.13.2"
+    bad_snap["version"] = "2.13.2-git20240821"
     bad_snap["variables"]["pkg_amd64_version"] = "2.13.2+git20240822+ds-4"
     bad_snap["variables"]["pkg_arm64_version"] = pin
     with pytest.raises(ValueError, match="multi-architecture APT sources"):

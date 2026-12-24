@@ -35,8 +35,8 @@ def test_software_version_preserves_upstream_components(upstream, label):
         ("2.10.42-1ubuntu2", "2.10.42"),
         ("2.1.0-1~nd120+1", "2.1.0"),
         ("2025.07~dfsg-2", "2025.07.0"),
-        ("2.13.2+git20240821+ds-4", "2.13.2"),
-        ("2.13.2+ds+git20240821-4", "2.13.2"),
+        ("2.13.2+git20240821+ds-4", "2.13.2-git20240821"),
+        ("2.13.2+ds+git20240821-4", "2.13.2-git20240821"),
         ("2.13.3~git20240822+ds-4", "2.13.3-git20240822"),
         ("1.0+ds~git20251231-1", "1.0.0-git20251231"),
         ("1:3.4.1+dfsg1-1", "3.4.1"),
@@ -44,7 +44,7 @@ def test_software_version_preserves_upstream_components(upstream, label):
         ("0:2.0-1", "2.0.0"),
     ],
 )
-def test_apt_container_version_strips_debian_repack_and_git_suffixes(
+def test_apt_container_version_strips_repack_suffixes_and_keeps_snapshots(
     debian_version, expected
 ):
     recipe = {

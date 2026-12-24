@@ -160,9 +160,10 @@ independent of both values.
 
 APT sources retain the full package pin for installation and derive the label
 from the upstream version, excluding the epoch, Debian revision, native binNMU
-suffix (`+bN`), repack suffixes (`~dfsg`/`+ds`/`+repack`), and post-release
-VCS markers (`+git…`), while normalizing remaining `~`/`+` characters (such as
-pre-release `~git…` snapshots) to OCI-safe `-` separators. When a multi-arch
+suffix (`+bN`) and repack suffixes (`~dfsg`/`+ds`/`+repack`), while normalizing
+remaining `~`/`+` characters to OCI-safe `-` separators. VCS markers (`+git…` and
+`~git…`) stay in the label, because such a package is a development snapshot and
+not the release: `2.13.2+git20240821+ds-4` becomes `2.13.2-git20240821`. When a multi-arch
 recipe declares multiple non-dependency APT sources for the primary package
 (whether `container_version` names a source ID or a variable written by one),
 peer sources are normalized by epoch (treating implicit/explicit `0:` as equal)

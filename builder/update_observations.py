@@ -847,13 +847,13 @@ def debian_upstream_source_version(version: str) -> str:
 def debian_upstream_version(version: str) -> str:
     """Return the software's own version, without epoch, Debian revision, binNMU, or repack suffixes.
 
-    A container labelled with packaging revisions or Debian repack/post-release
-    markers (such as ``~dfsg``, ``+ds``, or ``+gitYYYYMMDD``) would rename
-    itself for identical software or emit invalid OCI tag characters. Stacked
-    repack and post-release VCS suffixes are stripped in any order, including
-    repack tags preceding a ``~`` prerelease (such as ``1.0+ds~git20251231-1``),
-    and any remaining Debian ``~`` or ``+`` separators are normalised to ``-``
-    so the emitted label is always OCI-tag-safe.
+    A container labelled with packaging revisions or Debian repack markers (such
+    as ``~dfsg`` or ``+ds``) would rename itself for identical software. They are
+    stripped in any position, including before a ``~`` prerelease (such as
+    ``1.0+ds~git20251231-1``). VCS markers (such as ``+git20240821``) stay,
+    because the software is then a development snapshot and not the release.
+    Any remaining Debian ``~`` or ``+`` separators are normalised to ``-`` so
+    the emitted label is always OCI-tag-safe.
     """
     rest = version.split(":", 1)[-1]
     if "-" in rest:
@@ -862,7 +862,7 @@ def debian_upstream_version(version: str) -> str:
         upstream = re.sub(r"\+b\d+$", "", rest)
     while True:
         stripped = re.sub(
-            r"[~+](?:dfsg|ds|repack)\d*(?:\.\d+)*(?=$|[~+])|\+(?:git|svn|hg|bzr)[0-9A-Za-z.]+$",
+            r"[~+](?:dfsg|ds|repack)\d*(?:\.\d+)*(?=$|[~+])",
             "",
             upstream,
         )
