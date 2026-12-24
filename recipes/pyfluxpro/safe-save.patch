@@ -142,7 +142,27 @@
          # add an asterisk to the tab text to indicate the tab contents have changed
 --- a/scripts/pfp_gui.py
 +++ b/scripts/pfp_gui.py
-@@ -496,6 +496,7 @@
+@@ -4,6 +4,7 @@
+ import inspect
+ import logging
+ import os
++import re
+ import traceback
+ # 3rd party modules
+ from configobj import ConfigObj
+@@ -245,6 +246,11 @@
+         self.getText(None, title, prompt, QtWidgets.QLineEdit.Normal,"")
+ 
+ class file_explore(QtWidgets.QWidget):
++    # the netCDF file has its own variables with these names, or they are not written to it
++    reserved_labels = ["DateTime", "DateTime_UTC", "time", "latitude", "longitude", "crs",
++                       "station_name", "xlDateTime", "Year", "Month", "Day", "Hour", "Minute",
++                       "Second", "Hdh", "Ddd"]
++
+     def __init__(self, main_gui):
+         super(file_explore, self).__init__()
+         self.main_gui = main_gui
+@@ -496,6 +502,7 @@
                  var = pfp_utils.GetVariable(self.ds, label, group=group)
                  long_name = QtGui.QStandardItem(var["Attr"]["long_name"])
                  variable_section = QtGui.QStandardItem(label)
@@ -150,7 +170,7 @@
                  # some variable names are not editable
                  if label in ["DateTime", "time"]:
                      variable_section.setEditable(False)
-@@ -517,20 +518,25 @@
+@@ -517,20 +524,30 @@
            Rename a global or a variable attribute
            Change the value of a global or variable attribute
          """
@@ -177,10 +197,15 @@
 +            variables = getattr(self.ds, group)["Variables"]
 +            if new_label == old_label:
 +                return
++            msg = ""
 +            if new_label in variables:
 +                # do not replace the data of the other variable
-+                msg = " Variable " + new_label + " exists, " + old_label + " was not renamed"
-+                logger.error(msg)
++                msg = " Variable " + new_label + " exists, "
++            elif (new_label in self.reserved_labels or "_QCFlag" in new_label or
++                  not re.fullmatch(r"\w[\w.@+-]*", new_label)):
++                msg = " '" + new_label + "' can not be the name of a variable, "
++            if msg:
++                logger.error(msg + old_label + " was not renamed")
 +                item.setText(old_label)
 +                return
 +            # renaming attributes or changing their value is handled when the data is

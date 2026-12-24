@@ -100,7 +100,8 @@ tests:
       check unknown-level 0 "Unrecognised level nonsense" & checks+=($!)
       for number in "${checks[@]}"; do wait "$number"; done
       [ "$(wc -l < export.tsv)" -gt 17000 ]
-      [ "$(cat reddyproc.tsv full-disk.tsv | uniq)" = "older export" ]
+      [ "$(cat reddyproc.tsv)" = "older export" ]
+      [ "$(cat full-disk.tsv)" = "older export" ]
       echo "exit status ok"
     expected_output_contains: "exit status ok"
 
@@ -342,6 +343,7 @@ tests:
       rm -rf ../save && mkdir ../save
       cp "$nc" ../save/data.nc
       cp "$nc" ../save/other.nc
+      cp "$nc" ../save/rename.nc
       cp L2.txt ../save/template.txt
       cp L2.txt ../save/control.txt
       cd ../save
@@ -393,8 +395,8 @@ tests:
           ui.tabs.tabCloseRequested.emit(1)
           return ui.tabs.count() == 1
 
-      # A new variable name that another variable has.
-      open_changed("data.nc")
+      # Variable names that exist, or that the file format does not keep.
+      open_changed("rename.nc")
       tab = ui.tabs.tab_dict[1]
       root = tab.ds.root["Variables"]
       latent = root["Fe"]["Data"].copy()
@@ -407,6 +409,7 @@ tests:
           QTest.keyClick(tab.view, Qt.Key_F2)
           editor = tab.view.findChildren(QLineEdit)[-1]
           editor.selectAll()
+          QTest.keyClick(editor, Qt.Key_Backspace)
           QTest.keyClicks(editor, name)
           QTest.keyClick(editor, Qt.Key_Return)
           app.processEvents()
@@ -417,11 +420,14 @@ tests:
       assert item.text() == "Fh" and "Fh" in root, "the variable was renamed"
       assert (root["Fe"]["Data"] == latent).all(), "the data of the other variable changed"
       assert "Fe exists, Fh was not renamed" in log.toPlainText()
+      for name in ("Year", "time", "latitude", "crs", "Fe_QCFlag", "a/b", ""):
+          rename(name)
+          assert item.text() == "Fh" and "Fh" in root, f"renamed to {name!r}"
+      labels = set(root)
       rename("Fh_new")
-      assert "Fh_new" in root and "Fh" not in root
-      answer = Box.No
-      assert close_tab()
-      answer = Box.Yes
+      assert close_tab(), log.toPlainText()
+      saved = set(PyFluxPro.pfp_io.NetCDFRead(path("rename.nc")).root["Variables"])
+      assert saved == labels - {"Fh"} | {"Fh_new"}, saved ^ labels
 
       # A data file that cannot be written.
       data = read("data.nc")
@@ -482,7 +488,7 @@ tests:
       control = read("template.txt")
       assert not close_tab(), "the tab closed after a cancelled save"
       assert read("template.txt") == control
-      files = ["control.txt", "data.nc", "other.nc", "template.txt"]
+      files = ["control.txt", "data.nc", "other.nc", "rename.nc", "template.txt"]
       assert sorted(os.listdir(sys.argv[1])) == files, "a partial file is left"
       print("failed saves lose nothing", flush=True)
       answer = Box.No
