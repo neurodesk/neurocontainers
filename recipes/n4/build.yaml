@@ -1,0 +1,176 @@
+name: n4
+version: "0.8.20261219"
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/n4-v{{ context.n4_version }}/packages/n4/LICENSE
+  - license: MPL-2.0
+    url: https://github.com/neurodesk/webapps/blob/n4-v{{ context.n4_version }}/packages/n4/NOTICE
+  - license: MIT
+    url: https://github.com/neuroneural/brainchop-core/blob/main/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  n4_version: "0.8.20261219"
+  n4_descriptor_sha256: "344a1b028032984ab18863396a1429892cdc056bc1d411b94d4237518072993a"
+
+auto_update:
+  container_version: n4
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: n4
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: n4-{version}-linux-x64.tar.gz
+    version_regex: 'n4-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: n4_archive
+      variables:
+        n4_version: version
+        n4_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.n4_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.n4_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/n4
+        - tar -xzf {{ get_file("n4_archive") }} -C /opt/n4 --strip-components=1
+        - ln -s /opt/n4/n4 /usr/local/bin/n4
+        - n4 self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/n4/scanner.json'), expected_sha256='{{ context.n4_descriptor_sha256 }}', expected_app='n4', expected_operation='correct')"
+
+    - run:
+        - install -m 0755 {{ get_file("n4.py") }} /opt/code/python-ismrmrd-server/n4.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/n4
+        - chmod 1777 /tmp/share /tmp/share/n4
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - n4
+
+domains:
+  - neuroimaging
+
+categories:
+  - structural imaging
+  - image reconstruction
+
+files:
+  - name: n4_archive
+    url: https://github.com/neurodesk/webapps/releases/download/n4-v{{ context.n4_version }}/n4-{{ context.n4_version }}-linux-x64.tar.gz
+    sha256: b2a251fdb8a4b0c1418f1fbdc0679c274c3bf4a0f560ccaa83d5de47b17239d3
+  - name: n4.py
+    filename: n4.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## n4/{{ context.version }} ##
+
+  N4ITK MRI intensity bias-field correction (Tustison et al., 2010), packaged
+  from the Neurodesk web app's portable ANTs `N4BiasFieldCorrection` WebAssembly
+  command-line release for standalone NeuroDesk CLI use and inline Siemens
+  OpenRecon image-to-image execution via `macros/openrecon_webapp`.
+
+  Example (CLI):
+  ```bash
+  n4 input.nii.gz output_dir
+  ```
+
+  See `recipes/n4/OpenReconREADME.md` for Siemens OpenRecon parameters and
+  output contracts.
+
+  Citation:
+  ```{% raw %}
+  @article{Tustison2010,
+    author = {Tustison, Nicholas J. and Avants, Brian B. and Cook, Philip A. and Zheng, Yuanjie and Egan, Alexander and Yushkevich, Paul A. and Gee, James C.},
+    title = {{N4ITK: improved N3 bias correction}},
+    journal = {IEEE Transactions on Medical Imaging},
+    volume = {29},
+    number = {6},
+    pages = {1310--1320},
+    year = {2010},
+    doi = {10.1109/TMI.2010.2046908}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxyZWN0IHg9IjQiIHk9IjYiIHdpZHRoPSIxNiIgaGVpZ2h0PSI0IiByeD0iMSIgZmlsbD0iIzQ3NTU2OSIvPjxyZWN0IHg9IjQiIHk9IjYiIHdpZHRoPSI4IiBoZWlnaHQ9IjQiIHJ4PSIxIiBmaWxsPSIjZTI4OGYwIiBmaWxsLW9wYWNpdHk9IjAuNSIvPjxyZWN0IHg9IjQiIHk9IjE0IiB3aWR0aD0iMTYiIGhlaWdodD0iNCIgcng9IjEiIGZpbGw9IiMzNGQzOTkiLz48L3N2Zz4=

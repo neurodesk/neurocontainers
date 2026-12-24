@@ -1,0 +1,181 @@
+# Degibbs container and OpenRecon webapp adapter tests
+#
+# Uses the pinned OpenNeuro ds005577 DWI slab from neurodesk/webapps and
+# extracts its first 3D volume (b=0, 8 axial slices) to verify direct CLI
+# execution and exact OpenRecon MRD round-trip parity.
+
+name: degibbs
+version: "0.5.20261219"
+default_timeout: 600
+
+test_data:
+  output_dir: test_output/degibbs
+  slab_4d: test_output/degibbs/sub-107_dir-AP_desc-slab_dwi.nii.gz
+  vol_3d: test_output/degibbs/b0_3d.nii.gz
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${slab_4d}" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/d950cc4c8371d2c1fb04ac9f823c1b14502fcb8f/degibbs/examples/sub-107_dir-AP_desc-slab_dwi.nii.gz
+    echo "d72d28a4bc8e897e093547b6915cb3eb49f0da3e8b4fbb2233377c5be32c0c4b  ${slab_4d}" | sha256sum -c -
+
+tests:
+  - name: Degibbs CLI self-check and verified scanner.json
+    description: Verify the bundled portable Degibbs CLI and its canonical embedded scanner.json digest.
+    command: |
+      set -e
+      degibbs self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import degibbs
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      assert os.environ['OPENRECON_CONTAINER_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      expected_sha = openrecon_webapp.resolve_expected_descriptor_sha256(profile)
+      desc = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/degibbs/scanner.json'),
+          expected_sha256=expected_sha,
+          expected_app='degibbs',
+          expected_operation='degibbs',
+      )
+      openrecon_webapp.validate_profile(profile, desc)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'degibbs'
+      assert callable(degibbs.process)
+      print('degibbs OpenRecon assets verified:', desc['version'])
+      "
+    expected_output_contains:
+      - "degibbs OpenRecon assets verified: ${version}"
+
+  - name: Direct CLI and OpenRecon MRD round-trip match
+    description: Run degibbs directly on a 3D MRI volume and through the OpenRecon MRD adapter (both sendoriginal=true and sendoriginal=false), verifying geometry, UIDs, original-first ordering, and voxel parity.
+    command: |
+      set -e
+      rm -rf "${output_dir}/cli" "${output_dir}/cli_report.json" "${vol_3d}"
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 -c "
+      import json
+      import subprocess
+      from pathlib import Path
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+      import degibbs
+      import openrecon_webapp
+
+      src4d = nib.load('${slab_4d}')
+      data3d = np.rint(np.asarray(src4d.dataobj[..., 0], dtype=np.float32)).astype(np.int16)
+      img3d = nib.Nifti1Image(data3d, src4d.affine)
+      img3d.header.set_xyzt_units(xyz='mm')
+      img3d.set_qform(src4d.affine, code=1)
+      img3d.set_sform(src4d.affine, code=1)
+      nib.save(img3d, '${vol_3d}')
+
+      out_dir = Path('${output_dir}/cli')
+      out_dir.mkdir(parents=True, exist_ok=True)
+      report_path = Path('${output_dir}/cli_report.json')
+      subprocess.run(
+          ['degibbs', '${vol_3d}', str(out_dir), '--axes', '0,1', '--report', str(report_path)],
+          check=True,
+      )
+      artifacts, _ = openrecon_webapp.resolve_report_artifacts(
+          report_path, out_dir,
+          expected_app='degibbs', expected_operation='degibbs', requested_roles=['image'],
+      )
+      cli_out = np.asarray(nib.load(str(artifacts['image'])).dataobj, dtype=np.float64)
+
+      def make_inputs():
+          lps = np.diag([-1.0, -1.0, 1.0])
+          mat = lps @ src4d.affine[:3, :3]
+          spacing = np.linalg.norm(mat, axis=0)
+          dirs = mat / spacing
+          nx, ny, nz = data3d.shape
+          mrd_inputs = []
+          for k in range(nz):
+              plane = np.ascontiguousarray(data3d[:, :, k].T)
+              im = ismrmrd.Image.from_array(plane[np.newaxis, np.newaxis], transpose=False)
+              h = im.getHead()
+              center = lps @ src4d.affine[:3, 3] + mat @ np.array([(nx - 1) / 2, (ny - 1) / 2, k])
+              h.matrix_size[:] = (nx, ny, 1)
+              h.field_of_view[:] = (nx * spacing[0], ny * spacing[1], spacing[2])
+              h.position[:] = center
+              h.read_dir[:] = dirs[:, 0]
+              h.phase_dir[:] = dirs[:, 1]
+              h.slice_dir[:] = dirs[:, 2]
+              h.image_type = ismrmrd.IMTYPE_MAGNITUDE
+              h.image_series_index = 2
+              h.image_index = k + 1
+              h.slice = k
+              im.setHead(h)
+              meta = ismrmrd.Meta()
+              meta['SeriesDescription'] = 'dwi_b0'
+              meta['SeriesInstanceUID'] = '1.2.3.4'
+              meta['SOPInstanceUID'] = f'1.2.3.4.{k}'
+              meta['ImageType'] = 'ORIGINAL\\\\PRIMARY\\\\M\\\\ND'
+              im.attribute_string = meta.serialize()
+              mrd_inputs.append(im)
+          return mrd_inputs
+
+      class Conn:
+          def __init__(self, items):
+              self._items = list(items) + [None]
+              self.batches = []
+              self.logs = []
+              self.closed = False
+          def __iter__(self):
+              return iter(self._items)
+          def send_image(self, batch):
+              self.batches.append(list(batch))
+          def send_logging(self, level, msg):
+              self.logs.append((level, msg))
+          def send_close(self):
+              self.closed = True
+
+      mrd_inputs = make_inputs()
+      nz = data3d.shape[2]
+      conn = Conn(mrd_inputs)
+      degibbs.process(conn, {'parameters': {'sendoriginal': True}}, None)
+      assert conn.closed
+      assert len(conn.batches) >= 2
+      orig_series = list(conn.batches[0])
+      derived_series = [im for b in conn.batches[1:] for im in b]
+      assert len(orig_series) == nz and len(derived_series) == nz
+
+      # Verify original pixels and full geometry (position, directions, FOV)
+      orig_vol = np.stack([np.asarray(im.data)[0, 0].T for im in orig_series], axis=2)
+      assert np.array_equal(orig_vol, data3d)
+      orig_uid = ismrmrd.Meta.deserialize(orig_series[0].attribute_string)['SeriesInstanceUID']
+      derived_uids = set()
+      derived_series_uid = None
+      for src_im, der_im in zip(mrd_inputs, derived_series):
+          sh, dh = src_im.getHead(), der_im.getHead()
+          assert np.allclose(dh.position, sh.position, atol=1e-4)
+          assert np.allclose(dh.read_dir, sh.read_dir, atol=1e-4)
+          assert np.allclose(dh.phase_dir, sh.phase_dir, atol=1e-4)
+          assert np.allclose(dh.slice_dir, sh.slice_dir, atol=1e-4)
+          assert np.allclose(dh.field_of_view, sh.field_of_view, atol=1e-4)
+          dm = ismrmrd.Meta.deserialize(der_im.attribute_string)
+          assert dm['ImageType'] == 'DERIVED\\\\PRIMARY\\\\M\\\\OR_DEGIBBS'
+          assert dm['OpenReconSoftwareVersion'] == '${version}'
+          derived_uids.add(dm['OpenReconImageUID'])
+          derived_series_uid = dm['SeriesInstanceUID']
+      assert len(derived_uids) == nz
+      assert derived_series_uid not in {'1.2.3.4', orig_uid}
+
+      mrd_vol = np.stack([np.asarray(im.data)[0, 0].T for im in derived_series], axis=2)
+      expected = np.clip(np.rint(cli_out), -32768, 32767).astype(np.int16)
+      assert np.array_equal(mrd_vol, expected), f'max diff={np.max(np.abs(mrd_vol - expected))}'
+
+      # Verify sendoriginal=false emits only the derived series
+      conn_no_orig = Conn(make_inputs())
+      degibbs.process(conn_no_orig, {'parameters': {'sendoriginal': False}}, None)
+      assert conn_no_orig.closed
+      derived_only = [im for b in conn_no_orig.batches for im in b]
+      assert len(derived_only) == nz
+      print('degibbs MRD round-trip exact parity ok:', mrd_vol.shape)
+      "
+    expected_output_contains: "degibbs MRD round-trip exact parity ok:"

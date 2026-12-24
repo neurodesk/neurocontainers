@@ -1,0 +1,175 @@
+name: brainchop
+version: "0.2.20261219"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/brainchop-v{{ context.brainchop_version }}/packages/brainchop/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  brainchop_version: "0.2.20261219"
+  brainchop_descriptor_sha256: "230071b261484c8d5acfc87c89c4fa3976a2aa45d71ce55dc19aff8c0d7df4ca"
+
+auto_update:
+  container_version: brainchop
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: brainchop
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: brainchop-{version}-linux-x64.tar.gz
+    version_regex: 'brainchop-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: brainchop_archive
+      variables:
+        brainchop_version: version
+        brainchop_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.brainchop_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.brainchop_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/brainchop
+        - tar -xzf {{ get_file("brainchop_archive") }} -C /opt/brainchop --strip-components=1
+        - ln -s /opt/brainchop/brainchop /usr/local/bin/brainchop
+        - brainchop self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/brainchop/scanner.json'), expected_sha256='{{ context.brainchop_descriptor_sha256 }}', expected_app='brainchop', expected_operation='segment')"
+
+    - run:
+        - install -m 0755 {{ get_file("brainchop.py") }} /opt/code/python-ismrmrd-server/brainchop.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/brainchop
+        - chmod 1777 /tmp/share /tmp/share/brainchop
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - brainchop
+
+domains:
+  - neuroimaging
+
+categories:
+  - image segmentation
+  - structural imaging
+  - machine learning
+  - image reconstruction
+
+files:
+  - name: brainchop_archive
+    url: https://github.com/neurodesk/webapps/releases/download/brainchop-v{{ context.brainchop_version }}/brainchop-{{ context.brainchop_version }}-linux-x64.tar.gz
+    sha256: d1f0cc8103e9eb29db0fa1f35ce0ba87a1f37343609abac929c2f054e9fb144e
+  - name: brainchop.py
+    filename: brainchop.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## brainchop/{{ context.version }} ##
+
+  Whole-brain T1-weighted MRI tissue and 104-region parcellation using
+  `@brainchop/core` threaded CPU WebAssembly models (MindMap-24, MindMap-16,
+  MindSnap-104), packaged from the Neurodesk web app's portable command-line
+  release for standalone NeuroDesk CLI use and inline Siemens OpenRecon
+  image-to-image execution via `macros/openrecon_webapp`.
+
+  Example (CLI):
+  ```bash
+  brainchop t1.nii.gz output_dir --model mindmap --offline
+  ```
+
+  See `recipes/brainchop/OpenReconREADME.md` for Siemens OpenRecon parameters
+  and output contracts.
+
+  Citation:
+  ```{% raw %}
+  @article{Masoud2023,
+    author = {Masoud, Mohamed and Hu, Farfalla and Plis, Sergey},
+    title = {{Brainchop: In-browser MRI volumetric segmentation and rendering}},
+    journal = {Journal of Open Source Software},
+    volume = {8},
+    number = {83},
+    pages = {5098},
+    year = {2023},
+    doi = {10.21105/joss.05098}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxwYXRoIGQ9Ik0xMiA0LjVjLTMuNiAwLTYuNSAyLjYtNi41IDUuOSAwIDEuMS4zIDIuMS45IDMtLjYuOC0uOSAxLjctLjkgMi43IDAgMi41IDIuMSA0LjQgNC43IDQuNGgzLjZjMi42IDAgNC43LTIgNC43LTQuNCAwLTEtLjMtMS45LS45LTIuNy42LS45LjktMS45LjktMyAwLTMuMy0yLjktNS45LTYuNS01LjlaIiBmaWxsPSIjMWUyOTNiIiBzdHJva2U9IiMzOGJkZjgiIHN0cm9rZS13aWR0aD0iMS4yIi8+PHBhdGggZD0iTTEyIDQuNVYyMC41TTYuNSAxMS41aDExTTcuNSAxNS41aDkiIHN0cm9rZT0iIzM0ZDM5OSIgc3Ryb2tlLXdpZHRoPSIxLjEiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
