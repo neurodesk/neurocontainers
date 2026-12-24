@@ -226,7 +226,7 @@ tests:
       A batch runs in a worker thread, and drawing in a window from there can crash the
       program. Leave a plot open, run a faulty batch and a level 5 batch, and plot again.
       Another control file is opened after each batch file, and the tab of the batch file is
-      closed before the worker starts.
+      saved and closed before the worker starts.
     timeout: 300
     command: |
       set -euo pipefail
@@ -265,6 +265,8 @@ tests:
       log = PyFluxPro.QTextEdit()
       PyFluxPro.logger.consoleHandler.sigLog.connect(log.append)
       ui = PyFluxPro.pfp_main_ui("test", log)
+      # Show a failed assertion here in the test output.
+      sys.excepthook = sys.__excepthook__
       run_batch = PyFluxPro.pfp_top_level.do_run_batch
       tab_closed = threading.Event()
 
@@ -273,6 +275,8 @@ tests:
           run_batch(main_ui)
 
       PyFluxPro.pfp_top_level.do_run_batch = run_batch_later
+      PyFluxPro.QMessageBox.question = lambda *_: PyFluxPro.QMessageBox.Yes
+      PyFluxPro.pfp_gui.MsgBox_Continue = lambda *_, **__: None
 
       def run(name):
           tab_closed.clear()
@@ -289,8 +293,11 @@ tests:
               ui.actionRunCurrent.trigger()
               assert "Wait until the batch run has finished" in log.toPlainText()
               ui.actionRunCurrent.setDisabled(True)
+          open(f"{sys.argv[1]}/{name}", "w").close()
+          ui.tabs.setTabText(batch_tab, name + "*")
           ui.tabs.tabCloseRequested.emit(batch_tab)
           tab_closed.set()
+          assert "level" in open(f"{sys.argv[1]}/{name}").read(), f"{name}: not saved"
           end = time.time() + 90
           while not ui.actionRunCurrent.isEnabled() and time.time() < end:
               app.processEvents()

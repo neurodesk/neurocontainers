@@ -57,6 +57,15 @@
      def stop_current(self):
          # put up a message box, continue or quit
          msg = "Do you want to quit processing?"
+@@ -906,6 +933,8 @@
+             reply = QMessageBox.question(self, 'Message', msg,
+                                                QMessageBox.Yes, QMessageBox.No)
+             if reply == QMessageBox.Yes:
++                # file_save() saves the selected tab
++                self.tabs.setCurrentIndex(currentIndex)
+                 self.file_save()
+         # get the current tab from its index
+         currentQWidget = self.tabs.widget(currentIndex)
 --- a/scripts/pfp_batch.py
 +++ b/scripts/pfp_batch.py
 @@ -637,8 +637,7 @@
