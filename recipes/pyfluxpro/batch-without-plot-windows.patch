@@ -1,0 +1,138 @@
+--- a/PyFluxPro.py
++++ b/PyFluxPro.py
+@@ -17,6 +17,7 @@
+ import netCDF4
+ import matplotlib
+ matplotlib.use("QT5Agg")
++import matplotlib.pyplot as plt
+ from PyQt5.QtGui import *
+ from PyQt5.QtWidgets import *
+ from PyQt5.QtCore import *
+@@ -788,6 +789,11 @@
+         tb.clear()
+ 
+     def run_current(self):
++        # the Plot menu is disabled during a batch run
++        if not self.menuPlot.isEnabled():
++            logger = logging.getLogger(name=log_file_base)
++            logger.warning(" Wait until the batch run has finished ...")
++            return
+         self.stop_flag = False
+         # save the current tab index
+         logger = logging.getLogger(name="pfp_log")
+@@ -810,8 +816,20 @@
+             # add stop to run menu
+             self.menuRun.addAction(self.actionStopCurrent)
+             self.actionStopCurrent.triggered.connect(self.stop_current)
++            # The worker thread must not draw in a window, that can crash the program, so
++            # draw without windows until it has finished. This applies to the whole program:
++            # other plots would be invisible and would change the plots of the batch.
++            self.menuPlot.setDisabled(True)
++            self.menuUtilities.setDisabled(True)
++            plt.close("all")
++            plt.switch_backend("agg")
++            # the worker must not read the tabs, the user can close or edit them
++            self.batch_cfg = cfg
+             # get a worker thread
+             worker = pfp_threading.Worker(pfp_top_level.do_run_batch, self)
++            worker.signals.finished.connect(self.batch_finished)
++            # keep the signals until they have arrived
++            self.batch_signals = worker.signals
+             # start the worker
+             self.threadpool.start(worker)
+             # no threading
+@@ -879,6 +897,15 @@
+         else:
+             logger.error("Level not implemented yet ...")
+         return
++    def batch_finished(self):
++        plt.close("all")
++        plt.switch_backend("QT5Agg")
++        self.actionStopCurrent.disconnect()
++        self.menuRun.removeAction(self.actionStopCurrent)
++        self.menuPlot.setDisabled(False)
++        self.menuUtilities.setDisabled(False)
++        self.actionRunCurrent.setDisabled(False)
++        return
+     def stop_current(self):
+         # put up a message box, continue or quit
+         msg = "Do you want to quit processing?"
+@@ -906,6 +933,8 @@
+             reply = QMessageBox.question(self, 'Message', msg,
+                                                QMessageBox.Yes, QMessageBox.No)
+             if reply == QMessageBox.Yes:
++                # file_save() saves the selected tab
++                self.tabs.setCurrentIndex(currentIndex)
+                 self.file_save()
+         # get the current tab from its index
+         currentQWidget = self.tabs.widget(currentIndex)
+--- a/scripts/pfp_batch.py
++++ b/scripts/pfp_batch.py
+@@ -637,8 +637,7 @@
+     return ok
+ def do_levels_batch(main_ui):
+     if main_ui.mode == "interactive":
+-        tab_index_running = main_ui.tabs.tab_index_running
+-        cf_batch = main_ui.tabs.tab_dict[tab_index_running].get_data_from_model()
++        cf_batch = main_ui.batch_cfg
+     elif main_ui.mode == "batch":
+         cf_batch = main_ui.cfg
+     else:
+@@ -752,8 +751,7 @@
+     Date: April 2022
+     """
+     if main_ui.mode == "interactive":
+-        tab_index_running = main_ui.tabs.tab_index_running
+-        cf_batch = main_ui.tabs.tab_dict[tab_index_running].get_data_from_model()
++        cf_batch = main_ui.batch_cfg
+     elif main_ui.mode == "batch":
+         cf_batch = main_ui.cfg
+     else:
+--- a/scripts/pfp_gui.py
++++ b/scripts/pfp_gui.py
+@@ -247,6 +247,7 @@
+ class file_explore(QtWidgets.QWidget):
+     def __init__(self, main_gui):
+         super(file_explore, self).__init__()
++        self.main_gui = main_gui
+         self.ds = main_gui.ds
+         self.tabs = main_gui.tabs
+         self.figure_number = 0
+@@ -372,6 +373,9 @@
+             # return if selections is empty (no variables selected)
+             if len(list(selections.keys())) == 0:
+                 return
++            if not self.main_gui.menuPlot.isEnabled():
++                logger.warning(" Plots are not available during a batch run")
++                return
+             # plot time series, separate axes or grouped
+             menuPlotTimeSeries = QtWidgets.QMenu(self)
+             menuPlotTimeSeries.setTitle("Plot time series")
+--- a/scripts/pfp_top_level.py
++++ b/scripts/pfp_top_level.py
+@@ -464,21 +464,19 @@
+     Date: September 2020
+     """
+     try:
+-        if self.file["level"] in ["batch", "batch_levels"]:
++        level = self.batch_cfg["level"]
++        if level in ["batch", "batch_levels"]:
+             pfp_batch.do_levels_batch(self)
+-        elif self.file["level"] in ["batch_sites"]:
++        elif level in ["batch_sites"]:
+             pfp_batch.do_sites_batch(self)
+         else:
+-            msg = " Unrecognised batch type: " + str(self.file["level"])
++            msg = " Unrecognised batch type: " + str(level)
+             logger.error(msg)
+     except Exception:
+         msg = " Error running batch processing, see below for details ..."
+         logger.error(msg)
+         error_message = traceback.format_exc()
+         logger.error(error_message)
+-    self.actionStopCurrent.disconnect()
+-    self.menuRun.removeAction(self.actionStopCurrent)
+-    self.actionRunCurrent.setDisabled(False)
+     return
+ def do_run_l1(cfg):
+     """

@@ -1,0 +1,131 @@
+--- a/batch.py
++++ b/batch.py
+@@ -1,5 +1,6 @@
+ # standard modules
+ import datetime
++import logging
+ import os
+ import sys
+ import warnings
+@@ -31,7 +32,22 @@
+     from scripts import pfp_batch
+     from scripts import pfp_log
+ 
+-    logger = pfp_log.CreateLogger(log_file_base, log_file_name=log_file_url, to_screen=True)
++    # without a log window, its handler only causes an error message at exit
++    pfp_log.CreateLogger(log_file_base, log_file_name=log_file_url, to_log_window=False, to_screen=True)
++    logger = logging.getLogger(log_file_base)
++    # pfp_batch logs an error for each step that fails and goes on. These functions of other
++    # modules log an error and give up, which pfp_batch does not notice. Other errors can be
++    # harmless, for example an optional variable that is missing.
++    gives_up = ["CheckL5Drivers", "CheckL5Targets", "Fco2_WPL", "Fe_WPL", "NetCDFWrite",
++                "ParseL4ControlFile", "climatology", "cpd_mchugh_main", "cpd_mcnew_main",
++                "file_exists", "get_ustar_thresholds", "gfSOLO_runseqsolo", "gfSOLO_runsofm",
++                "gfSOLO_runsolo", "l6qc", "read_mpt_output", "run_mpt_code",
++                "sort"]
++    failures = []
++    counter = logging.Handler(logging.ERROR)
++    counter.addFilter(lambda record: record.module == "pfp_batch" or record.funcName in gives_up)
++    counter.emit = failures.append
++    logger.addHandler(counter)
+ 
+     cfg_batch = ConfigObj(cfg_file_url, indent_type="    ", list_values=False, write_empty_values=True)
+ 
+@@ -44,3 +60,8 @@
+     else:
+         msg = " Unrecognised batch type: " + str(cfg_batch["level"])
+         logger.error(msg)
++        sys.exit(1)
++
++    if failures:
++        logger.error(" Batch processing failed, see the errors above")
++        sys.exit(1)
+--- a/scripts/pfp_batch.py
++++ b/scripts/pfp_batch.py
+@@ -286,7 +286,10 @@
+         if not check_file_exists(cf_level[i]):
+             continue
+         cf = pfp_io.get_controlfilecontents(cf_level[i])
+-        pfp_io.write_tsv_reddyproc(cf)
++        if not pfp_io.write_tsv_reddyproc(cf):
++            msg = "Error occurred during REddyProc output with " + cf_file_name[1]
++            logger.error(msg)
++            continue
+         msg = "Finished REddyProc output with " + cf_file_name[1]
+         logger.info(msg)
+         logger.info("")
+@@ -304,7 +307,10 @@
+         if not check_file_exists(cf_level[i]):
+             continue
+         cf = pfp_io.get_controlfilecontents(cf_level[i])
+-        pfp_io.write_csv_oneflux(cf)
++        if not pfp_io.write_csv_oneflux(cf):
++            msg = "Error occurred during ONEFlux output with " + cf_file_name[1]
++            logger.error(msg)
++            continue
+         msg = "Finished ONEFlux output with " + cf_file_name[1]
+         logger.info(msg)
+         logger.info("")
+@@ -648,13 +654,14 @@
+         else:
+             msg = "No 'levels' entry found in [Options] section"
+             logger.error(msg)
+-            sys.exit()
++            sys.exit(1)
+     else:
+         msg = "No [Options] section in control file"
+         logger.error(msg)
+-        sys.exit()
++        sys.exit(1)
+     processing_levels = ["l1", "l2", "l3",
+                          "nc2csv_oneflux",
++                         "reddyproc", "nc2csv_reddyproc", "nc2tsv_reddyproc",
+                          "concatenate", "climatology",
+                          "cpd_barr", "cpd_mchugh", "cpd_mcnew", "mpt",
+                          "l4", "l5", "l6"]
+@@ -687,7 +694,7 @@
+             # convert netCDF files to ONEFlux CSV files
+             if not do_oneflux_batch(main_ui, cf_batch["Levels"][level]):
+                 continue
+-        elif level.lower() == "reddyproc":
++        elif level.lower() in ["reddyproc", "nc2csv_reddyproc", "nc2tsv_reddyproc"]:
+             # convert netCDF files to REddyProc CSV files
+             if not do_reddyproc_batch(main_ui, cf_batch["Levels"][level]):
+                 continue
+@@ -799,7 +806,7 @@
+                 # convert netCDF files to ONEFlux CSV files
+                 if not do_oneflux_batch(main_ui, cf_level):
+                     break
+-            elif level.lower() == "reddyproc":
++            elif level.lower() in ["reddyproc", "nc2csv_reddyproc", "nc2tsv_reddyproc"]:
+                 # convert netCDF files to REddyProc CSV files
+                 if not do_reddyproc_batch(main_ui, cf_level):
+                     break
+--- a/scripts/pfp_cpd_mcnew.py
++++ b/scripts/pfp_cpd_mcnew.py
+@@ -305,6 +305,9 @@
+                                                               default=10, mode="quiet"))
+     x_0 = change_point_detect(df, insolation_threshold=insolation_threshold)
+     results_dict_0 = x_0.get_change_points(n_trials=n_trials, write_to_file=results_path)
++    if results_dict_0 is None:
++        msg = " CPD (McNew): insufficient data in all years, no results written"
++        logger.error(msg)
+ 
+     return
+ 
+--- a/scripts/pfp_mpt.py
++++ b/scripts/pfp_mpt.py
+@@ -177,7 +177,13 @@
+         subprocess.call(cmd, stdout=mptlogfile)
+         if os.path.isfile(out_full_path):
+             out_file_paths[year] = out_full_path
++        else:
++            msg = " MPT: no u* threshold found for " + str(year)
++            logger.warning(msg)
+     mptlogfile.close()
++    if len(out_file_paths) == 0:
++        msg = " MPT: no u* threshold found for any year, no results written"
++        logger.error(msg)
+     return out_file_paths
+ 
+ def read_mpt_output(out_file_paths):
