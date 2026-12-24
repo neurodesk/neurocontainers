@@ -1,0 +1,75 @@
+name: clowder
+version: 0.1.0
+description: Pull and push datasets with Clowder v1 and v2 servers from the command line.
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/clowder-client/blob/v{{ context.version }}/LICENSE
+
+architectures:
+  - x86_64
+  - aarch64
+
+variables:
+  upstream_version: "0.1.0"
+
+auto_update:
+  container_version: clowder-client
+  method: sources
+  sources:
+    - id: clowder-client
+      method: github_release_asset
+      repo: neurodesk/clowder-client
+      asset: "clowder_client-{version}-py3-none-any.whl"
+      target:
+        file: clowder_client_wheel
+        variables:
+          upstream_version: version
+
+files:
+  - name: clowder_client_wheel
+    url: https://github.com/neurodesk/clowder-client/releases/download/v{{ context.upstream_version }}/clowder_client-{{ context.upstream_version }}-py3-none-any.whl
+    sha256: 2487c3a2850fe97cc31dbe8bbf5366fb1b9bf9449fef555b5e515c739bfa8b9a
+
+build:
+  kind: neurodocker
+  base-image: python:3.13-slim-trixie
+  pkg-manager: apt
+  directives:
+    - environment:
+        PYTHONNOUSERSITE: "1"
+        PYTHONDONTWRITEBYTECODE: "1"
+    - run:
+        - ln -s {{ get_file("clowder_client_wheel") }} /tmp/clowder_client-{{ context.upstream_version }}-py3-none-any.whl
+        - pip install --no-cache-dir /tmp/clowder_client-{{ context.upstream_version }}-py3-none-any.whl
+        - rm /tmp/clowder_client-{{ context.upstream_version }}-py3-none-any.whl
+
+deploy:
+  bins:
+    - clowder
+
+domains:
+  - microscopy
+categories:
+  - data organisation
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzFmNGU3OSIvPjxwYXRoIGQ9Ik02IDE1aDIwYTEwIDEwIDAgMCAxLTIwIDB6IiBmaWxsPSIjZmZmIi8+PHBhdGggZD0iTTE2IDR2OG0tMy0zIDMgMyAzLTMiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyIiBmaWxsPSJub25lIi8+PC9zdmc+
+
+readme: |-
+  ----------------------------------
+  ## clowder/{{ context.version }} ##
+
+  Pull and push datasets with Clowder v1 and v2 servers.
+
+  Example:
+  ```
+  clowder profile add lab --url https://clowder.example.org --api-key-stdin
+  clowder ls datasets
+  clowder pull DATASET_ID ./data
+  clowder push ./results --dataset DATASET_ID
+  ```
+
+  More documentation can be found here: https://github.com/neurodesk/clowder-client
+
+  To run container outside of this environment: ml clowder/{{ context.version }}
+
+  ----------------------------------
