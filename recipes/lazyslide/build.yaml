@@ -174,7 +174,7 @@ build:
           -DPYTHON3_EXECUTABLE=/opt/lazyslide/bin/python
           -DPYTHON3_NUMPY_INCLUDE_DIRS="$numpy_inc"
           -DOPENCV_PYTHON3_INSTALL_PATH="$site_dir"
-          && cmake --build /tmp/opencv-build --target opencv_python3 -j"$(nproc)"
+          && cmake --build /tmp/opencv-build --target opencv_python3 -j2
           && cmake --install /tmp/opencv-build --component python
           && mkdir -p "$site_dir/opencv_python_headless-{{ context.opencv_version }}.dist-info" /opt/lazyslide/share/licenses
           && install -m 0644 /tmp/opencv-src/LICENSE "$site_dir/opencv_python_headless-{{ context.opencv_version }}.dist-info/LICENSE"
