@@ -47,6 +47,13 @@ port_free() { ! (exec 3<> "/dev/tcp/$address/$1") 2>/dev/null; }
 # Only this user's server accepts the token, so another program on the port cannot answer for it.
 answers() { curl --noproxy '*' -m 5 -fs -K - <<< "url = \"${1/\/?token=/\/info?token=}\"" | grep -q taskQueueCount; }
 
+# Whether a process is the server of the current folder. Without a setuid Apptainer,
+# each container has its own user namespace. From there, the command line of the
+# server is readable, but the links in /proc, such as cwd, are not.
+serves_this_folder() {
+  grep -qszxF /var/www/index.js "/proc/$1/cmdline" && grep -qszxF "$PWD/.config.json" "/proc/$1/cmdline"
+}
+
 # Firefox cannot open a profile twice, so each open window locks a profile of its own.
 open_page() {
   local var dir profile number=1
@@ -109,12 +116,12 @@ done
 [[ "$token" =~ ^[A-Za-z0-9._-]+$ ]] || die "the token can contain only letters, digits, '.', '_' and '-'"
 
 mkdir -p "$data_dir"/{data,tmp,logs} || die "cannot write to $data_dir"
-cd "$data_dir"
+cd -P "$data_dir"
 exec 9>> .lock
 
 if [ "$stop" = yes ]; then
   if flock -n 9; then echo "No NodeODM server is running in $PWD"; exit 0; fi
-  server="$(cat .server.pid 2>/dev/null)" && [ "/proc/$server/cwd" -ef . ] ||
+  server="$(cat .server.pid 2>/dev/null)" && serves_this_folder "$server" ||
     die "cannot find the server that uses $PWD; it may run on another computer"
   kill "$server"
   flock -w 60 9 || die "the server is still stopping"
@@ -143,7 +150,7 @@ port_free "$port" || die "port $port is in use; choose another with --port"
 
 url="http://$address:$port/?token=$token"
 # Other users can see command lines, so keep the token in files that only this user can read.
-rm -f .config.json .open.html
+rm -f .config.json .open.html .server.pid
 (
   umask 077
   cat > .config.json <<EOF
@@ -159,7 +166,7 @@ EOF
   echo "<meta http-equiv=\"refresh\" content=\"0; url=$url\">" > .open.html
 )
 # Its own session keeps a repeated Ctrl-C from ending the ps that finds ODM's processes.
-setsid node /var/www/index.js --config .config.json --port "$port" ${options[@]+"${options[@]}"} &
+setsid node /var/www/index.js --config "$PWD/.config.json" --port "$port" ${options[@]+"${options[@]}"} &
 server=$!
 echo "$server" > .server.pid
 firefox=""
