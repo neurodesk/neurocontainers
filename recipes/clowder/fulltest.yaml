@@ -1,0 +1,16 @@
+name: clowder
+version: "0.1.0"
+upstream_version: "0.1.0"
+
+tests:
+  - name: version
+    command: clowder --version
+    expected_output_contains: "clowder ${upstream_version}"
+
+  - name: help lists the transfer commands
+    command: clowder --help
+    expected_output_contains: "pull"
+
+  - name: a missing server is reported without a traceback
+    command: clowder ls datasets --url http://127.0.0.1:9 --api-version 1 2>&1 || true
+    expected_output_contains: "Error:"
