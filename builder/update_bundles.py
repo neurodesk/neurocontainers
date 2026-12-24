@@ -90,7 +90,12 @@ def validate_bundle(config: dict) -> None:
             "version_regex",
             "version_scheme",
             "include_prereleases",
+            "scanner_descriptor",
         }
+        if "scanner_descriptor" in config and config["scanner_descriptor"] is not True:
+            raise ValueError(
+                "github_release_asset.scanner_descriptor must be true when set"
+            )
         asset = config.get("asset")
         if (
             not isinstance(asset, str)
@@ -105,7 +110,11 @@ def validate_bundle(config: dict) -> None:
             )
         validate_update_config(
             {
-                **{key: value for key, value in config.items() if key != "asset"},
+                **{
+                    key: value
+                    for key, value in config.items()
+                    if key not in {"asset", "scanner_descriptor"}
+                },
                 "method": "github_release",
             }
         )
@@ -153,6 +162,7 @@ def _download(
     expected_sha256: str | None = None,
     expected_sha512: str | None = None,
     expected_size: int | None = None,
+    destination=None,
 ) -> tuple[str, int]:
     from .update_observations import _https_url
 
@@ -165,6 +175,8 @@ def _download(
             if chunk:
                 sha256.update(chunk)
                 sha512.update(chunk)
+                if destination is not None:
+                    destination.write(chunk)
                 size += len(chunk)
     digest = sha256.hexdigest()
     if expected_size is not None and size != expected_size:
@@ -334,6 +346,22 @@ def _freesurfer(
     )
 
 
+def _extract_verified_scanner_descriptor_sha256(
+    archive_path, *, expected_version: str
+) -> str:
+    from pathlib import Path
+
+    from workflows.openrecon_webapp import verify_descriptor_source
+
+    descriptor, descriptor_sha, _ = verify_descriptor_source(Path(archive_path))
+    if descriptor.get("version") != expected_version:
+        raise ValueError(
+            f"Embedded scanner.json version {descriptor.get('version')!r} "
+            f"disagrees with release version {expected_version!r}"
+        )
+    return descriptor_sha
+
+
 def _github_release_asset(
     config: dict, github_session: requests.Session, session: requests.Session
 ):
@@ -341,7 +369,11 @@ def _github_release_asset(
 
     release = latest_version(
         {
-            **{key: value for key, value in config.items() if key != "asset"},
+            **{
+                key: value
+                for key, value in config.items()
+                if key not in {"asset", "scanner_descriptor"}
+            },
             "method": "github_release",
         },
         github_session,
@@ -389,20 +421,41 @@ def _github_release_asset(
     ):
         raise ValueError("GitHub asset has an invalid published SHA256 digest")
     url = f"https://github.com/{repo}/releases/download/{tag}/{quote(name, safe='')}"
-    digest, size = _download(
-        session,
-        url,
-        expected_size=size,
-        expected_sha256=published_digest.removeprefix("sha256:")
-        if published_digest
-        else None,
-    )
+    metadata: dict[str, object] = {}
+    if config.get("scanner_descriptor"):
+        suffix = ".tar.gz" if name.endswith(".tar.gz") else ".tgz"
+        with tempfile.NamedTemporaryFile(suffix=suffix) as handle:
+            digest, size = _download(
+                session,
+                url,
+                expected_size=size,
+                expected_sha256=published_digest.removeprefix("sha256:")
+                if published_digest
+                else None,
+                destination=handle,
+            )
+            handle.flush()
+            metadata["scanner_descriptor_sha256"] = (
+                _extract_verified_scanner_descriptor_sha256(
+                    handle.name, expected_version=release.version
+                )
+            )
+    else:
+        digest, size = _download(
+            session,
+            url,
+            expected_size=size,
+            expected_sha256=published_digest.removeprefix("sha256:")
+            if published_digest
+            else None,
+        )
+    metadata.update({"sha256": digest, "size": size})
     return SourceObservation(
         value=url,
         url=release.url,
         version=release.version,
         tag=release.tag,
-        metadata={"sha256": digest, "size": size},
+        metadata=metadata,
     )
 
 

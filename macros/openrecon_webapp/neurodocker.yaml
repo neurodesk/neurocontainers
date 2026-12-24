@@ -1,0 +1,13 @@
+builder: neurodocker
+
+# Shared declarative OpenRecon adapter for neurodesk/webapps portable Linux x64 CLIs.
+# Include after macros/openrecon/neurodocker.yaml; recipes install a small
+# openrecon_profile.json and a thin <app>.py entrypoint delegating to
+# `openrecon_webapp.process_profile`.
+directives:
+  - file:
+      name: openrecon_webapp.py
+      filename: openrecon_webapp.py
+
+  - run:
+      - install -m 0755 {{ get_file("openrecon_webapp.py") }} /opt/code/python-ismrmrd-server/openrecon_webapp.py

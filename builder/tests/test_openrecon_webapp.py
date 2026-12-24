@@ -1,0 +1,1284 @@
+"""Tests for the shared declarative OpenRecon webapp macro and workflow tooling."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import stat
+import sys
+import tarfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import numpy as np
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from builder import update_bundles
+from workflows.check_recipes import check_recipes
+from workflows.openrecon_webapp import (
+    audit_scanner_catalog,
+    check_recipe_profiles,
+    render_openrecon_label,
+    verify_descriptor_source,
+    verify_signed_scanner_catalog,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+_MACRO_PATH = REPO_ROOT / "macros" / "openrecon_webapp" / "openrecon_webapp.py"
+_SPEC = importlib.util.spec_from_file_location("openrecon_webapp_testmod", _MACRO_PATH)
+assert _SPEC is not None and _SPEC.loader is not None
+webapp = importlib.util.module_from_spec(_SPEC)
+sys.modules["openrecon_webapp_testmod"] = webapp
+_SPEC.loader.exec_module(webapp)
+
+LPS = np.diag([-1.0, -1.0, 1.0])
+
+
+# ---------------------------------------------------------------------------
+# Minimal in-memory ISMRMRD test double matching real ismrmrd.Image / Meta
+# ---------------------------------------------------------------------------
+
+
+class FakeMeta(dict):
+    def serialize(self) -> str:
+        return json.dumps(self)
+
+    @classmethod
+    def deserialize(cls, text: str) -> "FakeMeta":
+        return cls(json.loads(text))
+
+
+class FakeHead:
+    def __init__(self, shape_zyx=(1, 1, 1)):
+        nz, ny, nx = shape_zyx
+        self.matrix_size = np.array([nx, ny, nz], dtype=np.int32)
+        self.field_of_view = np.array(
+            [float(nx), float(ny), float(nz)], dtype=np.float32
+        )
+        self.position = np.zeros(3, dtype=np.float32)
+        self.read_dir = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        self.phase_dir = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        self.slice_dir = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+        self.channels = 1
+        self.data_type = 2
+        self.image_type = 1
+        self.measurement_uid = 100
+        self.image_series_index = 1
+        self.image_index = 1
+        self.slice = 0
+        self.contrast = 0
+        self.phase = 0
+        self.repetition = 0
+        self.set = 0
+        self.average = 0
+
+    def __copy__(self) -> "FakeHead":
+        clone = FakeHead()
+        for attr, val in self.__dict__.items():
+            setattr(clone, attr, val.copy() if isinstance(val, np.ndarray) else val)
+        return clone
+
+
+class FakeImage:
+    def __init__(self, data: np.ndarray, head: FakeHead | None = None):
+        self.data = np.array(data, copy=True)
+        if self.data.ndim == 4:
+            shape_zyx = self.data.shape[1:]
+            channels = self.data.shape[0]
+        elif self.data.ndim == 3:
+            shape_zyx = self.data.shape
+            channels = 1
+        else:
+            shape_zyx = (1, self.data.shape[0], self.data.shape[1])
+            channels = 1
+        self._head = copy.copy(head) if head is not None else FakeHead(shape_zyx)
+        self._head.channels = channels
+        self._head.data_type = int(self.data.dtype.num)
+        self.attribute_string = ""
+
+    @property
+    def data_type(self) -> int:
+        return self._head.data_type
+
+    @property
+    def image_type(self) -> int:
+        return self._head.image_type
+
+    @property
+    def image_series_index(self) -> int:
+        return self._head.image_series_index
+
+    def getHead(self) -> FakeHead:
+        return copy.copy(self._head)
+
+    def setHead(self, head: FakeHead) -> None:
+        self._head = copy.copy(head)
+
+    @classmethod
+    def from_array(cls, data: np.ndarray, transpose: bool = False) -> "FakeImage":
+        arr = np.asarray(data)
+        if transpose:
+            arr = arr.T
+        return cls(arr)
+
+
+FAKE_MRD = SimpleNamespace(
+    Image=FakeImage,
+    Meta=FakeMeta,
+    IMTYPE_MAGNITUDE=1,
+)
+
+
+class RecordingConnection:
+    def __init__(self, items):
+        self._items = list(items) + [None]
+        self.batches: list[list[FakeImage]] = []
+        self.logs: list[tuple[str, str]] = []
+        self.closed = False
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def send_image(self, batch):
+        self.batches.append(list(batch))
+
+    def send_logging(self, level, message):
+        self.logs.append((level, message))
+
+    def send_close(self):
+        self.closed = True
+
+
+def _oblique_affine(left_handed: bool = False) -> np.ndarray:
+    rot, _ = np.linalg.qr(
+        np.array([[1.0, 0.25, -0.1], [-0.2, 1.0, 0.15], [0.1, -0.1, 1.0]])
+    )
+    if np.linalg.det(rot) < 0:
+        rot[:, 2] *= -1.0
+    if left_handed:
+        rot[:, 2] *= -1.0
+    affine = np.eye(4, dtype=float)
+    affine[:3, :3] = rot @ np.diag([1.2, 0.85, 2.4])
+    affine[:3, 3] = (-85.0, 95.0, -35.0)
+    return affine
+
+
+def _slice_volume_to_mrd(
+    volume_xyz: np.ndarray,
+    affine: np.ndarray,
+    *,
+    series_index: int = 3,
+    contrast: int = 0,
+    measurement_uid: int = 100,
+    series_uid: str = "1.2.3.4",
+    description: str = "t1_mprage",
+    partial_direction_meta: bool = False,
+) -> list[FakeImage]:
+    mat = LPS @ affine[:3, :3]
+    spacing = np.linalg.norm(mat, axis=0)
+    dirs = mat / spacing
+    nx, ny, nz = volume_xyz.shape
+    images: list[FakeImage] = []
+    for k in range(nz):
+        plane = np.ascontiguousarray(volume_xyz[:, :, k].T)
+        im = FakeImage.from_array(plane[np.newaxis, np.newaxis], transpose=False)
+        h = im.getHead()
+        center = LPS @ affine[:3, 3] + mat @ np.array(
+            [(nx - 1) / 2.0, (ny - 1) / 2.0, float(k)]
+        )
+        h.matrix_size[:] = (nx, ny, 1)
+        h.field_of_view[:] = (nx * spacing[0], ny * spacing[1], spacing[2])
+        h.position[:] = center
+        h.read_dir[:] = dirs[:, 0]
+        h.phase_dir[:] = dirs[:, 1]
+        h.slice_dir[:] = dirs[:, 2]
+        h.image_type = FAKE_MRD.IMTYPE_MAGNITUDE
+        h.measurement_uid = measurement_uid
+        h.image_series_index = series_index
+        h.image_index = k + 1
+        h.slice = k
+        h.contrast = contrast
+        im.setHead(h)
+        meta = FakeMeta(
+            SeriesDescription=description,
+            SeriesInstanceUID=series_uid,
+            SOPInstanceUID=f"{series_uid}.{k}",
+            SOPClassUID="1.2.840.10008.5.1.4.1.1.4",
+            ImageType="ORIGINAL\\PRIMARY\\M\\ND",
+            RescaleSlope="2.0",
+            RescaleIntercept="10.0",
+        )
+        if partial_direction_meta:
+            meta["ImageRowDir"] = [float(x) for x in dirs[:, 0]]
+            meta["ImageColumnDir"] = [float(x) for x in dirs[:, 1]]
+        im.attribute_string = meta.serialize()
+        images.append(im)
+    return images
+
+
+def _pack_explicit_3d_mrd(
+    volume_xyz: np.ndarray,
+    affine: np.ndarray,
+    *,
+    series_index: int = 4,
+    partial_direction_meta: bool = False,
+) -> FakeImage:
+    mat = LPS @ affine[:3, :3]
+    spacing = np.linalg.norm(mat, axis=0)
+    dirs = mat / spacing
+    nx, ny, nz = volume_xyz.shape
+    vol_zyx = np.ascontiguousarray(volume_xyz.transpose((2, 1, 0)))
+    im = FakeImage.from_array(vol_zyx[np.newaxis], transpose=False)
+    h = im.getHead()
+    center = LPS @ affine[:3, 3] + mat @ np.array(
+        [(nx - 1) / 2.0, (ny - 1) / 2.0, (nz - 1) / 2.0]
+    )
+    h.matrix_size[:] = (nx, ny, nz)
+    h.field_of_view[:] = (nx * spacing[0], ny * spacing[1], nz * spacing[2])
+    h.position[:] = center
+    h.read_dir[:] = dirs[:, 0]
+    h.phase_dir[:] = dirs[:, 1]
+    h.slice_dir[:] = dirs[:, 2]
+    h.image_type = FAKE_MRD.IMTYPE_MAGNITUDE
+    h.image_series_index = series_index
+    h.image_index = 1
+    im.setHead(h)
+    meta = FakeMeta(
+        SeriesDescription="vol3d",
+        SeriesInstanceUID="1.2.3.9",
+        SOPInstanceUID="1.2.3.9.1",
+        ImageType="ORIGINAL\\PRIMARY\\M\\ND",
+    )
+    if partial_direction_meta:
+        meta["ImageRowDir"] = [float(x) for x in dirs[:, 0]]
+        meta["ImageColumnDir"] = [float(x) for x in dirs[:, 1]]
+    im.attribute_string = meta.serialize()
+    return im
+
+
+def _degibbs_descriptor(version: str = "0.5.20261219") -> dict:
+    return {
+        "schemaVersion": 1,
+        "app": "degibbs",
+        "operation": "degibbs",
+        "version": version,
+        "target": "linux-x64",
+        "executable": "degibbs",
+        "archiveLayout": "single-top-dir",
+        "displayName": "Degibbs",
+        "description": "Gibbs ringing removal (MRtrix3 mrdegibbs WASM)",
+        "notices": ["LICENSE", "NOTICE"],
+        "selfCheck": {"args": ["self-check"], "minFreeRamMiB": 2048},
+        "invocation": {
+            "args": ["{input:image}", "{output_dir}", "--report", "{report}"],
+            "optionalArgs": {"sidecar": ["--json", "{input:sidecar}"]},
+            "optionArgs": {"sliceAxes": ["--axes", "{opt:sliceAxes}"]},
+            "timeoutSecs": 1800,
+            "capabilities": ["input.3d-nifti"],
+            "reportFlag": "--report",
+        },
+        "inputs": [
+            {
+                "role": "image",
+                "kind": "volume",
+                "required": True,
+                "type": "neuro:volume",
+                "formats": ["nifti", "dicom"],
+                "description": "A 3D or 4D image, as NIfTI or DICOM",
+                "allowEnhancedMr": True,
+                "minContrasts": 1,
+            },
+            {
+                "role": "sidecar",
+                "kind": "sidecar",
+                "required": False,
+                "type": "neuro:metadata",
+                "formats": ["json"],
+                "description": "Optional acquisition JSON for the image",
+                "allowEnhancedMr": True,
+                "minContrasts": 1,
+            },
+        ],
+        "options": [
+            {
+                "name": "sliceAxes",
+                "type": "string",
+                "description": (
+                    "The two in-plane axes; the sidecar's SliceEncodingDirection "
+                    "sets them when present"
+                ),
+                "enum": ["0,1", "0,2", "1,2"],
+            }
+        ],
+        "outputs": [
+            {
+                "role": "image",
+                "encoding": "intensity-image",
+                "mediaType": "application/gzip",
+                "space": "input",
+                "seriesDescription": "Degibbs corrected",
+                "imageType": "DERIVED\\PRIMARY\\OTHER\\DEGIBBS",
+                "derivationDescription": (
+                    "Derived from MRtrix3 mrdegibbs Gibbs ringing removal"
+                ),
+                "gridMode": "source-slices",
+                "gridCheck": "exact-input",
+                "minInBoundsPercent": 50,
+                "requireNonzeroVoxels": True,
+                "allowEmptyMask": False,
+                "required": True,
+            }
+        ],
+    }
+
+
+def _install_fake_cli(
+    install_dir: Path, descriptor: dict, python_body: str
+) -> tuple[Path, str]:
+    install_dir.mkdir(parents=True, exist_ok=True)
+    raw_desc = webapp.canonical_json_bytes(descriptor)
+    (install_dir / "scanner.json").write_bytes(raw_desc)
+    digest = hashlib.sha256(raw_desc).hexdigest()
+    exe = install_dir / descriptor["executable"]
+    exe.write_text(f"#!{sys.executable}\n{python_body}\n", encoding="utf-8")
+    exe.chmod(exe.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return exe, digest
+
+
+def _patch_validate_for_tmp(monkeypatch):
+    orig_validate = webapp.validate_profile
+
+    def _wrapped(prof, descriptor=None):
+        patched = copy.deepcopy(prof)
+        patched["install_dir"] = "/opt/degibbs"
+        patched["runtime"]["workspace_root"] = "/tmp/share/degibbs"
+        return orig_validate(patched, descriptor)
+
+    monkeypatch.setattr(webapp, "validate_profile", _wrapped)
+
+
+def _degibbs_profile() -> dict:
+    return {
+        "schema_version": 1,
+        "app": "degibbs",
+        "operation": "degibbs",
+        "config_id": "degibbs",
+        "software_name": "Degibbs",
+        "install_dir": "/opt/degibbs",
+        "input": {
+            "role": "image",
+            "stream": "single-magnitude-volume",
+            "min_slices": 2,
+            "allow_explicit_3d": True,
+            "reject_multiple_groups": True,
+        },
+        "options": {"sliceAxes": {"fixed": "0,1"}},
+        "outputs": [
+            {
+                "role": "image",
+                "product": "OR_DEGIBBS",
+                "series_suffix": "_degibbs",
+                "delivery": "source-image",
+                "require_nonzero_voxels": True,
+            }
+        ],
+        "runtime": {
+            "send_original_default": True,
+            "timeout_seconds": 300,
+            "workspace_root": "/tmp/share/degibbs",
+            "threads": 1,
+            "research_warning": (
+                "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; "
+                "REVIEW DEGIBBS OUTPUT BEFORE USE"
+            ),
+        },
+        "label": {
+            "name": "degibbs",
+            "information": (
+                "Research-only Gibbs-ringing removal "
+                "(MRtrix3 mrdegibbs WASM) from reconstructed MR images."
+            ),
+            "vendor": "neurodesk",
+            "manufacture_date": "2026/12/24",
+            "safety_advices": (
+                "Research use only. Review Gibbs-corrected images "
+                "alongside original scans before use."
+            ),
+            "special_operating_instructions": (
+                "OpenRecon Degibbs Gibbs-ringing removal on a single "
+                "reconstructed magnitude 3D/2D-stack series."
+            ),
+            "additional_relevant_information": (
+                "Runs the Neurodesk webapps portable Degibbs CLI on CPU "
+                "and returns optional restamped originals followed by the "
+                "Gibbs-corrected series on the source geometry."
+            ),
+            "min_required_memory": 4096,
+            "min_count_required_cpu_cores": 2,
+            "can_use_gpu": False,
+        },
+    }
+
+
+def _write_test_profile(
+    tmp_path: Path, install_dir: Path, *, base_profile: dict | None = None
+) -> Path:
+    profile = copy.deepcopy(base_profile or _degibbs_profile())
+    profile["install_dir"] = str(install_dir)
+    profile["runtime"]["workspace_root"] = str(tmp_path / "work")
+    profile_path = tmp_path / "openrecon_profile.json"
+    profile_path.write_text(json.dumps(profile), encoding="utf-8")
+    return profile_path
+
+
+# ---------------------------------------------------------------------------
+# 1. Canonical JSON, descriptor & archive verification, and H1 auto_update
+# ---------------------------------------------------------------------------
+
+
+def test_canonical_descriptor_sha256_matches_webapps_degibbs_release():
+    desc = _degibbs_descriptor()
+    assert (
+        webapp.descriptor_sha256(desc)
+        == "4f7496e7df027a6875e0c6649e0a03b99f7216dccd03b33e673a927ef13b4e43"
+    )
+
+
+def test_verify_descriptor_source_checks_archive_sha_and_layout(tmp_path: Path):
+    desc = _degibbs_descriptor()
+    raw = webapp.canonical_json_bytes(desc)
+    digest = hashlib.sha256(raw).hexdigest()
+    tar_path = tmp_path / "degibbs-linux-x64.tar.gz"
+    with tarfile.open(tar_path, "w:gz") as tar:
+        info = tarfile.TarInfo("degibbs-0.5.20261219-linux-x64/scanner.json")
+        info.size = len(raw)
+        tar.addfile(info, io.BytesIO(raw))
+    archive_sha = hashlib.sha256(tar_path.read_bytes()).hexdigest()
+
+    parsed, actual_desc_sha, actual_arch_sha = verify_descriptor_source(
+        tar_path,
+        expected_sha256=digest,
+        expected_archive_sha256=archive_sha,
+    )
+    assert parsed["app"] == "degibbs"
+    assert actual_desc_sha == digest
+    assert actual_arch_sha == archive_sha
+
+    with pytest.raises(ValueError, match="archive SHA-256 mismatch"):
+        verify_descriptor_source(tar_path, expected_archive_sha256="0" * 64)
+
+    # Layout mismatch: single-top-dir descriptor stored at flat archive root
+    bad_layout_tar = tmp_path / "bad-layout.tar.gz"
+    with tarfile.open(bad_layout_tar, "w:gz") as tar:
+        info = tarfile.TarInfo("scanner.json")
+        info.size = len(raw)
+        tar.addfile(info, io.BytesIO(raw))
+    with pytest.raises(ValueError, match="archiveLayout='single-top-dir'"):
+        verify_descriptor_source(bad_layout_tar)
+
+    # Multiple top-level directories violate single-top-dir layout
+    multi_top_tar = tmp_path / "multi-top.tar.gz"
+    with tarfile.open(multi_top_tar, "w:gz") as tar:
+        info1 = tarfile.TarInfo("degibbs-0.5.20261219-linux-x64/scanner.json")
+        info1.size = len(raw)
+        tar.addfile(info1, io.BytesIO(raw))
+        info2 = tarfile.TarInfo("extra_dir/file.txt")
+        info2.size = 2
+        tar.addfile(info2, io.BytesIO(b"hi"))
+    with pytest.raises(ValueError, match="single top-level directory"):
+        verify_descriptor_source(multi_top_tar)
+
+    # Leading / or ../ paths must be rejected (never silently stripped)
+    for bad_name, match in [
+        ("/degibbs/scanner.json", "absolute path"),
+        ("../degibbs/scanner.json", "escapes root"),
+    ]:
+        bad_path_tar = tmp_path / f"bad-{abs(hash(bad_name))}.tar.gz"
+        with tarfile.open(bad_path_tar, "w:gz") as tar:
+            info = tarfile.TarInfo(bad_name)
+            info.size = len(raw)
+            tar.addfile(info, io.BytesIO(raw))
+        with pytest.raises(ValueError, match=match):
+            verify_descriptor_source(bad_path_tar)
+
+
+def test_github_release_asset_scanner_descriptor_tracks_version_bump(monkeypatch):
+    new_version = "0.6.20261231"
+    desc = _degibbs_descriptor(version=new_version)
+    raw_desc = webapp.canonical_json_bytes(desc)
+    expected_desc_sha = hashlib.sha256(raw_desc).hexdigest()
+
+    tar_buf = io.BytesIO()
+    with tarfile.open(fileobj=tar_buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo(f"degibbs-{new_version}-linux-x64/scanner.json")
+        info.size = len(raw_desc)
+        tar.addfile(info, io.BytesIO(raw_desc))
+    archive_bytes = tar_buf.getvalue()
+    expected_archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+
+    class FakeResp:
+        def __init__(self, *, json_data=None, body=b"", url="https://github.com/test"):
+            self._json = json_data
+            self._body = body
+            self.url = url
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._json
+
+        def iter_content(self, _chunk_size):
+            yield self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    class FakeSession:
+        def get(self, url, **_kwargs):
+            if "/releases/tags/" in url:
+                return FakeResp(
+                    json_data={
+                        "tag_name": f"degibbs-v{new_version}",
+                        "draft": False,
+                        "prerelease": False,
+                        "assets": [
+                            {
+                                "name": f"degibbs-{new_version}-linux-x64.tar.gz",
+                                "size": len(archive_bytes),
+                                "digest": f"sha256:{expected_archive_sha}",
+                                "state": "uploaded",
+                            }
+                        ],
+                    },
+                    url=url,
+                )
+            return FakeResp(body=archive_bytes, url=url)
+
+    monkeypatch.setattr(
+        update_bundles,
+        "latest_version",
+        lambda *_a, **_kw: SimpleNamespace(
+            version=new_version,
+            tag=f"degibbs-v{new_version}",
+            url=f"https://github.com/neurodesk/webapps/releases/tag/degibbs-v{new_version}",
+        ),
+    )
+
+    obs = update_bundles._github_release_asset(
+        {
+            "method": "github_release_asset",
+            "repo": "neurodesk/webapps",
+            "asset": "degibbs-{version}-linux-x64.tar.gz",
+            "version_regex": r"degibbs-v(?P<version>\d+\.\d+\.\d+)",
+            "scanner_descriptor": True,
+        },
+        FakeSession(),
+        FakeSession(),
+    )
+    assert obs.version == new_version
+    assert obs.metadata["sha256"] == expected_archive_sha
+    assert obs.metadata["scanner_descriptor_sha256"] == expected_desc_sha
+
+
+# ---------------------------------------------------------------------------
+# 2. Independent MRD <-> NIfTI geometry & H2/H3 coherence tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("left_handed", [False, True])
+@pytest.mark.parametrize("partial_meta", [False, True])
+def test_oblique_shuffled_2d_slice_stack_preserves_handedness(
+    left_handed: bool, partial_meta: bool
+):
+    rng = np.random.default_rng(42)
+    vol = rng.integers(10, 500, size=(14, 10, 6), dtype=np.int16)
+    vol[1, 2, 0] = 900
+    vol[12, 8, 5] = 999
+    affine = _oblique_affine(left_handed=left_handed)
+
+    mrd_slices = _slice_volume_to_mrd(vol, affine, partial_direction_meta=partial_meta)
+    shuffled = [mrd_slices[i] for i in [4, 1, 5, 0, 3, 2]]
+
+    prepared = webapp.mrd_images_to_volume(shuffled, mrd_mod=FAKE_MRD)
+    assert not prepared.is_explicit_3d
+    assert prepared.volume_xyz.shape == vol.shape
+    assert np.allclose(prepared.affine, affine, atol=1e-4)
+    assert np.sign(np.linalg.det(prepared.affine[:3, :3])) == np.sign(
+        np.linalg.det(affine[:3, :3])
+    )
+    assert np.array_equal(prepared.volume_xyz, vol.astype(np.float32))
+
+
+@pytest.mark.parametrize("left_handed", [False, True])
+@pytest.mark.parametrize("partial_meta", [False, True])
+def test_explicit_3d_mrd_volume_preserves_handedness_with_partial_meta(
+    left_handed: bool, partial_meta: bool
+):
+    rng = np.random.default_rng(11)
+    vol = rng.integers(0, 800, size=(12, 9, 5), dtype=np.int16)
+    vol[2, 7, 4] = 1234
+    affine = _oblique_affine(left_handed=left_handed)
+
+    im3d = _pack_explicit_3d_mrd(vol, affine, partial_direction_meta=partial_meta)
+    prepared = webapp.mrd_images_to_volume([im3d], mrd_mod=FAKE_MRD)
+    assert prepared.is_explicit_3d
+    assert prepared.volume_xyz.shape == vol.shape
+    assert np.allclose(prepared.affine, affine, atol=1e-4)
+    assert np.sign(np.linalg.det(prepared.affine[:3, :3])) == np.sign(
+        np.linalg.det(affine[:3, :3])
+    )
+    assert np.array_equal(prepared.volume_xyz, vol.astype(np.float32))
+
+
+def test_irreconcilable_and_nonfinite_direction_metadata_is_rejected():
+    vol = np.ones((8, 6, 3), dtype=np.int16)
+    im = _pack_explicit_3d_mrd(vol, _oblique_affine())
+    meta = FakeMeta.deserialize(im.attribute_string)
+    h = im.getHead()
+    meta["ImageRowDir"] = [float(x) for x in h.slice_dir]
+    meta["ImageColumnDir"] = [float(x) for x in h.phase_dir]
+    im.attribute_string = meta.serialize()
+    with pytest.raises(ValueError, match="irreconcilable"):
+        webapp.mrd_images_to_volume([im], mrd_mod=FAKE_MRD)
+
+    # Non-finite header.slice_dir must be rejected, NEVER fall back to cross product
+    im_nan = _pack_explicit_3d_mrd(vol, _oblique_affine(left_handed=True))
+    h_nan = im_nan.getHead()
+    h_nan.slice_dir[:] = (np.nan, 0.0, 1.0)
+    im_nan.setHead(h_nan)
+    with pytest.raises(ValueError, match="non-finite"):
+        webapp.mrd_images_to_volume([im_nan], mrd_mod=FAKE_MRD)
+
+    # Non-finite ImageSliceNormDir metadata must also be rejected
+    im_meta_nan = _pack_explicit_3d_mrd(vol, _oblique_affine(left_handed=True))
+    meta_nan = FakeMeta.deserialize(im_meta_nan.attribute_string)
+    meta_nan["ImageSliceNormDir"] = ["nan", "0", "1"]
+    im_meta_nan.attribute_string = meta_nan.serialize()
+    with pytest.raises(ValueError, match="Non-finite"):
+        webapp.mrd_images_to_volume([im_meta_nan], mrd_mod=FAKE_MRD)
+
+    # Explicitly blank ImageSliceNormDir or degenerate tiny header.slice_dir must fail
+    im_blank = _pack_explicit_3d_mrd(vol, _oblique_affine(left_handed=True))
+    meta_blank = FakeMeta.deserialize(im_blank.attribute_string)
+    meta_blank["ImageSliceNormDir"] = "   "
+    im_blank.attribute_string = meta_blank.serialize()
+    with pytest.raises(ValueError, match="invalid-shape"):
+        webapp.mrd_images_to_volume([im_blank], mrd_mod=FAKE_MRD)
+
+    im_tiny = _pack_explicit_3d_mrd(vol, _oblique_affine(left_handed=True))
+    h_tiny = im_tiny.getHead()
+    h_tiny.slice_dir[:] = (1e-12, 0.0, 0.0)
+    im_tiny.setHead(h_tiny)
+    with pytest.raises(ValueError, match="degenerate"):
+        webapp.mrd_images_to_volume([im_tiny], mrd_mod=FAKE_MRD)
+
+
+def test_geometry_rejects_duplicate_and_irregular_slices():
+    vol = np.ones((8, 6, 4), dtype=np.int16)
+    affine = _oblique_affine()
+    slices = _slice_volume_to_mrd(vol, affine)
+
+    dup = copy.deepcopy(slices)
+    h = dup[2].getHead()
+    h.position[:] = dup[1].getHead().position
+    dup[2].setHead(h)
+    with pytest.raises(ValueError, match="duplicate"):
+        webapp.mrd_images_to_volume(dup, mrd_mod=FAKE_MRD)
+
+    irreg = copy.deepcopy(slices)
+    h = irreg[3].getHead()
+    h.position[:] = h.position + h.slice_dir * 5.0
+    irreg[3].setHead(h)
+    with pytest.raises(ValueError, match="irregular slice spacing"):
+        webapp.mrd_images_to_volume(irreg, mrd_mod=FAKE_MRD)
+
+
+def test_rejects_conflicting_series_uids_mixed_dtypes_and_inconsistent_rescale():
+    vol = np.full((8, 6, 3), 100, dtype=np.uint16)
+    affine = _oblique_affine()
+
+    # Different SeriesInstanceUID on slice 2
+    diff_uid = _slice_volume_to_mrd(vol, affine)
+    meta2 = FakeMeta.deserialize(diff_uid[2].attribute_string)
+    meta2["SeriesInstanceUID"] = "9.9.9.9"
+    diff_uid[2].attribute_string = meta2.serialize()
+    with pytest.raises(ValueError, match="conflicting source groups"):
+        webapp.mrd_images_to_volume(diff_uid, mrd_mod=FAKE_MRD)
+
+    # Different measurement_uid on slice 1
+    diff_meas = _slice_volume_to_mrd(vol, affine)
+    h1 = diff_meas[1].getHead()
+    h1.measurement_uid = 999
+    diff_meas[1].setHead(h1)
+    with pytest.raises(ValueError, match="conflicting source groups"):
+        webapp.mrd_images_to_volume(diff_meas, mrd_mod=FAKE_MRD)
+
+    # Mixed pixel dtype (uint16 + float32)
+    mixed_dtype = _slice_volume_to_mrd(vol, affine)
+    mixed_dtype[1].data = mixed_dtype[1].data.astype(np.float32)
+    with pytest.raises(ValueError, match="incompatible pixel dtypes"):
+        webapp.mrd_images_to_volume(mixed_dtype, mrd_mod=FAKE_MRD)
+
+    # Inconsistent RescaleSlope across slices
+    bad_cal = _slice_volume_to_mrd(vol, affine)
+    m1 = FakeMeta.deserialize(bad_cal[1].attribute_string)
+    m1["RescaleSlope"] = "5.0"
+    bad_cal[1].attribute_string = m1.serialize()
+    with pytest.raises(ValueError, match="Inconsistent intensity calibration"):
+        webapp.mrd_images_to_volume(bad_cal, mrd_mod=FAKE_MRD)
+
+
+# ---------------------------------------------------------------------------
+# 3. H4 / M8 numeric clamping, fractional label & post-conversion nonzero checks
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("source_dtype", "overflow_val", "expected_max"),
+    [
+        (np.uint16, 1e9, 65535),
+        (np.uint32, 1e12, 4294967295),
+        (np.int32, 1e12, 2147483647),
+    ],
+)
+def test_integer_upper_bound_clamping_never_wraps(
+    source_dtype, overflow_val, expected_max
+):
+    data = np.array([[[-50.0, overflow_val]]], dtype=np.float64)
+    cast, _ = webapp._cast_for_delivery(data, "source-image", np.dtype(source_dtype))
+    assert cast.dtype == np.dtype(source_dtype)
+    assert int(cast[0, 0, 1]) == expected_max
+    assert int(cast[0, 0, 0]) == (
+        0 if np.issubdtype(source_dtype, np.unsignedinteger) else -50
+    )
+
+
+def test_label_delivery_rejects_fractional_probabilities_and_sets_windowing():
+    vol = np.zeros((8, 6, 3), dtype=np.float64)
+    vol[2:5, 2:4, 1] = 3.0
+    affine = _oblique_affine()
+    prepared = webapp.mrd_images_to_volume(
+        _slice_volume_to_mrd(vol.astype(np.int16), affine), mrd_mod=FAKE_MRD
+    )
+    processing = webapp.openrecon_metadata.processing_metadata(
+        "TestSeg", str(_MACRO_PATH), {}
+    )
+    derived = webapp.build_derived_series(
+        vol,
+        prepared,
+        series_index=9,
+        suffix="_labels",
+        product="OR_TEST_SEG",
+        delivery="source-label",
+        software_tag="TestSeg",
+        comment="RESEARCH ONLY",
+        processing=processing,
+        mrd_mod=FAKE_MRD,
+    )
+    meta = FakeMeta.deserialize(derived[0].attribute_string)
+    assert "RescaleSlope" not in meta
+    assert "RescaleIntercept" not in meta
+    assert meta["WindowWidth"] == "4"
+    assert meta["WindowCenter"] == "2.0"
+    assert meta["ImageType"] == "DERIVED\\PRIMARY\\M\\OR_TEST_SEG"
+    assert derived[0].data.dtype == np.int16
+
+    # Fractional probability map must be rejected instead of silently rounded
+    probs = np.full((8, 6, 3), 0.42, dtype=np.float64)
+    with pytest.raises(ValueError, match="non-integral"):
+        webapp.build_derived_series(
+            probs,
+            prepared,
+            series_index=10,
+            suffix="_labels",
+            product="OR_TEST_SEG",
+            delivery="source-label",
+            software_tag="TestSeg",
+            comment="RESEARCH ONLY",
+            processing=processing,
+            mrd_mod=FAKE_MRD,
+        )
+
+
+def test_float32_narrowing_overflow_and_uint32_input_precision():
+    # Huge finite float64 overflows float32 -> must be rejected
+    huge = np.array([[[1e100]]], dtype=np.float64)
+    with pytest.raises(ValueError, match="overflows target float32"):
+        webapp._cast_for_delivery(huge, "source-image", np.dtype(np.float32))
+
+    # uint32 values above 2^24 preserve exact precision through input volume assembly
+    vol = np.full((8, 6, 3), 20000001, dtype=np.uint32)
+    prepared = webapp.mrd_images_to_volume(
+        _slice_volume_to_mrd(vol, _oblique_affine()), mrd_mod=FAKE_MRD
+    )
+    assert prepared.volume_xyz.dtype == np.float64
+    assert int(prepared.volume_xyz[0, 0, 0]) == 20000001
+
+
+def test_post_conversion_all_zero_unsigned_output_is_rejected():
+    src = np.full((8, 6, 3), 100, dtype=np.uint16)
+    prepared = webapp.mrd_images_to_volume(
+        _slice_volume_to_mrd(src, _oblique_affine()), mrd_mod=FAKE_MRD
+    )
+    processing = webapp.openrecon_metadata.processing_metadata(
+        "Degibbs", str(_MACRO_PATH), {}
+    )
+    # Nonzero in float (-0.4), but clamps/rounds to all zeros in uint16!
+    all_neg = np.full((8, 6, 3), -0.4, dtype=np.float64)
+    with pytest.raises(ValueError, match="all zeros after conversion"):
+        webapp.build_derived_series(
+            all_neg,
+            prepared,
+            series_index=9,
+            suffix="_degibbs",
+            product="OR_DEGIBBS",
+            delivery="source-image",
+            software_tag="Degibbs",
+            comment="RESEARCH ONLY",
+            processing=processing,
+            require_nonzero_voxels=True,
+            mrd_mod=FAKE_MRD,
+        )
+
+
+# ---------------------------------------------------------------------------
+# 4. End-to-end process_profile(), H5 privacy, M2 output_file, M5 timeout, M6 report
+# ---------------------------------------------------------------------------
+
+
+def test_process_profile_intensity_round_trip_privacy_and_provenance(
+    tmp_path: Path, monkeypatch
+):
+    install_dir = tmp_path / "opt_degibbs"
+    desc = _degibbs_descriptor()
+    cli_code = """
+import json, os, stat, sys
+from pathlib import Path
+import nibabel as nib
+import numpy as np
+
+inp, out_dir = Path(sys.argv[1]), Path(sys.argv[2])
+report = Path(sys.argv[sys.argv.index("--report") + 1])
+axes = sys.argv[sys.argv.index("--axes") + 1]
+assert axes == "0,1", axes
+# Verify H5: transaction directory and subdirs are private (0700)
+run_mode = stat.S_IMODE(os.stat(report.parent).st_mode)
+assert run_mode == 0o700, oct(run_mode)
+img = nib.load(str(inp))
+data = np.asarray(img.dataobj, dtype=np.float32) - 50.0
+out_path = out_dir / "input_desc-degibbs.nii.gz"
+nib.save(nib.Nifti1Image(data, img.affine), str(out_path))
+report.write_text(json.dumps({
+    "schemaVersion": 1,
+    "app": "degibbs",
+    "operation": "degibbs",
+    "artifacts": [{"role": "image", "path": str(out_path)}],
+    "metrics": {"axes": axes},
+}), encoding="utf-8")
+"""
+    _, digest = _install_fake_cli(install_dir, desc, cli_code)
+    monkeypatch.setenv("OPENRECON_SOFTWARE_VERSION", "0.5.20261219")
+    monkeypatch.setenv("OPENRECON_CONTAINER_VERSION", "0.5.20261219")
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+    _patch_validate_for_tmp(monkeypatch)
+    profile_path = _write_test_profile(tmp_path, install_dir)
+
+    vol = np.full((10, 8, 4), 20, dtype=np.uint16)
+    vol[5, 4, 2] = 500
+    conn = RecordingConnection(
+        _slice_volume_to_mrd(vol, _oblique_affine(), series_index=2)
+    )
+
+    webapp.process_profile(
+        conn,
+        {"parameters": {"sendoriginal": True}},
+        None,
+        profile_path,
+        mrd_mod=FAKE_MRD,
+    )
+
+    assert conn.closed
+    assert not any(level == "ERROR" for level, _ in conn.logs), conn.logs
+    assert len(conn.batches) == 2
+
+    originals, derived = conn.batches
+    assert originals[0].image_series_index < derived[0].image_series_index
+    out_vol = np.stack([im.data[0, 0].T for im in derived], axis=2)
+    assert out_vol.dtype == np.uint16
+    assert int(out_vol[0, 0, 0]) == 0
+    assert int(out_vol[5, 4, 2]) == 450
+
+    dmeta = FakeMeta.deserialize(derived[0].attribute_string)
+    assert dmeta["ImageType"] == "DERIVED\\PRIMARY\\M\\OR_DEGIBBS"
+    params = json.loads(dmeta["OpenReconParameters"])
+    assert params["scanner_descriptor_sha256"] == digest
+    assert len(params["openrecon_webapp_sha256"]) == 64
+    assert len(params["openrecon_profile_sha256"]) == 64
+    assert not list((tmp_path / "work").glob("*"))
+
+
+def test_process_profile_supports_output_file_descriptors(tmp_path: Path, monkeypatch):
+    desc = _degibbs_descriptor()
+    desc["app"] = "niimath"
+    desc["operation"] = "filter"
+    desc["executable"] = "niimath"
+    desc["options"] = []
+    desc["invocation"]["args"] = [
+        "{input:image}",
+        "-s",
+        "1",
+        "{output_file}",
+        "--report",
+        "{report}",
+    ]
+    desc["invocation"]["optionalArgs"] = {}
+    desc["invocation"]["optionArgs"] = {}
+
+    cli_code = """
+import json, sys
+from pathlib import Path
+import nibabel as nib
+
+inp = Path(sys.argv[1])
+out_file = Path(sys.argv[4])
+report = Path(sys.argv[sys.argv.index("--report") + 1])
+img = nib.load(str(inp))
+nib.save(img, str(out_file))
+report.write_text(json.dumps({
+    "schemaVersion": 1,
+    "app": "niimath",
+    "operation": "filter",
+    "artifacts": [{"role": "image", "path": str(out_file)}],
+}), encoding="utf-8")
+"""
+    install_dir = tmp_path / "opt_niimath"
+    _, digest = _install_fake_cli(install_dir, desc, cli_code)
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+    _patch_validate_for_tmp(monkeypatch)
+
+    base = _degibbs_profile()
+    base["app"] = "niimath"
+    base["operation"] = "filter"
+    base["config_id"] = "niimath"
+    base["software_name"] = "NiiMath"
+    base["options"] = {}
+    profile_path = _write_test_profile(tmp_path, install_dir, base_profile=base)
+
+    vol = np.full((8, 6, 3), 120, dtype=np.int16)
+    conn = RecordingConnection(_slice_volume_to_mrd(vol, _oblique_affine()))
+    webapp.process_profile(
+        conn,
+        {"parameters": {"sendoriginal": False}},
+        None,
+        profile_path,
+        mrd_mod=FAKE_MRD,
+    )
+    assert conn.closed
+    assert not any(level == "ERROR" for level, _ in conn.logs), conn.logs
+    assert len(conn.batches) == 1
+    assert len(conn.batches[0]) == 3
+
+
+def test_originals_are_delivered_before_cli_failure_and_timeout_kills_process_group(
+    tmp_path: Path, monkeypatch
+):
+    install_dir = tmp_path / "opt_timeout"
+    desc = _degibbs_descriptor()
+    pid_file = tmp_path / "grandchild.pid"
+    cli_code = f"""
+import subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+with open({str(pid_file)!r}, "w", encoding="utf-8") as fh:
+    fh.write(str(child.pid))
+time.sleep(60)
+"""
+    _, digest = _install_fake_cli(install_dir, desc, cli_code)
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+    _patch_validate_for_tmp(monkeypatch)
+
+    base = _degibbs_profile()
+    base["runtime"]["timeout_seconds"] = 1
+    profile_path = _write_test_profile(tmp_path, install_dir, base_profile=base)
+
+    vol = np.full((8, 6, 3), 100, dtype=np.int16)
+    conn = RecordingConnection(_slice_volume_to_mrd(vol, _oblique_affine()))
+    webapp.process_profile(
+        conn,
+        {"parameters": {"sendoriginal": True}},
+        None,
+        profile_path,
+        mrd_mod=FAKE_MRD,
+    )
+
+    assert conn.closed
+    # Originals were sent BEFORE the timed-out CLI ran
+    assert len(conn.batches) == 1
+    assert any(level == "ERROR" and "timed out" in msg for level, msg in conn.logs)
+    assert not list((tmp_path / "work").glob("*"))
+    if pid_file.is_file() and os.name == "posix":
+        grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        with pytest.raises(ProcessLookupError):
+            os.kill(grandchild_pid, 0)
+
+
+def test_report_containment_rejects_symlinks_traversal_and_non_nifti(tmp_path: Path):
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    outside = tmp_path / "secret.nii.gz"
+    outside.write_bytes(b"outside")
+    inside_txt = out_dir / "not_a_nifti.txt"
+    inside_txt.write_bytes(b"text")
+    report = tmp_path / "report.json"
+
+    # Symlinked report must fail
+    real_report = tmp_path / "real_report.json"
+    real_report.write_text("{}", encoding="utf-8")
+    report.symlink_to(real_report)
+    with pytest.raises(webapp.WebappCliError, match="not a symlink"):
+        webapp.resolve_report_artifacts(
+            report,
+            out_dir,
+            expected_app="degibbs",
+            expected_operation="degibbs",
+            requested_roles=["image"],
+        )
+    report.unlink()
+
+    # Path traversal must fail
+    report.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "app": "degibbs",
+                "operation": "degibbs",
+                "artifacts": [{"role": "image", "path": "../secret.nii.gz"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(webapp.WebappCliError, match="escapes output directory"):
+        webapp.resolve_report_artifacts(
+            report,
+            out_dir,
+            expected_app="degibbs",
+            expected_operation="degibbs",
+            requested_roles=["image"],
+        )
+
+    # Non-NIfTI file extension must fail
+    report.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "app": "degibbs",
+                "operation": "degibbs",
+                "artifacts": [{"role": "image", "path": str(inside_txt)}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(webapp.WebappCliError, match="must be a NIfTI file"):
+        webapp.resolve_report_artifacts(
+            report,
+            out_dir,
+            expected_app="degibbs",
+            expected_operation="degibbs",
+            requested_roles=["image"],
+        )
+
+
+def test_dynamic_series_description_truncation_for_long_software_names():
+    vol = np.ones((8, 6, 3), dtype=np.int16)
+    im = _slice_volume_to_mrd(vol, _oblique_affine(), description="A" * 60)[0]
+    desc = webapp._derived_description(
+        im, "_corrected", FAKE_MRD, "VeryLongSoftwareName2026"
+    )
+    assert len(f"{desc}_VeryLongSoftwareName2026") <= 64
+
+
+# ---------------------------------------------------------------------------
+# 5. Signed catalog verification, M1/M3 audit & M7 check_recipes integration
+# ---------------------------------------------------------------------------
+
+
+def test_signed_scanner_catalog_verification_and_protected_tier_audit():
+    desc = _degibbs_descriptor()
+    digest = webapp.descriptor_sha256(desc)
+    protected_desc = copy.deepcopy(desc)
+    protected_desc["app"] = "synthseg"
+    protected_desc["operation"] = "segment"
+
+    catalog = {
+        "schemaVersion": 1,
+        "repository": "neurodesk/webapps",
+        "keyId": "neurodesk-scanner-2026",
+        "apps": {
+            "degibbs": {
+                "app": "degibbs",
+                "displayName": "Degibbs",
+                "description": desc["description"],
+                "archives": [
+                    {
+                        "target": "linux-x64",
+                        "version": desc["version"],
+                        "url": "https://example.org/degibbs.tar.gz",
+                        "sha256": "a" * 64,
+                        "bytes": 47857702,
+                        "modelsIncluded": True,
+                        "descriptorSha256": digest,
+                        "descriptor": desc,
+                    }
+                ],
+            },
+            "synthseg": {
+                "app": "synthseg",
+                "displayName": "SynthSeg",
+                "description": "Brain segmentation",
+                "archives": [
+                    {
+                        "target": "linux-x64",
+                        "version": protected_desc["version"],
+                        "url": "https://example.org/synthseg.tar.gz",
+                        "sha256": "b" * 64,
+                        "bytes": 109000000,
+                        "modelsIncluded": True,
+                        "descriptorSha256": webapp.descriptor_sha256(protected_desc),
+                        "descriptor": protected_desc,
+                    }
+                ],
+            },
+        },
+    }
+
+    priv = Ed25519PrivateKey.generate()
+    pub_pem = priv.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    sig_bytes = priv.sign(webapp.canonical_json_bytes(catalog))
+    sig_record = {
+        "schemaVersion": 1,
+        "algorithm": "ed25519",
+        "keyId": "neurodesk-scanner-2026",
+        "signature": base64.b64encode(sig_bytes).decode("ascii"),
+    }
+
+    verify_signed_scanner_catalog(
+        catalog, sig_record, pub_pem, expected_key_id="neurodesk-scanner-2026"
+    )
+
+    # Empty keyId must fail
+    empty_key_cat = copy.deepcopy(catalog)
+    empty_key_cat["keyId"] = ""
+    empty_sig = {**sig_record, "keyId": ""}
+    with pytest.raises(ValueError, match="non-empty"):
+        verify_signed_scanner_catalog(empty_key_cat, empty_sig, pub_pem)
+
+    # M1: Protected bespoke apps are separated out of tier_a
+    report = audit_scanner_catalog(
+        catalog, repo_root=REPO_ROOT, signature_verified=True
+    )
+    assert report["signature_verified"] is True
+    assert [item["app"] for item in report["tier_a"]] == ["degibbs"]
+    assert report["tier_a"][0]["eligible_for_onboarding"] is True
+    assert [item["app"] for item in report["protected_bespoke"]] == ["synthseg"]
+    assert report["protected_bespoke"][0]["eligible_for_onboarding"] is False
+
+
+def test_committed_openrecon_webapp_profiles_match_labels_and_check_recipes_catches_drift(
+    tmp_path: Path,
+):
+    assert check_recipe_profiles(REPO_ROOT) == []
+
+    # Create a minimal scratch recipe using macros/openrecon_webapp without
+    # openrecon_profile.json: check_recipes must fail on openrecon-webapp.
+    scratch_root = tmp_path / "repo"
+    recipe_dir = scratch_root / "recipes" / "degibbs"
+    recipe_dir.mkdir(parents=True)
+    (scratch_root / "macros").symlink_to(REPO_ROOT / "macros")
+    (scratch_root / "recipes" / "OpenReconSchema_1.1.0.json").symlink_to(
+        REPO_ROOT / "recipes" / "OpenReconSchema_1.1.0.json"
+    )
+    (recipe_dir / "build.yaml").write_text(
+        """name: degibbs
+version: "0.5.20261219"
+copyright:
+  - license: MPL-2.0
+    url: https://example.org/license
+architectures:
+  - x86_64
+categories:
+  - image reconstruction
+domains:
+  - neuroimaging
+icon: "data:image/svg+xml;base64,PHN2Zy8+"
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04
+  pkg-manager: apt
+  directives:
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+    - environment:
+        OPENRECON_DESCRIPTOR_SHA256: "4f7496e7df027a6875e0c6649e0a03b99f7216dccd03b33e673a927ef13b4e43"
+""",
+        encoding="utf-8",
+    )
+    (recipe_dir / "degibbs.py").write_text(
+        "def process(connection, config, metadata):\n    pass\n",
+        encoding="utf-8",
+    )
+    (recipe_dir / "OpenReconLabel.json").write_text(
+        json.dumps(render_openrecon_label(_degibbs_profile()), indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    with mock.patch(
+        "workflows.check_recipes.write_build_files", return_value=(None, Path("df"))
+    ):
+        rep = check_recipes(scratch_root, ["degibbs"], output_root=tmp_path / "out")
+    assert any(
+        f.check == "openrecon-webapp" and "missing openrecon_profile.json" in f.message
+        for f in rep.failures
+    ), rep.failures
+
+    # Malformed committed OpenReconLabel.json must record a per-recipe failure without aborting batch
+    (recipe_dir / "openrecon_profile.json").write_text(
+        json.dumps(_degibbs_profile(), indent=2) + "\n", encoding="utf-8"
+    )
+    (recipe_dir / "OpenReconLabel.json").write_text("{bad json", encoding="utf-8")
+    with mock.patch(
+        "workflows.check_recipes.write_build_files", return_value=(None, Path("df"))
+    ):
+        rep_bad = check_recipes(scratch_root, ["degibbs"], output_root=tmp_path / "out")
+    assert any(f.check == "openrecon-webapp" for f in rep_bad.failures), (
+        rep_bad.failures
+    )
+
+
+def test_profile_parameter_cap_is_enforced():
+    profile = _degibbs_profile()
+    profile["options"] = {
+        f"opt{i}": {
+            "expose": {
+                "id": f"p{i}",
+                "label": f"Param {i}",
+                "type": "boolean",
+                "default": False,
+            }
+        }
+        for i in range(13)
+    }
+    with pytest.raises(ValueError, match="maximum is 14"):
+        render_openrecon_label(profile)
