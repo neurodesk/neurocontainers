@@ -44,6 +44,9 @@ def image_files(image: str, builddate: str) -> Set[str]:
 def load_download_list() -> Set[str]:
     try:
         with urlopen(DOWNLOAD_LIST, timeout=60) as response:
+            # With a length, read() fails on an answer that ends too early.
+            if response.status != 200 or not response.headers["Content-Length"]:
+                raise PublicationUnavailable("not a complete answer")
             names = inventory_ids(response.read().decode("utf-8"))
     except (PublicationUnavailable, OSError, HTTPException, UnicodeError) as exc:
         raise SystemExit(

@@ -1,8 +1,9 @@
 """Object storage cleanup follows published domains and current releases."""
 
-import io
 import json
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -524,16 +525,44 @@ def one_source(monkeypatch, tmp_path: Path, releases: bool = True) -> list[str]:
     return ["--sources-root", str(sources)]
 
 
+@pytest.fixture
+def serve_download_list(monkeypatch):
+    """Serve the download list over HTTP, so that broken answers are real ones."""
+    servers = []
+
+    def serve(body: bytes, status: int = 200, length: int | None = -1) -> None:
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(status)
+                if length is not None:
+                    self.send_header(
+                        "Content-Length", str(len(body) if length < 0 else length)
+                    )
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        monkeypatch.setattr(cleanup, "load_download_list", LOAD_DOWNLOAD_LIST)
+        monkeypatch.setattr(
+            cleanup, "DOWNLOAD_LIST", f"http://127.0.0.1:{server.server_port}/log.txt"
+        )
+
+    yield serve
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
 def test_image_on_the_download_list_is_kept(
-    tmp_path: Path, monkeypatch, capsys, public_inventory
+    tmp_path: Path, monkeypatch, capsys, public_inventory, serve_download_list
 ) -> None:
     options = one_source(monkeypatch, tmp_path)
-    monkeypatch.setattr(cleanup, "load_download_list", LOAD_DOWNLOAD_LIST)
-    monkeypatch.setattr(
-        cleanup,
-        "urlopen",
-        lambda *_args, **_kwargs: io.BytesIO(b"tool_1.0_20261005 categories:other,\n"),
-    )
+    serve_download_list(b"tool_1.0_20261005 categories:other,\n")
     names = ["tool_1.0_20261005.simg", "tool_1.0_20260901.simg"]
     old = "2000-01-01T00:00:00Z"
     monkeypatch.setattr(
@@ -555,22 +584,29 @@ def test_image_on_the_download_list_is_kept(
     assert "tool_1.0_20261005.simg" not in output
 
 
-@pytest.mark.parametrize("answer", [b"", b"<html>not the list</html>", OSError("503")])
+LIST_LINE = b"tool_1.0_20261005 categories:other,\n"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"body": b""},
+        {"body": b"<html>not the list</html>"},
+        {"body": LIST_LINE, "status": 503},
+        {"body": LIST_LINE, "status": 206},
+        {"body": LIST_LINE, "length": 2 * len(LIST_LINE)},
+        {"body": LIST_LINE, "length": None},
+    ],
+    ids=["empty", "not-a-list", "error", "partial", "cut-off", "unknown-length"],
+)
 def test_unreadable_download_list_stops(
-    tmp_path: Path, monkeypatch, answer: bytes | OSError
+    tmp_path: Path, monkeypatch, serve_download_list, answer: dict
 ) -> None:
     options = one_source(monkeypatch, tmp_path)
-
-    def respond(*_args, **_kwargs):
-        if isinstance(answer, OSError):
-            raise answer
-        return io.BytesIO(answer)
-
     load = cleanup.load_source_release_keys
     forbid_storage(monkeypatch)
     monkeypatch.setattr(cleanup, "load_source_release_keys", load)
-    monkeypatch.setattr(cleanup, "load_download_list", LOAD_DOWNLOAD_LIST)
-    monkeypatch.setattr(cleanup, "urlopen", respond)
+    serve_download_list(**answer)
 
     with pytest.raises(SystemExit, match="Cannot read the download list"):
         run_cleanup(monkeypatch, tmp_path, "--apply", *options)
