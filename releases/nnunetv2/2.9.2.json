@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "nnunetv2 2.9.2": {
+      "version": "20261224",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "machine learning",
+    "digital pathology",
+    "optical imaging"
+  ]
+}
