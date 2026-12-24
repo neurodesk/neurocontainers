@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "brain-extraction 0.7.20261219": {
+      "version": "20261224",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "structural imaging",
+    "image reconstruction"
+  ]
+}

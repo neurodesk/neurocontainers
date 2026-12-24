@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "degibbs 0.5.20261219": {
+      "version": "20261224",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image reconstruction",
+    "diffusion imaging",
+    "structural imaging"
+  ]
+}

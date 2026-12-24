@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "brainchop 0.2.20261219": {
+      "version": "20261224",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "structural imaging",
+    "machine learning",
+    "image reconstruction"
+  ]
+}
