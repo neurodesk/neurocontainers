@@ -42,6 +42,7 @@ build:
         - ca-certificates
         - carton
         - cmake
+        - curl
         - fonts-dejavu-core
         - gir1.2-gtk-3.0
         - git
@@ -75,19 +76,21 @@ build:
     # Upstream publishes Windows and macOS builds only, so the Perl modules are
     # built here at the versions in cpanfile.snapshot. Alien::gdal needs the
     # other Alien modules at run time but does not declare them. Regenerate the
-    # snapshot when a new Biodiverse release needs other modules.
+    # snapshot when a new Biodiverse release needs other modules, and list the
+    # SHA-256 of every pathname in it in cpan.sha256.
     - run:
         - mkdir -p /opt/biodiverse/app
         - tar -xzf {{ get_file("biodiverse_source") }} -C /opt/biodiverse/app --strip-components=1
         - cp {{ get_file("cpanfile_snapshot") }} /tmp/cpanfile.snapshot
+        - bash {{ get_file("fetch_cpan") }} {{ get_file("cpan_checksums") }} /tmp/cpan
         - mkdir /tmp/cpm && export HOME=/tmp/cpm MAKEFLAGS=-j2
         - cd /tmp
-        - perl {{ get_file("cpm") }} install -L /opt/biodiverse/local --snapshot /tmp/cpanfile.snapshot --resolver snapshot --no-default-resolvers --show-build-log-on-failure --cpanfile /opt/biodiverse/app/cpanfile --feature GUI
-        - perl {{ get_file("cpm") }} install -L /opt/biodiverse/local --snapshot /tmp/cpanfile.snapshot --resolver snapshot --no-default-resolvers --show-build-log-on-failure Alien::proj Alien::geos::af Alien::sqlite Alien::libtiff
+        - perl {{ get_file("cpm") }} install -L /opt/biodiverse/local --snapshot /tmp/cpanfile.snapshot --resolver snapshot --mirror file:///tmp/cpan --no-default-resolvers --show-build-log-on-failure --cpanfile /opt/biodiverse/app/cpanfile --feature GUI
+        - perl {{ get_file("cpm") }} install -L /opt/biodiverse/local --snapshot /tmp/cpanfile.snapshot --resolver snapshot --mirror file:///tmp/cpan --no-default-resolvers --show-build-log-on-failure Alien::proj Alien::geos::af Alien::sqlite Alien::libtiff
         # Fail if a module downloaded its own library instead of using the system one.
         - PERL5LIB=/opt/biodiverse/local/lib/perl5 perl -e 'for (qw(Alien::gdal Alien::proj Alien::geos::af Alien::sqlite Alien::libtiff)) { eval "require $_" or die $@; die "$_ is not the system library" if $_->install_type ne "system" }'
         - cd /
-        - rm -rf /tmp/cpm /tmp/cpanfile.snapshot
+        - rm -rf /tmp/cpm /tmp/cpan /tmp/cpanfile.snapshot
         - install -m 0755 {{ get_file("launcher") }} /usr/local/bin/biodiverse
         - chmod -R a+rX /opt/biodiverse
 
@@ -108,6 +111,10 @@ files:
     sha256: 7375479d039ed1fc97e79e6a333b72e5536247d6fd52ca7e2aac16b0142da959
   - name: cpanfile_snapshot
     filename: cpanfile.snapshot
+  - name: cpan_checksums
+    filename: cpan.sha256
+  - name: fetch_cpan
+    filename: fetch-cpan
   - name: launcher
     filename: biodiverse
 
