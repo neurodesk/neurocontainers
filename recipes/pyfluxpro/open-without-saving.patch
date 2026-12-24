@@ -1,0 +1,317 @@
+--- a/PyFluxPro.py
++++ b/PyFluxPro.py
+@@ -1,4 +1,5 @@
+ # standard modules
++import copy
+ import datetime
+ import errno
+ import faulthandler
+@@ -393,12 +394,11 @@
+ 
+     def open_control_file(self):
+         logger = logging.getLogger(name="pfp_log")
++        file_original = copy.deepcopy(self.file)
+         # check to see if the processing level is defined in the control file
+         if "level" not in self.file:
+             # if not, then sniff the control file to see what it is
+             self.file["level"] = self.get_cf_level()
+-            # and save the control file
+-            self.file.write()
+         # create a QtTreeView to edit the control file
+         if self.file["level"].split("_")[0] in ["L1"]:
+             # update control file to new syntax
+@@ -459,6 +459,9 @@
+             return
+         # add a tab for the control file
+         tab_title = os.path.basename(str(self.file_uri))
++        # the user decides whether to save the updates made above
++        if pfp_compliance.controlfile_changed(self.file, file_original):
++            tab_title += "*"
+         self.tabs.addTab(self.tabs.tab_dict[self.tabs.tab_index_all], tab_title)
+         self.tabs.setCurrentIndex(self.tabs.tab_index_all)
+         self.tabs.tab_index_all = self.tabs.tab_index_all + 1
+--- a/scripts/pfp_batch.py
++++ b/scripts/pfp_batch.py
+@@ -330,7 +330,7 @@
+             msg = "Starting concatenation with " + cf_file_name[1]
+             logger.info(msg)
+             cf_cc = pfp_io.get_controlfilecontents(cf_level[i])
+-            if not pfp_compliance.concatenate_update_controlfile(cf_cc):
++            if not pfp_compliance.concatenate_update_controlfile(cf_cc, call_mode="batch"):
+                 msg = "Error occurred updating concatenation controlfile"
+                 logger.error(msg)
+                 continue
+@@ -366,7 +366,7 @@
+             msg = "Starting climatology with " + cf_file_name[1]
+             logger.info(msg)
+             cf_ct = pfp_io.get_controlfilecontents(cf_level[i])
+-            if not pfp_compliance.climatology_update_controlfile(cf_ct):
++            if not pfp_compliance.climatology_update_controlfile(cf_ct, call_mode="batch"):
+                 msg = "Error occurred updating climatology controlfile"
+                 logger.error(msg)
+                 continue
+--- a/scripts/pfp_compliance.py
++++ b/scripts/pfp_compliance.py
+@@ -134,7 +134,41 @@
+         pfp_gui.MsgBox_Quit(msg, title="Critical")
+     return
+ 
+-def climatology_update_controlfile(cfg):
++def controlfile_contents(section):
++    """ Get the contents of a control file, an empty value can have quotes."""
++    contents = {}
++    for key, value in section.items():
++        if isinstance(value, dict):
++            contents[key] = controlfile_contents(value)
++        else:
++            contents[key] = "" if value == '""' else value
++    return contents
++
++def controlfile_changed(cfg, cfg_original):
++    """ Compare two control files without the options that are set for each run."""
++    new, old = controlfile_contents(cfg), controlfile_contents(cfg_original)
++    for contents in (new, old):
++        options = contents.setdefault("Options", {})
++        for option in ("call_mode", "show_plots"):
++            options.pop(option, None)
++    return new != old
++
++def save_updated_controlfile(cfg, cfg_original, call_mode):
++    """ Save an updated control file in a batch, the user saves an open one."""
++    if not controlfile_changed(cfg, cfg_original):
++        return
++    file_name = os.path.basename(cfg.filename)
++    if call_mode == "interactive":
++        logger.info(" Updated control file " + file_name + ", use File/Save to keep the changes")
++        return
++    try:
++        cfg.write()
++        logger.info(" Updated and saved control file " + file_name)
++    except OSError as error:
++        msg = " Updated control file " + file_name + " for this run, but could not save it: "
++        logger.warning(msg + str(error))
++
++def climatology_update_controlfile(cfg, call_mode="interactive"):
+     """
+     Purpose:
+      Parse the climatology control file to update the syntax from earlier OFQC/PFP
+@@ -173,12 +207,8 @@
+         ok = False
+         msg = " An error occurred updating the climatology control file contents"
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+@@ -227,12 +257,8 @@
+         ok = False
+         msg = " An error occurred updating the CPD (Barr) control file contents"
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+@@ -281,12 +307,8 @@
+         ok = False
+         msg = " An error occurred updating the CPD (McHugh) control file contents"
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+@@ -335,12 +357,8 @@
+         ok = False
+         msg = " An error occurred updating the CPD (McNew) control file contents"
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+@@ -389,19 +407,15 @@
+         ok = False
+         msg = " An error occurred updating the MPT control file contents"
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+         logger.error(error_message)
+     return ok
+ 
+-def concatenate_update_controlfile(cfg):
++def concatenate_update_controlfile(cfg, call_mode="interactive"):
+     """
+     Purpose:
+      Parse the concatenate control file to update the syntax from earlier OFQC/PFP
+@@ -434,12 +448,8 @@
+         ok = False
+         msg = " An error occurred while updating the concatenation control file syntax"
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+@@ -1963,12 +1973,8 @@
+     cfg = l1_update_cfg_variables_attributes(cfg, std, chk)
+     cfg = l1_update_cfg_variables_function(cfg, std)
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+@@ -2406,12 +2412,8 @@
+         ok = False
+         msg = " An error occurred updating the L2 control file contents"
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+@@ -2641,12 +2643,8 @@
+         ok = False
+         msg = " An error occurred updating the L3 control file contents"
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+@@ -2774,12 +2772,8 @@
+         ok = False
+         msg = " An error occurred updating the L4 control file contents"
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+@@ -2828,12 +2822,8 @@
+         ok = False
+         msg = " An error occurred updating the L5 control file contents"
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+@@ -2890,12 +2880,8 @@
+         ok = False
+         msg = " An error occurred updating the L6 control file contents"
+     if ok:
+-        # check to see if the control file object has been changed
+-        if cfg != cfg_original:
+-            # and save it if it has changed
+-            file_name = os.path.basename(cfg.filename)
+-            logger.info(" Updated and saved control file " + file_name)
+-            cfg.write()
++        # save the control file if it has been changed
++        save_updated_controlfile(cfg, cfg_original, call_mode)
+     else:
+         logger.error(msg)
+         error_message = traceback.format_exc()
+--- a/scripts/pfp_gui.py
++++ b/scripts/pfp_gui.py
+@@ -541,8 +541,10 @@
+                   not re.fullmatch(r"\w[\w.@+-]*", new_label)):
+                 msg = " '" + new_label + "' can not be the name of a variable, "
+             if msg:
+-                logger.error(msg + old_label + " was not renamed")
++                msg += old_label + " was not renamed"
++                logger.error(msg)
+                 item.setText(old_label)
++                myMessageBox(msg.strip(), title="Warning")
+                 return
+             # renaming attributes or changing their value is handled when the data is
+             # read back from the model by self.get_data_from_model()
+@@ -720,7 +722,7 @@
+         self.main_gui = main_gui
+         self.tabs = main_gui.tabs
+         self.implemented_levels = ["L1", "L2", "L3",
+-                                   "nc2csv_oneflux",
++                                   "nc2csv_oneflux", "nc2csv_reddyproc",
+                                    "concatenate", "climatology",
+                                    "cpd_barr", "cpd_mchugh", "cpd_mcnew", "mpt",
+                                    "L4", "L5", "L6"]
+@@ -1113,7 +1115,7 @@
+         self.main_gui = main_gui
+         self.tabs = main_gui.tabs
+         self.implemented_levels = ["L1", "L2", "L3",
+-                                   "nc2csv_oneflux",
++                                   "nc2csv_oneflux", "nc2csv_reddyproc",
+                                    "concatenate", "climatology",
+                                    "cpd_barr", "cpd_mchugh", "cpd_mcnew", "mpt",
+                                    "L4", "L5", "L6"]

@@ -160,30 +160,128 @@ tests:
       ls plots/L5/*.png plots/fingerprints/*.png
     expected_output_contains: "gap filling ok"
 
-  - name: a template control file opens
-    description: PyFluxPro rewrites a template when it opens one, so this needs the user's copy.
+  - name: opening a control file does not change it
+    description: >-
+      PyFluxPro updates older control files to its present syntax. Opening one, also a read-only
+      one, must not change the file until the user saves the tab. A batch can use a read-only one.
     command: |
       set -euo pipefail
-      cd ${output_dir}/home/pyfluxpro-work
+      cd ${output_dir}/example
+      export HOME="$(realpath ..)/home"
+      rm -rf ../open && mkdir ../open
+      cp L2.txt ../open/current.txt
+      sed '/^level/d' L2.txt > ../open/old.txt
+      sed 's/irga_type = .*/irga_type = Li-7500A (<V6.5)/' L2.txt > ../open/read-only.txt
+      sed "s/levels = .*/levels = L2/; s|= .*L2\.txt|= $(realpath ../open)/read-only.txt|" batch.txt > ../open/batch.txt
+      chmod a-w ../open/read-only.txt
+      cd ../open
+      open="$PWD"
+      cd ../home/pyfluxpro-work
       unset PYTHONSAFEPATH
-      QT_QPA_PLATFORM=offscreen /opt/pyfluxpro/env/bin/python - <<'PY'
+      QT_QPA_PLATFORM=offscreen /opt/pyfluxpro/env/bin/python - "$open" <<'PY'
       import sys
 
       sys.path.insert(0, "/opt/pyfluxpro/app")
       import PyFluxPro
 
       app = PyFluxPro.QApplication([])
-      ui = PyFluxPro.pfp_main_ui("test", PyFluxPro.QTextEdit())
-      before = ui.tabs.count()
-      ui.file_open("controlfiles/templates/L1/L1_ozflux_csv.txt")
-      assert ui.tabs.count() == before + 1
-      print("template ok", flush=True)
+      log = PyFluxPro.QTextEdit()
+      PyFluxPro.logger.consoleHandler.sigLog.connect(log.append)
+      ui = PyFluxPro.pfp_main_ui("test", log)
+      # Show a failed assertion here in the test output.
+      sys.excepthook = sys.__excepthook__
+      PyFluxPro.QMessageBox.question = lambda *_: PyFluxPro.QMessageBox.No
+
+
+      def read(path):
+          with open(path, "rb") as f:
+              return f.read()
+
+
+      def open_file(path, save=False):
+          before = read(path)
+          ui.file_open(path)
+          assert ui.tabs.count() == 2, log.toPlainText()
+          assert read(path) == before, f"opening changed {path}"
+          changed = "*" in ui.tabs.tabText(1)
+          if save:
+              ui.file_save()
+          assert ui.closeTab(1)
+          return changed
+
+
+      open_file("controlfiles/templates/L1/L1_ozflux_csv.txt")
+      current, old, read_only = (f"{sys.argv[1]}/{n}.txt" for n in ("current", "old", "read-only"))
+      assert not open_file(current), "a current file is marked as changed"
+      assert open_file(read_only), "the update of a read-only file is not marked"
+      assert open_file(old, save=True), "the update is not marked"
+      assert b"level = L2" in read(old), "the update was not saved"
+      assert not open_file(old), "a saved file is marked as changed"
+      print("open files ok", flush=True)
       PY
-    expected_output_contains: "template ok"
+      pyfluxpro batch "$open/batch.txt" > "$open/batch.log" 2>&1 || { tail -20 "$open/batch.log"; exit 1; }
+      grep "could not save it" "$open/batch.log"
+      echo "batch ok"
+    expected_output_contains: "batch ok"
+
+  - name: the batch editor adds a REddyProc export
+    description: Add the export and its control file with the right-click menu, save, and run the batch.
+    command: |
+      set -euo pipefail
+      cd ${output_dir}/example
+      export HOME="$(realpath ..)/home"
+      sed 's/export\.tsv/menu.tsv/' export.txt > menu-export.txt
+      rm -f menu.tsv
+      sed 's/levels = .*/levels = nc2csv_reddyproc/' batch.txt > menu-batch.txt
+      example="$PWD"
+      cd ../home/pyfluxpro-work
+      unset PYTHONSAFEPATH
+      QT_QPA_PLATFORM=offscreen /opt/pyfluxpro/env/bin/python - "$example" <<'PY'
+      import sys
+
+      sys.path.insert(0, "/opt/pyfluxpro/app")
+      import PyFluxPro
+      from PyQt5.QtCore import QPoint
+
+      app = PyFluxPro.QApplication([])
+      ui = PyFluxPro.pfp_main_ui("test", PyFluxPro.QTextEdit())
+      # Show a failed assertion here in the test output.
+      sys.excepthook = sys.__excepthook__
+      ui.file_open(f"{sys.argv[1]}/menu-batch.txt")
+      tab = ui.tabs.tab_dict[1]
+      levels = next(tab.model.item(n) for n in range(tab.model.rowCount())
+                    if tab.model.item(n).text() == "Levels")
+
+
+      def choose(item, text):
+          def click(menu, _):
+              actions = {action.text(): action for action in menu.actions()}
+              assert text in actions, list(actions)
+              actions[text].trigger()
+
+          PyFluxPro.pfp_gui.QtWidgets.QMenu.exec_ = click
+          tab.view.setCurrentIndex(item.index())
+          tab.view.customContextMenuRequested.emit(QPoint())
+
+
+      choose(levels, "Add nc2csv_reddyproc")
+      level = levels.child(levels.rowCount() - 1)
+      choose(level, "Add control file")
+      assert level.rowCount() == 2
+      for n in range(2):
+          level.child(n, 1).setText(f"{sys.argv[1]}/menu-export.txt")
+      ui.file_save()
+      print("menu ok", flush=True)
+      PY
+      cd "$example"
+      pyfluxpro batch menu-batch.txt > menu-batch.log 2>&1 || { tail -20 menu-batch.log; exit 1; }
+      [ "$(wc -l < menu.tsv)" -gt 17000 ]
+      echo "export ok"
+    expected_output_contains: "export ok"
 
   - name: an unexpected error does not close the program
     description: >-
-      Errors from opening a read-only file and from running an unfinished template go to the Log tab.
+      Errors from saving a read-only file and from running an unfinished template go to the Log tab.
       Run stays available after them and after a cancelled file dialog in the Utilities menu.
     command: |
       set -euo pipefail
@@ -199,13 +297,12 @@ tests:
       log = PyFluxPro.QTextEdit()
       PyFluxPro.logger.consoleHandler.sigLog.connect(log.append)
       ui = PyFluxPro.pfp_main_ui("test", log)
-      ui.file_open("controlfiles/templates/L1/L1_ozflux_csv.txt")
-      tabs = ui.tabs.count()
       PyFluxPro.QFileDialog.getOpenFileName = lambda **_: ("controlfiles/standard/mpt.txt", "")
+      ui.actionFileOpen.trigger()
       # Run is disabled while a run is active, and this error must not change that.
       ui.actionRunCurrent.setDisabled(True)
-      ui.actionFileOpen.trigger()
-      after_open = (ui.tabs.count(), ui.tabs.currentIndex(), log.toPlainText())
+      ui.actionFileSave.trigger()
+      after_save = (ui.tabs.count(), ui.tabs.currentIndex(), log.toPlainText())
       run_during_run = ui.actionRunCurrent.isEnabled()
       ui.actionRunCurrent.setDisabled(False)
       ui.file_open("controlfiles/templates/L3/L3_ozflux.txt")
@@ -220,9 +317,9 @@ tests:
           cancelled[name] = ui.actionRunCurrent.isEnabled()
       # Show a failed assertion here in the test output.
       sys.excepthook = sys.__excepthook__
-      assert after_open[:2] == (tabs, 0)
+      assert after_save[:2] == (2, 0)
       assert not run_during_run
-      assert "cannot write there" in after_open[2]
+      assert "cannot write there" in after_save[2]
       assert after_run.count("The last action failed") == 2, after_run
       assert run_after_error
       assert all(cancelled.values()), cancelled
@@ -372,7 +469,8 @@ tests:
       answer = Box.Yes
       save_as = ""
       Box.question = lambda *_: answer
-      PyFluxPro.pfp_gui.myMessageBox = lambda *_, **__: None
+      messages = []
+      PyFluxPro.pfp_gui.myMessageBox = lambda message, **_: messages.append(message)
       PyFluxPro.QFileDialog.getSaveFileName = lambda *_, **__: (save_as, "")
 
       def path(name):
@@ -420,9 +518,11 @@ tests:
       assert item.text() == "Fh" and "Fh" in root, "the variable was renamed"
       assert (root["Fe"]["Data"] == latent).all(), "the data of the other variable changed"
       assert "Fe exists, Fh was not renamed" in log.toPlainText()
+      assert messages == ["Variable Fe exists, Fh was not renamed"], messages
       for name in ("Year", "time", "latitude", "crs", "Fe_QCFlag", "a/b", ""):
           rename(name)
           assert item.text() == "Fh" and "Fh" in root, f"renamed to {name!r}"
+          assert "Fh was not renamed" in messages.pop(), f"no message for {name!r}"
       labels = set(root)
       rename("Fh_new")
       assert close_tab(), log.toPlainText()
