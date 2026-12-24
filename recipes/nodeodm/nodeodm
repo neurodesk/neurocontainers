@@ -47,6 +47,30 @@ port_free() { ! (exec 3<> "/dev/tcp/$address/$1") 2>/dev/null; }
 # Only this user's server accepts the token, so another program on the port cannot answer for it.
 answers() { curl --noproxy '*' -m 5 -fs -K - <<< "url = \"${1/\/?token=/\/info?token=}\"" | grep -q taskQueueCount; }
 
+# Stops the server that .server.pid names, but only if it is this user's server of this
+# folder. Without a setuid Apptainer, a second container can read the command line of the
+# server, but not the links in /proc, such as cwd. The process handle is opened before the
+# check, so that the signal cannot reach another process that gets the same number.
+stop_server() {
+  /usr/bin/python3 -I - "$folder" <<'EOF'
+import os, re, signal, sys
+
+try:
+    with open(".server.pid") as file:
+        pid, start_id = file.read().split()
+    if not pid.isdecimal() or not re.fullmatch(re.escape(sys.argv[1]) + "-[0-9a-f]{32}", start_id):
+        sys.exit(1)
+    server = os.pidfd_open(int(pid))
+    with open(f"/proc/{pid}/cmdline") as file:
+        command = file.read().split("\0")
+    if command[:3] != ["node", "/var/www/index.js", start_id] or os.stat(f"/proc/{pid}").st_uid != os.getuid():
+        sys.exit(1)
+    signal.pidfd_send_signal(server, signal.SIGTERM)
+except (OSError, ValueError, OverflowError):
+    sys.exit(1)
+EOF
+}
+
 # Firefox cannot open a profile twice, so each open window locks a profile of its own.
 open_page() {
   local var dir profile number=1
@@ -111,12 +135,12 @@ done
 mkdir -p "$data_dir"/{data,tmp,logs} || die "cannot write to $data_dir"
 cd "$data_dir"
 exec 9>> .lock
+# Identifies the data folder. A copy of it has another number.
+folder="$(stat -c %d-%i .)"
 
 if [ "$stop" = yes ]; then
   if flock -n 9; then echo "No NodeODM server is running in $PWD"; exit 0; fi
-  server="$(cat .server.pid 2>/dev/null)" && [ "/proc/$server/cwd" -ef . ] ||
-    die "cannot find the server that uses $PWD; it may run on another computer"
-  kill "$server"
+  stop_server || die "cannot find the server that uses $PWD; it may run on another computer"
   flock -w 60 9 || die "the server is still stopping"
   echo "NodeODM has stopped"
   exit 0
@@ -143,7 +167,7 @@ port_free "$port" || die "port $port is in use; choose another with --port"
 
 url="http://$address:$port/?token=$token"
 # Other users can see command lines, so keep the token in files that only this user can read.
-rm -f .config.json .open.html
+rm -f .config.json .open.html .server.pid
 (
   umask 077
   cat > .config.json <<EOF
@@ -158,12 +182,15 @@ rm -f .config.json .open.html
 EOF
   echo "<meta http-equiv=\"refresh\" content=\"0; url=$url\">" > .open.html
 )
+# NodeODM ignores this argument. It lets --stop recognise the server.
+start_id="$folder-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 # Its own session keeps a repeated Ctrl-C from ending the ps that finds ODM's processes.
-setsid node /var/www/index.js --config .config.json --port "$port" ${options[@]+"${options[@]}"} &
+setsid node /var/www/index.js "$start_id" --config .config.json --port "$port" ${options[@]+"${options[@]}"} &
 server=$!
-echo "$server" > .server.pid
-firefox=""
-trap 'kill "$server" $firefox 2>/dev/null || true; wait "$server" $firefox || true' EXIT
+echo "$server $start_id" > .server.pid
+# Job 1 is the server and job 2 the browser. With job numbers, Bash signals only processes
+# that it has not reaped, so never another process that got the number of an ended one.
+trap 'kill %1 %2 2>/dev/null || true; wait || true' EXIT
 # Apptainer can deliver a signal twice, and the second one would cut the clean-up short.
 trap 'trap "" INT TERM HUP; exit 130' INT
 trap 'trap "" INT TERM HUP; exit 143' TERM HUP
@@ -179,7 +206,6 @@ echo "Results are kept in $PWD/data for one year. Press Ctrl-C to stop the serve
 if [ "$browser" = yes ]; then
   if [ -n "${DISPLAY:-}" ]; then
     open_page &
-    firefox=$!
   else
     echo "No display found. Open the address above in a browser on this computer."
   fi

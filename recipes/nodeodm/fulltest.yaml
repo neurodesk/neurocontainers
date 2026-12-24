@@ -146,7 +146,8 @@ tests:
     description: >-
       Start the launcher on a virtual display and capture the browser window.
       Close the browser, start the launcher again to get the same server back,
-      and stop it. The home folder has broken links that Firefox cannot use.
+      and stop it from another user namespace. The home folder has broken links
+      that Firefox cannot use.
     timeout: 240
     command: |
       set -euo pipefail
@@ -180,7 +181,28 @@ tests:
       nodeodm > again.log 2>&1 &
       wait_for_window
       grep 'already running: http://127.0.0.1:3927/' again.log
-      nodeodm --stop
+
+      # A second container can have a user namespace of its own.
+      stop() { unshare --user --map-current-user nodeodm --stop; }
+      cp home/nodeodm/.server.pid server.pid
+      read -r _ start_id < server.pid
+      refuses() {
+        echo "$1 $2" > home/nodeodm/.server.pid
+        if stop < /dev/null; then exit 1; fi
+        kill $1 || { echo "stopped a wrong process"; exit 1; }
+      }
+      # Another program with the recycled number must survive, even with the ID of the server.
+      python3 -c 'import time; time.sleep(300)' "$start_id" &
+      refuses $! "$start_id"
+      # So must a process with the command line of a server and a malformed ID. It waits at the pipe.
+      bad_id="${start_id%-*}-abc"
+      mkfifo "$bad_id"
+      (exec -a node cat /var/www/index.js "$bad_id" > /dev/null) &
+      other=$!
+      until tr '\0' ' ' < /proc/$other/cmdline | grep -qx "node /var/www/index.js $bad_id "; do sleep 0.1; done
+      refuses $other "$bad_id"
+      cp server.pid home/nodeodm/.server.pid
+      stop
       for _ in $(seq 1 30); do kill -0 $pid 2>/dev/null || exit 0; sleep 1; done
       echo "the launcher did not end"
       exit 1

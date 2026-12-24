@@ -82,6 +82,9 @@ files:
           "DontCheckDefaultBrowser": true,
           "OverrideFirstRunPage": "",
           "OverridePostUpdatePage": "",
+          "Preferences": {
+            "browser.sessionstore.resume_from_crash": { "Value": false, "Status": "default" }
+          },
           "SkipTermsOfUse": true
         }
       }
@@ -118,12 +121,16 @@ readme: |-
   from this computer only, and each start makes a new access token, which is part
   of the address that it prints.
 
-  The server and its jobs keep running when you close the browser window. Start
-  NodeODM again to go back to them. To stop the server and a running job, press
+  Closing the browser window does not stop the server or a job. Start NodeODM again
+  to go back to them. To stop the server and a running job, press
   Ctrl-C in its terminal or run this command. Your results are kept:
   ```
   nodeodm --stop
   ```
+  If you stop NodeODM during a job, start that job again as a new task. NodeODM tries
+  the interrupted job again at the next start, but it can fail on files that are only
+  half written. After "nodeodm --stop", close NodeODM windows that are still open
+  before you start NodeODM again.
 
   Process a folder of photos without the web interface. The photos must be in
   /data/surveys/site1/images:
