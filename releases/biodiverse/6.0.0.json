@@ -1,12 +1,12 @@
 {
   "apps": {
     "biodiverse 6.0.0": {
-      "version": "20261223",
+      "version": "20261224",
       "exec": "",
       "apptainer_args": []
     },
     "Biodiverse-biodiverse 6.0.0": {
-      "version": "20261223",
+      "version": "20261224",
       "exec": "biodiverse",
       "apptainer_args": []
     }
