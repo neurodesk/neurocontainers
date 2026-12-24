@@ -179,9 +179,11 @@ readme: |-
   ```
   pyfluxpro batch my_batch_control_file.txt
   ```
-  Use absolute paths in the batch control file. The exit status is 1 if a level
-  stopped or a file is missing. PyFluxPro logs some problems and goes on, for
-  example with a variable that it does not find, so also check the log for errors.
+  Use absolute paths in the batch control file. The exit status is 1 if the
+  batch run finds that a step failed. PyFluxPro reports some problems only in the
+  log and goes on, so also check the log for errors and warnings. For example, it
+  skips an unknown name in `levels` with a warning.
+  After a failed step, the next steps still run and can use an older output file.
 
   ### Try it on synthetic data
   `pyfluxpro-example` writes one year of synthetic half-hourly tower data and
@@ -197,7 +199,13 @@ readme: |-
   restores the reading of timestamps and of columns with text such as #DIV/0!
   with pandas 3. Another shows unexpected errors in the Log tab, where upstream
   closes the program, and keeps Run available after a cancelled file dialog in the
-  Utilities menu. A third removes an error message at the end of a batch run.
+  Utilities menu. A third returns a non-zero exit status when a batch step fails,
+  runs REddyProc exports in a batch, and removes an error message at the end of a
+  batch run. A fourth keeps the program open during a batch run in the window,
+  runs the batch file of the selected tab, and saves a tab with changes when it is
+  closed.
+  A fifth keeps the original file and the open tab when a save fails or is
+  cancelled, and offers to save changed tabs when the program is closed.
   Upstream's SOLO source says that some of its matrix routines
   come from Numerical Recipes.
 

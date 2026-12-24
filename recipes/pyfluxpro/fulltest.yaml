@@ -91,7 +91,7 @@ tests:
       check mpt-typo 1 "variable TYPO not defined" & checks+=($!)
       check mpt-no-nights 1 "no u\* threshold found for any year" & checks+=($!)
       check mcnew-no-nights 1 "insufficient data in all years" & checks+=($!)
-      check export 1 "missing.nc not found" & checks+=($!)
+      check export 1 "Error occurred during ONEFlux output" & checks+=($!)
       check reddyproc-units 1 "Error occurred during REddyProc" & checks+=($!)
       check reddyproc-typo 1 "no variables to write" & checks+=($!)
       (ulimit -f 64; check full-disk 1 "File too large") & checks+=($!)
