@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "app": "brainchop",
+  "operation": "segment",
+  "config_id": "brainchop",
+  "software_name": "Brainchop",
+  "install_dir": "/opt/brainchop",
+  "input": {
+    "role": "image",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "model": {
+      "expose": {
+        "id": "bcmodel",
+        "label": "Segmentation model",
+        "type": "choice",
+        "default": "mindmap",
+        "values": [
+          {
+            "id": "mindmap",
+            "name": "MindMap-24 (18-class cortical & subcortical)"
+          },
+          {
+            "id": "mindmap-fast",
+            "name": "MindMap-16 (18-class fast)"
+          },
+          {
+            "id": "mindsnap",
+            "name": "MindSnap-104 (104-region Desikan-Killiany)"
+          }
+        ],
+        "information": "Select the Brainchop T1w parcellation model. MindMap-16 is fastest; MindSnap-104 provides 104-region parcellation."
+      }
+    },
+    "saveConform": {
+      "fixed": false
+    }
+  },
+  "outputs": [
+    {
+      "role": "segmentation",
+      "product": "OR_BRAINCHOP",
+      "series_suffix": "_brainchop",
+      "delivery": "source-label",
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 600,
+    "workspace_root": "/tmp/share/brainchop",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW BRAINCHOP PARCELLATION BEFORE USE"
+  },
+  "label": {
+    "name": "brainchop",
+    "information": "Research-only whole-brain T1w MRI tissue & 104-region parcellation (Brainchop WASM).",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/24",
+    "safety_advices": "Research use only. Automated brain parcellation may contain segmentation errors and must be reviewed alongside original T1w images.",
+    "special_operating_instructions": "OpenRecon Brainchop T1-weighted brain parcellation on a single reconstructed magnitude 3D/2D-stack series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable Brainchop CLI (@brainchop/core threaded CPU WASM) with saveConform disabled so labels return strictly on the source geometry.",
+    "min_required_memory": 6144,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

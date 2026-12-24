@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "app": "degibbs",
+  "operation": "degibbs",
+  "config_id": "degibbs",
+  "software_name": "Degibbs",
+  "install_dir": "/opt/degibbs",
+  "input": {
+    "role": "image",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "sliceAxes": {
+      "fixed": "0,1"
+    }
+  },
+  "outputs": [
+    {
+      "role": "image",
+      "product": "OR_DEGIBBS",
+      "series_suffix": "_degibbs",
+      "delivery": "source-image",
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 300,
+    "workspace_root": "/tmp/share/degibbs",
+    "threads": 1,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW DEGIBBS OUTPUT BEFORE USE"
+  },
+  "label": {
+    "name": "degibbs",
+    "information": "Research-only Gibbs-ringing removal (MRtrix3 mrdegibbs WASM) from reconstructed MR images.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/24",
+    "safety_advices": "Research use only. Review Gibbs-corrected images alongside original scans before use.",
+    "special_operating_instructions": "OpenRecon Degibbs Gibbs-ringing removal on a single reconstructed magnitude 3D/2D-stack series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable Degibbs CLI (MRtrix3 mrdegibbs 3.0.8 WASM port) on CPU and returns optional restamped originals followed by the Gibbs-corrected series on the source geometry.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 2,
+    "can_use_gpu": false
+  }
+}

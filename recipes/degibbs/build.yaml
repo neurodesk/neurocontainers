@@ -1,0 +1,175 @@
+name: degibbs
+version: "0.5.20261219"
+
+copyright:
+  - license: MPL-2.0
+    url: https://github.com/neurodesk/webapps/blob/degibbs-v{{ context.degibbs_version }}/packages/degibbs/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  degibbs_version: "0.5.20261219"
+  degibbs_descriptor_sha256: "4f7496e7df027a6875e0c6649e0a03b99f7216dccd03b33e673a927ef13b4e43"
+
+auto_update:
+  container_version: degibbs
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: degibbs
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: degibbs-{version}-linux-x64.tar.gz
+    version_regex: 'degibbs-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: degibbs_archive
+      variables:
+        degibbs_version: version
+        degibbs_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.degibbs_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.degibbs_descriptor_sha256 }}"
+
+    # Install the portable neurodesk/webapps Degibbs release and verify both
+    # its self-check and its embedded canonical scanner.json digest.
+    - run:
+        - mkdir -p /opt/degibbs
+        - tar -xzf {{ get_file("degibbs_archive") }} -C /opt/degibbs --strip-components=1
+        - ln -s /opt/degibbs/degibbs /usr/local/bin/degibbs
+        - degibbs self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/degibbs/scanner.json'), expected_sha256='{{ context.degibbs_descriptor_sha256 }}', expected_app='degibbs', expected_operation='degibbs')"
+
+    - run:
+        - install -m 0755 {{ get_file("degibbs.py") }} /opt/code/python-ismrmrd-server/degibbs.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/degibbs
+        - chmod 1777 /tmp/share /tmp/share/degibbs
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - degibbs
+
+domains:
+  - neuroimaging
+
+categories:
+  - image reconstruction
+  - diffusion imaging
+  - structural imaging
+
+files:
+  - name: degibbs_archive
+    url: https://github.com/neurodesk/webapps/releases/download/degibbs-v{{ context.degibbs_version }}/degibbs-{{ context.degibbs_version }}-linux-x64.tar.gz
+    sha256: 4c77321a00d535a3f9af4f725aa8e17274df0042ffbd0c2290515547313986b4
+  - name: degibbs.py
+    filename: degibbs.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## degibbs/{{ context.version }} ##
+
+  Gibbs-ringing artifact removal by local subvoxel shifts (Kellner et al., 2016),
+  packaged from the Neurodesk web app's portable MRtrix3 3.0.8 `mrdegibbs` WASM
+  command-line release for both standalone NeuroDesk CLI use and inline Siemens
+  OpenRecon image-to-image execution via `macros/openrecon_webapp`.
+
+  Example (CLI):
+  ```bash
+  degibbs input.nii.gz output_dir --axes 0,1
+  ```
+
+  See `recipes/degibbs/OpenReconREADME.md` for Siemens OpenRecon parameters,
+  geometry assumptions, and output metadata contracts.
+
+  Citation:
+  ```{% raw %}
+  @article{Kellner2016,
+    author = {Kellner, Elias and Dhital, Bibek and Kiselev, Valerij G. and Reisert, Marco},
+    title = {{Gibbs-ringing artifact removal based on local subvoxel-shifts}},
+    journal = {Magnetic Resonance in Medicine},
+    volume = {76},
+    number = {5},
+    pages = {1574--1581},
+    year = {2016},
+    doi = {10.1002/mrm.26054}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxwYXRoIGQ9Ik0zIDlsMi0zIDIgNiAyLTQgMiAyIDItMiAyIDQgMi02IDIgMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjOTRhM2I4IiBzdHJva2Utd2lkdGg9IjEuNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PHBhdGggZD0iTTMgMTZjMyAwIDQtNSA5LTVzNiA1IDkgNSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMzRkMzk5IiBzdHJva2Utd2lkdGg9IjEuOCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+

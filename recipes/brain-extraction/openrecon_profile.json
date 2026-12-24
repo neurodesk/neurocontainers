@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "app": "brain-extraction",
+  "operation": "extract",
+  "config_id": "brainextraction",
+  "software_name": "BrainExtraction",
+  "install_dir": "/opt/brain-extraction",
+  "input": {
+    "role": "image",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "method": {
+      "expose": {
+        "id": "bemethod",
+        "label": "Extraction method",
+        "type": "choice",
+        "default": "synthstrip",
+        "values": [
+          {
+            "id": "synthstrip",
+            "name": "SynthStrip (contrast-agnostic ONNX)"
+          },
+          {
+            "id": "bet",
+            "name": "BET (fast classical surface)"
+          },
+          {
+            "id": "mindgrab",
+            "name": "MindGrab (T1w WASM)"
+          }
+        ],
+        "information": "Select the skull-stripping backend: SynthStrip (contrast-agnostic), BET (fast classical), or MindGrab (T1w)."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "brain",
+      "product": "OR_BRAIN",
+      "series_suffix": "_brain",
+      "delivery": "source-image",
+      "require_nonzero_voxels": true
+    },
+    {
+      "role": "mask",
+      "product": "OR_BRAIN_MASK",
+      "series_suffix": "_brain_mask",
+      "delivery": "source-label",
+      "display_max": 1,
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 600,
+    "workspace_root": "/tmp/share/brain-extraction",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW BRAIN MASK BEFORE USE"
+  },
+  "label": {
+    "name": "brainextraction",
+    "information": "Research-only brain extraction (SynthStrip, BET, or MindGrab) returning a skull-stripped volume and binary brain mask.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/24",
+    "safety_advices": "Research use only. Automated skull stripping may include non-brain tissue or clip cortex and must be reviewed alongside original images.",
+    "special_operating_instructions": "OpenRecon BrainExtraction skull stripping on a single reconstructed magnitude 3D/2D-stack head MRI series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable brain-extraction CLI on CPU (SynthStrip ONNX, BET WASM, or MindGrab WASM) and returns optional restamped originals followed by the skull-stripped image and binary brain mask on the source geometry.",
+    "min_required_memory": 6144,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}
