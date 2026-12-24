@@ -15,6 +15,7 @@ window to save the projects and stop OpenRefine.
   --data-dir DIR  Folder for the projects (default: $OPENREFINE_DATA_DIR if it
                   is set, otherwise ~/openrefine)
 
+If the window is already open, a second start brings it to the front.
 Do not run "openrefine start" on the same folder at the same time.
 EOF
 }
@@ -22,7 +23,13 @@ EOF
 die() {
   echo "openrefine-desktop: $*" >&2 || true
   # A terminal that the desktop menu opened closes with this script.
-  if [ -t 0 ] && [ -t 2 ]; then read -r -t 60 -p "Press Enter to close. " || true; fi
+  if [ -t 0 ] && [ -t 2 ]; then
+    read -r -t 60 -p "Press Enter to close. " || true
+  elif [ -n "${DISPLAY:-}" ]; then
+    # The desktop menu does not show the output, so show the reason in a window.
+    exec 9>&-
+    timeout 60 xmessage -center "OpenRefine: $*" > /dev/null 2>&1 || true
+  fi
   exit 1
 }
 in_use() { (exec 3<> "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
@@ -35,6 +42,27 @@ port_owner() {
   for inode in $(awk -v port="$hex" '$4 == "0A" && substr($2, length($2) - 4) == port { print $10 }' /proc/net/tcp /proc/net/tcp6 2>/dev/null); do
     if find "/proc/$server/fd" -lname "socket:\[$inode\]" 2>/dev/null | grep -q .; then echo ours; else echo other; fi
     return
+  done
+}
+
+# Bring the window of the running OpenRefine to the front.
+show_window() {
+  local browser window
+  read -r browser < "$data_dir/.browser.pid" || return 1
+  window="$(xdotool search --all --pid "$browser" --name Firefox | tail -n 1)"
+  [ -n "$window" ] || return 1
+  # Not every window manager can activate a window.
+  xdotool windowactivate "$window" 2>/dev/null || true
+  xdotool windowraise "$window"
+}
+
+# Firefox does not start when ~/.cache or ~/.config is a broken link.
+use_working_folders() {
+  local var dir
+  for var in XDG_CACHE_HOME:.cache XDG_CONFIG_HOME:.config; do
+    dir="${var%:*}"
+    dir="${!dir:-$HOME/${var#*:}}"
+    mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ] || export "${var%:*}=$data_dir/.firefox/${var#*:}"
   done
 }
 
@@ -62,14 +90,22 @@ mkdir -p "$data_dir/.firefox" || die "cannot write to $data_dir"
 data_dir="$(realpath "$data_dir")"
 chmod 700 "$data_dir/.firefox"
 exec 9> "$data_dir/.lock"
-flock -n 9 || die "OpenRefine is already open with the projects in $data_dir"
+# The lock is held while OpenRefine starts, runs and saves its projects.
+until flock -n 9; do
+  if show_window 2>/dev/null; then echo "OpenRefine is already open with the projects in $data_dir"; exit 0; fi
+  [ "$SECONDS" -lt 60 ] || die "still starting, or open on another desktop, with the projects in $data_dir"
+  sleep 1
+done
+rm -f "$data_dir/.browser.pid"
 
 NEURODESK_WEBAPP_PORT="$port" OPENREFINE_INTERFACE=127.0.0.1 OPENREFINE_DATA_DIR="$data_dir" \
   openrefine start > "$data_dir/server.log" 2>&1 &
 server=$!
 browser=""
 stop() {
+  # Apptainer can deliver a signal twice, and the second one would cut the clean-up short.
   trap - EXIT
+  trap "" INT TERM HUP
   kill "$server" $browser 2>/dev/null || true
   echo "Saving the projects in $data_dir ..." 2>/dev/null || true
   wait "$server" $browser || true
@@ -86,6 +122,8 @@ until [ "$(port_owner)" = ours ] && curl --noproxy '*' -fs -o /dev/null "$url"; 
   sleep 0.5
 done
 echo "OpenRefine is open at $url. Close its browser window to stop it." || true
+use_working_folders
 firefox --no-remote --profile "$data_dir/.firefox" "$url" > "$data_dir/firefox.log" 2>&1 9>&- &
 browser=$!
+echo "$browser" > "$data_dir/.browser.pid"
 wait "$browser" || true
