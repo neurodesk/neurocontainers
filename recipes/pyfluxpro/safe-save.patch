@@ -1,0 +1,86 @@
+--- a/PyFluxPro.py
++++ b/PyFluxPro.py
+@@ -711,7 +711,8 @@
+         # get the updated control file data
+         ds = self.tabs.tab_dict[tab_index_current].get_data_from_model()
+         # write the data structure to file
+-        pfp_io.NetCDFWrite(ds.info["filepath"], ds)
++        if not pfp_io.NetCDFWrite(ds.info["filepath"], ds):
++            return
+         # remove the asterisk in the tab text
+         tab_text = str(self.tabs.tabText(tab_index_current))
+         self.tabs.setTabText(self.tabs.tab_index_current, tab_text.replace("*",""))
+@@ -769,7 +770,8 @@
+         # get the current tab index
+         tab_index_current = self.tabs.tab_index_current
+         # write the data structure to file
+-        pfp_io.NetCDFWrite(ds.info["filepath"], ds)
++        if not pfp_io.NetCDFWrite(ds.info["filepath"], ds):
++            return
+         # update the tab text
+         tab_title = os.path.basename(str(ds.info["filepath"]))
+         self.tabs.setTabText(tab_index_current, tab_title)
+@@ -936,6 +938,9 @@
+                 # file_save() saves the selected tab
+                 self.tabs.setCurrentIndex(currentIndex)
+                 self.file_save()
++                # the asterisk stays if the tab was not saved, so keep the tab
++                if "*" in self.tabs.tabText(currentIndex):
++                    return
+         # get the current tab from its index
+         currentQWidget = self.tabs.widget(currentIndex)
+         # delete the tab
+--- a/scripts/pfp_io.py
++++ b/scripts/pfp_io.py
+@@ -7,6 +7,7 @@
+ import numbers
+ import os
+ import platform
++import shutil
+ import time
+ import traceback
+ # 3rd party modules
+@@ -3260,8 +3261,14 @@
+     file_name = os.path.split(nc_file_path)
+     msg = " Writing netCDF file " + file_name[1]
+     logger.info(msg)
++    # replace an existing file only when the new one is complete
++    final_path = os.path.realpath(nc_file_path)
++    part_path = final_path + "." + str(os.getpid()) + ".part"
++    nc_file = None
+     try:
+-        nc_file = netCDF4.Dataset(nc_file_path, "w", format=nc_type)
++        if os.path.exists(final_path) and not os.access(final_path, os.W_OK):
++            raise PermissionError(final_path + " is read-only")
++        nc_file = netCDF4.Dataset(part_path, "w", format=nc_type)
+         groups = list(vars(ds))
+         if "info" in groups:
+             groups.remove("info")
+@@ -3279,14 +3286,24 @@
+                 nc_group = nc_file.createGroup(group)
+                 nc_write_group(nc_group, ds, group)
+         nc_file.close()
++        if os.path.exists(final_path):
++            shutil.copymode(final_path, part_path)
++        os.replace(part_path, final_path)
+     except Exception:
+         msg = " Unable to write netCDF file " + file_name[1]
+         logger.error(msg)
+         error_message = traceback.format_exc()
+         logger.error(error_message)
+-        nc_file.close()
+-        return
+-    return
++        if nc_file is not None and nc_file.isopen():
++            try:
++                nc_file.close()
++            except RuntimeError:
++                # for example, the disk is full
++                pass
++        if os.path.exists(part_path):
++            os.remove(part_path)
++        return False
++    return True
+ 
+ def nc_open_write(ncFullName, nctype='NETCDF4', mode="verbose"):
+     """

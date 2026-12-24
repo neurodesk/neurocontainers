@@ -321,6 +321,79 @@ tests:
       [ "$(grep -c ' 1300x800$' <<< "$sizes")" -eq 3 ]
     expected_output_contains: "batch in the window ok"
 
+  - name: a failed save keeps the file and the tab
+    description: >-
+      Close changed tabs and answer Yes to saving. A data file that cannot be written and a
+      cancelled "Save as" must leave the original file and the tab. A good save closes the tab.
+    timeout: 180
+    command: |
+      set -euo pipefail
+      cd ${output_dir}/example
+      nc="$(find "$PWD" -name '*_L2.nc' | head -n 1)"
+      rm -rf ../save && mkdir ../save
+      cp "$nc" ../save/data.nc
+      cp L2.txt ../save/template.txt
+      cd ../save
+      save="$PWD"
+      cd ../home/pyfluxpro-work
+      unset PYTHONSAFEPATH
+      QT_QPA_PLATFORM=offscreen /opt/pyfluxpro/env/bin/python - "$save" <<'PY'
+      import os
+      import sys
+
+      sys.path.insert(0, "/opt/pyfluxpro/app")
+      import PyFluxPro
+
+      app = PyFluxPro.QApplication([])
+      log = PyFluxPro.QTextEdit()
+      PyFluxPro.logger.consoleHandler.sigLog.connect(log.append)
+      ui = PyFluxPro.pfp_main_ui("test", log)
+      sys.excepthook = sys.__excepthook__
+      PyFluxPro.QMessageBox.question = lambda *_: PyFluxPro.QMessageBox.Yes
+      PyFluxPro.pfp_gui.myMessageBox = lambda *_, **__: None
+      PyFluxPro.QFileDialog.getSaveFileName = lambda *_, **__: ("", "")
+      data_file = f"{sys.argv[1]}/data.nc"
+      control_file = f"{sys.argv[1]}/template.txt"
+
+      def open_tab(name):
+          ui.file_open(name)
+          assert ui.tabs.count() == 2, log.toPlainText()
+          return 1
+
+      def close_changed(tab):
+          ui.tabs.setTabText(tab, ui.tabs.tabText(tab).replace("*", "") + "*")
+          ui.tabs.setCurrentIndex(0)
+          ui.tabs.tabCloseRequested.emit(tab)
+          return ui.tabs.count() == 1
+
+      def read(name):
+          with open(name, "rb") as f:
+              return f.read()
+
+      data = read(data_file)
+      tab = open_tab(data_file)
+      ds = ui.tabs.tab_dict[tab].get_data_from_model()
+      ui.tabs.tab_dict[tab].get_data_from_model = lambda: ds
+      attributes = ds.root["Attributes"]
+      records = attributes["nc_nrecs"]
+      attributes["nc_nrecs"] = "17,520"
+      assert not close_changed(tab), "the tab closed after a failed save"
+      assert "Unable to write netCDF file" in log.toPlainText()
+      assert read(data_file) == data, "a failed save changed the file"
+      attributes["nc_nrecs"] = records
+      attributes["title"] = "changed title"
+      assert close_changed(tab), "the tab stays open after a good save"
+      assert PyFluxPro.pfp_io.NetCDFRead(data_file).root["Attributes"]["title"] == "changed title"
+
+      tab = open_tab(control_file)
+      control = read(control_file)
+      assert not close_changed(tab), "the tab closed after a cancelled save"
+      assert read(control_file) == control
+      assert sorted(os.listdir(sys.argv[1])) == ["data.nc", "template.txt"], "a partial file is left"
+      print("failed saves lose nothing", flush=True)
+      PY
+    expected_output_contains: "failed saves lose nothing"
+
   - name: main window opens, and opens again after it was closed
     description: >-
       Start the interface on a virtual display, capture its window, open a second
