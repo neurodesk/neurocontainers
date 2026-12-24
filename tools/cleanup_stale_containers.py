@@ -15,10 +15,15 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from builder.release_artifact import release_filename  # noqa: E402
 from cvmfs.check_publication import (  # noqa: E402
     PublicationUnavailable,
     inspect_published_containers,
 )
+
+# Repositories whose releases must stay protected. The catalog has to name
+# exactly these, so a source it loses by mistake stops the cleanup.
+SOURCE_REPOSITORIES = frozenset({"neurodesk/neurocontainers"})
 
 
 def parse_iso8601(timestamp: str) -> Optional[datetime]:
@@ -169,11 +174,21 @@ def load_domain_catalog(catalog_root: Path) -> Tuple[Set[str], Set[str]]:
                     r"[A-Za-z0-9][A-Za-z0-9._+-]*", image
                 ):
                     raise SystemExit(f"[ERROR] Invalid image for {tool}/{name}")
-                domain_images.add(f"{image}_{app['version']}.simg")
+                domain_images.add(release_filename(image, app["version"]))
         published |= domain_images
     if not published:
         raise SystemExit("[ERROR] All published domain inventories are empty")
     return published, repositories
+
+
+def check_source_repositories(repositories: Set[str]) -> None:
+    named = {repository.casefold() for repository in repositories}
+    if named != SOURCE_REPOSITORIES:
+        raise SystemExit(
+            "[ERROR] The catalog's source repositories are not the expected ones: "
+            f"missing {sorted(SOURCE_REPOSITORIES - named)}, "
+            f"unexpected {sorted(named - SOURCE_REPOSITORIES)}"
+        )
 
 
 def load_source_release_keys(
@@ -269,7 +284,7 @@ def load_release_keys(releases_dir: Path) -> Set[str]:
                     )
             else:
                 image = f"{release_path.parent.name}_{release_path.stem}"
-            expected_keys.add(f"{image}_{builddate}.simg")
+            expected_keys.add(release_filename(image, builddate))
 
     return expected_keys
 
@@ -367,6 +382,7 @@ def main() -> None:
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=args.retention_days)
     published, repositories = load_domain_catalog(args.catalog_root)
+    check_source_repositories(repositories)
     source_keys = load_source_release_keys(repositories, args.sources_root)
     probe_started = time.monotonic()
     try:

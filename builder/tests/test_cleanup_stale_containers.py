@@ -11,6 +11,15 @@ import pytest
 from tools import cleanup_stale_containers as cleanup
 
 
+@pytest.fixture(autouse=True)
+def example_sources(monkeypatch):
+    monkeypatch.setattr(
+        cleanup,
+        "SOURCE_REPOSITORIES",
+        frozenset({"example/neuro", "example/micro"}),
+    )
+
+
 @pytest.fixture
 def public_inventory(monkeypatch):
     monkeypatch.setattr(
@@ -26,6 +35,7 @@ def public_inventory(monkeypatch):
 def test_cleanup_keeps_served_image_while_replacement_is_pending(
     tmp_path: Path, monkeypatch, capsys, dry_run: bool
 ) -> None:
+    monkeypatch.setattr(cleanup, "SOURCE_REPOSITORIES", frozenset({"example/neuro"}))
     catalog = tmp_path / "catalog"
     catalog.mkdir()
     domain(
@@ -259,6 +269,7 @@ def test_cleanup_protects_every_domain_and_source_release(
 def test_unavailable_public_inventory_stops_before_storage_access(
     tmp_path: Path, monkeypatch, dry_run: bool
 ) -> None:
+    monkeypatch.setattr(cleanup, "SOURCE_REPOSITORIES", frozenset({"example/neuro"}))
     domain(
         tmp_path,
         "neuroimaging",
@@ -432,3 +443,59 @@ def test_misspelt_domain_stops(tmp_path: Path) -> None:
 
     with pytest.raises(SystemExit, match="Cannot read astronmy apps catalog"):
         cleanup.load_domain_catalog(tmp_path)
+
+
+def forbid_storage(monkeypatch) -> None:
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("went on to sources or storage")
+
+    for name in (
+        "load_source_release_keys",
+        "inspect_published_containers",
+        "list_nectar_objects",
+        "list_s3_objects",
+    ):
+        monkeypatch.setattr(cleanup, name, forbidden)
+    monkeypatch.setattr(cleanup.subprocess, "run", forbidden)
+
+
+def run_cleanup(monkeypatch, catalog: Path, *options: str) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["cleanup", "--s3-bucket", "b", "--catalog-root", str(catalog), *options],
+    )
+    cleanup.main()
+
+
+def test_container_domain_that_loses_its_source_stops(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """It looks like an EESSI-only domain, but its releases need protection."""
+    eessi_only_domain(tmp_path)
+    forbid_storage(monkeypatch)
+
+    with pytest.raises(SystemExit, match=r"missing \['example/micro'\]"):
+        run_cleanup(monkeypatch, tmp_path, "--apply")
+
+
+def test_unlisted_source_stops(tmp_path: Path, monkeypatch) -> None:
+    domain(tmp_path, "neuroimaging", ["Example/neuro", "Example/new"], NEURO)
+    domain(tmp_path, "microscopy", ["Example/micro"], {})
+    forbid_storage(monkeypatch)
+
+    with pytest.raises(SystemExit, match=r"unexpected \['example/new'\]"):
+        run_cleanup(monkeypatch, tmp_path, "--apply")
+
+
+def test_image_name_that_already_ends_in_the_build_date(tmp_path: Path) -> None:
+    app = {"version": "20260101", "image": "renamed_arm64_1_20260101"}
+    apps = {"renamed": {"apps": {"renamed 1": app}, "categories": ["statistics"]}}
+    domain(tmp_path, "neuroimaging", ["Example/neuro"], apps)
+    releases = tmp_path / "releases/renamed"
+    releases.mkdir(parents=True)
+    (releases / "1.json").write_text(json.dumps({"apps": apps["renamed"]["apps"]}))
+
+    expected = {"renamed_arm64_1_20260101.simg"}
+    assert cleanup.load_domain_catalog(tmp_path)[0] == expected
+    assert cleanup.load_release_keys(tmp_path / "releases") == expected
