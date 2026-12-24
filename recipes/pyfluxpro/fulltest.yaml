@@ -53,6 +53,11 @@ tests:
       sed 's/drivers = .*/drivers = Fsd,Ta,Fh/; s/Example_L5_MDS/gaps/' L5_MDS.txt > gaps.txt
       sed 's/levels = .*/levels = mpt/; s/MPT\.txt/typo.txt/' batch.txt > failing/mpt-typo.txt
       sed 's/\[\[NEE\]\]/[[TYPO]]/' MPT.txt > typo.txt
+      sed 's/levels = .*/levels = mpt/; s/MPT\.txt/no-nights.txt/' batch.txt > failing/mpt-no-nights.txt
+      sed 's/name = Fsd/name = ps/; s/Example_L2/Example_no_nights/' MPT.txt > no-nights.txt
+      cp Example_L2.nc Example_no_nights.nc
+      printf 'level = batch\n[Options]\n    levels = cpd_mcnew\n[Levels]\n    [[cpd_mcnew]]\n        0 = %s\n' "$PWD/mcnew.txt" > failing/mcnew-no-nights.txt
+      printf 'level = cpd_mcnew\n[Files]\n    file_path = %s/\n    in_filename = Example_L2.nc\n[Options]\n    Num_bootstraps = 1\n    Fsd_threshold = -1000\n[Variables]\n    [[Fsd]]\n        name = Fsd\n' "$PWD" > mcnew.txt
       printf 'level = nc2csv_oneflux\n[Files]\n    file_path = %s/\n    in_filename = missing.nc\n' "$PWD" > oneflux.txt
       printf 'level = batch_sites\n[Sites]\n    [[a]]\n        1 = %s\n' "$PWD/oneflux.txt" > failing/export.txt
       printf 'level = batch_sites\n[Sites]\n    [[a]]\n        1 = %s\n' "$PWD/missing.txt" > failing/missing-site-file.txt
@@ -73,6 +78,8 @@ tests:
       check failing-level 1 "Error occurred during L5" & checks+=($!)
       check gaps-in-driver 1 "Drivers Fh have missing data" & checks+=($!)
       check mpt-typo 1 "variable TYPO not defined" & checks+=($!)
+      check mpt-no-nights 1 "no u\* threshold found for any year" & checks+=($!)
+      check mcnew-no-nights 1 "insufficient data in all years" & checks+=($!)
       check export 1 "missing.nc not found" & checks+=($!)
       check missing-site-file 1 "missing.txt does not exist" & checks+=($!)
       check unknown-level 0 "Unrecognised level nonsense" & checks+=($!)
