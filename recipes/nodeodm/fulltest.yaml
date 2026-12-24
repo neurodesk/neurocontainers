@@ -190,7 +190,7 @@ tests:
       cp home/nodeodm/.server.pid server.pid
       sleep 300 &
       other=$!
-      echo $other > home/nodeodm/.server.pid
+      sed "s/^[0-9]*/$other/" server.pid > home/nodeodm/.server.pid
       if "${own[@]}" nodeodm --stop < /dev/null; then echo "stopped a wrong process"; exit 1; fi
       kill $other
       cp server.pid home/nodeodm/.server.pid
