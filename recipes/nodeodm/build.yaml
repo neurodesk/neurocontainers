@@ -82,6 +82,9 @@ files:
           "DontCheckDefaultBrowser": true,
           "OverrideFirstRunPage": "",
           "OverridePostUpdatePage": "",
+          "Preferences": {
+            "browser.sessionstore.resume_from_crash": { "Value": false, "Status": "default" }
+          },
           "SkipTermsOfUse": true
         }
       }
