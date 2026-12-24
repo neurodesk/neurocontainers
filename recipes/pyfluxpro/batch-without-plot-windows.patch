@@ -77,7 +77,24 @@
              menuPlotTimeSeries.setTitle("Plot time series")
 --- a/scripts/pfp_top_level.py
 +++ b/scripts/pfp_top_level.py
-@@ -476,9 +476,6 @@
+@@ -464,21 +464,20 @@
+     Date: September 2020
+     """
+     try:
+-        if self.file["level"] in ["batch", "batch_levels"]:
++        # self.file is the file opened last, which can be another one
++        cfg = self.tabs.tab_dict[self.tabs.tab_index_running].get_data_from_model()
++        if cfg["level"] in ["batch", "batch_levels"]:
+             pfp_batch.do_levels_batch(self)
+-        elif self.file["level"] in ["batch_sites"]:
++        elif cfg["level"] in ["batch_sites"]:
+             pfp_batch.do_sites_batch(self)
+         else:
+-            msg = " Unrecognised batch type: " + str(self.file["level"])
++            msg = " Unrecognised batch type: " + str(cfg["level"])
+             logger.error(msg)
+     except Exception:
+         msg = " Error running batch processing, see below for details ..."
          logger.error(msg)
          error_message = traceback.format_exc()
          logger.error(error_message)

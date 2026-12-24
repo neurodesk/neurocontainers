@@ -225,6 +225,7 @@ tests:
     description: >-
       A batch runs in a worker thread, and drawing in a window from there can crash the
       program. Leave a plot open, run a faulty batch and a level 5 batch, and plot again.
+      Another control file is opened after each batch file.
     timeout: 300
     command: |
       set -euo pipefail
@@ -266,13 +267,15 @@ tests:
 
       def run(name):
           ui.file_open(f"{sys.argv[1]}/{name}")
-          ui.tabs.setCurrentIndex(ui.tabs.count() - 1)
+          batch_tab = ui.tabs.count() - 1
+          ui.file_open(f"{sys.argv[1]}/L2.txt")
+          ui.tabs.setCurrentIndex(batch_tab)
           ui.actionRunCurrent.trigger()
           if name == "window-L5.txt":
               assert not ui.menuPlot.isEnabled(), "another plot can disturb the batch"
               assert not ui.menuUtilities.isEnabled(), "a utility can enable Run"
               ui.actionRunCurrent.setEnabled(True)
-              ui.tabs.setCurrentIndex(ui.tabs.count() - 1)
+              ui.tabs.setCurrentIndex(batch_tab)
               ui.actionRunCurrent.trigger()
               assert "Wait until the batch run has finished" in log.toPlainText()
               ui.actionRunCurrent.setDisabled(True)
