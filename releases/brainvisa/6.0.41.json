@@ -1,0 +1,26 @@
+{
+  "apps": {
+    "brainvisa 6.0.41": {
+      "version": "20261224",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "brainvisaGUI-brainvisa 6.0.41": {
+      "version": "20261224",
+      "exec": "brainvisa",
+      "apptainer_args": []
+    },
+    "anatomistGUI-brainvisa 6.0.41": {
+      "version": "20261224",
+      "exec": "anatomist",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "structural imaging",
+    "image segmentation",
+    "image registration",
+    "visualization",
+    "workflows"
+  ]
+}
