@@ -9,9 +9,11 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
 from urllib.parse import quote
+from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -19,11 +21,35 @@ from builder.release_artifact import release_filename  # noqa: E402
 from cvmfs.check_publication import (  # noqa: E402
     PublicationUnavailable,
     inspect_published_containers,
+    inventory_ids,
 )
 
 # Repositories whose releases must stay protected. The catalog has to name
 # exactly these, so a source it loses by mistake stops the cleanup.
 SOURCE_REPOSITORIES = frozenset({"neurodesk/neurocontainers"})
+
+# The list from which users and installers build download links. It can lag
+# behind the catalog, so an image it names is still needed.
+DOWNLOAD_LIST = (
+    "https://raw.githubusercontent.com/neurodesk/neurocommand/main/cvmfs/log.txt"
+)
+
+
+def image_files(image: str, builddate: str) -> Set[str]:
+    """File names an image can have. A name that already ends in the build date
+    is stored with the date added again or not, depending on what wrote it."""
+    return {f"{image}_{builddate}.simg", release_filename(image, builddate)}
+
+
+def load_download_list() -> Set[str]:
+    try:
+        with urlopen(DOWNLOAD_LIST, timeout=60) as response:
+            names = inventory_ids(response.read().decode("utf-8"))
+    except (PublicationUnavailable, OSError, HTTPException, UnicodeError) as exc:
+        raise SystemExit(
+            f"[ERROR] Cannot read the download list {DOWNLOAD_LIST}: {exc}"
+        ) from exc
+    return {f"{name}.simg" for name in names}
 
 
 def parse_iso8601(timestamp: str) -> Optional[datetime]:
@@ -174,7 +200,7 @@ def load_domain_catalog(catalog_root: Path) -> Tuple[Set[str], Set[str]]:
                     r"[A-Za-z0-9][A-Za-z0-9._+-]*", image
                 ):
                     raise SystemExit(f"[ERROR] Invalid image for {tool}/{name}")
-                domain_images.add(release_filename(image, app["version"]))
+                domain_images |= image_files(image, app["version"])
         published |= domain_images
     if not published:
         raise SystemExit("[ERROR] All published domain inventories are empty")
@@ -284,7 +310,7 @@ def load_release_keys(releases_dir: Path) -> Set[str]:
                     )
             else:
                 image = f"{release_path.parent.name}_{release_path.stem}"
-            expected_keys.add(release_filename(image, builddate))
+            expected_keys |= image_files(image, builddate)
 
     return expected_keys
 
@@ -384,6 +410,9 @@ def main() -> None:
     published, repositories = load_domain_catalog(args.catalog_root)
     check_source_repositories(repositories)
     source_keys = load_source_release_keys(repositories, args.sources_root)
+    if not source_keys:
+        raise SystemExit("[ERROR] The source repositories have no releases")
+    advertised = load_download_list()
     probe_started = time.monotonic()
     try:
         snapshot = inspect_published_containers()
@@ -397,10 +426,11 @@ def main() -> None:
             f"[ERROR] Cannot protect public CVMFS images; cleanup stopped: {exc}"
         ) from exc
     public_keys = {f"{name}.simg" for name in snapshot.ids}
-    expected_keys = published | source_keys | public_keys
+    expected_keys = published | source_keys | public_keys | advertised
     print(
         f"[DEBUG] Protected {len(published)} published images and "
-        f"{len(source_keys)} source release images and {len(public_keys)} public CVMFS images"
+        f"{len(source_keys)} source release images and {len(public_keys)} public CVMFS images "
+        f"and {len(advertised)} images on the download list"
     )
     print(
         f"[DEBUG] Public CVMFS revision {snapshot.revision}, root {snapshot.root_hash}, "

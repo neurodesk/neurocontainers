@@ -1,5 +1,6 @@
 """Object storage cleanup follows published domains and current releases."""
 
+import io
 import json
 import sys
 from pathlib import Path
@@ -12,12 +13,13 @@ from tools import cleanup_stale_containers as cleanup
 
 
 @pytest.fixture(autouse=True)
-def example_sources(monkeypatch):
+def example_catalog_context(monkeypatch):
     monkeypatch.setattr(
         cleanup,
         "SOURCE_REPOSITORIES",
         frozenset({"example/neuro", "example/micro"}),
     )
+    monkeypatch.setattr(cleanup, "load_download_list", lambda: set())
 
 
 @pytest.fixture
@@ -281,7 +283,9 @@ def test_unavailable_public_inventory_stops_before_storage_access(
             }
         },
     )
-    monkeypatch.setattr(cleanup, "load_source_release_keys", lambda *_: set())
+    monkeypatch.setattr(
+        cleanup, "load_source_release_keys", lambda *_: {"tool_1.0_20261030.simg"}
+    )
 
     def unavailable():
         raise cleanup.PublicationUnavailable("signature verification failed")
@@ -421,6 +425,7 @@ def test_eessi_only_domain_does_not_change_what_is_protected(tmp_path: Path) -> 
         ({"eessi_stacks": None}, "No source repositories for astronomy"),
         ({"eessi_stacks": []}, "No source repositories for astronomy"),
         ({"eessi_stacks": "2026.06"}, "No source repositories for astronomy"),
+        ({"eessi_stacks": ["2026.06", "latest"]}, "No source repositories for"),
         ({"eessi_stacks": ["latest"]}, "No source repositories for astronomy"),
         ({"source_repositories": None}, "No source repositories for astronomy"),
         ({"source_repositories": "Example/neuro"}, "No source repositories for"),
@@ -451,6 +456,7 @@ def forbid_storage(monkeypatch) -> None:
 
     for name in (
         "load_source_release_keys",
+        "load_download_list",
         "inspect_published_containers",
         "list_nectar_objects",
         "list_s3_objects",
@@ -496,6 +502,85 @@ def test_image_name_that_already_ends_in_the_build_date(tmp_path: Path) -> None:
     releases.mkdir(parents=True)
     (releases / "1.json").write_text(json.dumps({"apps": apps["renamed"]["apps"]}))
 
-    expected = {"renamed_arm64_1_20260101.simg"}
+    expected = {
+        "renamed_arm64_1_20260101.simg",
+        "renamed_arm64_1_20260101_20260101.simg",
+    }
     assert cleanup.load_domain_catalog(tmp_path)[0] == expected
     assert cleanup.load_release_keys(tmp_path / "releases") == expected
+
+
+LOAD_DOWNLOAD_LIST = cleanup.load_download_list
+
+
+def one_source(monkeypatch, tmp_path: Path, releases: bool = True) -> list[str]:
+    monkeypatch.setattr(cleanup, "SOURCE_REPOSITORIES", frozenset({"example/neuro"}))
+    domain(tmp_path, "neuroimaging", ["Example/neuro"], NEURO)
+    sources = tmp_path / "sources"
+    if releases:
+        release(sources, "Example/neuro", "tool", "20261030")
+    else:
+        (sources / quote("Example/neuro", safe="")).mkdir(parents=True)
+    return ["--sources-root", str(sources)]
+
+
+def test_image_on_the_download_list_is_kept(
+    tmp_path: Path, monkeypatch, capsys, public_inventory
+) -> None:
+    options = one_source(monkeypatch, tmp_path)
+    monkeypatch.setattr(cleanup, "load_download_list", LOAD_DOWNLOAD_LIST)
+    monkeypatch.setattr(
+        cleanup,
+        "urlopen",
+        lambda *_args, **_kwargs: io.BytesIO(b"tool_1.0_20261005 categories:other,\n"),
+    )
+    names = ["tool_1.0_20261005.simg", "tool_1.0_20260901.simg"]
+    old = "2000-01-01T00:00:00Z"
+    monkeypatch.setattr(
+        cleanup,
+        "list_nectar_objects",
+        lambda _: [{"Path": name, "ModTime": old} for name in names],
+    )
+    monkeypatch.setattr(
+        cleanup,
+        "list_s3_objects",
+        lambda _: [{"Key": name, "LastModified": old} for name in names],
+    )
+
+    run_cleanup(monkeypatch, tmp_path, *options)
+
+    output = capsys.readouterr().out
+    assert output.count("Would delete unreferenced") == 2
+    assert output.count("tool_1.0_20260901.simg") == 2
+    assert "tool_1.0_20261005.simg" not in output
+
+
+@pytest.mark.parametrize("answer", [b"", b"<html>not the list</html>", OSError("503")])
+def test_unreadable_download_list_stops(
+    tmp_path: Path, monkeypatch, answer: bytes | OSError
+) -> None:
+    options = one_source(monkeypatch, tmp_path)
+
+    def respond(*_args, **_kwargs):
+        if isinstance(answer, OSError):
+            raise answer
+        return io.BytesIO(answer)
+
+    load = cleanup.load_source_release_keys
+    forbid_storage(monkeypatch)
+    monkeypatch.setattr(cleanup, "load_source_release_keys", load)
+    monkeypatch.setattr(cleanup, "load_download_list", LOAD_DOWNLOAD_LIST)
+    monkeypatch.setattr(cleanup, "urlopen", respond)
+
+    with pytest.raises(SystemExit, match="Cannot read the download list"):
+        run_cleanup(monkeypatch, tmp_path, "--apply", *options)
+
+
+def test_source_without_any_release_stops(tmp_path: Path, monkeypatch) -> None:
+    options = one_source(monkeypatch, tmp_path, releases=False)
+    load = cleanup.load_source_release_keys
+    forbid_storage(monkeypatch)
+    monkeypatch.setattr(cleanup, "load_source_release_keys", load)
+
+    with pytest.raises(SystemExit, match="have no releases"):
+        run_cleanup(monkeypatch, tmp_path, "--apply", *options)
