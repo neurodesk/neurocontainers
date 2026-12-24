@@ -8,15 +8,36 @@
  from PyQt5.QtGui import *
  from PyQt5.QtWidgets import *
  from PyQt5.QtCore import *
-@@ -810,6 +811,8 @@
+@@ -810,6 +811,9 @@
              # add stop to run menu
              self.menuRun.addAction(self.actionStopCurrent)
              self.actionStopCurrent.triggered.connect(self.stop_current)
-+            # close the plot windows here, the worker thread would draw in them
++            # the batch would draw in open plot windows, and new plots would change its plots
++            self.menuPlot.setDisabled(True)
 +            plt.close("all")
              # get a worker thread
              worker = pfp_threading.Worker(pfp_top_level.do_run_batch, self)
              # start the worker
+--- a/scripts/pfp_gui.py
++++ b/scripts/pfp_gui.py
+@@ -247,6 +247,7 @@
+ class file_explore(QtWidgets.QWidget):
+     def __init__(self, main_gui):
+         super(file_explore, self).__init__()
++        self.main_gui = main_gui
+         self.ds = main_gui.ds
+         self.tabs = main_gui.tabs
+         self.figure_number = 0
+@@ -372,6 +373,9 @@
+             # return if selections is empty (no variables selected)
+             if len(list(selections.keys())) == 0:
+                 return
++            if not self.main_gui.menuPlot.isEnabled():
++                logger.warning(" Plots are not available during a batch run")
++                return
+             # plot time series, separate axes or grouped
+             menuPlotTimeSeries = QtWidgets.QMenu(self)
+             menuPlotTimeSeries.setTitle("Plot time series")
 --- a/scripts/pfp_top_level.py
 +++ b/scripts/pfp_top_level.py
 @@ -5,6 +5,7 @@
@@ -27,17 +48,18 @@
  from PyQt5 import QtWidgets
  # PFP modules
  from scripts import pfp_batch
-@@ -463,6 +464,9 @@
+@@ -463,7 +464,10 @@
      Author: PRI
      Date: September 2020
      """
 +    # this runs in a worker thread, where drawing in a window can crash the program
 +    backend = plt.get_backend()
-+    plt.switch_backend("agg")
      try:
++        plt.switch_backend("agg")
          if self.file["level"] in ["batch", "batch_levels"]:
              pfp_batch.do_levels_batch(self)
-@@ -471,11 +475,16 @@
+         elif self.file["level"] in ["batch_sites"]:
+@@ -471,14 +475,21 @@
          else:
              msg = " Unrecognised batch type: " + str(self.file["level"])
              logger.error(msg)
@@ -49,8 +71,16 @@
          logger.error(msg)
          error_message = traceback.format_exc()
          logger.error(error_message)
-+    plt.close("all")
-+    plt.switch_backend(backend)
-     self.actionStopCurrent.disconnect()
-     self.menuRun.removeAction(self.actionStopCurrent)
-     self.actionRunCurrent.setDisabled(False)
+-    self.actionStopCurrent.disconnect()
+-    self.menuRun.removeAction(self.actionStopCurrent)
+-    self.actionRunCurrent.setDisabled(False)
++    finally:
++        plt.close("all")
++        plt.switch_backend(backend)
++        self.menuPlot.setDisabled(False)
++        self.actionStopCurrent.disconnect()
++        self.menuRun.removeAction(self.actionStopCurrent)
++        self.actionRunCurrent.setDisabled(False)
+     return
+ def do_run_l1(cfg):
+     """

@@ -216,6 +216,7 @@ tests:
       sed '/\[Options\]/,/levels =/d' batch.txt > window-no-options.txt
       sed 's/levels = .*/levels = L5/; /1 = .*SOLO/d' batch.txt > window-L5.txt
       example="$PWD"
+      rm plots/L5/Example_MDS_*.png
       cd ../home/pyfluxpro-work
       unset PYTHONSAFEPATH
       QT_QPA_PLATFORM=offscreen /opt/pyfluxpro/env/bin/python - "$example" <<'PY'
@@ -251,23 +252,29 @@ tests:
           ui.file_open(f"{sys.argv[1]}/{name}")
           ui.tabs.setCurrentIndex(ui.tabs.count() - 1)
           ui.actionRunCurrent.trigger()
+          if name == "window-L5.txt":
+              assert not ui.menuPlot.isEnabled(), "another plot can disturb the batch"
           end = time.time() + 90
           while not ui.actionRunCurrent.isEnabled() and time.time() < end:
               app.processEvents()
               time.sleep(0.01)
           app.processEvents()
           assert ui.actionRunCurrent.isEnabled(), f"{name}: Run stays disabled"
+          assert ui.menuPlot.isEnabled(), f"{name}: Plot stays disabled"
 
       pyplot.figure(1)
       run("window-no-options.txt")
       assert "No [Options] section" in log.toPlainText()
       pyplot.figure(1)
       run("window-L5.txt")
-      assert "Finished batch processing" in log.toPlainText(), log.toPlainText()
+      assert "Finished L5 processing" in log.toPlainText(), log.toPlainText()
       assert not wrong_thread, wrong_thread
       assert isinstance(pyplot.figure(1).canvas, FigureCanvasQT)
       print("batch in the window ok", flush=True)
       PY
+      sizes="$(identify -format '%f %wx%h\n' "$example"/plots/L5/Example_MDS_*.png)"
+      echo "$sizes"
+      [ "$(grep -c ' 1300x800$' <<< "$sizes")" -eq 3 ]
     expected_output_contains: "batch in the window ok"
 
   - name: main window opens, and opens again after it was closed
