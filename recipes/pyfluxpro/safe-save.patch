@@ -1,6 +1,37 @@
 --- a/PyFluxPro.py
 +++ b/PyFluxPro.py
-@@ -711,7 +711,8 @@
+@@ -304,7 +304,8 @@
+         # 20250629 PRI
+         # added to avoid "RuntimeError: wrapped C/C++ object of type ConsoleWindowLogHandler has been deleted"
+         # messages when File/Quit menu event occurs.
+-        sys.exit()
++        if self.close_changed_tabs():
++            sys.exit()
+ 
+     def file_open(self, file_uri=None):
+         """
+@@ -683,6 +684,7 @@
+         tab_index_current = self.tabs.tab_index_current
+         # get the updated control file data
+         cfg = self.tabs.tab_dict[tab_index_current].get_data_from_model()
++        old_filename = cfg.filename
+         # check to make sure we are not overwriting the template version
+         if "template" in cfg.filename:
+             msg = " You are trying to write to the template folder.\n"
+@@ -698,7 +700,11 @@
+         # write the control file
+         msg = " Saving " + cfg.filename
+         logger.info(msg)
+-        cfg.write()
++        try:
++            cfg.write()
++        except Exception:
++            cfg.filename = old_filename
++            raise
+         # remove the asterisk in the tab text
+         tab_text = str(self.tabs.tabText(tab_index_current))
+         self.tabs.setTabText(self.tabs.tab_index_current, tab_text.replace("*",""))
+@@ -711,7 +717,8 @@
          # get the updated control file data
          ds = self.tabs.tab_dict[tab_index_current].get_data_from_model()
          # write the data structure to file
@@ -10,59 +41,198 @@
          # remove the asterisk in the tab text
          tab_text = str(self.tabs.tabText(tab_index_current))
          self.tabs.setTabText(self.tabs.tab_index_current, tab_text.replace("*",""))
-@@ -769,7 +770,8 @@
+@@ -735,17 +742,25 @@
+             file_uri = QFileDialog.getSaveFileName(self, "Save as ...", file_uri)[0]
+             if len(str(file_uri)) == 0:
+                 return
++            old_uri = content.filename
+             content.filename = file_uri
+             self.tabs.tab_dict[tab_index_current].cfg.filename = file_uri
+-            self.save_as_control_file(content)
++            try:
++                self.save_as_control_file(content)
++            except Exception:
++                content.filename = old_uri
++                self.tabs.tab_dict[tab_index_current].cfg.filename = old_uri
++                raise
+         elif isinstance(content, pfp_io.DataStructure):
+             # we are opening a netCDF file
+             file_uri = content.info["filepath"]
+             file_uri = QFileDialog.getSaveFileName(self, "Save as ...", file_uri)[0]
+             if len(str(file_uri)) == 0:
+                 return
++            old_uri = content.info["filepath"]
+             content.info["filepath"] = file_uri
+-            self.save_as_netcdf_file(content)
++            if not self.save_as_netcdf_file(content):
++                content.info["filepath"] = old_uri
+         else:
+             # unrecognised file type
+             msg = "File must be either a control file or a netCDF file"
+@@ -769,11 +784,12 @@
          # get the current tab index
          tab_index_current = self.tabs.tab_index_current
          # write the data structure to file
 -        pfp_io.NetCDFWrite(ds.info["filepath"], ds)
 +        if not pfp_io.NetCDFWrite(ds.info["filepath"], ds):
-+            return
++            return False
          # update the tab text
          tab_title = os.path.basename(str(ds.info["filepath"]))
          self.tabs.setTabText(tab_index_current, tab_title)
-@@ -936,6 +938,9 @@
-                 # file_save() saves the selected tab
-                 self.tabs.setCurrentIndex(currentIndex)
+-        return
++        return True
+ 
+     def edit_preferences(self):
+         logger.debug("Edit/Preferences goes here")
+@@ -919,23 +935,38 @@
+         # 20250629 PRI
+         # added to avoid "RuntimeError: wrapped C/C++ object of type ConsoleWindowLogHandler has been deleted"
+         # messages when close window event occurs.
+-        sys.exit()
++        if self.close_changed_tabs():
++            sys.exit()
++        event.ignore()
++
++    def close_changed_tabs(self):
++        """ Offer to save each changed tab, return False if the user cancels or a save fails."""
++        for n in range(self.tabs.count() - 1, 0, -1):
++            if "*" in self.tabs.tabText(n) and not self.closeTab(n):
++                return False
++        return True
+     def closeTab (self, currentIndex):
+-        """ Close the selected tab."""
++        """ Close the selected tab, return False if it stays open."""
+         # the tab close button ("x") shows on MacOS even though it is disabled
+         # here we trap user attempts to close the log window
+         if (currentIndex == 0):
+-            return
++            return False
+         # check to see if the tab contents have been saved
+         tab_text = str(self.tabs.tabText(currentIndex))
+         if "*" in tab_text:
+-            msg = "Save control file?"
++            # show the tab in question, file_save() also saves the selected tab
++            self.tabs.setCurrentIndex(currentIndex)
++            msg = "Save the changes to " + tab_text.replace("*", "") + "?"
+             reply = QMessageBox.question(self, 'Message', msg,
+-                                               QMessageBox.Yes, QMessageBox.No)
++                                         QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
++                                         QMessageBox.Yes)
++            if reply == QMessageBox.Cancel:
++                return False
+             if reply == QMessageBox.Yes:
+-                # file_save() saves the selected tab
+-                self.tabs.setCurrentIndex(currentIndex)
                  self.file_save()
-+                # the asterisk stays if the tab was not saved, so keep the tab
++                # the asterisk stays if the tab was not saved
 +                if "*" in self.tabs.tabText(currentIndex):
-+                    return
++                    return False
          # get the current tab from its index
          currentQWidget = self.tabs.widget(currentIndex)
          # delete the tab
+@@ -949,7 +980,7 @@
+                 self.tabs.tab_dict[n-1] = self.tabs.tab_dict.pop(n)
+         # decrement the tab index
+         self.tabs.tab_index_all = self.tabs.tab_index_all - 1
+-        return
++        return True
+     def update_tab_text(self):
+         """ Add an asterisk to the tab title text to indicate tab contents have changed."""
+         # add an asterisk to the tab text to indicate the tab contents have changed
 --- a/scripts/pfp_io.py
 +++ b/scripts/pfp_io.py
-@@ -7,6 +7,7 @@
+@@ -1,14 +1,18 @@
+ # Python modules
+ from collections import OrderedDict
++import contextlib
+ import copy
+ import csv
+ import datetime
++import errno
+ import logging
  import numbers
  import os
  import platform
 +import shutil
  import time
  import traceback
++import uuid
  # 3rd party modules
-@@ -3260,8 +3261,14 @@
-     file_name = os.path.split(nc_file_path)
-     msg = " Writing netCDF file " + file_name[1]
-     logger.info(msg)
-+    # replace an existing file only when the new one is complete
-+    final_path = os.path.realpath(nc_file_path)
-+    part_path = final_path + "." + str(os.getpid()) + ".part"
-+    nc_file = None
-     try:
--        nc_file = netCDF4.Dataset(nc_file_path, "w", format=nc_type)
-+        if os.path.exists(final_path) and not os.access(final_path, os.W_OK):
-+            raise PermissionError(final_path + " is read-only")
-+        nc_file = netCDF4.Dataset(part_path, "w", format=nc_type)
-         groups = list(vars(ds))
-         if "info" in groups:
-             groups.remove("info")
-@@ -3279,14 +3286,24 @@
-                 nc_group = nc_file.createGroup(group)
-                 nc_write_group(nc_group, ds, group)
-         nc_file.close()
+ from configobj import ConfigObj
+ import cftime
+@@ -3244,6 +3248,34 @@
+         ds = ds_update(ds)
+     return ds
+ 
++@contextlib.contextmanager
++def replace_file(file_path):
++    """ Give a temporary path to write to, and replace the file only after success."""
++    final_path = os.path.realpath(file_path)
++    part_path = final_path + "." + uuid.uuid4().hex + ".part"
++    if os.path.exists(final_path) and not os.access(final_path, os.W_OK):
++        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), final_path)
++    try:
++        yield part_path
 +        if os.path.exists(final_path):
 +            shutil.copymode(final_path, part_path)
 +        os.replace(part_path, final_path)
++    finally:
++        if os.path.exists(part_path):
++            os.remove(part_path)
++
++configobj_write = ConfigObj.write
++
++def write_control_file(self, outfile=None, section=None):
++    if outfile is not None or section is not None or self.filename is None:
++        return configobj_write(self, outfile, section)
++    with replace_file(self.filename) as part_path:
++        with open(part_path, "wb") as part_file:
++            configobj_write(self, part_file)
++
++# PyFluxPro calls cfg.write() in many places
++ConfigObj.write = write_control_file
++
+ def NetCDFWrite(nc_file_path, ds, nc_type='NETCDF4', outputlist=None, ndims=3):
+     """
+     Purpose:
+@@ -3261,32 +3293,29 @@
+     msg = " Writing netCDF file " + file_name[1]
+     logger.info(msg)
+     try:
+-        nc_file = netCDF4.Dataset(nc_file_path, "w", format=nc_type)
+-        groups = list(vars(ds))
+-        if "info" in groups:
+-            groups.remove("info")
+-        if len(groups) == 1:
+-            # write the global attributes to the netCDF file
+-            nc_write_globalattributes(nc_file, ds)
+-            nc_write_series(nc_file, ds, outputlist=None, ndims=3)
+-        elif len(groups) > 1:
+-            # write the global attributes to the netCDF file
+-            nc_write_globalattributes(nc_file, ds)
+-            for group in groups:
+-                dsg = getattr(ds, group)
+-                if len(dsg["Variables"]) == 0:
+-                    continue
+-                nc_group = nc_file.createGroup(group)
+-                nc_write_group(nc_group, ds, group)
+-        nc_file.close()
++        with replace_file(nc_file_path) as part_path:
++            with netCDF4.Dataset(part_path, "w", format=nc_type) as nc_file:
++                groups = list(vars(ds))
++                if "info" in groups:
++                    groups.remove("info")
++                # write the global attributes to the netCDF file
++                nc_write_globalattributes(nc_file, ds)
++                if len(groups) == 1:
++                    nc_write_series(nc_file, ds, outputlist=None, ndims=3)
++                elif len(groups) > 1:
++                    for group in groups:
++                        dsg = getattr(ds, group)
++                        if len(dsg["Variables"]) == 0:
++                            continue
++                        nc_group = nc_file.createGroup(group)
++                        nc_write_group(nc_group, ds, group)
      except Exception:
          msg = " Unable to write netCDF file " + file_name[1]
          logger.error(msg)
@@ -71,14 +241,6 @@
 -        nc_file.close()
 -        return
 -    return
-+        if nc_file is not None and nc_file.isopen():
-+            try:
-+                nc_file.close()
-+            except RuntimeError:
-+                # for example, the disk is full
-+                pass
-+        if os.path.exists(part_path):
-+            os.remove(part_path)
 +        return False
 +    return True
  
