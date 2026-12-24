@@ -225,7 +225,8 @@ tests:
     description: >-
       A batch runs in a worker thread, and drawing in a window from there can crash the
       program. Leave a plot open, run a faulty batch and a level 5 batch, and plot again.
-      Another control file is opened after each batch file.
+      Another control file is opened after each batch file, and the tab of the batch file is
+      closed before the worker starts.
     timeout: 300
     command: |
       set -euo pipefail
@@ -264,8 +265,17 @@ tests:
       log = PyFluxPro.QTextEdit()
       PyFluxPro.logger.consoleHandler.sigLog.connect(log.append)
       ui = PyFluxPro.pfp_main_ui("test", log)
+      run_batch = PyFluxPro.pfp_top_level.do_run_batch
+      tab_closed = threading.Event()
+
+      def run_batch_later(main_ui):
+          tab_closed.wait(60)
+          run_batch(main_ui)
+
+      PyFluxPro.pfp_top_level.do_run_batch = run_batch_later
 
       def run(name):
+          tab_closed.clear()
           ui.file_open(f"{sys.argv[1]}/{name}")
           batch_tab = ui.tabs.count() - 1
           ui.file_open(f"{sys.argv[1]}/L2.txt")
@@ -279,6 +289,8 @@ tests:
               ui.actionRunCurrent.trigger()
               assert "Wait until the batch run has finished" in log.toPlainText()
               ui.actionRunCurrent.setDisabled(True)
+          ui.tabs.tabCloseRequested.emit(batch_tab)
+          tab_closed.set()
           end = time.time() + 90
           while not ui.actionRunCurrent.isEnabled() and time.time() < end:
               app.processEvents()

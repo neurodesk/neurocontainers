@@ -20,7 +20,7 @@
          self.stop_flag = False
          # save the current tab index
          logger = logging.getLogger(name="pfp_log")
-@@ -810,8 +816,18 @@
+@@ -810,8 +816,20 @@
              # add stop to run menu
              self.menuRun.addAction(self.actionStopCurrent)
              self.actionStopCurrent.triggered.connect(self.stop_current)
@@ -31,6 +31,8 @@
 +            self.menuUtilities.setDisabled(True)
 +            plt.close("all")
 +            plt.switch_backend("agg")
++            # the worker must not read the tabs, the user can close or edit them
++            self.batch_cfg = cfg
              # get a worker thread
              worker = pfp_threading.Worker(pfp_top_level.do_run_batch, self)
 +            worker.signals.finished.connect(self.batch_finished)
@@ -39,7 +41,7 @@
              # start the worker
              self.threadpool.start(worker)
              # no threading
-@@ -879,6 +895,15 @@
+@@ -879,6 +897,15 @@
          else:
              logger.error("Level not implemented yet ...")
          return
@@ -55,6 +57,28 @@
      def stop_current(self):
          # put up a message box, continue or quit
          msg = "Do you want to quit processing?"
+--- a/scripts/pfp_batch.py
++++ b/scripts/pfp_batch.py
+@@ -637,8 +637,7 @@
+     return ok
+ def do_levels_batch(main_ui):
+     if main_ui.mode == "interactive":
+-        tab_index_running = main_ui.tabs.tab_index_running
+-        cf_batch = main_ui.tabs.tab_dict[tab_index_running].get_data_from_model()
++        cf_batch = main_ui.batch_cfg
+     elif main_ui.mode == "batch":
+         cf_batch = main_ui.cfg
+     else:
+@@ -752,8 +751,7 @@
+     Date: April 2022
+     """
+     if main_ui.mode == "interactive":
+-        tab_index_running = main_ui.tabs.tab_index_running
+-        cf_batch = main_ui.tabs.tab_dict[tab_index_running].get_data_from_model()
++        cf_batch = main_ui.batch_cfg
+     elif main_ui.mode == "batch":
+         cf_batch = main_ui.cfg
+     else:
 --- a/scripts/pfp_gui.py
 +++ b/scripts/pfp_gui.py
 @@ -247,6 +247,7 @@
@@ -77,21 +101,20 @@
              menuPlotTimeSeries.setTitle("Plot time series")
 --- a/scripts/pfp_top_level.py
 +++ b/scripts/pfp_top_level.py
-@@ -464,21 +464,20 @@
+@@ -464,21 +464,19 @@
      Date: September 2020
      """
      try:
 -        if self.file["level"] in ["batch", "batch_levels"]:
-+        # self.file is the file opened last, which can be another one
-+        cfg = self.tabs.tab_dict[self.tabs.tab_index_running].get_data_from_model()
-+        if cfg["level"] in ["batch", "batch_levels"]:
++        level = self.batch_cfg["level"]
++        if level in ["batch", "batch_levels"]:
              pfp_batch.do_levels_batch(self)
 -        elif self.file["level"] in ["batch_sites"]:
-+        elif cfg["level"] in ["batch_sites"]:
++        elif level in ["batch_sites"]:
              pfp_batch.do_sites_batch(self)
          else:
 -            msg = " Unrecognised batch type: " + str(self.file["level"])
-+            msg = " Unrecognised batch type: " + str(cfg["level"])
++            msg = " Unrecognised batch type: " + str(level)
              logger.error(msg)
      except Exception:
          msg = " Error running batch processing, see below for details ..."
