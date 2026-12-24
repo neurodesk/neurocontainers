@@ -35,6 +35,42 @@ tests:
       ls "$HOME"/pyfluxpro-work/logfiles/*.log
     expected_output_contains: "Finished batch processing"
 
+  - name: a failed batch run has a non-zero exit status
+    description: Each batch file has one fault, and the log must name it. An unknown level is only a warning.
+    timeout: 180
+    command: |
+      set -euo pipefail
+      cd ${output_dir}/example
+      export HOME="$(realpath ..)/home"
+      mkdir -p failing
+      sed '/\[Options\]/,/levels =/d' batch.txt > failing/no-options.txt
+      sed '/levels =/d' batch.txt > failing/no-levels.txt
+      sed 's/^level = batch/level = unknown/' batch.txt > failing/unknown-type.txt
+      sed 's/levels = .*/levels = L1/; s/L1\.txt/missing.txt/' batch.txt > failing/missing-level-file.txt
+      sed 's/levels = .*/levels = L5/; s/L5_[A-Z]*\.txt/broken.txt/' batch.txt > failing/failing-level.txt
+      sed "s/Example_L2.nc/missing.nc/" L5_MDS.txt > broken.txt
+      printf 'level = batch_sites\n[Sites]\n    [[a]]\n        1 = %s\n' "$PWD/missing.txt" > failing/missing-site-file.txt
+      sed 's/levels = .*/levels = nonsense/' batch.txt > failing/unknown-level.txt
+      check() {
+        local status=0
+        pyfluxpro batch "failing/$1.txt" > "failing/$1.log" 2>&1 || status=$?
+        [ "$status" -eq "$2" ] && grep -q -e "$3" "failing/$1.log" && return
+        echo "$1: exit status $status"
+        tail -20 "failing/$1.log"
+        return 1
+      }
+      checks=()
+      check no-options 1 "No \[Options\] section" & checks+=($!)
+      check no-levels 1 "No 'levels' entry" & checks+=($!)
+      check unknown-type 1 "Unrecognised batch type" & checks+=($!)
+      check missing-level-file 1 "missing.txt not found" & checks+=($!)
+      check failing-level 1 "Error occurred during L5" & checks+=($!)
+      check missing-site-file 1 "missing.txt does not exist" & checks+=($!)
+      check unknown-level 0 "Unrecognised level nonsense" & checks+=($!)
+      for number in "${checks[@]}"; do wait "$number"; done
+      echo "exit status ok"
+    expected_output_contains: "exit status ok"
+
   - name: level 2 removes spikes and MPT finds the u* threshold
     description: The input has 5000 W/m2 spikes, and CO2 flux falls off below u* = 0.2 m/s.
     command: |
