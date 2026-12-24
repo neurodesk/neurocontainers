@@ -41,7 +41,12 @@ tests:
         libs="$(ldd "$(command -v "$program")")"
         if printf '%s\n' "$libs" | grep 'not found'; then exit 1; fi
       done
-      test -s /opt/cloudcompare/share/licenses/GPL-SOURCE-NOTICE.txt
+      cd /opt/cloudcompare/share
+      for file in GPL-SOURCE-NOTICE GPL-3.0 CGAL nanoflann; do test -s licenses/$file.txt; done
+      tar -tzf src/cgal-nanoflann-headers.tar.gz > /tmp/headers.$$
+      grep -qx nanoflann.hpp /tmp/headers.$$
+      grep -qx CGAL/Delaunay_triangulation_2.h /tmp/headers.$$
+      rm /tmp/headers.$$
       grep -q 'GNU GENERAL PUBLIC LICENSE' /opt/cloudcompare/share/licenses/GPL-2.0.txt
       tar -tzf /opt/cloudcompare/share/src/CloudCompare-v${upstream_version}.tar.gz > /dev/null
       echo "libraries, license and source ok"
@@ -68,16 +73,18 @@ tests:
       echo "cloudcompare silent ply ok"
     expected_output_contains: "cloudcompare silent ply ok"
 
-  - name: both plugins load
-    description: CloudCompare skips a plugin with a missing library, so check each one in the folder it searches.
+  - name: the plugin for the core formats reads a mesh
+    description: Only this plugin reads OFF files, and CloudCompare skips a plugin that does not load. The next test needs the LAS plugin.
     command: |
       set -euo pipefail
-      for plugin in QCORE_IO QLAS_IO; do
-        libs="$(ldd "/usr/local/lib/cloudcompare/plugins/lib${plugin}_PLUGIN.so")"
-        if printf '%s\n' "$libs" | grep 'not found'; then exit 1; fi
-      done
-      echo "plugins ok"
-    expected_output_contains: "plugins ok"
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      cd "$tmpdir"
+      export HOME=/sys LIBGL_ALWAYS_SOFTWARE=1
+      printf 'OFF\n4 4 0\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n3 0 2 1\n3 0 1 3\n3 0 3 2\n3 1 2 3\n' > pyramid.off
+      xvfb-run -a CloudCompare -SILENT -NO_TIMESTAMP -O pyramid.off -M_EXPORT_FMT PLY -PLY_EXPORT_FMT ASCII -SAVE_MESHES FILE "$PWD/pyramid.ply" > cc.log 2>&1 || { cat cc.log; exit 1; }
+      grep "element" pyramid.ply
+    expected_output_contains: "element face 4"
 
   - name: LAS and LAZ files keep every point
     description: Write 1600 points with map coordinates as LAS and as LAZ, reopen both, compare every coordinate, and check that LAZ is compressed.
@@ -110,11 +117,11 @@ tests:
       trap 'rm -rf "$tmpdir"' EXIT
       cd "$tmpdir"
       export HOME=/sys LIBGL_ALWAYS_SOFTWARE=1
-      for z in 0 0.5; do
+      for z in 10 10.5; do
         awk -v z=$z 'BEGIN { for (i = 0; i < 20; i++) for (j = 0; j < 20; j++) print i, j, z }' > "z$z.asc"
       done
-      xvfb-run -a CloudCompare -SILENT -NO_TIMESTAMP -O z0.5.asc -O z0.asc -C_EXPORT_FMT ASC -PREC 3 -c2c_dist > cc.log 2>&1 || { cat cc.log; exit 1; }
+      xvfb-run -a CloudCompare -SILENT -NO_TIMESTAMP -O z10.5.asc -O z10.asc -C_EXPORT_FMT ASC -PREC 3 -c2c_dist > cc.log 2>&1 || { cat cc.log; exit 1; }
       result="$(ls *C2C*.asc)"
-      awk '$NF != 0.5 { bad = 1 } END { if (bad || NR != 400) exit 1 }' "$result" || { head "$result"; exit 1; }
+      awk 'NF < 4 || $NF != 0.5 { bad = 1 } END { if (bad || NR != 400) exit 1 }' "$result" || { head "$result"; exit 1; }
       echo "cloud distance ok"
     expected_output_contains: "cloud distance ok"

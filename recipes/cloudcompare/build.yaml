@@ -10,6 +10,9 @@ copyright:
   - license: GPL-2.0-or-later
     name: CloudCompare license
     url: https://github.com/CloudCompare/CloudCompare/blob/v{{ context.upstream_version }}/license.txt
+  - license: GPL-3.0-or-later
+    name: CGAL license (headers compiled into CloudCompare)
+    url: https://www.cgal.org/license.html
 
 architectures:
   - x86_64
@@ -78,9 +81,14 @@ build:
           -DPLUGIN_IO_QLAS=ON
         - cmake --build /tmp/build
         - cmake --install /tmp/build --strip
-        # The GPL requires the source of the installed program.
+        # The GPL requires the source of the installed programs. They contain code from the
+        # headers of CGAL (GPL-3.0-or-later) and nanoflann.
         - install -D -m 0644 {{ get_file("cloudcompare_source") }} /opt/cloudcompare/share/src/CloudCompare-v{{ context.upstream_version }}.tar.gz
+        - tar -czf /opt/cloudcompare/share/src/cgal-nanoflann-headers.tar.gz -C /usr/include CGAL nanoflann.hpp
         - install -D -m 0644 /usr/share/common-licenses/GPL-2 /opt/cloudcompare/share/licenses/GPL-2.0.txt
+        - install -m 0644 /usr/share/common-licenses/GPL-3 /opt/cloudcompare/share/licenses/GPL-3.0.txt
+        - install -m 0644 /usr/share/doc/libcgal-dev/copyright /opt/cloudcompare/share/licenses/CGAL.txt
+        - install -m 0644 /usr/share/doc/libnanoflann-dev/copyright /opt/cloudcompare/share/licenses/nanoflann.txt
         - install -m 0644 {{ get_file("gpl_source_notice") }} /opt/cloudcompare/share/licenses/GPL-SOURCE-NOTICE.txt
         - apt-get purge -y --auto-remove $build_packages
         - rm -rf /tmp/cloudcompare /tmp/build /var/lib/apt/lists/*
@@ -100,7 +108,16 @@ files:
       It is also available from:
         https://github.com/CloudCompare/CloudCompare/releases/tag/v{{ context.upstream_version }}
 
-      The license is in /opt/cloudcompare/share/licenses/GPL-2.0.txt.
+      CloudCompare has the license GPL-2.0-or-later. The programs also contain code from the
+      headers of CGAL (GPL-3.0-or-later) and nanoflann (BSD), so the GPL-3.0 applies to the
+      programs in this image. The headers, from Ubuntu's packages libcgal-dev and
+      libnanoflann-dev, are in this image:
+        /opt/cloudcompare/share/src/cgal-nanoflann-headers.tar.gz
+      The license texts are in /opt/cloudcompare/share/licenses/.
+
+      The other libraries, such as Qt and GDAL, are unchanged Ubuntu packages. Their licenses
+      are in /usr/share/doc/<package>/copyright, and their source is available from
+      https://launchpad.net/ubuntu or with "apt-get source <package>".
 
 deploy:
   bins:
