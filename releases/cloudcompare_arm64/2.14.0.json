@@ -1,0 +1,23 @@
+{
+  "apps": {
+    "cloudcompare_arm64 2.14.0": {
+      "version": "20261224",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "CloudCompare-cloudcompare_arm64 2.14.0": {
+      "version": "20261224",
+      "exec": "CloudCompare",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "visualization",
+    "image registration",
+    "shape analysis",
+    "body"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "cloudcompare"
+}
