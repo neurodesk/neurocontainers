@@ -186,15 +186,21 @@ tests:
       stop() { unshare --user --map-current-user nodeodm --stop; }
       cp home/nodeodm/.server.pid server.pid
       read -r _ start_id < server.pid
-      # Another process with the recycled number must survive, also when it has the
-      # ID of the server or a malformed ID in its command line.
-      for id in "$start_id" "${start_id%-*}-abc"; do
-        python3 -c 'import time; time.sleep(300)' "$id" &
-        other=$!
-        echo "$other $id" > home/nodeodm/.server.pid
+      refuses() {
+        echo "$1 $2" > home/nodeodm/.server.pid
         if stop < /dev/null; then exit 1; fi
-        kill $other || { echo "stopped a wrong process"; exit 1; }
-      done
+        kill $1 || { echo "stopped a wrong process"; exit 1; }
+      }
+      # Another program with the recycled number must survive, even with the ID of the server.
+      python3 -c 'import time; time.sleep(300)' "$start_id" &
+      refuses $! "$start_id"
+      # So must a process with the command line of a server and a malformed ID. It waits at the pipe.
+      bad_id="${start_id%-*}-abc"
+      mkfifo "$bad_id"
+      (exec -a node cat /var/www/index.js "$bad_id" > /dev/null) &
+      other=$!
+      until tr '\0' ' ' < /proc/$other/cmdline | grep -qx "node /var/www/index.js $bad_id "; do sleep 0.1; done
+      refuses $other "$bad_id"
       cp server.pid home/nodeodm/.server.pid
       stop
       for _ in $(seq 1 30); do kill -0 $pid 2>/dev/null || exit 0; sleep 1; done

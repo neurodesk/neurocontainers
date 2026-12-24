@@ -188,8 +188,9 @@ start_id="$folder-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 setsid node /var/www/index.js "$start_id" --config .config.json --port "$port" ${options[@]+"${options[@]}"} &
 server=$!
 echo "$server $start_id" > .server.pid
-# Only processes that still run: the number of an ended one can belong to another process.
-trap 'kill $(jobs -pr) 2>/dev/null || true; wait || true' EXIT
+# Job 1 is the server and job 2 the browser. With job numbers, Bash signals only processes
+# that it has not reaped, so never another process that got the number of an ended one.
+trap 'kill %1 %2 2>/dev/null || true; wait || true' EXIT
 # Apptainer can deliver a signal twice, and the second one would cut the clean-up short.
 trap 'trap "" INT TERM HUP; exit 130' INT
 trap 'trap "" INT TERM HUP; exit 143' TERM HUP
