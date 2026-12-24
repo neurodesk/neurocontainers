@@ -254,13 +254,19 @@ tests:
           ui.actionRunCurrent.trigger()
           if name == "window-L5.txt":
               assert not ui.menuPlot.isEnabled(), "another plot can disturb the batch"
+              assert not ui.menuUtilities.isEnabled(), "a utility can enable Run"
+              ui.actionRunCurrent.setEnabled(True)
+              ui.tabs.setCurrentIndex(ui.tabs.count() - 1)
+              ui.actionRunCurrent.trigger()
+              assert "Wait until the batch run has finished" in log.toPlainText()
+              ui.actionRunCurrent.setDisabled(True)
           end = time.time() + 90
           while not ui.actionRunCurrent.isEnabled() and time.time() < end:
               app.processEvents()
               time.sleep(0.01)
           app.processEvents()
           assert ui.actionRunCurrent.isEnabled(), f"{name}: Run stays disabled"
-          assert ui.menuPlot.isEnabled(), f"{name}: Plot stays disabled"
+          assert ui.menuPlot.isEnabled() and ui.menuUtilities.isEnabled(), f"{name}: menus stay disabled"
 
       pyplot.figure(1)
       run("window-no-options.txt")

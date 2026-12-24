@@ -8,16 +8,53 @@
  from PyQt5.QtGui import *
  from PyQt5.QtWidgets import *
  from PyQt5.QtCore import *
-@@ -810,6 +811,9 @@
+@@ -788,6 +789,11 @@
+         tb.clear()
+ 
+     def run_current(self):
++        # the Plot menu is disabled during a batch run
++        if not self.menuPlot.isEnabled():
++            logger = logging.getLogger(name=log_file_base)
++            logger.warning(" Wait until the batch run has finished ...")
++            return
+         self.stop_flag = False
+         # save the current tab index
+         logger = logging.getLogger(name="pfp_log")
+@@ -810,8 +816,18 @@
              # add stop to run menu
              self.menuRun.addAction(self.actionStopCurrent)
              self.actionStopCurrent.triggered.connect(self.stop_current)
-+            # the batch would draw in open plot windows, and new plots would change its plots
++            # The worker thread must not draw in a window, that can crash the program, so
++            # draw without windows until it has finished. This applies to the whole program:
++            # other plots would be invisible and would change the plots of the batch.
 +            self.menuPlot.setDisabled(True)
++            self.menuUtilities.setDisabled(True)
 +            plt.close("all")
++            plt.switch_backend("agg")
              # get a worker thread
              worker = pfp_threading.Worker(pfp_top_level.do_run_batch, self)
++            worker.signals.finished.connect(self.batch_finished)
++            # keep the signals until they have arrived
++            self.batch_signals = worker.signals
              # start the worker
+             self.threadpool.start(worker)
+             # no threading
+@@ -879,6 +895,15 @@
+         else:
+             logger.error("Level not implemented yet ...")
+         return
++    def batch_finished(self):
++        plt.close("all")
++        plt.switch_backend("QT5Agg")
++        self.actionStopCurrent.disconnect()
++        self.menuRun.removeAction(self.actionStopCurrent)
++        self.menuPlot.setDisabled(False)
++        self.menuUtilities.setDisabled(False)
++        self.actionRunCurrent.setDisabled(False)
++        return
+     def stop_current(self):
+         # put up a message box, continue or quit
+         msg = "Do you want to quit processing?"
 --- a/scripts/pfp_gui.py
 +++ b/scripts/pfp_gui.py
 @@ -247,6 +247,7 @@
@@ -40,47 +77,13 @@
              menuPlotTimeSeries.setTitle("Plot time series")
 --- a/scripts/pfp_top_level.py
 +++ b/scripts/pfp_top_level.py
-@@ -5,6 +5,7 @@
- # 3rd party modules
- import netCDF4
- import matplotlib
-+import matplotlib.pyplot as plt
- from PyQt5 import QtWidgets
- # PFP modules
- from scripts import pfp_batch
-@@ -463,7 +464,10 @@
-     Author: PRI
-     Date: September 2020
-     """
-+    # this runs in a worker thread, where drawing in a window can crash the program
-+    backend = plt.get_backend()
-     try:
-+        plt.switch_backend("agg")
-         if self.file["level"] in ["batch", "batch_levels"]:
-             pfp_batch.do_levels_batch(self)
-         elif self.file["level"] in ["batch_sites"]:
-@@ -471,14 +475,21 @@
-         else:
-             msg = " Unrecognised batch type: " + str(self.file["level"])
-             logger.error(msg)
-+    except SystemExit:
-+        # do_levels_batch has logged the reason
-+        pass
-     except Exception:
-         msg = " Error running batch processing, see below for details ..."
+@@ -476,9 +476,6 @@
          logger.error(msg)
          error_message = traceback.format_exc()
          logger.error(error_message)
 -    self.actionStopCurrent.disconnect()
 -    self.menuRun.removeAction(self.actionStopCurrent)
 -    self.actionRunCurrent.setDisabled(False)
-+    finally:
-+        plt.close("all")
-+        plt.switch_backend(backend)
-+        self.menuPlot.setDisabled(False)
-+        self.actionStopCurrent.disconnect()
-+        self.menuRun.removeAction(self.actionStopCurrent)
-+        self.actionRunCurrent.setDisabled(False)
      return
  def do_run_l1(cfg):
      """
