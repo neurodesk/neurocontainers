@@ -12,6 +12,9 @@ Instead, report vulnerabilities privately via GitHub's Private Vulnerability Rep
 
 - https://github.com/neurodesk/neurocontainers/security/advisories/new
 
+You can also report by email to [mail.neurodesk@gmail.com](mailto:mail.neurodesk@gmail.com) or
+[scigetorg@gmail.com](mailto:scigetorg@gmail.com).
+
 Please include:
 - A clear description of the vulnerability and affected component(s) or recipe(s)
 - Reproduction steps or proof-of-concept
