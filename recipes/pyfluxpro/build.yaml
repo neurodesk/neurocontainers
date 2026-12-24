@@ -183,7 +183,7 @@ readme: |-
   batch run finds that a step failed. PyFluxPro reports some problems only in the
   log and goes on, so also check the log for errors and warnings. For example, it
   skips an unknown name in `levels` with a warning.
-  After a failed step, the next steps still run and can use an older output file.
+  After a failed step, later steps may still run and use an older output file.
 
   ### Try it on synthetic data
   `pyfluxpro-example` writes one year of synthetic half-hourly tower data and
