@@ -66,7 +66,7 @@
          msg = "Finished ONEFlux output with " + cf_file_name[1]
          logger.info(msg)
          logger.info("")
-@@ -648,11 +654,11 @@
+@@ -648,13 +654,14 @@
          else:
              msg = "No 'levels' entry found in [Options] section"
              logger.error(msg)
@@ -79,7 +79,28 @@
 +        sys.exit(1)
      processing_levels = ["l1", "l2", "l3",
                           "nc2csv_oneflux",
++                         "reddyproc", "nc2csv_reddyproc", "nc2tsv_reddyproc",
                           "concatenate", "climatology",
+                          "cpd_barr", "cpd_mchugh", "cpd_mcnew", "mpt",
+                          "l4", "l5", "l6"]
+@@ -687,7 +694,7 @@
+             # convert netCDF files to ONEFlux CSV files
+             if not do_oneflux_batch(main_ui, cf_batch["Levels"][level]):
+                 continue
+-        elif level.lower() == "reddyproc":
++        elif level.lower() in ["reddyproc", "nc2csv_reddyproc", "nc2tsv_reddyproc"]:
+             # convert netCDF files to REddyProc CSV files
+             if not do_reddyproc_batch(main_ui, cf_batch["Levels"][level]):
+                 continue
+@@ -799,7 +806,7 @@
+                 # convert netCDF files to ONEFlux CSV files
+                 if not do_oneflux_batch(main_ui, cf_level):
+                     break
+-            elif level.lower() == "reddyproc":
++            elif level.lower() in ["reddyproc", "nc2csv_reddyproc", "nc2tsv_reddyproc"]:
+                 # convert netCDF files to REddyProc CSV files
+                 if not do_reddyproc_batch(main_ui, cf_level):
+                     break
 --- a/scripts/pfp_cpd_mcnew.py
 +++ b/scripts/pfp_cpd_mcnew.py
 @@ -305,6 +305,9 @@
