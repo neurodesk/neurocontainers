@@ -183,18 +183,16 @@ tests:
       grep 'already running: http://127.0.0.1:3927/' again.log
 
       # A second container can have a user namespace of its own.
-      own=()
-      if unshare --user --map-current-user true; then own=(unshare --user --map-current-user); fi
-      echo "stopping from ${own[*]:-the same user namespace}"
+      stop() { unshare --user --map-current-user nodeodm --stop; }
       # A process with a recycled number must survive.
       cp home/nodeodm/.server.pid server.pid
       sleep 300 &
       other=$!
       sed "s/^[0-9]*/$other/" server.pid > home/nodeodm/.server.pid
-      if "${own[@]}" nodeodm --stop < /dev/null; then exit 1; fi
+      if stop < /dev/null; then exit 1; fi
       kill $other || { echo "stopped a wrong process"; exit 1; }
       cp server.pid home/nodeodm/.server.pid
-      "${own[@]}" nodeodm --stop
+      stop
       for _ in $(seq 1 30); do kill -0 $pid 2>/dev/null || exit 0; sleep 1; done
       echo "the launcher did not end"
       exit 1
