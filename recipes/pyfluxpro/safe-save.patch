@@ -142,21 +142,54 @@
          # add an asterisk to the tab text to indicate the tab contents have changed
 --- a/scripts/pfp_gui.py
 +++ b/scripts/pfp_gui.py
-@@ -526,6 +526,14 @@
-                 idx = self.view.selectedIndexes()
-                 new_label = idx[0].data()
-                 old_label = self.double_click_selected_text
-+                if new_label == old_label:
-+                    return
-+                if new_label in labels:
-+                    # do not replace the data of the other variable
-+                    msg = " Variable " + new_label + " exists, " + old_label + " was not renamed"
-+                    logger.error(msg)
-+                    item.setText(old_label)
-+                    return
-                 self.ds.root["Variables"][new_label] = self.ds.root["Variables"].pop(old_label)
-             else:
-                 # renaming attributes or changing their value is handled when the data is
+@@ -496,6 +496,7 @@
+                 var = pfp_utils.GetVariable(self.ds, label, group=group)
+                 long_name = QtGui.QStandardItem(var["Attr"]["long_name"])
+                 variable_section = QtGui.QStandardItem(label)
++                variable_section.setData(label, QtCore.Qt.UserRole)
+                 # some variable names are not editable
+                 if label in ["DateTime", "time"]:
+                     variable_section.setEditable(False)
+@@ -517,20 +518,25 @@
+           Rename a global or a variable attribute
+           Change the value of a global or variable attribute
+         """
+-        # get a list of variables in the data structure
+-        labels = list(self.ds.root["Variables"].keys())
+-        # check to see if the selected text before the change was a variable name
+-        if hasattr(self, "double_click_selected_text"):
+-            if self.double_click_selected_text in labels:
+-                # if it was, rename the variable in the data structure
+-                idx = self.view.selectedIndexes()
+-                new_label = idx[0].data()
+-                old_label = self.double_click_selected_text
+-                self.ds.root["Variables"][new_label] = self.ds.root["Variables"].pop(old_label)
+-            else:
+-                # renaming attributes or changing their value is handled when the data is
+-                # read back from the model by self.get_data_from_model()
+-                pass
++        # the item of a variable holds the label of its data
++        old_label = item.data(QtCore.Qt.UserRole)
++        if old_label is not None:
++            new_label = item.text()
++            group = item.parent().text()
++            group = "root" if group == "Variables" else group
++            variables = getattr(self.ds, group)["Variables"]
++            if new_label == old_label:
++                return
++            if new_label in variables:
++                # do not replace the data of the other variable
++                msg = " Variable " + new_label + " exists, " + old_label + " was not renamed"
++                logger.error(msg)
++                item.setText(old_label)
++                return
++            # renaming attributes or changing their value is handled when the data is
++            # read back from the model by self.get_data_from_model()
++            variables[new_label] = variables.pop(old_label)
++            item.setData(new_label, QtCore.Qt.UserRole)
+         # add an asterisk to the tab text to indicate the tab contents have changed
+         self.update_tab_text()
+         return
 --- a/scripts/pfp_io.py
 +++ b/scripts/pfp_io.py
 @@ -1,14 +1,18 @@
@@ -197,21 +230,63 @@
          ncname = cf["Variables"][label]["name"]
          if ncname not in list(ds.root["Variables"].keys()):
              msg = "Series " + ncname + " not in netCDF file, skipping ..."
-@@ -1218,6 +1219,13 @@
+@@ -1218,28 +1219,33 @@
          if label == "Ustar":
              if data[label]["Attr"]["units"]=="m/s":
                  data[label]["Attr"]["units"] = "ms-1"
+-    # write the variable names to the csv file
+-    row_list = ['Year','DoY','Hour']
+-    for item in labels:
+-        row_list.append(item)
+-    writer.writerow(row_list)
+-    # write the units line to the csv file
+-    units_list = ["-","-","-"]
+-    for item in labels:
+-        units_list.append(data[item]["Attr"]["units"])
+-    writer.writerow(units_list)
+-    # now write the data
+-    for i in range(len(Year)):
+-        data_list = ['%d'%(Year[i]),'%d'%(int(Ddd[i])),'%.1f'%(Hhh[i])]
+-        for series in labels:
+-            strfmt = data[series]["fmt"]
+-            if "d" in strfmt:
+-                data_list.append(strfmt.format(int(round(data[series]["Data"][i]))))
+-            else:
+-                data_list.append(strfmt.format(data[series]["Data"][i]))
+-        writer.writerow(data_list)
+-    # close the csv file
+-    csvfile.close()
 +    if len(labels) == 0:
 +        msg = " REddyProc output: no variables to write, returning ..."
 +        logger.error(msg)
 +        return 0
-+    # open the csv file
-+    csvfile = open(csvFileName,'w', newline='', encoding='utf-8')
-+    writer = csv.writer(csvfile,dialect='excel-tab')
-     # write the variable names to the csv file
-     row_list = ['Year','DoY','Hour']
-     for item in labels:
-@@ -3244,6 +3252,34 @@
++    with (replace_file(csvFileName) as part_path,
++          open(part_path, 'w', newline='', encoding='utf-8') as csvfile):
++        writer = csv.writer(csvfile,dialect='excel-tab')
++        # write the variable names to the csv file
++        row_list = ['Year','DoY','Hour']
++        for item in labels:
++            row_list.append(item)
++        writer.writerow(row_list)
++        # write the units line to the csv file
++        units_list = ["-","-","-"]
++        for item in labels:
++            units_list.append(data[item]["Attr"]["units"])
++        writer.writerow(units_list)
++        # now write the data
++        for i in range(len(Year)):
++            data_list = ['%d'%(Year[i]),'%d'%(int(Ddd[i])),'%.1f'%(Hhh[i])]
++            for series in labels:
++                strfmt = data[series]["fmt"]
++                if "d" in strfmt:
++                    data_list.append(strfmt.format(int(round(data[series]["Data"][i]))))
++                else:
++                    data_list.append(strfmt.format(data[series]["Data"][i]))
++            writer.writerow(data_list)
+     return 1
+ 
+ def smap_datetodatadictionary(ds, data_dict, nperday, ndays, si, ei):
+@@ -3244,6 +3250,34 @@
          ds = ds_update(ds)
      return ds
  
@@ -246,7 +321,7 @@
  def NetCDFWrite(nc_file_path, ds, nc_type='NETCDF4', outputlist=None, ndims=3):
      """
      Purpose:
-@@ -3261,32 +3297,29 @@
+@@ -3261,32 +3295,29 @@
      msg = " Writing netCDF file " + file_name[1]
      logger.info(msg)
      try:

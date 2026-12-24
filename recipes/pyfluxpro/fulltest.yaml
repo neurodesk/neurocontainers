@@ -70,7 +70,9 @@ tests:
       sed 's/= Fh/= Fco2/; s/reddyproc.tsv/export.tsv/; s/^\[Variables\]/&\n    [[LE]]\n        name = missing\n        format = 0.00/' reddyproc.txt > export.txt
       sed 's/= Fh/= TYPO/' reddyproc.txt > reddyproc-typo.txt
       sed 's/reddyproc.txt/reddyproc-typo.txt/' failing/reddyproc-units.txt > failing/reddyproc-typo.txt
-      echo "older export" > reddyproc.tsv
+      sed 's/export.tsv/full-disk.tsv/' export.txt > full-disk.txt
+      sed 's/reddyproc.txt/full-disk.txt/' failing/reddyproc-units.txt > failing/full-disk.txt
+      echo "older export" | tee reddyproc.tsv > full-disk.tsv
       check() {
         local status=0
         pyfluxpro batch "failing/$1.txt" > "failing/$1.log" 2>&1 || status=$?
@@ -92,12 +94,13 @@ tests:
       check export 1 "missing.nc not found" & checks+=($!)
       check reddyproc-units 1 "Error occurred during REddyProc" & checks+=($!)
       check reddyproc-typo 1 "no variables to write" & checks+=($!)
+      (ulimit -f 64; check full-disk 1 "File too large") & checks+=($!)
       check missing-site-file 1 "missing.txt does not exist" & checks+=($!)
       check good-export 0 "Finished REddyProc output" & checks+=($!)
       check unknown-level 0 "Unrecognised level nonsense" & checks+=($!)
       for number in "${checks[@]}"; do wait "$number"; done
       [ "$(wc -l < export.tsv)" -gt 17000 ]
-      [ "$(cat reddyproc.tsv)" = "older export" ]
+      [ "$(cat reddyproc.tsv full-disk.tsv | uniq)" = "older export" ]
       echo "exit status ok"
     expected_output_contains: "exit status ok"
 
@@ -353,6 +356,9 @@ tests:
 
       sys.path.insert(0, "/opt/pyfluxpro/app")
       import PyFluxPro
+      from PyQt5.QtCore import Qt
+      from PyQt5.QtTest import QTest
+      from PyQt5.QtWidgets import QLineEdit
 
       app = PyFluxPro.QApplication([])
       log = PyFluxPro.QTextEdit()
@@ -395,12 +401,23 @@ tests:
       group = next(tab.model.item(n) for n in range(tab.model.rowCount())
                    if tab.model.item(n).text() == "Variables")
       item = next(group.child(n) for n in range(group.rowCount()) if group.child(n).text() == "Fh")
-      tab.view.setCurrentIndex(item.index())
-      tab.double_click_selected_text = "Fh"
-      item.setText("Fe")
+
+      def rename(name):
+          tab.view.setCurrentIndex(item.index())
+          QTest.keyClick(tab.view, Qt.Key_F2)
+          editor = tab.view.findChildren(QLineEdit)[-1]
+          editor.selectAll()
+          QTest.keyClicks(editor, name)
+          QTest.keyClick(editor, Qt.Key_Return)
+          app.processEvents()
+
+      ui.show()
+      ui.tabs.setCurrentIndex(1)
+      rename("Fe")
       assert item.text() == "Fh" and "Fh" in root, "the variable was renamed"
       assert (root["Fe"]["Data"] == latent).all(), "the data of the other variable changed"
-      item.setText("Fh_new")
+      assert "Fe exists, Fh was not renamed" in log.toPlainText()
+      rename("Fh_new")
       assert "Fh_new" in root and "Fh" not in root
       answer = Box.No
       assert close_tab()
