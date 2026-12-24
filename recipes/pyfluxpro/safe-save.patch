@@ -84,14 +84,15 @@
  
      def edit_preferences(self):
          logger.debug("Edit/Preferences goes here")
-@@ -919,23 +935,38 @@
+@@ -919,23 +935,39 @@
          # 20250629 PRI
          # added to avoid "RuntimeError: wrapped C/C++ object of type ConsoleWindowLogHandler has been deleted"
          # messages when close window event occurs.
 -        sys.exit()
++        # stay open if saving raises an exception
++        event.ignore()
 +        if self.close_changed_tabs():
 +            sys.exit()
-+        event.ignore()
 +
 +    def close_changed_tabs(self):
 +        """ Offer to save each changed tab, return False if the user cancels or a save fails."""
@@ -130,7 +131,7 @@
          # get the current tab from its index
          currentQWidget = self.tabs.widget(currentIndex)
          # delete the tab
-@@ -949,7 +980,7 @@
+@@ -949,7 +981,7 @@
                  self.tabs.tab_dict[n-1] = self.tabs.tab_dict.pop(n)
          # decrement the tab index
          self.tabs.tab_index_all = self.tabs.tab_index_all - 1
@@ -139,6 +140,23 @@
      def update_tab_text(self):
          """ Add an asterisk to the tab title text to indicate tab contents have changed."""
          # add an asterisk to the tab text to indicate the tab contents have changed
+--- a/scripts/pfp_gui.py
++++ b/scripts/pfp_gui.py
+@@ -526,6 +526,14 @@
+                 idx = self.view.selectedIndexes()
+                 new_label = idx[0].data()
+                 old_label = self.double_click_selected_text
++                if new_label == old_label:
++                    return
++                if new_label in labels:
++                    # do not replace the data of the other variable
++                    msg = " Variable " + new_label + " exists, " + old_label + " was not renamed"
++                    logger.error(msg)
++                    item.setText(old_label)
++                    return
+                 self.ds.root["Variables"][new_label] = self.ds.root["Variables"].pop(old_label)
+             else:
+                 # renaming attributes or changing their value is handled when the data is
 --- a/scripts/pfp_io.py
 +++ b/scripts/pfp_io.py
 @@ -1,14 +1,18 @@
@@ -160,7 +178,40 @@
  # 3rd party modules
  from configobj import ConfigObj
  import cftime
-@@ -3244,6 +3248,34 @@
+@@ -1153,9 +1157,6 @@
+     file_name = os.path.split(csvFileName)
+     if not os.path.exists(file_name[0]):
+         os.makedirs(file_name[0])
+-    # open the csv file
+-    csvfile = open(csvFileName,'w', newline='', encoding='utf-8')
+-    writer = csv.writer(csvfile,dialect='excel-tab')
+     # read the netCDF file
+     ds = NetCDFRead(ncFileName)
+     if ds.info["returncodes"]["value"] != 0: return
+@@ -1175,7 +1176,7 @@
+     # get the data
+     data = OrderedDict()
+     labels = list(cf["Variables"].keys())
+-    for label in labels:
++    for label in list(labels):
+         ncname = cf["Variables"][label]["name"]
+         if ncname not in list(ds.root["Variables"].keys()):
+             msg = "Series " + ncname + " not in netCDF file, skipping ..."
+@@ -1218,6 +1219,13 @@
+         if label == "Ustar":
+             if data[label]["Attr"]["units"]=="m/s":
+                 data[label]["Attr"]["units"] = "ms-1"
++    if len(labels) == 0:
++        msg = " REddyProc output: no variables to write, returning ..."
++        logger.error(msg)
++        return 0
++    # open the csv file
++    csvfile = open(csvFileName,'w', newline='', encoding='utf-8')
++    writer = csv.writer(csvfile,dialect='excel-tab')
+     # write the variable names to the csv file
+     row_list = ['Year','DoY','Hour']
+     for item in labels:
+@@ -3244,6 +3252,34 @@
          ds = ds_update(ds)
      return ds
  
@@ -195,7 +246,7 @@
  def NetCDFWrite(nc_file_path, ds, nc_type='NETCDF4', outputlist=None, ndims=3):
      """
      Purpose:
-@@ -3261,32 +3293,29 @@
+@@ -3261,32 +3297,29 @@
      msg = " Writing netCDF file " + file_name[1]
      logger.info(msg)
      try:

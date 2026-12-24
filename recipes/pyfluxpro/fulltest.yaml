@@ -67,7 +67,10 @@ tests:
       printf 'level = batch_sites\n[Sites]\n    [[a]]\n        1 = %s\n' "$PWD/missing.txt" > failing/missing-site-file.txt
       sed 's/levels = .*/levels = nonsense/' batch.txt > failing/unknown-level.txt
       sed 's/levels = .*/levels = nc2tsv_reddyproc/; s/\[\[mpt\]\]/[[nc2tsv_reddyproc]]/; s/MPT\.txt/export.txt/' batch.txt > failing/good-export.txt
-      sed 's/= Fh/= Fco2/; s/reddyproc.tsv/export.tsv/' reddyproc.txt > export.txt
+      sed 's/= Fh/= Fco2/; s/reddyproc.tsv/export.tsv/; s/^\[Variables\]/&\n    [[LE]]\n        name = missing\n        format = 0.00/' reddyproc.txt > export.txt
+      sed 's/= Fh/= TYPO/' reddyproc.txt > reddyproc-typo.txt
+      sed 's/reddyproc.txt/reddyproc-typo.txt/' failing/reddyproc-units.txt > failing/reddyproc-typo.txt
+      echo "older export" > reddyproc.tsv
       check() {
         local status=0
         pyfluxpro batch "failing/$1.txt" > "failing/$1.log" 2>&1 || status=$?
@@ -88,11 +91,13 @@ tests:
       check mcnew-no-nights 1 "insufficient data in all years" & checks+=($!)
       check export 1 "missing.nc not found" & checks+=($!)
       check reddyproc-units 1 "Error occurred during REddyProc" & checks+=($!)
+      check reddyproc-typo 1 "no variables to write" & checks+=($!)
       check missing-site-file 1 "missing.txt does not exist" & checks+=($!)
       check good-export 0 "Finished REddyProc output" & checks+=($!)
       check unknown-level 0 "Unrecognised level nonsense" & checks+=($!)
       for number in "${checks[@]}"; do wait "$number"; done
       [ "$(wc -l < export.tsv)" -gt 17000 ]
+      [ "$(cat reddyproc.tsv)" = "older export" ]
       echo "exit status ok"
     expected_output_contains: "exit status ok"
 
@@ -382,6 +387,25 @@ tests:
           ui.tabs.tabCloseRequested.emit(1)
           return ui.tabs.count() == 1
 
+      # A new variable name that another variable has.
+      open_changed("data.nc")
+      tab = ui.tabs.tab_dict[1]
+      root = tab.ds.root["Variables"]
+      latent = root["Fe"]["Data"].copy()
+      group = next(tab.model.item(n) for n in range(tab.model.rowCount())
+                   if tab.model.item(n).text() == "Variables")
+      item = next(group.child(n) for n in range(group.rowCount()) if group.child(n).text() == "Fh")
+      tab.view.setCurrentIndex(item.index())
+      tab.double_click_selected_text = "Fh"
+      item.setText("Fe")
+      assert item.text() == "Fh" and "Fh" in root, "the variable was renamed"
+      assert (root["Fe"]["Data"] == latent).all(), "the data of the other variable changed"
+      item.setText("Fh_new")
+      assert "Fh_new" in root and "Fh" not in root
+      answer = Box.No
+      assert close_tab()
+      answer = Box.Yes
+
       # A data file that cannot be written.
       data = read("data.nc")
       open_changed("data.nc")
@@ -417,6 +441,11 @@ tests:
               save()
           except OSError:
               failed += 1
+      errors = []
+      sys.excepthook = lambda *error: errors.append(error)
+      assert not ui.close(), "the program closed after a failed save"
+      assert errors[0][0] is OSError, errors
+      sys.excepthook = sys.__excepthook__
       resource.setrlimit(resource.RLIMIT_FSIZE, limits)
       PyFluxPro.logger.disabled = False
       assert failed == 2, "the control file was written"
