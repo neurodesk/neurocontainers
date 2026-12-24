@@ -111,14 +111,16 @@ done
 mkdir -p "$data_dir"/{data,tmp,logs} || die "cannot write to $data_dir"
 cd "$data_dir"
 exec 9>> .lock
+# Identifies the data folder. A copy of it has another number.
+folder="$(stat -c %d-%i .)"
 
 if [ "$stop" = yes ]; then
   if flock -n 9; then echo "No NodeODM server is running in $PWD"; exit 0; fi
-  # The process number can belong to another process by now, but the random ID
+  # The process number can belong to another process by now, but the start ID
   # cannot. Without a setuid Apptainer, a second container can read the command
   # line of the server, but not the links in /proc, such as cwd.
   read -r server start_id 2>/dev/null < .server.pid && [[ "$server" =~ ^[0-9]+$ ]] &&
-    grep -qszxF -e "--start-id=$start_id" "/proc/$server/cmdline" ||
+    [ "${start_id%-*}" = "$folder" ] && grep -qszxF -e "$start_id" "/proc/$server/cmdline" ||
     die "cannot find the server that uses $PWD; it may run on another computer"
   kill "$server"
   flock -w 60 9 || die "the server is still stopping"
@@ -162,9 +164,10 @@ rm -f .config.json .open.html .server.pid
 EOF
   echo "<meta http-equiv=\"refresh\" content=\"0; url=$url\">" > .open.html
 )
-start_id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+# NodeODM ignores this argument. It lets --stop recognise the server.
+start_id="$folder-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 # Its own session keeps a repeated Ctrl-C from ending the ps that finds ODM's processes.
-setsid node /var/www/index.js --config .config.json --port "$port" "--start-id=$start_id" ${options[@]+"${options[@]}"} &
+setsid node /var/www/index.js "$start_id" --config .config.json --port "$port" ${options[@]+"${options[@]}"} &
 server=$!
 echo "$server $start_id" > .server.pid
 firefox=""

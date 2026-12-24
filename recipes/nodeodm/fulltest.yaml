@@ -191,8 +191,8 @@ tests:
       sleep 300 &
       other=$!
       sed "s/^[0-9]*/$other/" server.pid > home/nodeodm/.server.pid
-      if "${own[@]}" nodeodm --stop < /dev/null; then echo "stopped a wrong process"; exit 1; fi
-      kill $other
+      if "${own[@]}" nodeodm --stop < /dev/null; then exit 1; fi
+      kill $other || { echo "stopped a wrong process"; exit 1; }
       cp server.pid home/nodeodm/.server.pid
       "${own[@]}" nodeodm --stop
       for _ in $(seq 1 30); do kill -0 $pid 2>/dev/null || exit 0; sleep 1; done
