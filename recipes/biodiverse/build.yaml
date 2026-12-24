@@ -148,6 +148,10 @@ readme: |-
   Example occurrences, trees and matrices are in /opt/biodiverse/app/data. To try
   them, select Basedata > Import and choose Example_site_data.csv.
 
+  In a remote desktop, the lists in the "Choose columns" window can close too
+  quickly. Click the list once, then press the down arrow key once for Label or
+  twice for Group.
+
   This container has release {{ context.upstream_version }}, built from the source at
   https://github.com/shawnlaffan/biodiverse/tree/r{{ context.upstream_version }}
 
