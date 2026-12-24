@@ -18,6 +18,7 @@ from builder.release_plan import recipe_names_from_paths
 from builder.shared_inputs import SharedInputs
 from builder.validation import validate_recipe_file
 from builder.variants import concrete_variant_specs
+from workflows.openrecon_webapp import check_recipe_webapp_contract
 from workflows.validate_openrecon_labels import SCHEMA_PATH, find_labels, validate_label
 
 
@@ -183,6 +184,11 @@ def check_recipes(
                 check()
             except Exception as exc:
                 report.failures.append(Failure(name, label, str(exc)))
+        try:
+            for err in check_recipe_webapp_contract(root, name, recipe):
+                report.failures.append(Failure(name, "openrecon-webapp", err))
+        except Exception as exc:
+            report.failures.append(Failure(name, "openrecon-webapp", str(exc)))
         try:
             specs = concrete_variant_specs(recipe)
         except Exception as exc:

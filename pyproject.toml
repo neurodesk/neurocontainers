@@ -17,6 +17,7 @@ dependencies = [
     "requests>=2.32.0",
     "urllib3>=1.26",
     "rich>=13.0",
+    "cryptography>=44.0.0",
 ]
 
 [project.optional-dependencies]
@@ -45,6 +46,7 @@ select = ["E4", "E7", "E9", "F"]
 "tools/verify_container_versions.py" = ["E402"]
 "workflows/full_container_test.py" = ["E402"]
 "workflows/migrate_source_policies.py" = ["E402"]
+"workflows/openrecon_webapp.py" = ["E402"]
 "workflows/verify_binary_updates.py" = ["E402"]
 
 [tool.ruff.format]
