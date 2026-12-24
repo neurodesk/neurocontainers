@@ -4,7 +4,7 @@ version: "2.14.0"
 variables:
   upstream_version: "2.14.0"
 
-description: 3D point-cloud and triangular mesh ICP registration, comparison, and longitudinal surface change detection for 3D total-body photography and wound tracking.
+description: View, edit, align and compare 3D point clouds and triangular meshes, for example from lidar, photogrammetry or 3D body scans.
 
 copyright:
   - license: GPL-2.0-or-later
@@ -79,8 +79,8 @@ build:
           -DCCCORELIB_USE_SYSTEM_NANOFLANN=ON
           -DOPTION_USE_GDAL=ON
           -DPLUGIN_IO_QLAS=ON
-        # Without a limit, Ninja starts a job for each CPU that it sees. On the arm64 runners,
-        # these are the CPUs of the whole host.
+        # Without a limit, Ninja sets the number of jobs from the CPUs that it detects. On the
+        # arm64 runners, the compile jobs then used all the memory of the container.
         - cmake --build /tmp/build --parallel 4
         - cmake --install /tmp/build --strip
         # The GPL requires the source of the installed programs. They contain code from the
@@ -145,10 +145,10 @@ readme: |-
   ----------------------------------
   ## cloudcompare/{{ context.version }} ##
 
-  CloudCompare is a 3D point-cloud and triangular mesh processing suite
-  supporting ICP registration, cloud-to-mesh distance mapping, and headless
-  batch operations (`-SILENT`) for longitudinal 3D total-body photography
-  (3D-TBP) and 3D wound surface tracking.
+  CloudCompare shows, edits and compares 3D point clouds and triangular meshes,
+  for example from lidar, photogrammetry or 3D body scans. It aligns scans (ICP
+  registration), measures distances between clouds and meshes to show what
+  changed, and runs batch jobs without a window (`-SILENT`).
 
   ### Included Tools
   ```
@@ -159,10 +159,13 @@ readme: |-
   ### Examples
   ```
   ml cloudcompare/{{ context.version }}
-  CloudCompare visit1.ply visit2.ply
+  CloudCompare scan1.ply scan2.ply
+
+  # ccViewer needs the full path of the file
+  ccViewer "$PWD/tile.laz"
 
   # Headless batch processing (under Xvfb when no X display is attached)
-  xvfb-run -a CloudCompare -SILENT -O visit1.asc -C_EXPORT_FMT PLY -SAVE_CLOUDS
+  xvfb-run -a CloudCompare -SILENT -O scan1.asc -C_EXPORT_FMT PLY -SAVE_CLOUDS
 
   # Convert a lidar tile from LAS to compressed LAZ. Write "laz" in lowercase:
   # CloudCompare does not compress a file that ends in ".LAZ".
@@ -171,6 +174,9 @@ readme: |-
 
   In headless or software-rendered desktop environments, set
   `LIBGL_ALWAYS_SOFTWARE=1` if hardware OpenGL acceleration is unavailable.
+
+  If a small screen hides the OK button of the "LAS Save Options" window, press
+  Enter.
 
   This container has the plugins for the core file formats and for LAS and LAZ.
 
