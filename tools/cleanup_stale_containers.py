@@ -134,6 +134,13 @@ def load_domain_catalog(catalog_root: Path) -> Tuple[Set[str], Set[str]]:
             not sources and not has_eessi_stacks(config)
         ):
             raise SystemExit(f"[ERROR] No source repositories for {domain}")
+        # Without images nothing else shows that the name is misspelt.
+        if not sources and not str(config.get("eessiCatalogUrl")).endswith(
+            f"/{domain}/eessi.json"
+        ):
+            raise SystemExit(
+                f"[ERROR] The EESSI catalog address of {domain} is not its own"
+            )
         for repository in sources:
             if not isinstance(repository, str) or not re.fullmatch(
                 r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository

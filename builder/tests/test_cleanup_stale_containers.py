@@ -399,6 +399,7 @@ def eessi_only_domain(root: Path, **changes) -> None:
     registry = json.loads((root / "domains.json").read_text())
     config = registry["domains"]["astronomy"]
     config["eessi_stacks"] = ["2026.06"]
+    config["eessiCatalogUrl"] = "https://catalog.example/astronomy/eessi.json"
     for key, value in changes.items():
         if value is None:
             del config[key]
@@ -430,6 +431,7 @@ def test_eessi_only_domain_does_not_change_what_is_protected(tmp_path: Path) -> 
         ({"eessi_stacks": ["latest"]}, "No source repositories for astronomy"),
         ({"source_repositories": None}, "No source repositories for astronomy"),
         ({"source_repositories": "Example/neuro"}, "No source repositories for"),
+        ({"eessiCatalogUrl": None}, "EESSI catalog address of astronomy"),
         ({"apps": NEURO}, "astronomy lists images but no source repositories"),
     ],
 )
@@ -442,12 +444,15 @@ def test_domain_without_sources_stops_unless_it_is_eessi_only(
         cleanup.load_domain_catalog(tmp_path)
 
 
-def test_misspelt_domain_stops(tmp_path: Path) -> None:
+@pytest.mark.parametrize("own_folder", [False, True])
+def test_misspelt_domain_stops(tmp_path: Path, own_folder: bool) -> None:
     eessi_only_domain(tmp_path)
     path = tmp_path / "domains.json"
-    path.write_text(path.read_text().replace('"astronomy"', '"astronmy"'))
+    path.write_text(path.read_text().replace('"astronomy":', '"astronmy":'))
+    if own_folder:
+        (tmp_path / "astronomy").rename(tmp_path / "astronmy")
 
-    with pytest.raises(SystemExit, match="Cannot read astronmy apps catalog"):
+    with pytest.raises(SystemExit, match="astronmy"):
         cleanup.load_domain_catalog(tmp_path)
 
 
