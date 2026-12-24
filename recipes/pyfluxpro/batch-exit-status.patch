@@ -7,7 +7,7 @@
  import os
  import sys
  import warnings
-@@ -31,7 +32,21 @@
+@@ -31,7 +32,22 @@
      from scripts import pfp_batch
      from scripts import pfp_log
  
@@ -21,7 +21,8 @@
 +    gives_up = ["CheckL5Drivers", "CheckL5Targets", "Fco2_WPL", "Fe_WPL", "NetCDFWrite",
 +                "ParseL4ControlFile", "climatology", "cpd_mchugh_main", "cpd_mcnew_main",
 +                "file_exists", "get_ustar_thresholds", "gfSOLO_runseqsolo", "gfSOLO_runsofm",
-+                "gfSOLO_runsolo", "read_mpt_output", "run_mpt_code", "sort"]
++                "gfSOLO_runsolo", "l6qc", "read_mpt_output", "run_mpt_code",
++                "sort"]
 +    failures = []
 +    counter = logging.Handler(logging.ERROR)
 +    counter.addFilter(lambda record: record.module == "pfp_batch" or record.funcName in gives_up)
@@ -30,7 +31,7 @@
  
      cfg_batch = ConfigObj(cfg_file_url, indent_type="    ", list_values=False, write_empty_values=True)
  
-@@ -44,3 +59,8 @@
+@@ -44,3 +60,8 @@
      else:
          msg = " Unrecognised batch type: " + str(cfg_batch["level"])
          logger.error(msg)
@@ -41,7 +42,31 @@
 +        sys.exit(1)
 --- a/scripts/pfp_batch.py
 +++ b/scripts/pfp_batch.py
-@@ -648,11 +648,11 @@
+@@ -286,7 +286,10 @@
+         if not check_file_exists(cf_level[i]):
+             continue
+         cf = pfp_io.get_controlfilecontents(cf_level[i])
+-        pfp_io.write_tsv_reddyproc(cf)
++        if not pfp_io.write_tsv_reddyproc(cf):
++            msg = "Error occurred during REddyProc output with " + cf_file_name[1]
++            logger.error(msg)
++            continue
+         msg = "Finished REddyProc output with " + cf_file_name[1]
+         logger.info(msg)
+         logger.info("")
+@@ -304,7 +307,10 @@
+         if not check_file_exists(cf_level[i]):
+             continue
+         cf = pfp_io.get_controlfilecontents(cf_level[i])
+-        pfp_io.write_csv_oneflux(cf)
++        if not pfp_io.write_csv_oneflux(cf):
++            msg = "Error occurred during ONEFlux output with " + cf_file_name[1]
++            logger.error(msg)
++            continue
+         msg = "Finished ONEFlux output with " + cf_file_name[1]
+         logger.info(msg)
+         logger.info("")
+@@ -648,11 +654,11 @@
          else:
              msg = "No 'levels' entry found in [Options] section"
              logger.error(msg)
