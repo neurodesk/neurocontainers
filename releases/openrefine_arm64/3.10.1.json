@@ -1,12 +1,12 @@
 {
   "apps": {
     "openrefine_arm64 3.10.1": {
-      "version": "20261223",
+      "version": "20261224",
       "exec": "",
       "apptainer_args": []
     },
     "OpenRefine-openrefine_arm64 3.10.1": {
-      "version": "20261223",
+      "version": "20261224",
       "exec": "openrefine-desktop",
       "apptainer_args": []
     }
