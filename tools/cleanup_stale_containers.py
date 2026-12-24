@@ -9,16 +9,50 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
 from urllib.parse import quote
+from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from builder.release_artifact import release_filename  # noqa: E402
 from cvmfs.check_publication import (  # noqa: E402
     PublicationUnavailable,
     inspect_published_containers,
+    inventory_ids,
 )
+
+# Repositories whose releases must stay protected. The catalog has to name
+# exactly these, so a source it loses by mistake stops the cleanup.
+SOURCE_REPOSITORIES = frozenset({"neurodesk/neurocontainers"})
+
+# The list from which users and installers build download links. It can lag
+# behind the catalog, so an image it names is still needed.
+DOWNLOAD_LIST = (
+    "https://raw.githubusercontent.com/neurodesk/neurocommand/main/cvmfs/log.txt"
+)
+
+
+def image_files(image: str, builddate: str) -> Set[str]:
+    """File names an image can have. A name that already ends in the build date
+    is stored with the date added again or not, depending on what wrote it."""
+    return {f"{image}_{builddate}.simg", release_filename(image, builddate)}
+
+
+def load_download_list() -> Set[str]:
+    try:
+        with urlopen(DOWNLOAD_LIST, timeout=60) as response:
+            # With a length, read() fails on an answer that ends too early.
+            if response.status != 200 or not response.headers["Content-Length"]:
+                raise PublicationUnavailable("not a complete answer")
+            names = inventory_ids(response.read().decode("utf-8"))
+    except (PublicationUnavailable, OSError, HTTPException, UnicodeError) as exc:
+        raise SystemExit(
+            f"[ERROR] Cannot read the download list {DOWNLOAD_LIST}: {exc}"
+        ) from exc
+    return {f"{name}.simg" for name in names}
 
 
 def parse_iso8601(timestamp: str) -> Optional[datetime]:
@@ -64,6 +98,18 @@ def parse_iso8601(timestamp: str) -> Optional[datetime]:
     return parsed.astimezone(timezone.utc)
 
 
+def has_eessi_stacks(config: dict) -> bool:
+    stacks = config.get("eessi_stacks")
+    return (
+        isinstance(stacks, list)
+        and bool(stacks)
+        and all(
+            isinstance(stack, str) and re.fullmatch(r"[0-9]{4}\.[0-9]{2}", stack)
+            for stack in stacks
+        )
+    )
+
+
 def load_domain_catalog(catalog_root: Path) -> Tuple[Set[str], Set[str]]:
     """Read image identities from each domain's apps.json."""
     try:
@@ -83,8 +129,18 @@ def load_domain_catalog(catalog_root: Path) -> Tuple[Set[str], Set[str]]:
         if not isinstance(config, dict):
             raise SystemExit(f"[ERROR] Invalid configuration for {domain}")
         sources = config.get("source_repositories")
-        if not isinstance(sources, list) or not sources:
+        # A domain may offer only EESSI software. It must say so, and hold no images.
+        if not isinstance(sources, list) or (
+            not sources and not has_eessi_stacks(config)
+        ):
             raise SystemExit(f"[ERROR] No source repositories for {domain}")
+        # Without images nothing else shows that the name is misspelt.
+        if not sources and not str(config.get("eessiCatalogUrl")).endswith(
+            f"/{domain}/eessi.json"
+        ):
+            raise SystemExit(
+                f"[ERROR] The EESSI catalog address of {domain} is not its own"
+            )
         for repository in sources:
             if not isinstance(repository, str) or not re.fullmatch(
                 r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository
@@ -100,6 +156,10 @@ def load_domain_catalog(catalog_root: Path) -> Tuple[Set[str], Set[str]]:
             ) from exc
         if not isinstance(catalog, dict):
             raise SystemExit(f"[ERROR] Invalid {domain} apps catalog")
+        if not sources and catalog:
+            raise SystemExit(
+                f"[ERROR] {domain} lists images but no source repositories"
+            )
         domain_images: Set[str] = set()
         for tool, entry in catalog.items():
             if (
@@ -150,11 +210,21 @@ def load_domain_catalog(catalog_root: Path) -> Tuple[Set[str], Set[str]]:
                     r"[A-Za-z0-9][A-Za-z0-9._+-]*", image
                 ):
                     raise SystemExit(f"[ERROR] Invalid image for {tool}/{name}")
-                domain_images.add(f"{image}_{app['version']}.simg")
+                domain_images |= image_files(image, app["version"])
         published |= domain_images
     if not published:
         raise SystemExit("[ERROR] All published domain inventories are empty")
     return published, repositories
+
+
+def check_source_repositories(repositories: Set[str]) -> None:
+    named = {repository.casefold() for repository in repositories}
+    if named != SOURCE_REPOSITORIES:
+        raise SystemExit(
+            "[ERROR] The catalog's source repositories are not the expected ones: "
+            f"missing {sorted(SOURCE_REPOSITORIES - named)}, "
+            f"unexpected {sorted(named - SOURCE_REPOSITORIES)}"
+        )
 
 
 def load_source_release_keys(
@@ -250,7 +320,7 @@ def load_release_keys(releases_dir: Path) -> Set[str]:
                     )
             else:
                 image = f"{release_path.parent.name}_{release_path.stem}"
-            expected_keys.add(f"{image}_{builddate}.simg")
+            expected_keys |= image_files(image, builddate)
 
     return expected_keys
 
@@ -348,7 +418,11 @@ def main() -> None:
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=args.retention_days)
     published, repositories = load_domain_catalog(args.catalog_root)
+    check_source_repositories(repositories)
     source_keys = load_source_release_keys(repositories, args.sources_root)
+    if not source_keys:
+        raise SystemExit("[ERROR] The source repositories have no releases")
+    advertised = load_download_list()
     probe_started = time.monotonic()
     try:
         snapshot = inspect_published_containers()
@@ -362,10 +436,11 @@ def main() -> None:
             f"[ERROR] Cannot protect public CVMFS images; cleanup stopped: {exc}"
         ) from exc
     public_keys = {f"{name}.simg" for name in snapshot.ids}
-    expected_keys = published | source_keys | public_keys
+    expected_keys = published | source_keys | public_keys | advertised
     print(
         f"[DEBUG] Protected {len(published)} published images and "
-        f"{len(source_keys)} source release images and {len(public_keys)} public CVMFS images"
+        f"{len(source_keys)} source release images and {len(public_keys)} public CVMFS images "
+        f"and {len(advertised)} images on the download list"
     )
     print(
         f"[DEBUG] Public CVMFS revision {snapshot.revision}, root {snapshot.root_hash}, "
