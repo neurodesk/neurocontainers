@@ -7,7 +7,7 @@
  import os
  import sys
  import warnings
-@@ -31,7 +32,15 @@
+@@ -31,7 +32,20 @@
      from scripts import pfp_batch
      from scripts import pfp_log
  
@@ -15,16 +15,21 @@
 +    # without a log window, its handler only causes an error message at exit
 +    pfp_log.CreateLogger(log_file_base, log_file_name=log_file_url, to_log_window=False, to_screen=True)
 +    logger = logging.getLogger(log_file_base)
-+    # pfp_batch logs an error for each step that fails and goes on. Errors that other
-+    # modules log can be harmless, for example an optional variable that is missing.
++    # pfp_batch logs an error for each step that fails and goes on. These functions of other
++    # modules log an error and give up, which pfp_batch does not notice. Other errors can be
++    # harmless, for example an optional variable that is missing.
++    gives_up = ["CheckL5Drivers", "CheckL5Targets", "Fco2_WPL", "Fe_WPL", "NetCDFWrite",
++                "ParseL4ControlFile", "climatology", "cpd_mchugh_main", "file_exists",
++                "get_ustar_thresholds", "read_mpt_output", "run_mpt_code", "sort"]
 +    failures = []
 +    counter = logging.Handler(logging.ERROR)
-+    counter.emit = lambda record: failures.append(record) if record.module == "pfp_batch" else None
++    counter.addFilter(lambda record: record.module == "pfp_batch" or record.funcName in gives_up)
++    counter.emit = failures.append
 +    logger.addHandler(counter)
  
      cfg_batch = ConfigObj(cfg_file_url, indent_type="    ", list_values=False, write_empty_values=True)
  
-@@ -44,3 +53,8 @@
+@@ -44,3 +58,8 @@
      else:
          msg = " Unrecognised batch type: " + str(cfg_batch["level"])
          logger.error(msg)

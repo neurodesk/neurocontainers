@@ -48,7 +48,13 @@ tests:
       sed 's/^level = batch/level = unknown/' batch.txt > failing/unknown-type.txt
       sed 's/levels = .*/levels = L1/; s/L1\.txt/missing.txt/' batch.txt > failing/missing-level-file.txt
       sed 's/levels = .*/levels = L5/; s/L5_[A-Z]*\.txt/broken.txt/' batch.txt > failing/failing-level.txt
-      sed "s/Example_L2.nc/missing.nc/" L5_MDS.txt > broken.txt
+      sed 's/Example_L2.nc/missing.nc/' L5_MDS.txt > broken.txt
+      sed 's/levels = .*/levels = L5/; s/L5_[A-Z]*\.txt/gaps.txt/' batch.txt > failing/gaps-in-driver.txt
+      sed 's/drivers = .*/drivers = Fsd,Ta,Fh/; s/Example_L5_MDS/gaps/' L5_MDS.txt > gaps.txt
+      sed 's/levels = .*/levels = mpt/; s/MPT\.txt/typo.txt/' batch.txt > failing/mpt-typo.txt
+      sed 's/\[\[NEE\]\]/[[TYPO]]/' MPT.txt > typo.txt
+      printf 'level = nc2csv_oneflux\n[Files]\n    file_path = %s/\n    in_filename = missing.nc\n' "$PWD" > oneflux.txt
+      printf 'level = batch_sites\n[Sites]\n    [[a]]\n        1 = %s\n' "$PWD/oneflux.txt" > failing/export.txt
       printf 'level = batch_sites\n[Sites]\n    [[a]]\n        1 = %s\n' "$PWD/missing.txt" > failing/missing-site-file.txt
       sed 's/levels = .*/levels = nonsense/' batch.txt > failing/unknown-level.txt
       check() {
@@ -65,6 +71,9 @@ tests:
       check unknown-type 1 "Unrecognised batch type" & checks+=($!)
       check missing-level-file 1 "missing.txt not found" & checks+=($!)
       check failing-level 1 "Error occurred during L5" & checks+=($!)
+      check gaps-in-driver 1 "Drivers Fh have missing data" & checks+=($!)
+      check mpt-typo 1 "variable TYPO not defined" & checks+=($!)
+      check export 1 "missing.nc not found" & checks+=($!)
       check missing-site-file 1 "missing.txt does not exist" & checks+=($!)
       check unknown-level 0 "Unrecognised level nonsense" & checks+=($!)
       for number in "${checks[@]}"; do wait "$number"; done
