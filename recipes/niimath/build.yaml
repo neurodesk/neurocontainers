@@ -1,5 +1,6 @@
 name: niimath
 version: 1.0.20261016
+epoch: 1
 copyright:
   - license: BSD-2-Clause
     url: https://github.com/rordenlab/niimath/blob/master/LICENSE
