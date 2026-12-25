@@ -1,0 +1,161 @@
+name: t2-mapping
+version: "0.1.20261213"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/t2-mapping-v{{ context.t2_mapping_version }}/packages/t2-mapping/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  t2_mapping_version: "0.1.20261213"
+  t2_mapping_descriptor_sha256: "3bd8eeb1f57a59a8bfd5e07ff81c63b596921939f29cc7b9b0706ed441ee1c1f"
+
+auto_update:
+  container_version: t2-mapping
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: t2-mapping
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: t2-mapping-{version}-linux-x64.tar.gz
+    version_regex: 't2-mapping-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: t2_mapping_archive
+      variables:
+        t2_mapping_version: version
+        t2_mapping_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.t2_mapping_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.t2_mapping_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/t2-mapping
+        - tar -xzf {{ get_file("t2_mapping_archive") }} -C /opt/t2-mapping --strip-components=1
+        - ln -s /opt/t2-mapping/t2-mapping /usr/local/bin/t2-mapping
+        - t2-mapping self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/t2-mapping/scanner.json'), expected_sha256='{{ context.t2_mapping_descriptor_sha256 }}', expected_app='t2-mapping', expected_operation='analyze')"
+
+    - run:
+        - install -m 0755 {{ get_file("t2mapping.py") }} /opt/code/python-ismrmrd-server/t2mapping.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/t2-mapping
+        - chmod 1777 /tmp/share /tmp/share/t2-mapping
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - t2-mapping
+
+domains:
+  - neuroimaging
+
+categories:
+  - quantitative imaging
+
+files:
+  - name: t2_mapping_archive
+    url: https://github.com/neurodesk/webapps/releases/download/t2-mapping-v{{ context.t2_mapping_version }}/t2-mapping-{{ context.t2_mapping_version }}-linux-x64.tar.gz
+    sha256: ec7058ec2a160154e7d887ed7bc9d4e43a730a7be8ad15d7be2fdf5c6a01afcb
+  - name: t2mapping.py
+    filename: t2mapping.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## t2-mapping/{{ context.version }} ##
+
+  Computes T2 maps from multi-echo spin-echo images. This is the command line
+  of the Neurodesk web app, which also runs as a Siemens OpenRecon
+  reconstruction. For research use only.
+
+  List the options and their defaults:
+  ```bash
+  t2-mapping --help
+  ```
+
+  The OpenRecon parameters and output series are described in
+  recipes/t2-mapping/OpenReconREADME.md.
+
+  Citation:
+  ```{% raw %}
+  @article{Milford_2015, title={Mono-Exponential Fitting in T2-Relaxometry: Relevance of Offset and First Echo}, volume={10}, ISSN={1932-6203}, url={http://dx.doi.org/10.1371/journal.pone.0145255}, DOI={10.1371/journal.pone.0145255}, number={12}, journal={PLOS ONE}, publisher={Public Library of Science (PLoS)}, author={Milford, David and Rosbach, Nicolas and Bendszus, Martin and Heiland, Sabine}, editor={Fan, Xiaobing}, year={2015}, month=Dec, pages={e0145255} }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJnIiB4MT0iMCIgeTE9IjEiIHgyPSIxIiB5Mj0iMCI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjNWIyMWI2Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjZjBhYmZjIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwZjE3MmEiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjMyIiByPSIyNiIgZmlsbD0idXJsKCNnKSIvPjx0ZXh0IHg9IjMyIiB5PSIzOSIgZm9udC1mYW1pbHk9IkFyaWFsLHNhbnMtc2VyaWYiIGZvbnQtd2VpZ2h0PSI3MDAiIGZvbnQtc2l6ZT0iMjAiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPlQyPC90ZXh0Pjwvc3ZnPg==
