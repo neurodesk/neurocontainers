@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Set compilation scratch paths
@@ -64,7 +64,7 @@ jobs:
           python3 -m builder.matlab_standalone request \
             --request "$NEURO_MATLAB_REQUEST" --workspace "$GITHUB_WORKSPACE" --output "$NEURO_MATLAB_OUTPUT"
       - name: Checkout the exact official software source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ steps.request.outputs.source_repository }}
           ref: ${{ inputs.source_ref }}
@@ -72,7 +72,7 @@ jobs:
           persist-credentials: false
       - name: Checkout the exact SPM12 source
         if: inputs.software == 'physio'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: spm/spm12
           ref: ${{ inputs.spm_ref }}
@@ -100,7 +100,7 @@ jobs:
           python3 -m builder.matlab_standalone package \
             --request "$NEURO_MATLAB_REQUEST" --workspace "$GITHUB_WORKSPACE" --output "$NEURO_MATLAB_OUTPUT"
       - name: Retain the validated package and provenance for review
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: matlab-standalone-candidate
           path: |
@@ -111,7 +111,7 @@ jobs:
           if-no-files-found: error
       - name: Retain diagnostics when compilation or runtime checks fail
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: matlab-standalone-diagnostics
           path: |
@@ -125,10 +125,10 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: matlab-standalone-candidate
           path: candidate

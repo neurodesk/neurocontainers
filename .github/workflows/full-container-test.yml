@@ -44,7 +44,7 @@ jobs:
       missing_targets: ${{ steps.collect.outputs.missing_targets }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Discover released containers
         id: collect
@@ -94,7 +94,7 @@ jobs:
     steps:
       - name: Open tracking issue
         id: issue
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           CONTAINERS: ${{ needs.prepare-matrix.outputs.containers }}
           ARCHITECTURE: ${{ github.event.inputs.architecture || 'x86_64' }}
@@ -164,7 +164,7 @@ jobs:
 
       - name: Create skip summary comment
         id: skip-comment
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           ISSUE_NUMBER: ${{ steps.issue.outputs.issue-number }}
         with:
@@ -199,10 +199,10 @@ jobs:
       ARCHITECTURE: ${{ github.event.inputs.architecture || 'x86_64' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 
@@ -212,7 +212,7 @@ jobs:
 
       - name: Set up Go
         if: ${{ github.event.inputs.docker_to_simg == 'true' }}
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "1.25.5"
 
@@ -385,7 +385,7 @@ jobs:
 
       - name: Update shared skip comment
         if: ${{ steps.classify.outputs.update_shared_comment == 'true' }}
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           COMMENT_ID: ${{ env.SKIP_COMMENT_ID }}
           UPDATE_FILE: ${{ steps.classify.outputs.update_file }}
@@ -498,7 +498,7 @@ jobs:
 
       - name: Upload test artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-results-${{ matrix.container.recipe }}
           path: |
@@ -507,7 +507,7 @@ jobs:
 
       - name: Post comment to tracking issue
         if: ${{ steps.classify.outputs.update_shared_comment != 'true' }}
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           ISSUE_NUMBER: ${{ env.ISSUE_NUMBER }}
           RECIPE: ${{ matrix.container.recipe }}
@@ -533,12 +533,12 @@ jobs:
     if: always()
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download all test artifacts
         if: always()
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: test-results-*
           merge-multiple: true
@@ -563,7 +563,7 @@ jobs:
 
       - name: Post summary comment
         if: always()
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           ISSUE_NUMBER: ${{ needs.create-issue.outputs.issue-number }}
         with:
@@ -583,7 +583,7 @@ jobs:
 
       - name: Update issue body
         if: always()
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           ISSUE_NUMBER: ${{ needs.create-issue.outputs.issue-number }}
         with:

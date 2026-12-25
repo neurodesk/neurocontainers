@@ -81,7 +81,7 @@ jobs:
     outputs:
       build_matrix: ${{ steps.expand_variants.outputs.build_matrix }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         persist-credentials: false
     - name: Process input list of applications
@@ -177,4 +177,17 @@ jobs:
       force_create_pr: ${{ github.event.inputs.force_create_pr }}
       skip_docker_build: ${{ github.event.inputs.skip_docker_build }}
       skip_simg_build: ${{ github.event.inputs.skip_simg_build }}
-    secrets: inherit
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+      DOCKERHUB_ORG: ${{ secrets.DOCKERHUB_ORG }}
+      DOCKERHUB_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      GH_REGISTRY: ${{ secrets.GH_REGISTRY }}
+      NEURODESK_GITHUB_TOKEN_ISSUE_AUTOMATION: ${{ secrets.NEURODESK_GITHUB_TOKEN_ISSUE_AUTOMATION }}
+      QUAY_API_TOKEN: ${{ secrets.QUAY_API_TOKEN }}
+      QUAY_ROBOT_TOKEN: ${{ secrets.QUAY_ROBOT_TOKEN }}
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      REGISTRY_RC_NECTAR_ORG_AU_CLI_KEY: ${{ secrets.REGISTRY_RC_NECTAR_ORG_AU_CLI_KEY }}
+      SWIFT_OS_APPLICATION_CREDENTIAL_ID: ${{ secrets.SWIFT_OS_APPLICATION_CREDENTIAL_ID }}
+      SWIFT_OS_APPLICATION_CREDENTIAL_SECRET: ${{ secrets.SWIFT_OS_APPLICATION_CREDENTIAL_SECRET }}
+      SWIFT_OS_AUTH_URL: ${{ secrets.SWIFT_OS_AUTH_URL }}

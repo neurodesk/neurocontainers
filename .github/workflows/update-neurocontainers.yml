@@ -51,7 +51,7 @@ jobs:
         output-credentials: true
         role-duration-seconds: 28800 # 8 hours
     - name: Check out published domain catalogs
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: ${{ vars.APPS_CATALOG_REPOSITORY }}
         path: upload-${{ github.run_id }}-${{ github.run_attempt }}/apps-catalog
@@ -89,7 +89,7 @@ jobs:
         ref: main
         fetch-depth: 0
     - name: Check out published domain catalogs
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: ${{ vars.APPS_CATALOG_REPOSITORY }}
         path: apps-catalog
