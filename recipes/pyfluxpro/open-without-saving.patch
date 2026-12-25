@@ -50,6 +50,17 @@
                  msg = "Error occurred updating climatology controlfile"
                  logger.error(msg)
                  continue
+@@ -658,6 +658,10 @@
+         msg = "No [Options] section in control file"
+         logger.error(msg)
+         sys.exit(1)
++    for level in cf_batch.get("Levels", {}):
++        if level not in levels:
++            msg = " Skipped " + level + ", add it to 'levels' in [Options] to run it"
++            logger.warning(msg)
+     processing_levels = ["l1", "l2", "l3",
+                          "nc2csv_oneflux",
+                          "reddyproc", "nc2csv_reddyproc", "nc2tsv_reddyproc",
 --- a/scripts/pfp_compliance.py
 +++ b/scripts/pfp_compliance.py
 @@ -134,7 +134,41 @@
