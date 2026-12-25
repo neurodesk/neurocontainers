@@ -1,0 +1,171 @@
+name: deface
+version: "1.7.20261224"
+
+copyright:
+  - license: BSD-2-Clause
+    url: https://github.com/neurodesk/webapps/blob/deface-v{{ context.deface_version }}/packages/deface/LICENSE
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/deface-v{{ context.deface_version }}/packages/deface/NOTICE
+  - license: other-open
+    name: MNI152NLin2009cAsym template permission notice
+    url: https://github.com/neurodesk/webapps/blob/deface-v{{ context.deface_version }}/packages/deface/NOTICE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  deface_version: "1.7.20261224"
+  deface_descriptor_sha256: "39bdffe206beef72e0e97ffa2f6050f70cb153f2f2fce4e3ed2932e113b673a0"
+
+auto_update:
+  container_version: deface
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: deface
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: deface-{version}-linux-x64.tar.gz
+    version_regex: 'deface-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: deface_archive
+      variables:
+        deface_version: version
+        deface_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.deface_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.deface_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/deface
+        - tar -xzf {{ get_file("deface_archive") }} -C /opt/deface --strip-components=1
+        - ln -s /opt/deface/deface /usr/local/bin/deface
+        - deface self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/deface/scanner.json'), expected_sha256='{{ context.deface_descriptor_sha256 }}', expected_app='deface', expected_operation='deface')"
+
+    - run:
+        - install -m 0755 {{ get_file("deface.py") }} /opt/code/python-ismrmrd-server/deface.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/deface
+        - chmod 1777 /tmp/share /tmp/share/deface
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - deface
+
+domains:
+  - neuroimaging
+
+categories:
+  - data organisation
+  - structural imaging
+
+files:
+  - name: deface_archive
+    url: https://github.com/neurodesk/webapps/releases/download/deface-v{{ context.deface_version }}/deface-{{ context.deface_version }}-linux-x64.tar.gz
+    sha256: 22883be33e47066dd569649d10feb31f177addbffdae40ef30bd0bbeefa24f81
+  - name: deface.py
+    filename: deface.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## deface/{{ context.version }} ##
+
+  Removes the face from a head MRI scan, so that it can be shared with less risk of
+  recognising the person. The default method registers the MNI template to the scan and sets
+  the voxels under its face mask to zero. Packaged from the Neurodesk web app's portable
+  command-line release for standalone NeuroDesk CLI use and inline Siemens OpenRecon
+  execution via `macros/openrecon_webapp`.
+
+  Example (CLI):
+  ```bash
+  deface head.nii.gz output_dir --method allineate --offline
+  ```
+
+  See `recipes/deface/OpenReconREADME.md` for Siemens OpenRecon parameters and
+  output contracts.
+
+  Citation:
+
+  Cox RW (1996). AFNI: software for analysis and visualization of functional magnetic
+  resonance neuroimages. Comput Biomed Res 29:162-173. https://doi.org/10.1006/cbmr.1996.0014
+  Fonov V et al. (2011). Unbiased average age-appropriate atlases for pediatric studies.
+  NeuroImage 54:313-327. https://doi.org/10.1016/j.neuroimage.2010.07.033
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxwYXRoIGQ9Ik0xMiAzLjUwMGMtNCAwLTYgMi44MDAtNiA2LjUwMCAwIDUgMi44MDAgMTAgNiAxMHM2LTUgNi0xMGMwLTMuNzAwLTItNi41MDAtNi02LjUwMHoiIGZpbGw9IiMzOGJkZjgiLz48cmVjdCB4PSI0LjUwMCIgeT0iOSIgd2lkdGg9IjE1IiBoZWlnaHQ9IjciIHJ4PSIxLjUwMCIgZmlsbD0iI2Y5NzMxNiIvPjwvc3ZnPg==

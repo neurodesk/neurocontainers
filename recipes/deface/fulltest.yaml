@@ -1,0 +1,119 @@
+# Deface container and OpenRecon webapp adapter tests
+#
+# Uses a real 1 mm T1w head with intact eyes from the example data of the Neurodesk
+# webapps. The nose is outside its field of view.
+
+name: deface
+version: "1.7.20261224"
+default_timeout: 900
+
+test_data:
+  output_dir: test_output/deface
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/head.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/356a4adbce52cf9052d61ef90b14ba263e7c25e9/synthseg/validation/T1_head.nii.gz"
+    echo "58220b40d179b7a93dd3ce231dd7afaa39989c75658b2b8e4c2f34abf8f16416  ${output_dir}/head.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      deface self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import deface
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/deface/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='deface',
+          expected_operation='deface',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'deface'
+      assert callable(deface.process)
+      print('deface OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "deface OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip
+    description: >-
+      Deface a real head on the scanner path and directly. The eyes must be gone and the
+      brain unchanged. The registration amplifies the rounding of the geometry in the MRD
+      headers, which moves the edge of the mask in 0.5 % of the voxels.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/check"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/head.nii.gz" \
+        --work "${output_dir}/check" --scanner method=allineate --may-differ image=0.01
+      python3 - "${output_dir}/head.nii.gz" "${output_dir}/check/direct/output/defaced.nii" <<'PY'
+      import sys
+
+      import nibabel as nib
+      import numpy as np
+
+      head, result = (
+          np.asarray(nib.load(path).dataobj, dtype=float) for path in sys.argv[1:]
+      )
+      grid = np.indices(head.shape)
+
+      def ball(x, y, z, radius):
+          inside = sum((g - c) ** 2 for g, c in zip(grid, (x, y, z))) < radius**2
+          return inside & (head > 0)
+
+      for side, centre in {"first": (57, 182, 53), "second": (117, 182, 53)}.items():
+          eye = ball(*centre, 11)
+          left = np.count_nonzero(result[eye]) / eye.sum()
+          print(f"{side} eye: {left:.1%} of the voxels are left")
+          assert left < 0.1
+      brain = ball(83, 105, 90, 35)
+      assert np.array_equal(result[brain], head[brain])
+      print("allineate: the eyes are gone and the brain is unchanged")
+      PY
+    expected_output_contains:
+      - "deface replay matches the command line: 1"
+      - "allineate: the eyes are gone and the brain is unchanged"
+
+  - name: Brain extraction with a border of 8 mm
+    description: Deface the head with the neural network, which takes some minutes on the CPU.
+    timeout: 1800
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/mindgrab8"
+      deface "${output_dir}/head.nii.gz" "${output_dir}/mindgrab8" --offline --method mindgrab8
+      python3 - "${output_dir}/head.nii.gz" "${output_dir}/mindgrab8/defaced.nii" <<'PY'
+      import sys
+
+      import nibabel as nib
+      import numpy as np
+
+      head, result = (
+          np.asarray(nib.load(path).dataobj, dtype=float) for path in sys.argv[1:]
+      )
+      grid = np.indices(head.shape)
+
+      def ball(x, y, z, radius):
+          inside = sum((g - c) ** 2 for g, c in zip(grid, (x, y, z))) < radius**2
+          return inside & (head > 0)
+
+      for side, centre in {"first": (57, 182, 53), "second": (117, 182, 53)}.items():
+          eye = ball(*centre, 11)
+          left = np.count_nonzero(result[eye]) / eye.sum()
+          print(f"{side} eye: {left:.1%} of the voxels are left")
+          assert left < 0.1
+      brain = ball(83, 105, 90, 35)
+      assert np.array_equal(result[brain], head[brain])
+      print("mindgrab8: the eyes are gone and the brain is unchanged")
+      PY
+    expected_output_contains:
+      - "mindgrab8: the eyes are gone and the brain is unchanged"
