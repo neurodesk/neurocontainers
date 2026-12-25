@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "app": "hippunfold",
+  "operation": "unfold",
+  "config_id": "hippunfold",
+  "software_name": "HippUnfold",
+  "install_dir": "/opt/hippunfold",
+  "input": {
+    "role": "image",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "model": {
+      "expose": {
+        "id": "model",
+        "label": "Segmentation model",
+        "type": "choice",
+        "default": "t1w",
+        "values": [
+          {
+            "id": "t1w",
+            "name": "T1w"
+          },
+          {
+            "id": "t2w",
+            "name": "T2w"
+          },
+          {
+            "id": "synthseg",
+            "name": "Any contrast (SynthSeg)"
+          }
+        ],
+        "information": "Select the tissue model that matches the input contrast."
+      }
+    },
+    "hemispheres": {
+      "expose": {
+        "id": "hemispheres",
+        "label": "Hemispheres",
+        "type": "choice",
+        "default": "both",
+        "values": [
+          {
+            "id": "both",
+            "name": "Both"
+          },
+          {
+            "id": "L",
+            "name": "Left"
+          },
+          {
+            "id": "R",
+            "name": "Right"
+          }
+        ],
+        "information": "Hemispheres to unfold."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "subfields",
+      "product": "OR_HIPPUNFOLD",
+      "series_suffix": "_hippunfold",
+      "delivery": "source-label",
+      "display_max": 8
+    },
+    {
+      "role": "qc",
+      "product": "OR_HIPPUNFOLD_QC",
+      "series_suffix": "_hippunfold_qc",
+      "delivery": "secondary-capture",
+      "exclude_fields": [
+        "elapsed_ms",
+        "folds"
+      ]
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 3600,
+    "workspace_root": "/tmp/share/hippunfold",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW THE SUBFIELDS BEFORE USE"
+  },
+  "label": {
+    "name": "hippunfold",
+    "information": "Research-only segmentation of the hippocampal subfields by surface unfolding (HippUnfold), with a quality report.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Automated subfield labels must be reviewed alongside the original images.",
+    "special_operating_instructions": "OpenRecon HippUnfold on a single reconstructed magnitude 3D/2D-stack brain series. Choose the model that matches the contrast.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable HippUnfold CLI on CPU and returns optional restamped originals, subfield labels on the source geometry and a quality report. Surfaces are not returned. A run takes 15 to 30 minutes.",
+    "min_required_memory": 12288,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

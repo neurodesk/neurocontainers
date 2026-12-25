@@ -1,0 +1,176 @@
+name: hippunfold
+version: "0.2.20261219"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/hippunfold-v{{ context.hippunfold_version }}/packages/hippunfold/LICENSE
+  - license: MIT
+    url: https://github.com/khanlab/hippunfold/blob/master/LICENSE
+  - license: CC-BY-4.0
+    url: https://github.com/neurodesk/webapps/blob/hippunfold-v{{ context.hippunfold_version }}/packages/hippunfold/NOTICE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  hippunfold_version: "0.2.20261219"
+  hippunfold_descriptor_sha256: "35f9c3572a0bf1ddd99089850c0ed062da93f612210d339426bbfb9cc24c63c2"
+
+auto_update:
+  container_version: hippunfold
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: hippunfold
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: hippunfold-{version}-linux-x64.tar.gz
+    version_regex: 'hippunfold-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: hippunfold_archive
+      variables:
+        hippunfold_version: version
+        hippunfold_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.hippunfold_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.hippunfold_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/hippunfold
+        - tar -xzf {{ get_file("hippunfold_archive") }} -C /opt/hippunfold --strip-components=1
+        - ln -s /opt/hippunfold/hippunfold /usr/local/bin/hippunfold
+        - hippunfold self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/hippunfold/scanner.json'), expected_sha256='{{ context.hippunfold_descriptor_sha256 }}', expected_app='hippunfold', expected_operation='unfold')"
+
+    - run:
+        - install -m 0755 {{ get_file("hippunfold.py") }} /opt/code/python-ismrmrd-server/hippunfold.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/hippunfold
+        - chmod 1777 /tmp/share /tmp/share/hippunfold
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - hippunfold
+
+domains:
+  - neuroimaging
+
+categories:
+  - hippocampus
+  - image segmentation
+  - shape analysis
+
+files:
+  - name: hippunfold_archive
+    url: https://github.com/neurodesk/webapps/releases/download/hippunfold-v{{ context.hippunfold_version }}/hippunfold-{{ context.hippunfold_version }}-linux-x64.tar.gz
+    sha256: 9fbd55ab121c48091c320b35c68ffe2f0885e360d609bc518beb988305e6b226
+  - name: hippunfold.py
+    filename: hippunfold.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## hippunfold/{{ context.version }} ##
+
+  Offline hippocampal unfolding, surfaces, morphometry and subfield segmentation
+  (HippUnfold v2.4.1 pipeline), packaged from the Neurodesk web app's
+  portable command-line release for use as a command and as an inline Siemens
+  OpenRecon image-to-image container.
+
+  Example (CLI):
+  ```bash
+  hippunfold t1.nii.gz output_dir --offline --model t1w --report report.json
+  ```
+
+  See `recipes/hippunfold/OpenReconREADME.md` for the Siemens OpenRecon
+  parameters and outputs. Research use only, not for diagnosis.
+
+  Citation:
+  ```{% raw %}
+  @article{DeKraker2022,
+    author = {DeKraker, Jordan and Haast, Roy A. M. and Yousif, Mohamed D. and others},
+    title = {{Automated hippocampal unfolding for morphometry and subfield segmentation with HippUnfold}},
+    journal = {eLife},
+    volume = {11},
+    pages = {e77945},
+    year = {2022},
+    doi = {10.7554/eLife.77945}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxwYXRoIGQ9Ik03IDE4Yy0zLTQtMS0xMSA1LTEyIDUtLjggNyA0IDQgNi41MDAtMi41MDAgMi01LjUwMCAwLTQtMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMzhiZGY4IiBzdHJva2Utd2lkdGg9IjIuNjAwIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48cGF0aCBkPSJNNyAxOGMzIDEuNTAwIDcgMS41MDAgMTEgMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmJiZjI0IiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==

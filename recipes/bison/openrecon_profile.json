@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "app": "bison",
+  "operation": "segment",
+  "config_id": "bison",
+  "software_name": "BISON",
+  "install_dir": "/opt/bison",
+  "input": {
+    "role": "t1",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {},
+  "outputs": [
+    {
+      "role": "labels",
+      "product": "OR_BISON",
+      "series_suffix": "_bison",
+      "delivery": "source-label",
+      "display_max": 8
+    },
+    {
+      "role": "mask",
+      "product": "OR_BISON_MASK",
+      "series_suffix": "_bison_mask",
+      "delivery": "source-label",
+      "display_max": 1
+    },
+    {
+      "role": "qcReport",
+      "product": "OR_BISON_QC",
+      "series_suffix": "_bison_volumes",
+      "delivery": "secondary-capture",
+      "report_source": "envelope",
+      "title": "BISON tissue volumes",
+      "include_fields": [
+        "metrics.mode",
+        "metrics.volumes"
+      ]
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 3600,
+    "workspace_root": "/tmp/share/bison",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW THE SEGMENTATION BEFORE USE"
+  },
+  "label": {
+    "name": "bison",
+    "information": "Research-only brain tissue segmentation of a T1-weighted scan into eight classes with a volume report (BISON random forest).",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Automated tissue labels and volumes must be reviewed alongside the original images.",
+    "special_operating_instructions": "OpenRecon BISON on a single reconstructed T1-weighted magnitude 3D brain series with voxels of 2 mm or finer.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable BISON CLI on CPU in T1w-only mode, so white matter hyperintensities are not labelled. Returns optional restamped originals, the tissue labels, the brain mask and a tissue volume report. A run takes 15 to 30 minutes.",
+    "min_required_memory": 6144,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}
