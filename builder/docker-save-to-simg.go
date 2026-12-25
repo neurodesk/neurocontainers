@@ -1962,7 +1962,11 @@ func addSyntheticFile(ws *writeState, nodeByPath map[string]*node, rel string, d
 
 	startRel := ws.relPos
 	originalSize := len(data)
-	blocks := make([]uint32, 0, (len(data)+squashBlockSize-1)/squashBlockSize)
+	blockCap := originalSize / squashBlockSize
+	if originalSize%squashBlockSize != 0 {
+		blockCap++
+	}
+	blocks := make([]uint32, 0, blockCap)
 	compressor, err := newDataBlockCompressor()
 	if err != nil {
 		return err

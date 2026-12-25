@@ -104,7 +104,7 @@ jobs:
           echo "promote_runner=${runner}" >> "$GITHUB_OUTPUT"
       - name: Resolve trusted main event to a merged recipe PR
         id: pr
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             let pr;
@@ -166,7 +166,7 @@ jobs:
           github.event_name == 'workflow_dispatch' && !inputs.signing_acceptance &&
           steps.pr.outputs.should_promote == 'true'
         continue-on-error: true
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           PR_NUMBER: ${{ steps.pr.outputs.pr_number }}
           HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
@@ -190,19 +190,19 @@ jobs:
       - name: Retain the dispatch association
         if: steps.reporting_identity.outputs.name != ''
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.reporting_identity.outputs.name }}
           path: ${{ runner.temp }}/promotion-identity.txt
           retention-days: 90
           if-no-files-found: error
       - name: Checkout trusted main
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
       - name: Install release planner dependencies
@@ -247,7 +247,7 @@ jobs:
     steps:
       - name: Wait for the successful candidate run for the exact PR head
         id: candidate
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
           MERGE_SHA: ${{ needs.resolve.outputs.merge_sha }}
@@ -419,12 +419,12 @@ jobs:
       packages: write
     steps:
       - name: Checkout trusted main
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
       - name: Install promotion dependencies
@@ -582,7 +582,7 @@ jobs:
           printf 'Validated trusted OIDC signatures for `%s` and `%s`. S3 round trip matched `%s`.\n' \
             "${subject}" "${resolved}" "${expected}" >> "${GITHUB_STEP_SUMMARY}"
       - name: Retain signing acceptance evidence
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: signing-acceptance-${{ steps.identity.outputs.container }}-${{ github.run_id }}
           path: signing-evidence/
@@ -610,12 +610,12 @@ jobs:
       packages: write
     steps:
       - name: Checkout trusted main
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
       - name: Install promotion dependencies
@@ -895,7 +895,7 @@ jobs:
               --key "promotion-staging/${HEAD_SHA}/${container}/${file}" >/dev/null
           done
       - name: Upload trusted promotion metadata
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: promotion-metadata-${{ steps.identity.outputs.container }}-${{ needs.resolve.outputs.head_sha }}
           path: promotion-metadata/
@@ -936,12 +936,12 @@ jobs:
       pull-requests: read
     steps:
       - name: Checkout trusted main
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
       - name: Install finalization dependencies
@@ -958,7 +958,7 @@ jobs:
           rm "${oras_archive}"
           aws --version
       - name: Download trusted promotion metadata
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: promotion-metadata-*-${{ needs.resolve.outputs.head_sha }}
           path: promotion-metadata
@@ -987,7 +987,7 @@ jobs:
             --head-sha "${HEAD_SHA}" --merge-sha "${MERGE_SHA}" \
             --pr-number "${PR_NUMBER}"
       - name: Retain verified promotion selection
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: promotion-selection-v1
           path: promotion-selection.json
@@ -1187,17 +1187,17 @@ jobs:
       contents: read
     steps:
       - name: Checkout trusted main after metadata finalization
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
       - name: Install OpenRecon sync dependencies
         run: pip install pyyaml
       - name: Download verified promotion selection
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: promotion-selection-v1
           path: promotion-selection
@@ -1228,12 +1228,12 @@ jobs:
     steps:
       - name: Download verified promotion selection
         if: needs.finalize.result == 'success'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: promotion-selection-v1
           path: promotion-selection
       - name: Update the existing container lifecycle comment
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
           AWAIT_RESULT: ${{ needs.await_candidate.result }}
