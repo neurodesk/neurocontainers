@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "deface 1.7.20261224": {
+      "version": "20261226",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "data organisation",
+    "structural imaging"
+  ]
+}
