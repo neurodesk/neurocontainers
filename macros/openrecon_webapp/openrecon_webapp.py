@@ -80,9 +80,10 @@ def _load_helper(name: str, source_dir: str):
 
 
 openrecon_metadata = _load_helper("openrecon_metadata", "openrecon")
+grid_qc = _load_helper("grid_qc", "openrecon_webapp")
 qmr = _load_helper("qmr", "openrecon_webapp")
 dwi = _load_helper("dwi", "openrecon_webapp")
-HELPER_MODULES = (qmr, dwi)
+HELPER_MODULES = (grid_qc, qmr, dwi)
 
 SCANNER_DESCRIPTOR_SCHEMA_VERSION = 1
 PROFILE_SCHEMA_VERSION = 1
@@ -144,9 +145,12 @@ _VALID_CAPABILITIES = frozenset(
     }
 )
 _SUPPORTED_STREAMS = frozenset({"single-magnitude-volume", dwi.STREAM})
-_SUPPORTED_DELIVERIES = frozenset(
-    {"source-image", "source-label", "source-quantitative", dwi.DELIVERY}
-)
+_SUPPORTED_DELIVERIES = grid_qc.DELIVERIES | {
+    "source-image",
+    "source-label",
+    "source-quantitative",
+    dwi.DELIVERY,
+}
 _SUPPORTED_SOURCE_INT_DTYPES = (
     frozenset(
         {
@@ -702,6 +706,9 @@ def validate_profile(
                     f"Profile output role {role!r} is not declared in scanner.json"
                 )
             desc_out = desc_outputs[role]
+            if out["delivery"] in grid_qc.DELIVERIES:
+                grid_qc.validate_output(out, desc_out)
+                continue
             if (
                 desc_out["gridMode"] != "source-slices"
                 or desc_out["gridCheck"] != "exact-input"
@@ -858,6 +865,7 @@ def resolve_report_artifacts(
     require_nifti_extensions: bool = True,
     optional_roles: frozenset[str] = frozenset(),
     table_roles: frozenset[str] = frozenset(),
+    qc_report_roles: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Path], dict[str, Any]]:
     """Parse structured --report JSON and enforce strict transaction containment.
 
@@ -967,7 +975,13 @@ def resolve_report_artifacts(
         if role in table_roles:
             resolved_map[role] = artifact_path
             continue
-        if require_nifti_extensions and not artifact_path.name.lower().endswith(
+        if role in qc_report_roles:
+            if artifact_path.suffix.lower() != ".json":
+                raise WebappCliError(
+                    f"CLI report artifact for role {role!r} must be a JSON file, "
+                    f"got {artifact_path.name!r}"
+                )
+        elif require_nifti_extensions and not artifact_path.name.lower().endswith(
             _NIFTI_EXTENSIONS
         ):
             raise WebappCliError(
@@ -2037,7 +2051,10 @@ def process_profile(
             profile["runtime"].get("research_warning", DEFAULT_RESEARCH_WARNING)
         ).strip()
         desc_outputs = {out["role"]: out for out in descriptor["outputs"]}
-        requested_roles = [out["role"] for out in profile["outputs"]]
+        artifact_roles = {
+            out["role"]: grid_qc.artifact_role(out) for out in profile["outputs"]
+        }
+        requested_roles = [role for role in artifact_roles.values() if role]
         engine_sha256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
         profile_sha256 = hashlib.sha256(profile_bytes).hexdigest()
         helper_sha256 = {
@@ -2107,7 +2124,7 @@ def process_profile(
                 expected_output_dir_stat=output_dir_stat,
                 expected_run_dir_real=run_dir_real,
                 optional_roles=frozenset(
-                    out["role"]
+                    artifact_roles[out["role"]] or ""
                     for out in profile["outputs"]
                     if out.get("optional", False)
                 ),
@@ -2115,6 +2132,11 @@ def process_profile(
                     frozenset({"bval", "bvec"})
                     if dwi_series is not None
                     else frozenset()
+                ),
+                qc_report_roles=frozenset(
+                    artifact_roles[out["role"]] or ""
+                    for out in profile["outputs"]
+                    if out["delivery"] == grid_qc.QC_DELIVERY
                 ),
             )
 
@@ -2143,10 +2165,29 @@ def process_profile(
             for out_cfg in profile["outputs"]:
                 role = out_cfg["role"]
                 desc_out = desc_outputs[role]
-                if role not in artifact_paths:
+                artifact_role = artifact_roles[role]
+                if artifact_role and artifact_role not in artifact_paths:
                     message = f"{profile['app']} did not produce optional output {role}"
                     logging.warning(message)
                     connection.send_logging(constants.MRD_LOGGING_WARNING, message)
+                    continue
+                if out_cfg["delivery"] in grid_qc.DELIVERIES:
+                    series_images = grid_qc.build_output_series(
+                        sys.modules[__name__],
+                        artifact_paths[artifact_role]
+                        if artifact_role
+                        else report_path,
+                        prepared,
+                        out_cfg,
+                        desc_out,
+                        series_index=next_series_index,
+                        software_tag=software_tag,
+                        comment=warning,
+                        processing=processing,
+                        mrd_mod=mrd_mod,
+                    )
+                    staged_outputs.append((role, series_images))
+                    next_series_index += 1
                     continue
                 is_4d = out_cfg["delivery"] == dwi.DELIVERY
                 out_img = nib.load(str(artifact_paths[role]))
