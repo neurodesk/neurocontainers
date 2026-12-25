@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "app": "synthsr",
+  "operation": "synthesize",
+  "config_id": "synthsr",
+  "software_name": "SynthSR",
+  "install_dir": "/opt/synthsr",
+  "input": {
+    "role": "image",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "sharpen": {
+      "expose": {
+        "id": "sharpen",
+        "label": "Sharpen synthetic image",
+        "type": "boolean",
+        "default": true,
+        "information": "Sharpen the synthetic T1w output."
+      }
+    },
+    "flip": {
+      "expose": {
+        "id": "flipaverage",
+        "label": "Average left-right predictions",
+        "type": "boolean",
+        "default": true,
+        "information": "Average predictions of the image and its left-right mirror. Disabling it is faster."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "synthetic",
+      "product": "OR_SYNTHSR",
+      "series_suffix": "_synthsr",
+      "delivery": "grid-image"
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/synthsr",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - SYNTHETIC IMAGE, NOT AN ACQUIRED CONTRAST; NOT FOR DIAGNOSTIC USE"
+  },
+  "label": {
+    "name": "synthsr",
+    "information": "Research-only SynthSR synthesis of a 1 mm isotropic T1-weighted image from a brain MRI of any contrast and resolution.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. The output is a synthetic image. Lesions and small structures may be missing or altered; always review the acquired images.",
+    "special_operating_instructions": "OpenRecon SynthSR on a single reconstructed magnitude 3D/2D-stack brain MRI series of any contrast.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable SynthSR CLI on CPU and returns optional restamped originals followed by a 1 mm isotropic synthetic T1w series on its own grid in patient coordinates.",
+    "min_required_memory": 12288,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

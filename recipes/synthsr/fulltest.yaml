@@ -1,0 +1,185 @@
+# SynthSR container and OpenRecon webapp adapter tests
+#
+# Runs a real 1 mm FLAIR volume through the OpenRecon adapter
+# and compares every returned voxel with the NIfTI files the CLI wrote.
+
+name: synthsr
+version: "0.7.20261219"
+default_timeout: 2100
+
+test_data:
+  output_dir: test_output/synthsr
+  input_image: test_output/synthsr/FLAIR.nii.gz
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${input_image}" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/560955bf9a1a669bbf2a89709b64f3e64eefe008/examples/synthsr/flair/FLAIR.nii.gz
+    echo "87edd267540bcdb9734e4a42458c82c2aa8582c61ef6518a792bfdc1e89b5386  ${input_image}" | sha256sum -c -
+
+tests:
+  - name: SynthSR CLI self-check and verified scanner.json
+    description: Verify bundled models, scanner.json SHA-256, profile and OpenRecon label.
+    command: |
+      set -e
+      synthsr --self-check
+      cd /opt/code/python-ismrmrd-server
+      python3 - <<'PY'
+      import json
+      import os
+      from pathlib import Path
+
+      import synthsr
+      import openrecon_webapp
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      assert os.environ['OPENRECON_CONTAINER_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/synthsr/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='synthsr',
+          expected_operation='synthesize',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'synthsr'
+      assert callable(synthsr.process)
+      print('synthsr OpenRecon assets verified:', descriptor['version'])
+      PY
+    expected_output_contains:
+      - "synthsr OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon MRD round trip matches the CLI output
+    description: Send a real scan through the adapter and check order, geometry, voxels and report pages.
+    command: |
+      set -e
+      mkdir -p "${output_dir}/cli"
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${input_image}" "${output_dir}/cli" <<'PY'
+      import json
+      import shutil
+      import sys
+      from pathlib import Path
+
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+
+      import synthsr
+      import openrecon_webapp as webapp
+
+      profile = json.loads(synthsr.PROFILE_PATH.read_text())
+      LPS = np.diag([-1.0, -1.0, 1.0])
+
+      # Keep the files the CLI wrote: the adapter deletes its scratch directory.
+      files = {}
+      resolve = webapp.resolve_report_artifacts
+      def resolve_and_keep(*args, **kwargs):
+          artifacts, metrics = resolve(*args, **kwargs)
+          for role, path in artifacts.items():
+              files[role] = shutil.copy(path, Path(sys.argv[2]) / path.name)
+          return artifacts, metrics
+      webapp.resolve_report_artifacts = resolve_and_keep
+
+      source = nib.load(sys.argv[1])
+      voxels = np.rint(np.asarray(source.dataobj, dtype=np.float64)).astype(np.int16)
+      nx, ny, nz = voxels.shape
+      steps = LPS @ source.affine[:3, :3]
+      spacing = np.linalg.norm(steps, axis=0)
+      directions = steps / spacing
+      inputs = []
+      for k in range(nz):
+          plane = np.ascontiguousarray(voxels[:, :, k].T)
+          image = ismrmrd.Image.from_array(plane[np.newaxis, np.newaxis], transpose=False)
+          head = image.getHead()
+          head.field_of_view[:] = (nx * spacing[0], ny * spacing[1], spacing[2])
+          head.position[:] = LPS @ source.affine[:3, 3] + steps @ [(nx - 1) / 2, (ny - 1) / 2, k]
+          head.read_dir[:], head.phase_dir[:], head.slice_dir[:] = directions.T
+          head.image_type = ismrmrd.IMTYPE_MAGNITUDE
+          head.image_series_index = 2
+          head.image_index = k + 1
+          head.slice = k
+          image.setHead(head)
+          meta = ismrmrd.Meta()
+          meta['SeriesDescription'] = 'scan'
+          meta['SeriesInstanceUID'] = '1.2.8.1'
+          meta['SOPInstanceUID'] = f'1.2.8.1.{k}'
+          meta['ImageType'] = 'ORIGINAL\\PRIMARY\\M\\ND'
+          image.attribute_string = meta.serialize()
+          inputs.append(image)
+
+      class Connection:
+          def __init__(self):
+              self.images, self.logs, self.closed = [], [], False
+          def __iter__(self):
+              return iter([*inputs, None])
+          def send_image(self, batch):
+              self.images.extend(batch)
+          def send_logging(self, level, message):
+              self.logs.append((level, message))
+          def send_close(self):
+              self.closed = True
+
+      connection = Connection()
+      synthsr.process(connection, {'parameters': {'sendoriginal': True}}, None)
+      assert connection.closed
+      assert not any(level == 'ERROR' for level, _ in connection.logs), connection.logs
+
+      series = {}
+      for image in connection.images:
+          series.setdefault(int(image.image_series_index), []).append(image)
+      assert list(series) == sorted(series) and len(series) == 1 + len(profile['outputs'])
+      metas = [[ismrmrd.Meta.deserialize(i.attribute_string) for i in s] for s in series.values()]
+      uids = [{str(meta['SeriesInstanceUID']) for meta in group} for group in metas]
+      assert all(len(group) == 1 for group in uids) and len(set.union(*uids)) == len(series)
+
+      def on_grid(images, affine, shape):
+          '''Place voxels on a NIfTI grid using only the MRD headers.'''
+          volume = np.full(shape, np.nan)
+          to_voxel = np.linalg.inv(affine)
+          for image in images:
+              head = image.getHead()
+              pixels = np.asarray(image.data)[0]
+              matrix = np.array(head.matrix_size, dtype=float)
+              offsets = np.indices(pixels.shape)[::-1].reshape(3, -1).T - (matrix - 1) / 2
+              basis = np.stack([head.read_dir, head.phase_dir, head.slice_dir])
+              lps = np.array(head.position) + offsets * (np.array(head.field_of_view) / matrix) @ basis
+              index = lps @ LPS @ to_voxel[:3, :3].T + to_voxel[:3, 3]
+              nearest = np.rint(index).astype(int)
+              assert np.allclose(index, nearest, atol=0.05), np.abs(index - nearest).max()
+              volume[tuple(nearest.T)] = pixels.ravel()
+          assert not np.isnan(volume).any()
+          return volume
+
+      originals, *derived = series.values()
+      assert np.array_equal(on_grid(originals, source.affine, voxels.shape), voxels)
+      volumes, grids, comments = {}, {}, {}
+      for output, images, group in zip(profile['outputs'], derived, metas[1:]):
+          role, delivery, meta = output['role'], output['delivery'], group[0]
+          assert str(meta['ImageType']).endswith(output['product']), meta['ImageType']
+          comments[role] = str(meta['ImageComments'])
+          if delivery == 'secondary-capture':
+              pages = np.asarray(images[0].data)[0]
+              assert pages.shape[1:] == (1024, 1024) and all(page.any() for page in pages)
+              print(role, 'report pages:', len(pages))
+              continue
+          written = nib.load(files[role])
+          expected = np.asarray(written.dataobj, dtype=np.float64)
+          stored = on_grid(images, written.affine, expected.shape)
+          if delivery == 'grid-image':
+              value, tolerance = stored / float(meta['OpenReconStoredScale']), 0.51 / float(meta['OpenReconStoredScale'])
+          elif delivery == 'source-quantitative':
+              slope = float(meta['RescaleSlope'])
+              value, tolerance = stored * slope + float(meta['RescaleIntercept']), 0.51 * slope
+          else:
+              value, tolerance = stored, 0
+          assert np.abs(value - expected).max() <= tolerance, (role, np.abs(value - expected).max())
+          volumes[role] = value
+          if delivery.startswith('grid-'):
+              grids[role] = written.affine
+          print(role, 'matches the CLI output:', expected.shape, 'nonzero voxels', np.count_nonzero(stored))
+      assert np.allclose(nib.affines.voxel_sizes(grids['synthetic']), 1, atol=1e-3)
+      print('synthsr MRD round trip ok')
+      PY
+    expected_output_contains: "synthsr MRD round trip ok"

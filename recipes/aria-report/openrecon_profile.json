@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "app": "aria-report",
+  "operation": "analyze",
+  "config_id": "ariareport",
+  "software_name": "AriaReport",
+  "install_dir": "/opt/aria-report",
+  "input": {
+    "role": "hemo",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "cmbFolds": {
+      "expose": {
+        "id": "cmbfolds",
+        "label": "Microbleed model folds",
+        "type": "choice",
+        "default": 1,
+        "values": [
+          {
+            "id": "1",
+            "name": "1 fold (fastest)"
+          },
+          {
+            "id": "3",
+            "name": "3 folds"
+          },
+          {
+            "id": "5",
+            "name": "5 folds"
+          }
+        ],
+        "information": "Number of SHIVA-CMB model folds to average."
+      }
+    },
+    "cmbThreshold": {
+      "expose": {
+        "id": "cmbthreshold",
+        "label": "Microbleed threshold",
+        "type": "double",
+        "default": 0.5,
+        "minimum": 0.1,
+        "maximum": 0.9,
+        "information": "Probability threshold for microbleed candidates."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "cmbLabelMask",
+      "product": "OR_ARIA_CMB",
+      "series_suffix": "_cmb_candidates",
+      "delivery": "source-label",
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "cmbProbMap",
+      "product": "OR_ARIA_CMB_PROB",
+      "series_suffix": "_cmb_probability",
+      "delivery": "source-quantitative",
+      "valid_range": [
+        0,
+        1
+      ],
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "siderosisMask",
+      "product": "OR_ARIA_CSS",
+      "series_suffix": "_siderosis_candidates",
+      "delivery": "source-label",
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "qc-report",
+      "product": "OR_ARIA_REPORT",
+      "series_suffix": "_aria_report",
+      "delivery": "secondary-capture",
+      "report_source": "reportJson",
+      "include_fields": [
+        "grades.overall.label",
+        "grades.overall.summary",
+        "grades.ariaHMicrohemorrhages.label",
+        "grades.ariaHMicrohemorrhages.basis",
+        "grades.ariaHMicrohemorrhages.totalCount",
+        "grades.ariaHSiderosis.label",
+        "grades.ariaHSiderosis.basis",
+        "grades.ariaHSiderosis.candidateCount",
+        "findings.ariaHMicrohemorrhages.id",
+        "findings.ariaHMicrohemorrhages.volumeMl",
+        "findings.ariaHMicrohemorrhages.maxDiameter3dMm",
+        "findings.ariaHMicrohemorrhages.location",
+        "warnings",
+        "parameters.cmbFolds",
+        "parameters.cmbThreshold",
+        "notice"
+      ]
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/aria-report",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - UNREVIEWED CANDIDATES FROM ONE TIME POINT; NOT FOR DIAGNOSTIC USE"
+  },
+  "label": {
+    "name": "ariareport",
+    "information": "Research-only detection of microbleed and superficial siderosis candidates on one T2*-GRE or SWI magnitude series, with a summary report.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. All findings are unreviewed candidates. One time point cannot be graded for ARIA. Siderosis candidates often include cortical veins.",
+    "special_operating_instructions": "OpenRecon ARIA Report on a single reconstructed T2*-GRE or SWI magnitude brain series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable ARIA Report CLI on CPU with one T2*-GRE/SWI volume. FLAIR and baseline scans are not used, so ARIA-E and incident ARIA-H are reported as not assessed. SHIVA-CMB weights are CC BY-NC-SA 4.0 (non-commercial).",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

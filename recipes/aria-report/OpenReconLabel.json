@@ -1,0 +1,118 @@
+{
+  "general": {
+    "name": {
+      "en": "ariareport"
+    },
+    "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+    "vendor": "neurodesk",
+    "information": {
+      "en": "Research-only detection of microbleed and superficial siderosis candidates on one T2*-GRE or SWI magnitude series, with a summary report."
+    },
+    "id": "ariareport",
+    "regulatory_information": {
+      "device_trade_name": "ariareport",
+      "production_identifier": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "manufacturer_address": "Erlangen, Germany",
+      "made_in": "DE",
+      "manufacture_date": "2026/12/25",
+      "material_number": "ariareport_VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "gtin": "00860000171212",
+      "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "safety_advices": "Research use only. All findings are unreviewed candidates. One time point cannot be graded for ARIA. Siderosis candidates often include cortical veins.",
+      "special_operating_instructions": "OpenRecon ARIA Report on a single reconstructed T2*-GRE or SWI magnitude brain series.",
+      "additional_relevant_information": "Runs the Neurodesk webapps portable ARIA Report CLI on CPU with one T2*-GRE/SWI volume. FLAIR and baseline scans are not used, so ARIA-E and incident ARIA-H are reported as not assessed. SHIVA-CMB weights are CC BY-NC-SA 4.0 (non-commercial)."
+    }
+  },
+  "reconstruction": {
+    "transfer_protocol": {
+      "protocol": "ISMRMRD",
+      "version": "1.4.1"
+    },
+    "port": 9002,
+    "emitter": "image",
+    "injector": "image",
+    "can_process_adjustment_data": false,
+    "can_use_gpu": false,
+    "min_count_required_gpus": 0,
+    "min_required_gpu_memory": 0,
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "content_qualification_type": "RESEARCH"
+  },
+  "parameters": [
+    {
+      "id": "config",
+      "label": {
+        "en": "config"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "ariareport",
+          "name": {
+            "en": "ariareport"
+          }
+        }
+      ],
+      "default": "ariareport",
+      "information": {
+        "en": "Select the AriaReport MRD server configuration."
+      }
+    },
+    {
+      "id": "sendoriginal",
+      "label": {
+        "en": "Keep original images"
+      },
+      "type": "boolean",
+      "default": true,
+      "information": {
+        "en": "Return a restamped copy of the input series before derived outputs."
+      }
+    },
+    {
+      "id": "cmbfolds",
+      "label": {
+        "en": "Microbleed model folds"
+      },
+      "type": "choice",
+      "default": "1",
+      "information": {
+        "en": "Number of SHIVA-CMB model folds to average."
+      },
+      "values": [
+        {
+          "id": "1",
+          "name": {
+            "en": "1 fold (fastest)"
+          }
+        },
+        {
+          "id": "3",
+          "name": {
+            "en": "3 folds"
+          }
+        },
+        {
+          "id": "5",
+          "name": {
+            "en": "5 folds"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cmbthreshold",
+      "label": {
+        "en": "Microbleed threshold"
+      },
+      "type": "double",
+      "default": 0.5,
+      "information": {
+        "en": "Probability threshold for microbleed candidates."
+      },
+      "minimum": 0.1,
+      "maximum": 0.9
+    }
+  ]
+}
