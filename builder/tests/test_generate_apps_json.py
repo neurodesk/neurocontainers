@@ -329,6 +329,52 @@ readme: |
     assert catalog_entry(tmp_path)["description"] == "Concise summary of the tool."
 
 
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ("Demo converts data\n\nTools included:", "Demo converts data"),
+        (
+            "Demo converts data. It is\nfast. Run it\nwith:",
+            "Demo converts data. It is fast.",
+        ),
+        (
+            "Demo has modes: a, b.\n\nIt needs no GPU.",
+            "Demo has modes: a, b. It needs no GPU.",
+        ),
+        ("Demo commands:", "Demo commands:"),
+        ("Demo.\n\nReads **DICOM.** Tools included:", "Demo. Reads **DICOM.**"),
+        ('Demo is "fast." Tools included:', 'Demo is "fast."'),
+        ("Demo works. See e.g. these tools:", "Demo works."),
+    ],
+)
+@pytest.mark.parametrize("title", ["## demo/1.0.0 ##", "## demo/1.0.0"])
+def test_catalog_drops_the_lead_in_to_an_omitted_block(
+    tmp_path, title, body, expected
+) -> None:
+    readme = f"{title}\n\n{body}\n```\ndemo\n```\n"
+    write_catalog_source(tmp_path, f"readme: {json.dumps(readme)}\n")
+
+    assert catalog_entry(tmp_path)["description"] == expected
+
+
+def test_catalog_drops_the_lead_in_from_structured_descriptions(tmp_path) -> None:
+    kept = "Demo converts data.\n\n- Reads images.\n- Writes images."
+    description = f"{kept}\nReasons for this tool:"
+    write_catalog_source(
+        tmp_path,
+        f"structured_readme:\n  description: {json.dumps(description)}\n",
+    )
+
+    assert catalog_entry(tmp_path)["description"] == kept
+
+
+def test_catalog_ignores_headings_that_only_look_like_a_title(tmp_path) -> None:
+    readme = "## Input/Output\nWrong.\n## demo/1.0.0 ##\nRight.\n"
+    write_catalog_source(tmp_path, f"readme: {json.dumps(readme)}\n")
+
+    assert catalog_entry(tmp_path)["description"] == "Right."
+
+
 def test_catalog_renders_readme_templates(tmp_path) -> None:
     write_catalog_source(
         tmp_path,
