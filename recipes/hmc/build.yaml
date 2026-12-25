@@ -1,0 +1,179 @@
+name: hmc
+version: "0.7.20261219"
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/hmc-v{{ context.hmc_version }}/packages/hmc/LICENSE
+  - license: BSD-3-Clause
+    url: https://github.com/neurodesk/webapps/blob/hmc-v{{ context.hmc_version }}/packages/hmc/NOTICE
+  - license: BSD-2-Clause
+    url: https://github.com/neurodesk/webapps/blob/hmc-v{{ context.hmc_version }}/packages/hmc/NOTICE
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/hmc-v{{ context.hmc_version }}/packages/hmc/NOTICE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  hmc_version: "0.7.20261219"
+  hmc_descriptor_sha256: "1cdf252d81d485d4fa82b940da65e7afda10332f1d68527f43914c575b5ad705"
+
+auto_update:
+  container_version: hmc
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: hmc
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: hmc-{version}-linux-x64.tar.gz
+    version_regex: 'hmc-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: hmc_archive
+      variables:
+        hmc_version: version
+        hmc_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.hmc_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.hmc_descriptor_sha256 }}"
+
+    # Install the portable neurodesk/webapps HMC release and verify both
+    # its self-check and its embedded canonical scanner.json digest.
+    - run:
+        - mkdir -p /opt/hmc
+        - tar -xzf {{ get_file("hmc_archive") }} -C /opt/hmc --strip-components=1
+        - ln -s /opt/hmc/hmc /usr/local/bin/hmc
+        - hmc self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/hmc/scanner.json'), expected_sha256='{{ context.hmc_descriptor_sha256 }}', expected_app='hmc', expected_operation='correct')"
+
+    - run:
+        - install -m 0755 {{ get_file("hmc.py") }} /opt/code/python-ismrmrd-server/hmc.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/hmc
+        - chmod 1777 /tmp/share /tmp/share/hmc
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - hmc
+
+domains:
+  - neuroimaging
+
+categories:
+  - diffusion imaging
+  - image registration
+
+files:
+  - name: hmc_archive
+    url: https://github.com/neurodesk/webapps/releases/download/hmc-v{{ context.hmc_version }}/hmc-{{ context.hmc_version }}-linux-x64.tar.gz
+    sha256: 4fbea20621b089c55dc82611afba55a91311011cba2dd173e82b8f00316269ad
+  - name: hmc.py
+    filename: hmc.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## hmc/{{ context.version }} ##
+
+  Rigid head-motion correction of a 4D diffusion series (NiFreeze and ANTs).
+
+  Each volume is predicted from the others with a Gaussian process (NiFreeze) and
+  registered rigidly to its prediction with ANTs.
+
+  Packaged from the portable Neurodesk web app release, for the command line and
+  for inline processing on Siemens scanners with OpenRecon.
+
+  Example (CLI):
+  ```bash
+  hmc dwi.nii.gz output_dir --bval dwi.bval --bvec dwi.bvec
+  ```
+
+  See `recipes/hmc/OpenReconREADME.md` for the OpenRecon parameters and outputs.
+
+  Citation:
+  ```{% raw %}
+  @inproceedings{Legarreta2025,
+    author = {Legarreta, Jon Haitz and Savary, Elodie and Markiewicz, Christopher J. and Rokem, Ariel and Norgaard, Martin and Esteban, Oscar},
+    title = {{An open implementation of FSL's eddy with volume-to-volume artifact estimation for neuroimaging beyond diffusion MRI}},
+    booktitle = {ISMRM}, number = {3252},
+    year = {2025},
+    doi = {10.58530/2025/3252}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxnIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0xMiA0YTYgNyAwIDEgMCAuMDEgMCIgc3Ryb2tlPSIjOTRhM2I4Ii8+PHBhdGggZD0iTTQgOGE5IDkgMCAwIDEgNC01TTIwIDE2YTkgOSAwIDAgMS00IDVNNCA0djRoNE0yMCAyMHYtNGgtNCIgc3Ryb2tlPSIjMzhiZGY4Ii8+PC9nPjwvc3ZnPg==

@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "app": "dwi2trx",
+  "operation": "fit",
+  "config_id": "dwi2trx",
+  "software_name": "DWI2TRX",
+  "install_dir": "/opt/dwi2trx",
+  "input": {
+    "role": "image",
+    "stream": "dwi-4d-series",
+    "min_slices": 2,
+    "min_volumes": 7,
+    "require_directions": true,
+    "allow_explicit_3d": true
+  },
+  "options": {},
+  "outputs": [
+    {
+      "role": "fa",
+      "product": "OR_FA",
+      "series_suffix": "_fa",
+      "delivery": "source-quantitative",
+      "valid_range": [
+        0,
+        1
+      ],
+      "window": [
+        0.5,
+        1
+      ]
+    },
+    {
+      "role": "md",
+      "product": "OR_MD",
+      "series_suffix": "_md",
+      "delivery": "source-quantitative",
+      "valid_range": [
+        0,
+        0.004
+      ],
+      "window": [
+        0.0015,
+        0.003
+      ]
+    },
+    {
+      "role": "l1",
+      "product": "OR_AD",
+      "series_suffix": "_ad",
+      "delivery": "source-quantitative",
+      "valid_range": [
+        0,
+        0.004
+      ],
+      "window": [
+        0.0015,
+        0.003
+      ],
+      "optional": true
+    },
+    {
+      "role": "s0",
+      "product": "OR_S0",
+      "series_suffix": "_s0",
+      "delivery": "source-image",
+      "optional": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/dwi2trx",
+    "threads": 1,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW DWI2TRX OUTPUT BEFORE USE"
+  },
+  "label": {
+    "name": "dwi2trx",
+    "information": "Research only. Diffusion tensor maps (FA, MD, AD and S0) from a 4D diffusion series.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Review the results alongside the original images before use.",
+    "special_operating_instructions": "OpenRecon DWI2TRX on one complete diffusion series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps dwi2trx command line on CPU. Returns the original images first, then the results on the source geometry.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 2,
+    "can_use_gpu": false
+  }
+}

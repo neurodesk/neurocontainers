@@ -1,0 +1,186 @@
+# hmc container and OpenRecon adapter tests
+#
+# Uses a whole-brain multi-shell series from OpenNeuro ds006676.
+# The same images go through the command line and, shuffled, through the
+# OpenRecon adapter; every returned series must match the command line's result.
+
+name: hmc
+version: "0.7.20261219"
+default_timeout: 3600
+
+test_data:
+  output_dir: test_output/hmc
+  dwi: test_output/hmc/dwi.nii.gz
+  bval: test_output/hmc/dwi.bval
+  bvec: test_output/hmc/dwi.bvec
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${dwi}" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/6f80d6d7790bc000afe0b6e59d165cd7d8b60730/examples-wave2/dwicorrect/ds006676-s3p1-compact/sub-001_ses-001_acq-S3P1_dir-AP_desc-36vol_dwi.nii.gz
+    curl -fsSL -o "${bval}" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/6f80d6d7790bc000afe0b6e59d165cd7d8b60730/examples-wave2/dwicorrect/ds006676-s3p1-compact/sub-001_ses-001_acq-S3P1_dir-AP_desc-36vol_dwi.bval
+    curl -fsSL -o "${bvec}" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/6f80d6d7790bc000afe0b6e59d165cd7d8b60730/examples-wave2/dwicorrect/ds006676-s3p1-compact/sub-001_ses-001_acq-S3P1_dir-AP_desc-36vol_dwi.bvec
+    echo "f496ff5647a89c5de565ce883706568fce5ac925a3bed3d8ea2196d7047c007d  ${dwi}" | sha256sum -c -
+    echo "e49acbd3fa276191b983932830563d77a23b5699e868abbf8ca545e4a9ca9b19  ${bval}" | sha256sum -c -
+    echo "038c135a99f0a1132d51550528e70e7ca952a40c4caaeef2537e1a8947580b4e  ${bvec}" | sha256sum -c -
+
+tests:
+  - name: HMC command line self-check
+    description: The portable command line and its bundled runtime start and report the packaged version.
+    command: |
+      set -e
+      hmc self-check
+      test "$OPENRECON_SOFTWARE_VERSION" = "${version}"
+      python3 -c "import json; print('scanner.json version', json.load(open('/opt/hmc/scanner.json'))['version'])"
+    expected_output_contains: "scanner.json version ${version}"
+
+  - name: MRD round trip matches the command line
+    description: Shuffled scanner images of a real diffusion series return in order with their gradients, geometry, unique UIDs and the command line's values, originals first.
+    command: |
+      python3 - <<'PY'
+      import json, random, shutil, subprocess, sys
+      from pathlib import Path
+      import ismrmrd, nibabel as nib, numpy as np
+      sys.path.insert(0, '/opt/code/python-ismrmrd-server')
+      import openrecon_webapp as engine
+      import hmc as adapter
+
+      work = Path('${output_dir}')
+      profile = json.loads(Path('/opt/code/python-ismrmrd-server/openrecon_profile.json').read_text())
+      engine.validate_profile(profile, engine.load_and_verify_descriptor(
+          Path(profile['install_dir']) / 'scanner.json',
+          expected_sha256=engine.resolve_expected_descriptor_sha256(profile),
+          expected_app=profile['app'], expected_operation=profile['operation'],
+      ))
+
+      # Undo the row flip of dcm2niix, so the grid matches the scanner's own images.
+      source = nib.load('${dwi}')
+      pick = np.r_[np.flatnonzero(np.loadtxt('${bval}').ravel() < 50)[:2], np.flatnonzero(np.loadtxt('${bval}').ravel() > 50)[:10]]
+      data = np.rint(np.asarray(source.dataobj)[:, ::-1][..., pick]).astype(np.uint16)
+      nx, ny, nz, nv = data.shape
+      flip = np.eye(4)
+      flip[1, 1], flip[1, 3] = -1, ny - 1
+      affine = source.affine @ flip
+      bvals = np.loadtxt('${bval}').ravel()[pick]
+      table = np.loadtxt('${bvec}')[:, pick].T
+      table[bvals <= 50] = 0
+      table /= np.maximum(np.linalg.norm(table, axis=1, keepdims=True), 1e-12)
+      # FSL directions are voxel directions, with x negated on right-handed grids.
+      assert np.linalg.det(source.affine[:3, :3]) < 0 < np.linalg.det(affine[:3, :3])
+      unit = source.affine[:3, :3] / np.linalg.norm(source.affine[:3, :3], axis=0)
+      patient = table @ unit.T * [-1, -1, 1]
+      scan_bvecs = table * [-1, -1, 1]
+      weighted = bvals > 50
+
+      # Run the CLI directly on that grid.
+      cli_dir = work / 'cli'
+      shutil.rmtree(cli_dir, ignore_errors=True)
+      cli_dir.mkdir(parents=True)
+      nib.save(nib.Nifti1Image(data, affine), work / 'scan.nii.gz')
+      np.savetxt(work / 'scan.bval', bvals[None], fmt='%g')
+      command = ['hmc', str(work / 'scan.nii.gz'), str(cli_dir), '--bval', str(work / 'scan.bval')]
+      np.savetxt(work / 'scan.bvec', scan_bvecs.T, fmt='%.10f')
+      command += ['--bvec', str(work / 'scan.bvec')]
+      command += ['--method', 'gp', '--workers', '4']
+      subprocess.run(command + ['--report', str(work / 'cli.json')], check=True)
+      report = json.loads((work / 'cli.json').read_text())
+      cli = {a['role']: a['path'] for a in report.get('artifacts', report.get('outputs'))}
+
+      # The same series as shuffled scanner images.
+      lps = np.diag([-1.0, -1.0, 1.0, 1.0]) @ affine
+      spacing = np.linalg.norm(lps[:3, :3], axis=0)
+      axes = lps[:3, :3] / spacing
+      images = []
+      for volume in range(nv):
+          for z in range(nz):
+              image = ismrmrd.Image.from_array(data[:, :, z, volume].T, transpose=False)
+              head = image.getHead()
+              head.position[:] = (lps @ [(nx - 1) / 2, (ny - 1) / 2, z, 1])[:3]
+              head.read_dir[:], head.phase_dir[:], head.slice_dir[:] = axes.T
+              head.field_of_view[:] = (nx * spacing[0], ny * spacing[1], spacing[2])
+              head.image_type = ismrmrd.IMTYPE_MAGNITUDE
+              head.image_series_index, head.slice, head.repetition = 2, z, volume
+              head.image_index = len(images) + 1
+              image.setHead(head)
+              meta = ismrmrd.Meta()
+              meta['SeriesDescription'] = 'ep2d_diff'
+              meta['SeriesInstanceUID'] = '1.2.3.4'
+              meta['ImageType'] = 'ORIGINAL\\PRIMARY\\M\\ND'
+              meta['DiffusionBValue'] = str(bvals[volume])
+              if weighted[volume]:
+                  meta['DiffusionGradientDirection'] = [str(v) for v in patient[volume]]
+              image.attribute_string = meta.serialize()
+              images.append(image)
+      random.Random(0).shuffle(images)
+
+
+      class Connection(list):
+          def __init__(self, items):
+              super().__init__(items)
+              self.sent, self.logs, self.closed = {}, [], False
+
+          def send_image(self, batch):
+              for image in batch:
+                  self.sent.setdefault(image.image_series_index, []).append(image)
+
+          def send_logging(self, level, message):
+              self.logs.append((level, message))
+
+          def send_close(self):
+              self.closed = True
+
+
+      def pixels(series):
+          return np.stack([np.asarray(im.data)[0, 0].T for im in series], axis=-1)
+
+
+      connection = Connection(images)
+      adapter.process(connection, {'parameters': {'sendoriginal': True}}, None)
+      assert connection.closed, connection.logs
+      series = list(connection.sent.values())
+      expected = [out for out in profile['outputs'] if out['role'] in ['image']]
+      assert len(series) == 1 + len(expected), (len(series), connection.logs)
+      original = pixels(series[0]).reshape(nx, ny, nv, nz).transpose(0, 1, 3, 2)
+      assert np.array_equal(original, data), 'originals changed or out of order'
+
+      uids = set()
+      for out, returned in zip(expected, series[1:]):
+          role = out['role']
+          metas = [ismrmrd.Meta.deserialize(im.attribute_string) for im in returned]
+          uids.update(m['OpenReconImageUID'] for m in metas)
+          assert len({m['SeriesInstanceUID'] for m in metas} - {'1.2.3.4'}) == 1
+          want = np.asarray(nib.load(cli[role]).dataobj, dtype=np.float64)
+          got = pixels(returned).astype(np.float64)
+          for index, image in enumerate(returned):
+              head, center = image.getHead(), lps @ [(nx - 1) / 2, (ny - 1) / 2, index % nz, 1]
+              assert np.allclose(head.position, center[:3], atol=1e-2)
+              assert np.allclose([head.read_dir, head.phase_dir, head.slice_dir], axes.T, atol=1e-4)
+          if out['delivery'] == 'source-dwi':
+              got = got.reshape(nx, ny, nv, nz).transpose(0, 1, 3, 2)
+              want = np.clip(np.rint(want), 0, 65535)
+              step = 0.0
+              first = metas[::nz]
+              assert np.allclose([float(m['DiffusionBValue']) for m in first], bvals)
+              sent = np.array([m['DiffusionGradientDirection'] for m, w in zip(first, weighted) if w], dtype=float)
+              turned = np.degrees(np.arccos(np.clip(np.sum(sent * patient[weighted], axis=1), -1, 1)))
+              assert turned.max() < 10, turned
+              # Registration amplifies last-digit rounding of the geometry, so compare whole volumes.
+              change = np.abs(got - want).mean(axis=(0, 1, 2)) / want.mean(axis=(0, 1, 2))
+              print('mean change per volume', np.round(change, 5))
+              assert change.max() < 0.02, change
+              step = np.inf
+          elif out['delivery'] == 'source-quantitative':
+              step = float(metas[0]['RescaleSlope'])
+              got = got * step + float(metas[0]['RescaleIntercept'])
+              want = np.clip(want, *out['valid_range'])
+          else:
+              step = 0.0
+              want = np.clip(np.rint(want), 0, 65535)
+          assert got.shape == want.shape and np.any(got)
+          assert np.abs(got - want).max() <= 0.51 * step, (role, np.abs(got - want).max(), step)
+          print(role, got.shape, 'min', round(got.min(), 6), 'max', round(got.max(), 6))
+      assert len(uids) == sum(len(s) for s in series[1:]), 'image UIDs repeat'
+      print('hmc MRD round trip matches the CLI:', len(images), 'images,', len(expected), 'outputs')
+      PY
+    expected_output_contains: "hmc MRD round trip matches the CLI:"

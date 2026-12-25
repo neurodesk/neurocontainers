@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "app": "dwicorrect",
+  "operation": "correct",
+  "config_id": "dwicorrect",
+  "software_name": "DWICorrect",
+  "install_dir": "/opt/dwicorrect",
+  "input": {
+    "role": "dwi",
+    "stream": "dwi-4d-series",
+    "min_slices": 2,
+    "min_volumes": 7,
+    "require_directions": true,
+    "allow_explicit_3d": true
+  },
+  "options": {},
+  "outputs": [
+    {
+      "role": "dwi",
+      "product": "OR_DWICORRECT",
+      "series_suffix": "_corrected",
+      "delivery": "source-dwi"
+    },
+    {
+      "role": "mean-b0",
+      "product": "OR_MEANB0",
+      "series_suffix": "_meanb0",
+      "delivery": "source-image"
+    },
+    {
+      "role": "mask",
+      "product": "OR_DWIMASK",
+      "series_suffix": "_mask",
+      "delivery": "source-image",
+      "display_max": 1
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/dwicorrect",
+    "threads": 8,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW DWICORRECT OUTPUT BEFORE USE"
+  },
+  "label": {
+    "name": "dwicorrect",
+    "information": "Research only. Motion, eddy-current and outlier correction of a 4D diffusion series.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Review the results alongside the original images before use.",
+    "special_operating_instructions": "OpenRecon DWICorrect on one complete diffusion series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps dwicorrect command line on CPU. Returns the original images first, then the results on the source geometry.",
+    "min_required_memory": 16384,
+    "min_count_required_cpu_cores": 8,
+    "can_use_gpu": false
+  }
+}
