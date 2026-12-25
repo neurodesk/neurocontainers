@@ -89,6 +89,8 @@ SCANNER_DESCRIPTOR_SCHEMA_VERSION = 1
 PROFILE_SCHEMA_VERSION = 1
 SEND_CHUNK_SIZE = 64
 MAX_OPENRECON_PARAMETERS = 14
+# Longest invocation.timeoutSecs in the neurodesk/webapps scanner catalog.
+MAX_TIMEOUT_SECONDS = 3600
 DESCRIPTOR_SHA256_ENV_VAR = "OPENRECON_DESCRIPTOR_SHA256"
 DEFAULT_RESEARCH_WARNING = (
     "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW OUTPUTS BEFORE USE"
@@ -646,10 +648,11 @@ def validate_profile(
     if (
         isinstance(timeout, bool)
         or not isinstance(timeout, int)
-        or not (1 <= timeout <= 1800)
+        or not (1 <= timeout <= MAX_TIMEOUT_SECONDS)
     ):
         raise ValueError(
-            f"runtime.timeout_seconds must be an integer in 1..1800, got {timeout!r}"
+            "runtime.timeout_seconds must be an integer in "
+            f"1..{MAX_TIMEOUT_SECONDS}, got {timeout!r}"
         )
     workspace_root = runtime_cfg.get("workspace_root", "")
     if (

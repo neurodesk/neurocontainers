@@ -1796,3 +1796,14 @@ def test_audit_accepts_grid_and_qc_apps():
     report = classify(desc)
     assert (report["tier"], report["eligible_for_onboarding"]) == ("tier_a", True)
     assert "resampled nifti-grid" in report["reasons"][0]
+
+
+@pytest.mark.parametrize("timeout, valid", [(1, True), (3600, True), (3601, False)])
+def test_profile_timeout_covers_the_longest_scanner_cli(timeout: int, valid: bool):
+    profile = _degibbs_profile()
+    profile["runtime"]["timeout_seconds"] = timeout
+    if valid:
+        webapp.validate_profile(profile)
+    else:
+        with pytest.raises(ValueError, match="1..3600"):
+            webapp.validate_profile(profile)
