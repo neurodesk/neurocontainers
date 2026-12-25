@@ -28,13 +28,18 @@ The command line also reports success when the template lands on the wrong part 
 for example because the orientation in the header is wrong. The face is then left. So the
 adapter checks every result, which takes about a minute:
 
-- The tissue classes of the registered template must explain the intensities of the scan.
-- At most 10 % of the tissue under the face mask of the template may be left.
+- The registered template must explain the intensities of the scan, in the whole head and in
+  the block around the eyes.
+- At most 25 % of each eye and 10 % of the rest of the face may be left.
 
 If one of them fails, the scan returns its original images and an error that starts with
 `Not defaced`, and no `_defaced` series. With `sendoriginal` off it then returns no images.
 The check finds a template in the wrong place. It cannot find small remains of the face, so
-still look at every series. It may also refuse a scan that shows only a part of the head.
+still look at every series. It may refuse a good result, for example from a thin block of
+slices or an image with strong wraparound. Then use another scan.
+
+The field of view must be longer than the head from front to back. Otherwise the face can fold
+onto the back of the brain, where no method can remove it, and the check may not notice.
 
 ## Scanner Parameters
 

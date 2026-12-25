@@ -49,14 +49,25 @@ tests:
   - name: OpenRecon round trip
     description: >-
       Deface a real head on the scanner path and directly. In the returned series the eyes
-      must be gone and the brain unchanged. The registration amplifies the rounding of the geometry in the MRD
+      must be gone and the brain unchanged. The background is raised above 0, as in many
+      scans, because removed voxels get the lowest value of the scan. The registration amplifies the rounding of the geometry in the MRD
       headers, which moves the edge of the mask in 0.5 % of the voxels.
     script: |
       set -euo pipefail
       rm -rf "${output_dir}/check"
-      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/head.nii.gz" \
+      python3 - "${output_dir}/head.nii.gz" "${output_dir}/raised.nii.gz" <<'PY'
+      import sys
+
+      import nibabel as nib
+      import numpy as np
+
+      head = nib.load(sys.argv[1])
+      raised = np.asarray(head.dataobj).astype(np.int16) + 3
+      nib.save(nib.Nifti1Image(raised, head.affine), sys.argv[2])
+      PY
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/raised.nii.gz" \
         --work "${output_dir}/check" --scanner method=allineate --may-differ image=0.01
-      grep "Face check: template alignment" "${output_dir}/check/server.log"
+      grep -o "Face check: template alignment.*" "${output_dir}/check/server.log"
       PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${output_dir}/check" <<'PY'
       import sys
       from pathlib import Path
@@ -70,16 +81,16 @@ tests:
           np.stack([np.asarray(image.data)[0, 0].T for image in images], axis=2)
           for images in series
       )
-      print("returned series:", result.shape)
+      print("returned series:", result.shape, "with a background from", head.min())
       grid = np.indices(head.shape)
 
       def ball(x, y, z, radius):
           inside = sum((g - c) ** 2 for g, c in zip(grid, (x, y, z))) < radius**2
-          return inside & (head > 0)
+          return inside & (head > head.min())
 
       for side, centre in {"first": (57, 182, 53), "second": (117, 182, 53)}.items():
           eye = ball(*centre, 11)
-          left = np.count_nonzero(result[eye]) / eye.sum()
+          left = np.count_nonzero(result[eye] == head[eye]) / eye.sum()
           print(f"{side} eye: {left:.1%} of the voxels are left")
           assert left < 0.1
       brain = ball(83, 105, 90, 35)
@@ -121,14 +132,21 @@ tests:
       - "Received 0 derived series for 1 outputs"
 
   - name: Brain extraction with a border of 8 mm
-    description: Deface the head with the neural network, which takes some minutes on the CPU.
+    description: >-
+      Deface the head with the neural network, which takes some minutes on the CPU. The check
+      of the adapter must accept the result, and refuse it after one eye is put back.
     timeout: 1800
     script: |
       set -euo pipefail
       rm -rf "${output_dir}/mindgrab8"
       deface "${output_dir}/head.nii.gz" "${output_dir}/mindgrab8" --offline --method mindgrab8
-      python3 - "${output_dir}/head.nii.gz" "${output_dir}/mindgrab8/defaced.nii" <<'PY'
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - \
+        "${output_dir}/head.nii.gz" "${output_dir}/mindgrab8/defaced.nii" <<'PY'
       import sys
+      import tempfile
+      from pathlib import Path
+
+      import deface
 
       import nibabel as nib
       import numpy as np
@@ -150,6 +168,19 @@ tests:
       brain = ball(83, 105, 90, 35)
       assert np.array_equal(result[brain], head[brain])
       print("mindgrab8: the eyes are gone and the brain is unchanged")
+
+      with tempfile.TemporaryDirectory() as directory:
+          code = deface.scan_code(head, sys.argv[1], Path(directory))
+      deface.check_face(head, result, code)
+      print("mindgrab8: accepted by the check")
+      eye = ball(57, 182, 53, 11)
+      result[eye] = head[eye]
+      try:
+          deface.check_face(head, result, code)
+      except ValueError as error:
+          print(error)
       PY
     expected_output_contains:
       - "mindgrab8: the eyes are gone and the brain is unchanged"
+      - "mindgrab8: accepted by the check"
+      - "Not defaced: a part of the face is left"

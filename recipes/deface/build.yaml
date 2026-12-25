@@ -150,9 +150,9 @@ readme: |-
 
   Removes the face from a head MRI scan, so that it can be shared with less risk of
   recognising the person. The default method registers the MNI template to the scan and sets
-  the voxels under its face mask to zero. Packaged from the Neurodesk web app's portable
-  command-line release for standalone NeuroDesk CLI use and inline Siemens OpenRecon
-  execution via `macros/openrecon_webapp`.
+  the voxels under its face mask to the lowest value of the scan. Packaged from the
+  Neurodesk web app's portable command-line release for standalone NeuroDesk CLI use and
+  inline Siemens OpenRecon execution via `macros/openrecon_webapp`.
 
   Example (CLI):
   ```bash

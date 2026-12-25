@@ -19,7 +19,7 @@
       "gtin": "00860000171212",
       "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
       "safety_advices": "Research use only. The original images still show the face: share only the defaced series. Names and other patient data in the DICOM header are not removed. Check every result.",
-      "special_operating_instructions": "Run on one 3D head scan, such as T1w, T2w or PD, that covers the whole brain. Before sharing, make sure that only the series ending in _defaced is exported.",
+      "special_operating_instructions": "Run on one 3D head scan, such as T1w, T2w or PD, that covers the whole head from front to back, without wraparound. Before sharing, make sure that only the series ending in _defaced is exported.",
       "additional_relevant_information": "Runs the Neurodesk webapps deface command line on the CPU. Returns the original images, unless sendoriginal is off, and then the defaced images on the same slices."
     }
   },

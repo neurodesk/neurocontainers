@@ -1,19 +1,21 @@
-// Runs the registration of the allineate method with any mask, for the check in deface.py.
+// Gives the check in deface.py the face mask and the registration of the allineate method.
 //
-//   node deface_probe.mjs IMAGE TEMPLATE OUTPUT.nii [MASK.nii]
-//
-// Without MASK this is the face mask of the command line.
+//   node deface_probe.mjs FACE_MASK.nii                       write the face mask
+//   node deface_probe.mjs OUTPUT.nii IMAGE TEMPLATE MASK.nii  -deface with another mask
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createFaceMask } from './app/src/face-mask.js';
 import { niimath } from './app/src/node.js';
 
-const [image, template, output, mask] = process.argv.slice(2);
-const read = async (path) => new Uint8Array(await readFile(path));
-const inputs = {
-  [basename(image)]: await read(image),
-  [basename(template)]: await read(template),
-  'mask.nii': mask ? await read(mask) : createFaceMask(),
-};
-const args = [basename(image), '-gz', '0', '-deface', basename(template), 'mask.nii', 'masked.nii', '-odt', 'input'];
-await writeFile(output, await niimath.run(args, { inputs, output: 'masked.nii' }));
+const [output, image, template, mask] = process.argv.slice(2);
+
+async function defaceWithMask() {
+  const inputs = {};
+  for (const [name, path] of [[basename(image), image], [basename(template), template], ['mask.nii', mask]]) {
+    inputs[name] = new Uint8Array(await readFile(path));
+  }
+  const args = [basename(image), '-gz', '0', '-deface', basename(template), 'mask.nii', 'masked.nii', '-odt', 'input'];
+  return niimath.run(args, { inputs, output: 'masked.nii' });
+}
+
+await writeFile(output, image ? await defaceWithMask() : createFaceMask());
