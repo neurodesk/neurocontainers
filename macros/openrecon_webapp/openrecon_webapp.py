@@ -1841,6 +1841,7 @@ def run_webapp_cli(
     *,
     run_dir: Path,
     timeout_seconds: int,
+    threads: int,
     app_label: str,
 ) -> tuple[str, str]:
     """Execute the verified webapp CLI with isolated scratch env and hard timeout."""
@@ -1853,6 +1854,8 @@ def run_webapp_cli(
 
     env = os.environ.copy()
     env["ORT_DISABLE_TELEMETRY"] = "1"
+    # The thread default of CLIs whose scanner.json has no {threads} argument.
+    env["SLURM_CPUS_PER_TASK"] = str(threads)
     env["TMPDIR"] = str(tmp_dir)
     env["TEMP"] = str(tmp_dir)
     env["TMP"] = str(tmp_dir)
@@ -2115,6 +2118,7 @@ def process_profile(
                 argv,
                 run_dir=run_dir,
                 timeout_seconds=timeout_seconds,
+                threads=threads,
                 app_label=profile["app"],
             )
             artifact_paths, metrics = resolve_report_artifacts(

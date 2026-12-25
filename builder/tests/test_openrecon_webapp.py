@@ -1082,10 +1082,11 @@ def test_process_profile_supports_output_file_descriptors(tmp_path: Path, monkey
     desc["invocation"]["optionArgs"] = {}
 
     cli_code = """
-import json, sys
+import json, os, sys
 from pathlib import Path
 import nibabel as nib
 
+assert os.environ["SLURM_CPUS_PER_TASK"] == "3"
 inp = Path(sys.argv[1])
 out_file = Path(sys.argv[4])
 report = Path(sys.argv[sys.argv.index("--report") + 1])
@@ -1109,6 +1110,7 @@ report.write_text(json.dumps({
     base["config_id"] = "niimath"
     base["software_name"] = "NiiMath"
     base["options"] = {}
+    base["runtime"]["threads"] = 3
     profile_path = _write_test_profile(tmp_path, install_dir, base_profile=base)
 
     vol = np.full((8, 6, 3), 120, dtype=np.int16)
@@ -1518,6 +1520,7 @@ def _mrd_series_on_grid(
 def test_grid_and_qc_outputs_round_trip_through_process_profile(
     tmp_path: Path, monkeypatch, explicit_3d: bool, left_handed: bool
 ):
+    pytest.importorskip("PIL")
     install_dir = tmp_path / "opt_grid"
     _, digest = _install_fake_cli(install_dir, _grid_descriptor(), _GRID_CLI)
     monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
@@ -1612,6 +1615,7 @@ def test_qc_report_source_covers_clis_without_a_qc_artifact(
     monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
     _patch_validate_for_tmp(monkeypatch)
     rendered: list[list[str]] = []
+    pytest.importorskip("PIL")
     original = webapp.grid_qc.render_report_pages
 
     def record(title, lines, warning):
@@ -1755,6 +1759,10 @@ def test_qc_report_text_is_complete_and_hides_scratch_paths():
     assert " ".join(" ".join(wrapped).split()) == "Key: " + "word " * 39 + "word"
     assert grid_qc._wrap("x" * 120, 50)[0] == "x" * 50
 
+
+def test_qc_report_pages_are_split_and_capped():
+    pytest.importorskip("PIL")
+    grid_qc = webapp.grid_qc
     pages = grid_qc.render_report_pages("Title", [f"line {i}" for i in range(80)], "W")
     assert pages.shape[0] == 3
     many = grid_qc.render_report_pages("Title", ["line"] * 5000, "W")
