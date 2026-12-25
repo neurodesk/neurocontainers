@@ -381,13 +381,7 @@ def main() -> None:
         grid = series_images(pixels[..., :1], affine, {}, 1, 1)
         expected = np.asarray(nib.load(artifacts[out["role"]]).dataobj, dtype=float)
         if "input_range" in out:
-            expected = multi_input.restore_range(
-                expected,
-                roles,
-                out["input_range"],
-                engine=openrecon_webapp,
-                mrd_mod=ismrmrd,
-            )
+            expected = multi_input.restore_range(expected, roles, out["input_range"])
         title = ismrmrd.Meta.deserialize(images[0].attribute_string)[
             "SeriesDescription"
         ]
