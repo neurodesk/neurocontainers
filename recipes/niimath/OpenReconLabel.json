@@ -1,0 +1,123 @@
+{
+  "general": {
+    "name": {
+      "en": "niimath"
+    },
+    "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+    "vendor": "neurodesk",
+    "information": {
+      "en": "Research-only smoothing, median and unsharp filters (niimath) for reconstructed MR images."
+    },
+    "id": "niimath",
+    "regulatory_information": {
+      "device_trade_name": "niimath",
+      "production_identifier": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "manufacturer_address": "Erlangen, Germany",
+      "made_in": "DE",
+      "manufacture_date": "2026/12/25",
+      "material_number": "niimath_VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "gtin": "00860000171212",
+      "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "safety_advices": "Research use only. Filtering can hide or exaggerate small structures. Review filtered images alongside original scans before use.",
+      "special_operating_instructions": "OpenRecon niimath filtering of a single reconstructed magnitude 3D/2D-stack MRI series.",
+      "additional_relevant_information": "Runs the Neurodesk webapps portable niimath CLI (WebAssembly) on CPU and returns optional restamped originals followed by the filtered series on the source geometry."
+    }
+  },
+  "reconstruction": {
+    "transfer_protocol": {
+      "protocol": "ISMRMRD",
+      "version": "1.4.1"
+    },
+    "port": 9002,
+    "emitter": "image",
+    "injector": "image",
+    "can_process_adjustment_data": false,
+    "can_use_gpu": false,
+    "min_count_required_gpus": 0,
+    "min_required_gpu_memory": 0,
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 2,
+    "content_qualification_type": "RESEARCH"
+  },
+  "parameters": [
+    {
+      "id": "config",
+      "label": {
+        "en": "config"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "niimath",
+          "name": {
+            "en": "niimath"
+          }
+        }
+      ],
+      "default": "niimath",
+      "information": {
+        "en": "Select the niimath MRD server configuration."
+      }
+    },
+    {
+      "id": "sendoriginal",
+      "label": {
+        "en": "Keep original images"
+      },
+      "type": "boolean",
+      "default": true,
+      "information": {
+        "en": "Return a restamped copy of the input series before derived outputs."
+      }
+    },
+    {
+      "id": "filter",
+      "label": {
+        "en": "Filter"
+      },
+      "type": "choice",
+      "default": "smooth-1mm",
+      "information": {
+        "en": "Filter applied to the whole volume. Sigma and FWHM are in millimetres."
+      },
+      "values": [
+        {
+          "id": "smooth-1mm",
+          "name": {
+            "en": "Gaussian smoothing, sigma 1 mm (FWHM 2.4 mm)"
+          }
+        },
+        {
+          "id": "smooth-2mm",
+          "name": {
+            "en": "Gaussian smoothing, sigma 2 mm (FWHM 4.7 mm)"
+          }
+        },
+        {
+          "id": "smooth-3mm",
+          "name": {
+            "en": "Gaussian smoothing, sigma 3 mm (FWHM 7.1 mm)"
+          }
+        },
+        {
+          "id": "smooth-4mm",
+          "name": {
+            "en": "Gaussian smoothing, sigma 4 mm (FWHM 9.4 mm)"
+          }
+        },
+        {
+          "id": "fmedian",
+          "name": {
+            "en": "Median, 3 x 3 x 3 voxels"
+          }
+        },
+        {
+          "id": "unsharp",
+          "name": {
+            "en": "Unsharp mask, sigma 1 mm, amount 0.5"
+          }
+        }
+      ]
+    }
+  ]
+}
