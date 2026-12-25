@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "app": "totalsegmentator",
+  "operation": "segment",
+  "config_id": "totalsegmentatormr",
+  "software_name": "TotalSegmentatorMR",
+  "install_dir": "/opt/totalsegmentator",
+  "input": {
+    "role": "image",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "task": {
+      "fixed": "total_mr"
+    },
+    "subset": {
+      "fixed": "all"
+    },
+    "resolution": {
+      "expose": {
+        "id": "resolution",
+        "label": "Resolution",
+        "type": "choice",
+        "default": "fast",
+        "values": [
+          {
+            "id": "fast",
+            "name": "Fast, 3 mm model"
+          },
+          {
+            "id": "full",
+            "name": "Full, 1.5 mm models (much slower)"
+          }
+        ],
+        "information": "Voxel size at which the models run. The labels are returned on the source grid."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "segmentation",
+      "product": "OR_TOTALSEG_MR",
+      "series_suffix": "_totalseg_mr",
+      "delivery": "source-label",
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/totalsegmentator-mr",
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW SEGMENTATION BEFORE USE"
+  },
+  "label": {
+    "name": "totalsegmentatormr",
+    "information": "Research-only segmentation of 50 organs, bones, vessels and muscles on MR images (TotalSegmentator total_mr).",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Automated segmentation can miss or mislabel structures and must be reviewed alongside the original images.",
+    "special_operating_instructions": "OpenRecon TotalSegmentator MR on a single reconstructed magnitude 3D/2D-stack body MRI series. Run on one contrast at a time.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable TotalSegmentator CLI (ONNX Runtime) on CPU with bundled models and returns optional restamped originals followed by one multi-label series on the source geometry.",
+    "min_required_memory": 16384,
+    "min_count_required_cpu_cores": 8,
+    "can_use_gpu": false
+  }
+}
