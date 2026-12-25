@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import stat
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -311,12 +312,11 @@ def validate_descriptor(profile: dict[str, Any], descriptor: dict[str, Any]) -> 
     if pair is not None:
         spec = (profile.get("options") or {}).get(pair["option"], {})
         exposed = spec.get("expose", {})
-        axes = [v["id"] for v in exposed.get("values", [])]
-        axes += [
-            part[key]
-            for part, key in ((exposed, "default"), (spec, "fixed"))
-            if key in part
-        ]
+        axes = [value["id"] for value in exposed.get("values", [])]
+        if axes and "default" in exposed:
+            axes.append(exposed["default"])
+        if "fixed" in spec:
+            axes = [spec["fixed"]]
         if not axes or any(str(axis)[:1] not in ("i", "j") for axis in axes):
             raise ValueError(
                 f"input.opposite_phase_encoding.option {pair['option']!r} must be a "
@@ -745,21 +745,32 @@ class _StudyStore:
         self.study_dir = self.root / digest[:32]
         self.loaded: list[tuple[Path, tuple[int, int]]] = []
 
-    def _refuse_links(self) -> None:
-        """Other processes can write to the parent of the store and plant a link."""
+    def _check_private(self) -> None:
+        """Refuse directories that other users could replace or have planted.
+
+        Everybody can write to the parent of the store. Inside a directory that only
+        this user can change, a path stays what it was when it was checked.
+        """
         for path in (self.root, self.study_dir):
-            if path.is_symlink():
+            try:
+                found = path.lstat()
+            except FileNotFoundError:
+                return
+            if stat.S_ISLNK(found.st_mode):
                 raise RuntimeError(f"Scan store must not be a symlink: {path}")
+            if found.st_uid != os.geteuid() or found.st_mode & 0o022:
+                raise RuntimeError(f"Scan store can be changed by other users: {path}")
 
     def _prepare(self) -> None:
         for path in (self.root, self.study_dir):
-            self._refuse_links()
+            self._check_private()
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(path, 0o700)
 
     def purge(self) -> None:
         """Delete scans older than the limit, whichever study they belong to."""
-        if self.root.is_symlink() or not self.root.is_dir():
+        self._check_private()
+        if not self.root.is_dir():
             return
         oldest = time.time() - self.max_age
         studies = [path for path in self.root.iterdir() if not path.is_symlink()]
@@ -799,12 +810,12 @@ class _StudyStore:
                 path.unlink(missing_ok=True)
 
     @staticmethod
-    def _generation(stat: os.stat_result) -> tuple[int, int]:
-        return stat.st_ino, stat.st_mtime_ns
+    def _generation(found: os.stat_result) -> tuple[int, int]:
+        return found.st_ino, found.st_mtime_ns
 
     def forget_loaded(self) -> None:
         """Delete the scans that were loaded, but none that replaced them since."""
-        self._refuse_links()
+        self._check_private()
         for path, generation in self.loaded:
             try:
                 if self._generation(path.lstat()) == generation:
@@ -813,7 +824,7 @@ class _StudyStore:
                 continue
 
     def _entries(self) -> list[tuple[Path, dict[str, Any]]]:
-        self._refuse_links()
+        self._check_private()
         entries = []
         oldest = time.time() - self.max_age
         for path in sorted(self.study_dir.glob("*.scan")):

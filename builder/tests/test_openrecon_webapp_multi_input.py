@@ -927,6 +927,19 @@ def test_a_linked_store_is_neither_read_nor_emptied(run, tmp_path, linked):
     assert old.exists() and len(list(victim.rglob("*.scan"))) == 2
 
 
+def test_a_store_that_others_can_change_is_refused(run, tmp_path):
+    profile, descriptor = _opposite_pair()
+    run(profile, descriptor, _epi([100], **AP), scaninput="first")
+    (scan,) = (tmp_path / "store").rglob("*.scan")
+    os.utime(scan, (0, 0))
+    for path in (scan.parent, tmp_path / "store"):
+        path.chmod(0o777)
+        last = run(profile, descriptor, _epi([300], **PA), scaninput="second")
+        assert "can be changed by other users" in _errors(last)
+        assert scan.exists()
+        path.chmod(0o700)
+
+
 def test_every_averaged_volume_counts_for_the_pair(run):
     profile, descriptor = _opposite_pair()
     profile["input"]["scans"][0]["roles"]["first"]["combine"] = "mean"
@@ -1060,6 +1073,13 @@ def test_invalid_opposite_pair_profiles_are_rejected():
     rejected(
         "values all start with i or j",
         lambda p: p["options"].update(peDir=_choice("pedir", ["j", "auto"])),
+    )
+    free_text = {"id": "pedir", "label": "Axis", "type": "string", "default": "j"}
+    rejected(
+        "values all start with i or j",
+        lambda p: p["options"].update(
+            peDir={"expose": {**free_text, "information": "Axis"}}
+        ),
     )
     rejected(
         "values all start with i or j|default",
