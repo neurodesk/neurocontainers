@@ -25,6 +25,8 @@ try:
 except ImportError:  # pragma: no cover - minimal host validation env without numpy
     np = None  # type: ignore[assignment]
 
+import qmr
+
 STREAM = "multi-role"
 SCAN_PARAMETER_ID = "scaninput"
 DEFAULT_STORE_ROOT = "/tmp/share/openrecon_webapp_store"
@@ -157,6 +159,7 @@ def validate_input(input_cfg: dict[str, Any]) -> None:
             f"input.scans and input.required_roles disagree on {sorted(unknown)}"
         )
 
+    _validate_scan_option(input_cfg, ids)
     one_scan = all(any(set(r) <= set(s["roles"]) for s in scans) for r in lists)
     store = input_cfg.get("store")
     if store is None:
@@ -190,6 +193,27 @@ def validate_input(input_cfg: dict[str, Any]) -> None:
                 f"input.header_options.{name} needs a role and a parameter from "
                 f"{list(HEADER_PARAMETERS)}"
             )
+
+
+def _validate_scan_option(input_cfg: dict[str, Any], ids: set[str]) -> None:
+    """``input.scan_option`` lets a CLI option say what the scan contains."""
+    choice = input_cfg.get("scan_option")
+    if choice is None:
+        return
+    if (
+        not isinstance(choice, dict)
+        or set(choice) != {"option", "values"}
+        or not isinstance(choice["option"], str)
+        or not isinstance(choice["values"], dict)
+        or set(choice["values"].values()) != ids
+    ):
+        raise ValueError(
+            "input.scan_option needs an option and, for each of its values, one of "
+            "the input.scans ids; every scan must be used"
+        )
+    if input_cfg.get("store"):
+        # One option value would stand for all the scans of a study.
+        raise ValueError("input.scan_option cannot be combined with input.store")
 
 
 def _validate_role_spec(role: Any, spec: Any, where: str) -> None:
@@ -244,6 +268,31 @@ def validate_descriptor(profile: dict[str, Any], descriptor: dict[str, Any]) -> 
             f"input.required_roles.option {required['option']!r} must be a profile "
             "option"
         )
+    choice = input_cfg.get("scan_option")
+    if choice is not None:
+        chooser = {o["name"]: o for o in descriptor.get("options", [])}.get(
+            choice["option"]
+        )
+        exposed = (profile.get("options") or {}).get(choice["option"], {})
+        offered = [v["id"] for v in exposed.get("expose", {}).get("values", [])]
+        if chooser is None or not offered or not set(offered) <= set(choice["values"]):
+            raise ValueError(
+                f"input.scan_option.option {choice['option']!r} must be an exposed "
+                "choice whose values all have a scan"
+            )
+    derived = {
+        name: spec
+        for name, spec in (profile.get("options") or {}).items()
+        if "derive" in spec
+    }
+    if derived and input_cfg.get("store"):
+        # Stored scans keep only a few values of their header.
+        raise ValueError("Options with 'derive' cannot be combined with input.store")
+    for name, spec in derived.items():
+        if spec.get("role", input_cfg["role"]) not in used:
+            raise ValueError(
+                f"Profile option {name!r}.role must be one of {sorted(used)}"
+            )
     for name in input_cfg.get("header_options") or {}:
         if name not in options or name in configured:
             raise ValueError(
@@ -254,7 +303,11 @@ def validate_descriptor(profile: dict[str, Any], descriptor: dict[str, Any]) -> 
 
 def label_parameters(input_cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """OpenRecon parameters for choosing what a scan contains."""
-    if input_cfg.get("stream") != STREAM or len(input_cfg["scans"]) < 2:
+    if (
+        input_cfg.get("stream") != STREAM
+        or len(input_cfg["scans"]) < 2
+        or input_cfg.get("scan_option")
+    ):
         return []
     information = "Say what this scan contains."
     if input_cfg.get("store"):
@@ -277,8 +330,13 @@ def label_parameters(input_cfg: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _chosen_scan(input_cfg: dict[str, Any], config: Any, engine: Any) -> dict[str, Any]:
+def _chosen_scan(
+    input_cfg: dict[str, Any], config: Any, options: dict[str, Any], engine: Any
+) -> dict[str, Any]:
     scans = {scan["id"]: scan for scan in input_cfg["scans"]}
+    choice = input_cfg.get("scan_option")
+    if choice:
+        return scans[choice["values"][options[choice["option"]]]]
     default = input_cfg["scans"][0]["id"]
     if len(scans) == 1:
         return scans[default]
@@ -296,12 +354,22 @@ def _image_type(image: Any) -> int:
 
 
 def original_views(images: list[Any], engine: Any, mrd_mod: Any) -> list[Any]:
-    """Group everything received into the series it came from, for safe return."""
-    series: dict[tuple[Any, ...], list[Any]] = {}
+    """Group everything received into the series it came from, for safe return.
+
+    Images are renumbered on return, so they are sorted by volume and slice first.
+    """
+    series: dict[tuple[Any, ...], list[tuple[tuple[int, ...], Any]]] = {}
     for image in images:
         key = engine.mrd_group_key(image, mrd_mod)
-        series.setdefault((*key[:3], _image_type(image)), []).append(image)
-    return [SimpleNamespace(sources=series[key]) for key in sorted(series)]
+        head = image.getHead()
+        order = (*key[3:], int(head.slice), int(head.image_index))
+        series.setdefault((*key[:3], _image_type(image)), []).append((order, image))
+    return [
+        SimpleNamespace(
+            sources=[image for _, image in sorted(found, key=lambda item: item[0])]
+        )
+        for _, found in sorted(series.items())
+    ]
 
 
 def _volume_groups(
@@ -350,6 +418,7 @@ class RoleInput:
     data_xyzt: Any
     description: str
     volumes: int
+    prepared: list[Any] = field(default_factory=list)
     header: dict[str, float] = field(default_factory=dict)
     frame_of_reference: str = ""
 
@@ -452,6 +521,7 @@ def build_role(
         data_xyzt=data,
         description=engine._series_description(volumes[0].sources[0], mrd_mod, role),
         volumes=len(volumes),
+        prepared=volumes,
     )
 
 
@@ -648,12 +718,13 @@ def assemble(
     config: Any,
     options: dict[str, Any],
     *,
+    descriptor: dict[str, Any],
     engine: Any,
     mrd_mod: Any,
 ) -> MultiInput:
     """Build every required role from this scan and the study's stored scans."""
     input_cfg = profile["input"]
-    scan = _chosen_scan(input_cfg, config, engine)
+    scan = _chosen_scan(input_cfg, config, options, engine)
     needed = required_roles(input_cfg, options)
 
     def build(scan_cfg: dict[str, Any], source: list[Any], info: dict[str, Any]):
@@ -752,10 +823,25 @@ def assemble(
                 f"{source['parameter']}, which option {name!r} needs"
             )
         header_options[name] = value
+    resolved = options
+    if any("derive" in spec for spec in profile.get("options", {}).values()):
+        stacks = {
+            role: qmr.read_role_timing(
+                item.prepared,
+                images,
+                metadata=metadata,
+                read_meta=lambda image: engine._meta_from_image(image, mrd_mod),
+            )
+            for role, item in roles.items()
+        }
+        try:
+            resolved = qmr.derive_options(profile, options, descriptor, stacks)
+        except qmr.MissingQuantityError as exc:
+            raise ValueError(qmr.operator_hint(profile, exc)) from exc
     result = MultiInput(
         reference=reference.reference,
         roles=roles,
-        options=header_options,
+        options={**resolved, **header_options},
         scan_name=scan["name"],
     )
     logging.info("Inputs: %s", json.dumps(result.provenance(), sort_keys=True))

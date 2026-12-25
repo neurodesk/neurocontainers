@@ -12,6 +12,13 @@ Example:
     python3 openrecon_webapp_check.py echoes.nii.gz --work /tmp/check \\
         --echo-times 12.9,25.8,38.7 --cli times=12.9,25.8,38.7 \\
         --expect t2=88.8:2
+
+For an app with several inputs, ``--phase`` adds a phase series and each ``--input``
+says which of the sent images an input of the direct run gets:
+
+    python3 openrecon_webapp_check.py magnitude.nii.gz --phase phase.nii.gz \\
+        --work /tmp/check --echo-times 4.92,7.38 \\
+        --input primary=phase:0 --input magnitude=magnitude:0 --cli deltaTeMs=2.46
 """
 
 from __future__ import annotations
@@ -73,8 +80,22 @@ def scanner_pixels(image: Any) -> np.ndarray:
     return np.rint(data).astype(np.uint16)
 
 
-def write_mrd(path: Path, data: np.ndarray, affine: np.ndarray, args) -> list[Any]:
-    nx, ny, nz, frames = data.shape
+def scanner_phase(image: Any) -> np.ndarray:
+    """Phase in radians or Siemens signed units, as unsigned 12-bit scanner pixels."""
+    data = np.nan_to_num(np.asarray(image.dataobj, dtype=np.float64))
+    if data.ndim == 3:
+        data = data[..., np.newaxis]
+    if data.min() < 0.0:
+        half_turn = np.pi if np.abs(data).max() < 6.3 else 4096.0
+        data = 2048.0 * (1.0 + data / half_turn)
+    return np.clip(np.rint(data), 0.0, 4095.0).astype(np.uint16)
+
+
+def write_mrd(
+    path: Path, sent: dict[str, np.ndarray], affine: np.ndarray, args
+) -> list[list[Any]]:
+    """Write one MRD series for the magnitude images and one for the phase images."""
+    nx, ny, nz, _ = sent["magnitude"].shape
     matrix = LPS @ affine[:3, :3]
     spacing = np.linalg.norm(matrix, axis=0)
     directions = matrix / spacing
@@ -82,46 +103,52 @@ def write_mrd(path: Path, data: np.ndarray, affine: np.ndarray, args) -> list[An
     sequence = "".join(
         f"<{field}>{value:g}</{field}>"
         for field, values in (
-            ("TR", [args.tr] if args.tr else []),
+            ("TR", args.tr or []),
             ("TE", args.echo_times or []),
             ("TI", args.inversion_times or []),
             ("flipAngle_deg", args.flip_angles or []),
         )
         for value in values
     )
-    images = []
-    for frame in range(frames):
-        for index in range(nz):
-            plane = np.ascontiguousarray(data[:, :, index, frame].T)
-            image = ismrmrd.Image.from_array(plane[None, None], transpose=False)
-            head = image.getHead()
-            head.matrix_size[:] = (nx, ny, 1)
-            head.field_of_view[:] = fov
-            head.position[:] = LPS @ affine[:3, 3] + matrix @ np.array(
-                [(nx - 1) / 2, (ny - 1) / 2, index]
-            )
-            head.read_dir[:] = directions[:, 0]
-            head.phase_dir[:] = directions[:, 1]
-            head.slice_dir[:] = directions[:, 2]
-            head.image_type = ismrmrd.IMTYPE_MAGNITUDE
-            head.measurement_uid = 7
-            head.image_series_index = 1
-            head.image_index = frame * nz + index + 1
-            head.slice = index
-            setattr(head, args.frames, frame)
-            start = args.frame_times[frame] if args.frame_times else 0.0
-            # An acquisition at 10:00, in Siemens ticks after midnight.
-            head.acquisition_time_stamp = round(
-                (36000 + start) / qmr.SIEMENS_TICK_SECONDS
-            )
-            image.setHead(head)
-            meta = ismrmrd.Meta()
-            meta["SeriesDescription"] = "replay"
-            meta["SeriesInstanceUID"] = SERIES_UID
-            meta["SOPInstanceUID"] = f"{SERIES_UID}.{head.image_index}"
-            meta["ImageType"] = "ORIGINAL\\PRIMARY\\M\\ND"
-            image.attribute_string = meta.serialize()
-            images.append(image)
+    images: list[list[Any]] = [[] for _ in sent]
+    planes = [
+        (number, kind, frame, index)
+        for number, (kind, data) in enumerate(sent.items(), start=1)
+        for frame in range(data.shape[3])
+        for index in range(nz)
+    ]
+    for number, kind, frame, index in planes:
+        data = sent[kind]
+        plane = np.ascontiguousarray(data[:, :, index, frame].T)
+        image = ismrmrd.Image.from_array(plane[None, None], transpose=False)
+        head = image.getHead()
+        head.matrix_size[:] = (nx, ny, 1)
+        head.field_of_view[:] = fov
+        head.position[:] = LPS @ affine[:3, 3] + matrix @ np.array(
+            [(nx - 1) / 2, (ny - 1) / 2, index]
+        )
+        head.read_dir[:] = directions[:, 0]
+        head.phase_dir[:] = directions[:, 1]
+        head.slice_dir[:] = directions[:, 2]
+        head.image_type = (
+            ismrmrd.IMTYPE_PHASE if kind == "phase" else ismrmrd.IMTYPE_MAGNITUDE
+        )
+        head.measurement_uid = 7
+        head.image_series_index = number
+        head.image_index = frame * nz + index + 1
+        head.slice = index
+        setattr(head, args.frames, frame)
+        start = args.frame_times[frame] if args.frame_times else 0.0
+        # An acquisition at 10:00, in Siemens ticks after midnight.
+        head.acquisition_time_stamp = round((36000 + start) / qmr.SIEMENS_TICK_SECONDS)
+        image.setHead(head)
+        meta = ismrmrd.Meta()
+        meta["SeriesDescription"] = "replay"
+        meta["SeriesInstanceUID"] = f"{SERIES_UID}.{number}"
+        meta["SOPInstanceUID"] = f"{SERIES_UID}.{number}.{head.image_index}"
+        meta["ImageType"] = f"ORIGINAL\\PRIMARY\\{kind[0].upper()}\\ND"
+        image.attribute_string = meta.serialize()
+        images[number - 1].append(image)
     with ismrmrd.Dataset(str(path), "dataset", create_if_needed=True) as dataset:
         dataset.write_xml_header(
             XML_HEADER.format(
@@ -136,8 +163,9 @@ def write_mrd(path: Path, data: np.ndarray, affine: np.ndarray, args) -> list[An
             )
         )
         # Images do not have to arrive in frame or slice order.
-        for index in np.random.default_rng(0).permutation(len(images)):
-            dataset.append_image("image_0", images[index])
+        everything = [image for series in images for image in series]
+        for index in np.random.default_rng(0).permutation(len(everything)):
+            dataset.append_image("image_0", everything[index])
     return images
 
 
@@ -197,21 +225,25 @@ def read_series(path: Path) -> list[list[Any]]:
     ]
 
 
-def run_cli(work: Path, profile, descriptor, data, affine, options) -> dict[str, Path]:
-    input_path = work / "direct" / "input.nii.gz"
+def run_cli(
+    work: Path, profile, descriptor, inputs, affine, options
+) -> dict[str, Path]:
     output_dir = work / "direct" / "output"
     report = work / "direct" / "report.json"
     output_dir.mkdir(parents=True)
-    pixels = data if data.shape[3] > 1 else data[..., 0]
-    image = nib.Nifti1Image(pixels.astype(np.float32), affine)
-    image.header.set_xyzt_units(xyz="mm")
-    image.set_qform(affine, code=1)
-    image.set_sform(affine, code=1)
-    nib.save(image, input_path)
+    paths = {}
+    for role, data in inputs.items():
+        pixels = data if data.shape[3] > 1 else data[..., 0]
+        image = nib.Nifti1Image(pixels.astype(np.float32), affine)
+        image.header.set_xyzt_units(xyz="mm")
+        image.set_qform(affine, code=1)
+        image.set_sform(affine, code=1)
+        paths[role] = str(work / "direct" / f"{role}.nii.gz")
+        nib.save(image, paths[role])
     executable = Path(profile["install_dir"]) / descriptor["executable"]
     arguments = openrecon_webapp.expand_scanner_command(
         descriptor,
-        inputs={profile["input"]["role"]: str(input_path)},
+        inputs=paths,
         output_dir=str(output_dir),
         report_path=str(report),
         options=options,
@@ -227,6 +259,17 @@ def run_cli(work: Path, profile, descriptor, data, affine, options) -> dict[str,
         optional_roles=frozenset(roles),
     )
     return artifacts
+
+
+def direct_inputs(sent, reference_role: str, entries: list[str]) -> dict[str, Any]:
+    """The pixels of each CLI input, from ROLE=KIND or ROLE=KIND:FRAME entries."""
+    inputs = {}
+    for entry in entries or [f"{reference_role}=magnitude"]:
+        role, _, source = entry.partition("=")
+        kind, _, frame = source.partition(":")
+        data = sent[kind]
+        inputs[role] = data[..., [int(frame)]] if frame else data
+    return inputs
 
 
 def cli_options(profile, descriptor, scanner: dict, entries: list[str]) -> dict:
@@ -289,6 +332,13 @@ def check_series(images, sources, expected, output) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("nifti")
+    parser.add_argument("--phase", help="NIfTI file sent as a second, phase series")
+    parser.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        help="direct run input, ROLE=magnitude or phase, with :FRAME for one volume",
+    )
     parser.add_argument("--work", required=True, help="new directory for all files")
     parser.add_argument(
         "--frames", default="contrast", choices=("contrast", "repetition", "set")
@@ -298,7 +348,7 @@ def main() -> None:
         "--inversion-times", type=number_list, help="MRD header TI (ms)"
     )
     parser.add_argument("--flip-angles", type=number_list, help="MRD header angles")
-    parser.add_argument("--tr", type=float, help="MRD header TR (ms)")
+    parser.add_argument("--tr", type=number_list, help="MRD header TR (ms)")
     parser.add_argument("--frame-times", type=number_list, help="frame starts (s)")
     parser.add_argument("--field", type=float, default=2.894, help="field strength (T)")
     parser.add_argument(
@@ -323,8 +373,10 @@ def main() -> None:
         expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
     )
     source = nib.load(args.nifti)
-    data = scanner_pixels(source)
-    images = write_mrd(work / "input.h5", data, source.affine, args)
+    sent = {"magnitude": scanner_pixels(source)}
+    if args.phase:
+        sent["phase"] = scanner_phase(nib.load(args.phase))
+    images = write_mrd(work / "input.h5", sent, source.affine, args)
     scanner = dict(entry.split("=", 1) for entry in args.scanner)
     name = profile["config_id"]
     output = replay(
@@ -332,16 +384,17 @@ def main() -> None:
     )
     try:
         series = read_series(output)
-        original, derived = series[0], series[1:]
-        if len(original) != len(images) or not all(
-            np.array_equal(a.data, b.data) for a, b in zip(original, images)
-        ):
-            raise AssertionError("The first series is not the original images")
+        originals, derived = series[: len(images)], series[len(images) :]
+        for original, expected in zip(originals, images, strict=True):
+            if len(original) != len(expected) or not all(
+                np.array_equal(a.data, b.data) for a, b in zip(original, expected)
+            ):
+                raise AssertionError("The first series are not the original images")
         artifacts = run_cli(
             work,
             profile,
             descriptor,
-            data,
+            direct_inputs(sent, profile["input"]["role"], args.input),
             source.affine,
             cli_options(profile, descriptor, scanner, args.cli),
         )
@@ -354,17 +407,13 @@ def main() -> None:
         for out, returned in zip(outputs, derived):
             expected = np.asarray(nib.load(artifacts[out["role"]]).dataobj, dtype=float)
             results[out["role"]] = check_series(
-                returned, images[: data.shape[2]], expected, out
+                returned, images[0][: source.shape[2]], expected, out
             )
         uids = {result.pop("series_uid") for result in results.values()}
-        uids.add(
-            str(
-                ismrmrd.Meta.deserialize(original[0].attribute_string)[
-                    "SeriesInstanceUID"
-                ]
-            )
-        )
-        if len(uids) != len(series) or SERIES_UID in uids:
+        for original in originals:
+            meta = ismrmrd.Meta.deserialize(original[0].attribute_string)
+            uids.add(str(meta["SeriesInstanceUID"]))
+        if len(uids) != len(series) or any(uid.startswith(SERIES_UID) for uid in uids):
             raise AssertionError("Returned series do not have their own series UIDs")
         print(json.dumps(results, indent=2))
         for entry in args.expect:

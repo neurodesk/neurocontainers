@@ -549,3 +549,202 @@ def test_store_round_trip_with_real_ismrmrd_images(tmp_path: Path):
     assert head["header"] == {"TR": 5.0} and len(loaded) == 2
     np.testing.assert_array_equal(loaded[1].data, image.data)
     assert loaded[1].attribute_string == image.attribute_string
+
+
+# One scan whose content follows the CLI's mode, with timing from the protocol.
+
+
+def _choice(name: str, values: list[str]) -> dict:
+    return {
+        "expose": {
+            "id": name,
+            "label": name,
+            "type": "choice",
+            "default": values[0],
+            "values": [{"id": value, "name": value} for value in values],
+        }
+    }
+
+
+def _derived(quantity: str, modes: list[str], **extra) -> dict:
+    return {"derive": quantity, "when": {"mode": modes}, **extra}
+
+
+def _field_map() -> tuple[dict, dict]:
+    roles = ["primary", "second"]
+    mode = {
+        "name": "mode",
+        "type": "string",
+        "default": "b0",
+        "enum": ["b0", "afi"],
+    }
+    descriptor = _descriptor(
+        roles, (mode, *(_number(n, 0) for n in ("deltaTe", "tr1", "tr2")))
+    )
+    magnitude = {"image_type": "magnitude"}
+    scans = [
+        {
+            "id": "phasediff",
+            "name": "Field map",
+            "roles": {
+                "primary": {"select": {"image_type": "phase"}},
+                "second": {"select": magnitude, "combine": "first"},
+            },
+        },
+        {
+            "id": "afi",
+            "name": "AFI",
+            "roles": {
+                "primary": {"select": {**magnitude, "rank": 0}},
+                "second": {"select": {**magnitude, "rank": 1}},
+            },
+        },
+    ]
+    profile = _profile(
+        roles,
+        scans,
+        scan_option={"option": "mode", "values": {"b0": "phasediff", "afi": "afi"}},
+    )
+    entered = {
+        "id": "deltate",
+        "label": "Delta TE",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 100.0,
+    }
+    tr = "repetition_time_ms"
+    profile["options"] = {
+        "mode": _choice("mode", ["b0", "afi"]),
+        "deltaTe": _derived("echo_time_difference_ms", ["b0"], expose=entered),
+        "tr1": _derived(tr, ["afi"]),
+        "tr2": _derived(tr, ["afi"], role="second"),
+    }
+    return profile, descriptor
+
+
+def _sequence(**parameters) -> SimpleNamespace:
+    return SimpleNamespace(sequenceParameters=SimpleNamespace(**parameters))
+
+
+def _arguments(connection) -> dict[str, str]:
+    args = _metrics(connection)["args"]
+    return dict(zip(args, args[1:]))
+
+
+def test_mode_selects_the_scan_layout_and_which_timing_is_read(run):
+    profile, descriptor = _field_map()
+    echoes = [
+        *_images(_volume(300), series_index=2, contrast=0),
+        *_images(_volume(200), series_index=2, contrast=1),
+    ]
+    phase = _images(_volume(2048), image_type=PHASE, series_index=3)
+    header = _sequence(TE=[4.92, 7.38])
+    b0 = _arguments(run(profile, descriptor, [*echoes, *phase], metadata=header))
+    assert (b0["--mode"], b0["--deltaTe"]) == ("b0", "2.46")
+    assert b0["--tr1"] == "0"  # The default, because the mode does not use it.
+
+    header = _sequence(TR=[20.0, 100.0])
+    connection = run(profile, descriptor, echoes, metadata=header, mode="afi")
+    afi = _arguments(connection)
+    assert (afi["--tr1"], afi["--tr2"]) == ("20.0", "100.0")
+    assert afi["--deltaTe"] == "0"
+    means = {k: round(v[1]) for k, v in _metrics(connection)["roles"].items()}
+    assert means == {"primary": 300, "second": 200}
+
+    assert "scaninput" not in [
+        parameter["id"] for parameter in render_openrecon_label(profile)["parameters"]
+    ]
+
+
+def test_echo_time_difference_needs_exactly_two_echo_times(run):
+    profile, descriptor = _field_map()
+    images = [
+        *_images(_volume(300), series_index=2),
+        *_images(_volume(2048), image_type=PHASE, series_index=3),
+    ]
+    missing = run(profile, descriptor, images)
+    assert "two echo times" in _errors(missing)
+    assert "'Delta TE'" in _errors(missing)
+    assert len(missing.batches) == 2  # Both originals still go back.
+    three = run(profile, descriptor, images, metadata=_sequence(TE=[2.0, 4.0, 6.0]))
+    assert "two echo times" in _errors(three)
+    entered = run(profile, descriptor, images, deltate=2.46)
+    assert _arguments(entered)["--deltaTe"] == "2.46"
+
+    # Rounded echo times recorded with the images are used without a protocol list.
+    for image, echo in zip(images, [4.92] * 3 + [7.38] * 3):
+        meta = FakeMeta.deserialize(image.attribute_string)
+        meta["EchoTime"] = str(echo)
+        image.attribute_string = meta.serialize()
+    assert _arguments(run(profile, descriptor, images))["--deltaTe"] == "2.46"
+
+
+def test_complex_echoes_reach_the_cli_as_two_series_with_their_echo_times(run):
+    roles = ["image", "phase"]
+    times = {"name": "times", "type": "string", "default": "auto"}
+    descriptor = _descriptor(roles, (times,))
+    scans = [
+        {
+            "id": "megre",
+            "name": "Multi-echo GRE",
+            "equal_counts": roles,
+            "roles": {
+                "image": {"select": {"image_type": "magnitude"}, "frames": "contrast"},
+                "phase": {"select": {"image_type": "phase"}, "frames": "contrast"},
+            },
+        }
+    ]
+    profile = _profile(roles, scans)
+    label = {"id": "times", "label": "Echo times", "type": "string", "default": "auto"}
+    profile["options"] = {"times": {"derive": "echo_times_ms", "expose": label}}
+    images = []
+    for echo in (2, 0, 1):
+        images += _images(_volume(100 * (echo + 1)), series_index=2, contrast=echo)
+        images += _images(
+            _volume(1000 + echo), image_type=PHASE, series_index=3, contrast=echo
+        )
+    header = _sequence(TE=[2.38, 4.76, 7.14])
+    connection = run(profile, descriptor, images, metadata=header)
+    assert _arguments(connection)["--times"] == "2.38,4.76,7.14"
+    received = _metrics(connection)["roles"]
+    assert received["image"][2] == [101.0, 201.0, 301.0]
+    assert received["phase"][2] == [1001.0, 1002.0, 1003.0]
+    # The originals come back by echo and slice, although they arrived otherwise.
+    for batch in connection.batches[:2]:
+        heads = [image.getHead() for image in batch]
+        assert [head.image_index for head in heads] == list(range(1, 10))
+        places = [(head.contrast, head.slice) for head in heads]
+        assert places == [(echo, k) for echo in range(3) for k in range(3)]
+
+    wrong = run(profile, descriptor, images, metadata=header, times="2.38,4.76")
+    assert "2 values were entered in 'Echo times' for 3 frames" in _errors(wrong)
+
+
+def test_invalid_scan_options_and_derived_options_are_rejected():
+    profile, descriptor = _field_map()
+    webapp.validate_profile(profile, descriptor)
+
+    def rejected(message, change):
+        broken = copy.deepcopy(profile)
+        change(broken)
+        with pytest.raises(ValueError, match=message):
+            webapp.validate_profile(broken, descriptor)
+
+    values = {"b0": "phasediff", "afi": "phasediff"}
+    rejected(
+        "every scan must be used",
+        lambda p: p["input"]["scan_option"].update(values=values),
+    )
+    rejected(
+        "scan_option cannot be combined",
+        lambda p: p["input"].update(store={"hours": 24}),
+    )
+    rejected("exposed choice", lambda p: p["options"].update(mode={"fixed": "b0"}))
+    rejected("role must be one of", lambda p: p["options"]["tr2"].update(role="mask"))
+
+    def store_only(changed):
+        del changed["input"]["scan_option"]
+        changed["input"]["store"] = {"hours": 24}
+
+    rejected("'derive' cannot be combined", store_only)
