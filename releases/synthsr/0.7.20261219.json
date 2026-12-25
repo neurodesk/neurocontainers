@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "synthsr 0.7.20261219": {
+      "version": "20261225",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "structural imaging",
+    "image reconstruction"
+  ]
+}
