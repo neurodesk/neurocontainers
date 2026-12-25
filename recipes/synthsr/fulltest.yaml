@@ -25,7 +25,7 @@ tests:
       set -e
       synthsr --self-check
       cd /opt/code/python-ismrmrd-server
-      python3 - <<'PY'
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - <<'PY'
       import json
       import os
       from pathlib import Path
