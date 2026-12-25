@@ -598,10 +598,15 @@ def validate_profile(
                 f"Profile option {opt_name!r} must declare 'fixed', 'expose', "
                 "'derive', or 'expose' with 'derive'"
             )
-        if has_derive and stream != MULTI_FRAME_STREAM:
+        if has_derive and stream != MULTI_FRAME_STREAM and not is_multi:
             raise ValueError(
                 f"Profile option {opt_name!r}: 'derive' requires input.stream "
-                f"{MULTI_FRAME_STREAM!r}"
+                f"{MULTI_FRAME_STREAM!r} or {multi_input.STREAM!r}"
+            )
+        if "role" in spec and not (has_derive and is_multi):
+            raise ValueError(
+                f"Profile option {opt_name!r}: 'role' requires 'derive' and "
+                f"input.stream {multi_input.STREAM!r}"
             )
         qmr.validate_derived_option(opt_name, spec)
         if has_expose:
@@ -1989,20 +1994,28 @@ def _prepare_frame_stack(
             read_meta=lambda image: _meta_from_image(image, mrd_mod),
             overrides=qmr.operator_frame_values(profile, options, descriptor),
         )
-        resolved = qmr.derive_options(profile, options, descriptor, stack)
+        resolved = qmr.derive_options(
+            profile, options, descriptor, {profile["input"]["role"]: stack}
+        )
     except qmr.MissingQuantityError as exc:
         raise ValueError(qmr.operator_hint(profile, exc)) from exc
+    _check_derived_options(descriptor, options, resolved)
+    logging.info("Combined %d frames", len(stack.volumes))
+    return stack, resolved
+
+
+def _check_derived_options(
+    descriptor: dict[str, Any], options: dict[str, Any], resolved: dict[str, Any]
+) -> None:
     for opt in descriptor.get("options", []):
         if opt["name"] in resolved:
             _validate_option_value(
                 opt, resolved[opt["name"]], f"runtime.options.{opt['name']}"
             )
     logging.info(
-        "Combined %d frames; options from the protocol: %s",
-        len(stack.volumes),
+        "Options from the protocol: %s",
         json.dumps({name: resolved[name] for name in resolved if name not in options}),
     )
-    return stack, resolved
 
 
 def process_profile(
@@ -2118,6 +2131,7 @@ def process_profile(
                 profile,
                 config,
                 resolved_options,
+                descriptor=descriptor,
                 engine=sys.modules[__name__],
                 mrd_mod=mrd_mod,
             )
@@ -2130,7 +2144,8 @@ def process_profile(
                     f"{software_tag}: {multi.waiting_message}",
                 )
                 return
-            resolved_options = {**resolved_options, **multi.options}
+            _check_derived_options(descriptor, resolved_options, multi.options)
+            resolved_options = multi.options
             prepared_volumes.append(multi.reference)
         dwi_series = None
         if is_dwi:

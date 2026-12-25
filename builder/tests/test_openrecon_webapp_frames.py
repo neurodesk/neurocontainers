@@ -375,9 +375,10 @@ def test_conditions_select_the_order_and_the_derived_options():
         [_frame(_signal(10.0), contrast=i) for i in range(2)],
         metadata=_header(TE=[10.0, 20.0]),
     )
-    assert qmr.derive_options(profile, {}, desc, stack) == {"times": "10,20"}
+    stacks = {profile["input"]["role"]: stack}
+    assert qmr.derive_options(profile, {}, desc, stacks) == {"times": "10,20"}
     entered = {"mode": "ir", "times": "1,2"}
-    assert qmr.derive_options(profile, entered, desc, stack) == {"mode": "ir"}
+    assert qmr.derive_options(profile, entered, desc, stacks) == {"mode": "ir"}
     assert qmr.operator_frame_values(profile, entered, desc) == {}
 
 

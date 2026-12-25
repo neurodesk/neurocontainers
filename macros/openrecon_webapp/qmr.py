@@ -32,7 +32,7 @@ import binascii
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -336,6 +336,7 @@ SCALAR_QUANTITIES = {
 }
 PER_FRAME_QUANTITIES = frozenset((*LIST_QUANTITIES, "frame_times_s"))
 OTHER_QUANTITIES = (
+    "echo_time_difference_ms",
     "echo_spacing_ms",
     "frame_times_s",
     "frame_interval_s",
@@ -356,6 +357,8 @@ class FrameStack:
     times_s: list[float] | None
     field_strength_t: float | None
     imaging_frequency_mhz: float | None
+    # Different echo times in the whole scan, which can be more than this input has.
+    scan_echo_times: list[float] | None = None
 
     @property
     def data(self) -> np.ndarray:
@@ -684,18 +687,7 @@ def build_frame_stack(
         [_image_parameters(read_meta(img)) for img in volume.sources]
         for volume in volumes
     ]
-    parameters: dict[str, list[float]] = {}
-    for name, parameter in FRAME_PARAMETERS.items():
-        values = overrides.get(name)
-        if values is None:
-            values = _frame_values(name, volumes, image_values, metadata)
-        elif len(values) != len(volumes):
-            raise ValueError(
-                f"{len(values)} {parameter.label}s were entered for "
-                f"{len(volumes)} frames"
-            )
-        if values is not None:
-            parameters[name] = values
+    parameters = _read_parameters(volumes, image_values, metadata, overrides)
 
     order = list(range(len(volumes)))
     if order_by == ORDER_BY_COUNTER or order_by in overrides:
@@ -720,7 +712,44 @@ def build_frame_stack(
                     f"Two frames have the same {label} ({keys[first]:g}); send one "
                     "series with one image set per frame"
                 )
-    volumes = [volumes[index] for index in order]
+    return _timed_stack(
+        [volumes[index] for index in order],
+        [image_values[index] for index in order],
+        {
+            name: [values[index] for index in order]
+            for name, values in parameters.items()
+        },
+        metadata,
+    )
+
+
+def _read_parameters(
+    volumes: list[Any],
+    image_values: list[list[dict]],
+    metadata: Any,
+    overrides: dict[str, list[float]],
+) -> dict[str, list[float]]:
+    parameters: dict[str, list[float]] = {}
+    for name, parameter in FRAME_PARAMETERS.items():
+        values = overrides.get(name)
+        if values is None:
+            values = _frame_values(name, volumes, image_values, metadata)
+        elif len(values) != len(volumes):
+            raise ValueError(
+                f"{len(values)} {parameter.label}s were entered for "
+                f"{len(volumes)} frames"
+            )
+        if values is not None:
+            parameters[name] = values
+    return parameters
+
+
+def _timed_stack(
+    volumes: list[Any],
+    image_values: list[list[dict]],
+    parameters: dict[str, list[float]],
+    metadata: Any,
+) -> FrameStack:
     system = getattr(metadata, "acquisitionSystemInformation", None)
     field = _parse_number(getattr(system, "systemFieldStrength_T", None))
     frequency = _parse_number(
@@ -732,14 +761,38 @@ def build_frame_stack(
     )
     return FrameStack(
         volumes=volumes,
-        parameters={
-            name: [values[index] for index in order]
-            for name, values in parameters.items()
-        },
-        times_s=_frame_times(volumes, [image_values[index] for index in order]),
+        parameters=parameters,
+        times_s=_frame_times(volumes, image_values),
         field_strength_t=field if field and field > 0 else None,
         imaging_frequency_mhz=frequency / 1e6 if frequency and frequency > 0 else None,
     )
+
+
+def read_role_timing(
+    volumes: list[Any], images: list[Any], *, metadata: Any, read_meta: Any
+) -> FrameStack:
+    """What is known about the volumes of one input of a multi-role scan.
+
+    ``volumes`` keep their order. ``images`` are all images of the scan.
+    """
+    image_values = [
+        [_image_parameters(read_meta(img)) for img in volume.sources]
+        for volume in volumes
+    ]
+    stack = _timed_stack(
+        volumes,
+        image_values,
+        _read_parameters(volumes, image_values, metadata, {}),
+        metadata,
+    )
+    header = _header_values(metadata, FRAME_PARAMETERS["echo_time"].header_field)
+    seen = [_image_parameters(read_meta(image)).get("echo_time") for image in images]
+    # The images can hold rounded values, so the protocol's list goes first.
+    for times in (header, seen):
+        known = sorted({round(time, 3) for time in times if time is not None})
+        if len(known) > 1:
+            return replace(stack, scan_echo_times=known)
+    return stack
 
 
 class MissingQuantityError(ValueError):
@@ -789,6 +842,14 @@ def derive_quantity(stack: FrameStack, quantity: str) -> float | list[float]:
                 f"spacing ({spacing:g} ms), which the signal model does not support"
             )
         return spacing
+    if quantity == "echo_time_difference_ms":
+        times = stack.scan_echo_times or stack.parameters.get("echo_time", [])
+        if len(times) < 2:
+            raise MissingQuantityError(quantity, "two echo times")
+        _check_plausible("echo_time", times)
+        if len(times) != 2:
+            raise ValueError(f"Expected a scan with two echo times, got {times[:8]}")
+        return round(times[1] - times[0], 6)
     if quantity in ("frame_times_s", "frame_interval_s"):
         if stack.times_s is None:
             raise MissingQuantityError(
@@ -839,12 +900,14 @@ def derive_options(
     profile: dict[str, Any],
     options: dict[str, Any],
     descriptor: dict[str, Any],
-    stack: FrameStack,
+    stacks: dict[str, FrameStack],
 ) -> dict[str, Any]:
     """Fill in the options the operator left to the scanner.
 
     The CLIs assume a typical protocol when timing is missing, which would return
     plausible but wrong maps. A quantity that cannot be read is therefore an error.
+    ``stacks`` holds the timing of each input role; an option reads it from the
+    reference input unless its ``role`` names another one.
     """
     known = _with_defaults(options, descriptor)
     types = {opt["name"]: opt["type"] for opt in descriptor.get("options", [])}
@@ -855,10 +918,17 @@ def derive_options(
         if not _applies(spec, known):
             resolved.pop(name, None)
             continue
+        stack = stacks[spec.get("role", profile["input"]["role"])]
         if name not in options:
             value = derive_quantity(stack, spec["derive"])
         elif spec["derive"] in PER_FRAME_QUANTITIES:
-            value = _parse_number_list(str(options[name]), spec["expose"]["label"])
+            label = spec["expose"]["label"]
+            value = _parse_number_list(str(options[name]), label)
+            if len(value) != len(stack.volumes):
+                raise ValueError(
+                    f"{len(value)} values were entered in {label!r} for "
+                    f"{len(stack.volumes)} frames"
+                )
         else:
             continue
         if types[name] == "string":
