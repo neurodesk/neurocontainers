@@ -92,5 +92,7 @@ jobs:
 
             echo "Consolidated update branch pushed successfully"
           else
-            echo "No changes detected in apps.json"
+            echo "No changes detected in apps.json; notifying neurocommand for any webapp-only metadata updates"
+            gh api --method POST repos/neurodesk/neurocommand/dispatches \
+              -f event_type=webapps-update
           fi
