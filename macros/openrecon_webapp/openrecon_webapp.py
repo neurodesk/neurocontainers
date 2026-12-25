@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import importlib
 import importlib.util
 import json
 import logging
@@ -21,6 +22,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import traceback
@@ -60,24 +62,26 @@ except ImportError:  # pragma: no cover - host unit tests without MRD server
     mrdhelper = None  # type: ignore[assignment]
 
 
-def _load_openrecon_metadata():
+def _load_helper(name: str, source_dir: str):
+    """Import a helper installed beside this file, or from its macro directory."""
     try:
-        import openrecon_metadata as module
+        return importlib.import_module(name)
+    except ModuleNotFoundError as exc:
+        if exc.name != name:
+            raise
+    helper_path = Path(__file__).resolve().parents[1] / source_dir / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, helper_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Could not load {name} from {helper_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
-        return module
-    except ImportError:
-        helper_path = (
-            Path(__file__).resolve().parents[1] / "openrecon" / "openrecon_metadata.py"
-        )
-        spec = importlib.util.spec_from_file_location("openrecon_metadata", helper_path)
-        if spec is None or spec.loader is None:
-            raise ImportError(f"Could not load openrecon_metadata from {helper_path}")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
 
-
-openrecon_metadata = _load_openrecon_metadata()
+openrecon_metadata = _load_helper("openrecon_metadata", "openrecon")
+qmr = _load_helper("qmr", "openrecon_webapp")
+HELPER_MODULES = (qmr,)
 
 SCANNER_DESCRIPTOR_SCHEMA_VERSION = 1
 PROFILE_SCHEMA_VERSION = 1
@@ -138,7 +142,9 @@ _VALID_CAPABILITIES = frozenset(
         "output.qc-report",
     }
 )
-_SUPPORTED_DELIVERIES = frozenset({"source-image", "source-label"})
+_SUPPORTED_DELIVERIES = frozenset(
+    {"source-image", "source-label", "source-quantitative"}
+)
 _SUPPORTED_SOURCE_INT_DTYPES = (
     frozenset(
         {
@@ -618,6 +624,7 @@ def validate_profile(
         suffix = out.get("series_suffix", "")
         if not isinstance(suffix, str) or not suffix.strip() or len(suffix) > 32:
             raise ValueError(f"Output {role!r} requires series_suffix (1..32 chars)")
+        qmr.validate_quantitative_output(out)
 
     runtime_cfg = profile.get("runtime")
     if not isinstance(runtime_cfg, dict):
@@ -703,6 +710,13 @@ def validate_profile(
                 raise ValueError(
                     f"Output {role!r} delivery 'source-label' requires "
                     "label-map encoding"
+                )
+            if out["delivery"] == "source-quantitative" and desc_out[
+                "encoding"
+            ] not in ("quantitative-map", "intensity-image"):
+                raise ValueError(
+                    f"Output {role!r} delivery 'source-quantitative' requires "
+                    "quantitative-map or intensity-image encoding"
                 )
     return profile
 
@@ -1448,6 +1462,7 @@ def _stamp_mrd_image(
     display_max: int | None,
     processing: dict[str, str] | None,
     mrd_mod: Any,
+    quantized: Any = None,
 ) -> None:
     header = copy.copy(source.getHead())
     header.data_type = output.data_type
@@ -1498,6 +1513,8 @@ def _stamp_mrd_image(
             processing
             or openrecon_metadata.processing_metadata(software_tag, __file__, {}),
         )
+    if quantized is not None:
+        qmr.stamp_quantitative_meta(meta, quantized)
     output.attribute_string = meta.serialize()
 
 
@@ -1551,6 +1568,9 @@ def build_derived_series(
     require_nonzero_voxels: bool = False,
     allow_empty_mask: bool = False,
     display_max_override: int | None = None,
+    unit: str = "",
+    valid_range: tuple[float, float] | None = None,
+    window: tuple[float, float] | None = None,
     mrd_mod: Any = None,
 ) -> list[Any]:
     """Pack a verified same-grid output NIfTI volume into MRD image messages."""
@@ -1561,8 +1581,26 @@ def build_derived_series(
             f"{prepared.volume_xyz.shape}"
         )
     source_dtype = np.asarray(prepared.sources[0].data).dtype
-    cast_xyz, auto_display_max = _cast_for_delivery(volume_xyz, delivery, source_dtype)
-    if require_nonzero_voxels and not allow_empty_mask and not np.any(cast_xyz != 0):
+    quantized = None
+    zero_code = 0
+    if delivery == "source-quantitative":
+        quantized = qmr.quantize_quantitative_map(
+            volume_xyz, unit=unit, valid_range=valid_range, window=window
+        )
+        cast_xyz, auto_display_max = quantized.codes, None
+        zero_code = quantized.zero_code
+        scaling = qmr.quantitative_comment(quantized)
+        logging.info("Quantitative output %s: %s", product, scaling)
+        comment = f"{comment}; {scaling}" if comment else scaling
+    else:
+        cast_xyz, auto_display_max = _cast_for_delivery(
+            volume_xyz, delivery, source_dtype
+        )
+    if (
+        require_nonzero_voxels
+        and not allow_empty_mask
+        and not np.any(cast_xyz != zero_code)
+    ):
         raise ValueError(
             f"Output {product} became all zeros after conversion to {cast_xyz.dtype} "
             "and empty outputs are disallowed"
@@ -1591,6 +1629,7 @@ def build_derived_series(
             display_max=display_max,
             processing=processing,
             mrd_mod=mrd_mod,
+            quantized=quantized,
         )
         return [image]
 
@@ -1611,6 +1650,7 @@ def build_derived_series(
             display_max=display_max,
             processing=processing,
             mrd_mod=mrd_mod,
+            quantized=quantized,
         )
         outputs.append(image)
     return outputs
@@ -1922,6 +1962,12 @@ def process_profile(
         requested_roles = [out["role"] for out in profile["outputs"]]
         engine_sha256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
         profile_sha256 = hashlib.sha256(profile_bytes).hexdigest()
+        helper_sha256 = {
+            module.__name__: hashlib.sha256(
+                Path(module.__file__).read_bytes()
+            ).hexdigest()
+            for module in HELPER_MODULES
+        }
         needs_output_file = _uses_output_file_placeholder(descriptor)
 
         for prepared in prepared_volumes:
@@ -1985,6 +2031,7 @@ def process_profile(
                 "scanner_descriptor_sha256": expected_descriptor_sha,
                 "openrecon_webapp_sha256": engine_sha256,
                 "openrecon_profile_sha256": profile_sha256,
+                "openrecon_helpers_sha256": helper_sha256,
                 "options": resolved_options,
             }
             if metrics:
@@ -2036,6 +2083,9 @@ def process_profile(
                     require_nonzero_voxels=require_nonzero,
                     allow_empty_mask=allow_empty,
                     display_max_override=out_cfg.get("display_max"),
+                    unit=str(out_cfg.get("unit") or desc_out.get("ucumUnit") or ""),
+                    valid_range=qmr.finite_pair(out_cfg.get("valid_range")),
+                    window=qmr.finite_pair(out_cfg.get("window")),
                     mrd_mod=mrd_mod,
                 )
                 staged_outputs.append((role, series_images))

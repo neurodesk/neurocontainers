@@ -9,5 +9,10 @@ directives:
       name: openrecon_webapp.py
       filename: openrecon_webapp.py
 
+  - file:
+      name: qmr.py
+      filename: qmr.py
+
   - run:
       - install -m 0755 {{ get_file("openrecon_webapp.py") }} /opt/code/python-ismrmrd-server/openrecon_webapp.py
+      - install -m 0644 {{ get_file("qmr.py") }} /opt/code/python-ismrmrd-server/qmr.py
