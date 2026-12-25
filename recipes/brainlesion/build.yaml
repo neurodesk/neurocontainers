@@ -23,7 +23,7 @@ structured_readme:
   citation: 'Kofler, F., Rosier, M., Astaraki, M., Möller, H., Mekki, I. I., Buchner, J. A., Schmick, A., Pfiffer, A., Oswald, E., Zimmer, L., Rosa, E. de la, Pati, S., Canisius, J., Piffer, A., Baid, U., Valizadeh, M., Linardos, A., Peeken, J. C., Shit, S., … Menze, B. (2025). BrainLesion Suite: A Flexible and User-Friendly Framework for Modular Brain Lesion Image Analysis arXiv preprint arXiv:2507.09036'
 variables:
   atlas_version: 2.0.0
-  loguru_version: "0.8.0"
+  loguru_version: 0.7.3
   panoptica_version: "2.1.7"
   deep_quality_estimation_version: 0.0.3
   petu_version: 0.0.7
@@ -46,6 +46,8 @@ auto_update:
     dependency: true
     method: pypi
     package: loguru
+    version_regex: '^(?P<version>0\.[0-7]\.\d+)$'
+    reason: deep_quality_estimation, petu, gliomoda, auxiliary, and brainles-preprocessing require loguru<0.8.0.
     target:
       variable: loguru_version
       fulltest_variable: loguru_version
