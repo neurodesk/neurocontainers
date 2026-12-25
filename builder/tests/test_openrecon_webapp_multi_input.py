@@ -893,6 +893,37 @@ def test_every_slice_counts_for_the_phase_encoding(run):
     )
 
 
+def test_values_that_some_slices_lack_are_checked_but_reported(run):
+    profile, descriptor = _opposite_pair()
+    partial = _epi([100], **AP)
+    partial[1:] = _epi([100])[1:]
+    run(profile, descriptor, partial, scaninput="first")
+    same = run(profile, descriptor, _epi([300], **AP), scaninput="second")
+    assert "same phase-encoding direction" in _errors(same)
+    invalid = _epi([300], **PA)
+    invalid[1:] = _epi([300], **{**PA, "PhaseEncodingDirectionPositive": 2})[1:]
+    last = run(profile, descriptor, invalid, scaninput="second")
+    comment = FakeMeta.deserialize(last.batches[-1][0].attribute_string)
+    assert (
+        "phase-encoding axis, direction, readout time not in all images"
+        in (comment["ImageComments"])
+    )
+
+
+@pytest.mark.parametrize("linked", ["store", "study"])
+def test_a_linked_store_is_neither_read_nor_emptied(run, tmp_path, linked):
+    profile, descriptor = _opposite_pair()
+    run(profile, descriptor, _epi([100], **AP), scaninput="first")
+    (scan,) = (tmp_path / "store").rglob("*.scan")
+    directory = scan.parent if linked == "study" else tmp_path / "store"
+    victim = tmp_path / "victim"
+    directory.rename(victim)
+    directory.symlink_to(victim, target_is_directory=True)
+    last = run(profile, descriptor, _epi([300], **PA), scaninput="second")
+    assert "must not be a symlink" in _errors(last)
+    assert len(list(victim.rglob("*.scan"))) == 1
+
+
 def test_a_refused_scan_is_not_used_for_the_next_pair(run, tmp_path):
     profile, descriptor = _opposite_pair()
     run(profile, descriptor, _epi([100], **AP), scaninput="first")
@@ -972,13 +1003,16 @@ def test_b0_volume_is_found_in_the_table_of_a_stored_scan(run):
     assert _metrics(last)["roles"]["first"][1] == pytest.approx(100 + 1 / 90)
 
 
-def test_scans_of_different_scale_cannot_be_restored(run):
+def test_scans_of_different_scale_are_refused_before_the_cli_runs(run, monkeypatch):
     profile, descriptor = _opposite_pair()
-    run(profile, descriptor, _epi([100], **AP), scaninput="first")
-    other = _epi([300], RescaleSlope="1.0", **PA)
-    last = run(profile, descriptor, other, scaninput="second")
-    assert "different intensity scales" in _errors(last)
-    assert len(last.batches) == 1
+    run(profile, descriptor, _epi([100], RescaleType="A", **AP), scaninput="first")
+    with monkeypatch.context() as patched:
+        patched.setattr(webapp, "run_webapp_cli", None)
+        for other in ({"RescaleSlope": "1.0"}, {"RescaleType": "B"}):
+            scan = _epi([300], **other, **PA)
+            last = run(profile, descriptor, scan, scaninput="second")
+            assert "different intensity scales" in _errors(last)
+            assert len(last.batches) == 1
     same = _epi([300], RescaleSlope="2.0000001", **PA)
     assert _errors(run(profile, descriptor, same, scaninput="second")) == ""
 
@@ -1004,6 +1038,20 @@ def test_invalid_opposite_pair_profiles_are_rejected():
     rejected(
         "must be a profile option",
         lambda p: p["input"].update(opposite_phase_encoding={**pair, "option": "x"}),
+    )
+    descriptor["options"][0]["enum"].append("auto")
+    rejected(
+        "values all start with i or j",
+        lambda p: p["options"].update(peDir=_choice("pedir", ["j", "auto"])),
+    )
+    rejected(
+        "input_role must be",
+        lambda p: p["input"].update(
+            required_roles={
+                "option": "peDir",
+                "values": {"j": ["first", "second"], "i": ["first"]},
+            }
+        ),
     )
     rejected("consume", lambda p: p["input"]["store"].update(consume="yes"))
     rejected("input_role must be", lambda p: p["outputs"][0].update(input_role="x"))

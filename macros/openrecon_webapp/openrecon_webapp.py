@@ -521,13 +521,15 @@ def _validate_multi_role_output(
             f"Output {role!r}: input_role and input_range require input.stream "
             f"{multi_input.STREAM!r} and delivery 'source-image'"
         )
+    required = input_cfg["required_roles"]
+    always = [required] if isinstance(required, list) else required["values"].values()
     if "input_role" in out and (
         input_cfg["geometry"] != "same-grid"
-        or out["input_role"] not in multi_input._used_roles(input_cfg)
-        or out["input_role"] in input_cfg.get("optional_roles", [])
+        or any(out["input_role"] not in listed for listed in always)
     ):
         raise ValueError(
-            f"Output {role!r}: input_role must be a required role of a same-grid input"
+            f"Output {role!r}: input_role must be a role that a same-grid input "
+            "always requires"
         )
     top = out.get("input_range", 1)
     if isinstance(top, bool) or not isinstance(top, (int, float)) or not top > 0:
@@ -2506,11 +2508,7 @@ def process_profile(
                     source = multi.roles[out_cfg["input_role"]].reference
                 if multi is not None and "input_range" in out_cfg:
                     out_data = multi_input.restore_range(
-                        out_data,
-                        multi.roles,
-                        float(out_cfg["input_range"]),
-                        engine=sys.modules[__name__],
-                        mrd_mod=mrd_mod,
+                        out_data, multi.roles, float(out_cfg["input_range"])
                     )
                 series_images = build_derived_series(
                     out_data,

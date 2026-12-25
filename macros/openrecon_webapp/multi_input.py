@@ -308,11 +308,15 @@ def validate_descriptor(profile: dict[str, Any], descriptor: dict[str, Any]) -> 
             "option"
         )
     pair = input_cfg.get("opposite_phase_encoding")
-    if pair is not None and pair["option"] not in configured:
-        raise ValueError(
-            f"input.opposite_phase_encoding.option {pair['option']!r} must be a "
-            "profile option"
-        )
+    if pair is not None:
+        spec = (profile.get("options") or {}).get(pair["option"], {})
+        axes = [v["id"] for v in spec.get("expose", {}).get("values", [])]
+        axes = [spec["fixed"]] if "fixed" in spec else axes
+        if not axes or any(str(axis)[:1] not in ("i", "j") for axis in axes):
+            raise ValueError(
+                f"input.opposite_phase_encoding.option {pair['option']!r} must be a "
+                "profile option whose values all start with i or j"
+            )
     choice = input_cfg.get("scan_option")
     if choice is not None:
         chooser = {o["name"]: o for o in descriptor.get("options", [])}.get(
@@ -600,8 +604,8 @@ def _uid(images: list[Any], metadata: Any, name: str, section: str, engine, mrd_
 
 def _phase_encoding(
     role: str, item: RoleInput, axis: str, engine: Any, mrd_mod: Any
-) -> dict[str, Any]:
-    """What the slices of one input say about their phase encoding, without conflicts."""
+) -> tuple[dict[str, Any], set[str]]:
+    """The phase encoding of one input, and which values some of its slices lack."""
     steps = item.reference.volume_xyz.shape["ij".index(axis)]
     found: dict[str, list[Any]] = {"axis": [], "direction": [], "readout time": []}
     for image in item.reference.sources:
@@ -620,7 +624,9 @@ def _phase_encoding(
             raise ValueError(
                 f"The slices of input {role!r} disagree on their phase-encoding {name}"
             )
-    return {name: known[0] if known else None for name, known in found.items()}
+    values = {name: known[0] if known else None for name, known in found.items()}
+    slices = len(item.reference.sources)
+    return values, {name for name, known in found.items() if len(known) < slices}
 
 
 def check_opposite_phase_encoding(
@@ -637,10 +643,12 @@ def check_opposite_phase_encoding(
     if np.array_equal(items[0].data_xyzt, items[1].data_xyzt):
         raise ValueError(f"Inputs {names} hold the same images, not two opposite scans")
     chosen = str(options[pair["option"]])[:1]
-    found = [
-        _phase_encoding(role, item, chosen, engine, mrd_mod)
-        for role, item in zip(names, items)
-    ]
+    found, incomplete = zip(
+        *(
+            _phase_encoding(role, item, chosen, engine, mrd_mod)
+            for role, item in zip(names, items)
+        )
+    )
     for role, values in zip(names, found):
         if values["axis"] not in (None, chosen):
             raise ValueError(
@@ -664,32 +672,32 @@ def check_opposite_phase_encoding(
             f"Inputs {names} have different total readout times: "
             "{:g} s and {:g} s".format(*known["readout time"])
         )
-    unknown = [name for name in found[0] if name not in known]
+    unknown = [name for name in found[0] if name in set().union(*incomplete)]
     if not unknown:
         return ""
     return f"phase-encoding {', '.join(unknown)} not in all images and not checked"
 
 
-def _same_calibration(items: list[RoleInput], engine: Any, mrd_mod: Any) -> bool:
-    """Whether stored values of all inputs mean the same; no scaling means slope 1."""
-    scales = []
+def _check_same_calibration(items: list[RoleInput], engine: Any, mrd_mod: Any) -> None:
+    """Reject inputs whose stored values differ in meaning; no scaling means slope 1."""
+    scales, units = [], set()
     for item in items:
-        slope, intercept, _ = engine._calibration_signature(
+        slope, intercept, unit = engine._calibration_signature(
             item.reference.sources[0], mrd_mod
         )
         scales.append([1.0 if slope is None else slope, intercept or 0.0])
-    return np.allclose(scales, scales[0], rtol=1e-5, atol=1e-8)
-
-
-def restore_range(
-    values: Any, roles: dict[str, RoleInput], top: float, *, engine: Any, mrd_mod: Any
-) -> Any:
-    """Undo a CLI's scaling of the common range of all its inputs to 0..``top``."""
-    if not _same_calibration(list(roles.values()), engine, mrd_mod):
+        units.add(unit)
+    if len(units - {""}) > 1 or not np.allclose(
+        scales, scales[0], rtol=1e-5, atol=1e-8
+    ):
         raise ValueError(
-            "The inputs have different intensity scales (RescaleSlope or "
-            "RescaleIntercept)"
+            "The inputs have different intensity scales (RescaleSlope, "
+            "RescaleIntercept or RescaleType)"
         )
+
+
+def restore_range(values: Any, roles: dict[str, RoleInput], top: float) -> Any:
+    """Undo a CLI's scaling of the common range of all its inputs to 0..``top``."""
     low = min(float(np.min(item.data_xyzt)) for item in roles.values())
     high = max(float(np.max(item.data_xyzt)) for item in roles.values())
     return np.asarray(values, dtype=np.float64) * ((high - low) / top) + low
@@ -727,10 +735,15 @@ class _StudyStore:
         self.study_dir = self.root / digest[:32]
         self.loaded: list[tuple[Path, tuple[int, int]]] = []
 
-    def _prepare(self) -> None:
+    def _refuse_links(self) -> None:
+        """Other processes can write to the parent of the store and plant a link."""
         for path in (self.root, self.study_dir):
             if path.is_symlink():
                 raise RuntimeError(f"Scan store must not be a symlink: {path}")
+
+    def _prepare(self) -> None:
+        for path in (self.root, self.study_dir):
+            self._refuse_links()
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(path, 0o700)
 
@@ -780,6 +793,7 @@ class _StudyStore:
 
     def forget_loaded(self) -> None:
         """Delete the scans that were loaded, but none that replaced them since."""
+        self._refuse_links()
         for path, generation in self.loaded:
             try:
                 if self._generation(path.lstat()) == generation:
@@ -788,6 +802,7 @@ class _StudyStore:
                 continue
 
     def _entries(self) -> list[tuple[Path, dict[str, Any]]]:
+        self._refuse_links()
         entries = []
         oldest = time.time() - self.max_age
         for path in sorted(self.study_dir.glob("*.scan")):
@@ -1007,6 +1022,8 @@ def assemble(
                 raise ValueError(f"{pair} have different frames of reference")
             _check_same_grid(reference.reference, item.reference, pair)
 
+    if any("input_range" in output for output in profile["outputs"]):
+        _check_same_calibration(list(roles.values()), engine, mrd_mod)
     note = ""
     pair_cfg = input_cfg.get("opposite_phase_encoding")
     if pair_cfg and set(pair_cfg["roles"]) <= set(roles):
