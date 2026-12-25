@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "dwi2trx 0.11.20261220": {
+      "version": "20261225",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "diffusion imaging",
+    "quantitative imaging"
+  ]
+}
