@@ -718,6 +718,22 @@ def raw_original_view(images: list[Any]) -> Any:
 # ---------------------------------------------------------------------------
 
 
+def _as_stored_integers(data: np.ndarray) -> np.ndarray:
+    """Return 16-bit integers when every value is one, else the data unchanged.
+
+    MR magnitudes are 16-bit integers, and dcm2niix writes them as such. Some
+    tools treat floating-point input differently: NiFreeze's estimator, which hmc
+    ports, replaces float volumes in place with a map clipped to 0-255.
+    """
+    low, high = float(data.min()), float(data.max())
+    for dtype in (np.uint16, np.int16):
+        limits = np.iinfo(dtype)
+        if limits.min <= low and high <= limits.max:
+            stored = data.astype(dtype)
+            return stored if np.array_equal(stored, data) else data
+    return data
+
+
 def write_inputs(
     series: DwiSeries,
     input_dir: Path,
@@ -728,7 +744,9 @@ def write_inputs(
     """Write NIfTI, bval, bvec and JSON; return paths by descriptor input role."""
     roles = {entry["role"] for entry in descriptor["inputs"]}
     paths = {image_role: input_dir / "input.nii.gz"}
-    data = np.stack([volume.volume_xyz for volume in series.volumes], axis=3)
+    data = _as_stored_integers(
+        np.stack([volume.volume_xyz for volume in series.volumes], axis=3)
+    )
     nifti = nib.Nifti1Image(data, series.affine)
     nifti.header.set_xyzt_units(xyz="mm", t="sec")
     if series.sidecar.get("RepetitionTime"):
