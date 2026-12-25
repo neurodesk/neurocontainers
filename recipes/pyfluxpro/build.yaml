@@ -70,6 +70,7 @@ build:
         - patch -p1 < {{ get_file("batch_exit_patch") }}
         - patch -p1 < {{ get_file("batch_plot_patch") }}
         - patch -p1 < {{ get_file("safe_save_patch") }}
+        - patch -p1 < {{ get_file("open_patch") }}
         # The bundled executables are Windows and macOS builds.
         - rm -f solo/bin/* mpt/bin/* mds/bin/*
         - chmod +x make_nix
@@ -121,6 +122,8 @@ files:
     filename: batch-without-plot-windows.patch
   - name: safe_save_patch
     filename: safe-save.patch
+  - name: open_patch
+    filename: open-without-saving.patch
   - name: launcher
     filename: pyfluxpro
   - name: make_example
@@ -160,6 +163,11 @@ readme: |-
   control files to `~/pyfluxpro-work/controlfiles/templates`. Open files from
   that folder. The files in `controlfiles/standard` are read-only settings that
   PyFluxPro uses itself.
+
+  PyFluxPro updates an older control file to its present syntax when you open it.
+  An asterisk in the tab name then shows the change. The file stays as it is
+  until you save the tab. A batch run also updates the files that it uses, and
+  saves them if it can.
 
   Close the window to end PyFluxPro. If you start it again while a window is
   open, a second, separate window opens. Both use the same work folder.
@@ -206,6 +214,9 @@ readme: |-
   closed.
   A fifth keeps the original file and the open tab when a save fails or is
   cancelled, and offers to save changed tabs when the program is closed.
+  A sixth opens a control file without changing it, adds the REddyProc export to
+  the menu of the batch editor, and shows a message when a variable cannot be
+  renamed.
   Upstream's SOLO source says that some of its matrix routines
   come from Numerical Recipes.
 
