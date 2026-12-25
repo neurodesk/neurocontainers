@@ -6,20 +6,90 @@ copyright:
 architectures:
   - x86_64
   - aarch64
+
+variables:
+  niimath_version: 1.0.20261016
+  # Portable niimath from neurodesk/webapps, which the OpenRecon adapter runs.
+  niimath_webapp_version: 1.4.20261219
+  niimath_webapp_descriptor_sha256: 3e3cc6136f37f5b19727d12ee36ac7ea1d4394df91835f5a125ca110be13318e
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: 33362f2139701fbf5ea855808a325eb59b7db2ae
+  openrecon_python_tools_commit: 17fe6fbf1bb645112e2ad0023eb4f42afb36421e
+  openrecon_siemens_commit: 055eefc09dfa77fbf11fff85979dea9ef2879ba5
+  openrecon_ismrmrd_version: "1.15.0"
+
 auto_update:
-  method: github_release
-  repo: rordenlab/niimath
+  method: sources
+  container_version: niimath
+  local:
+    - macros/openrecon
+    - macros/openrecon_webapp
+  sources:
+    - id: niimath
+      method: github_release
+      repo: rordenlab/niimath
+      target:
+        variable: niimath_version
+        value: version
+    - id: niimath_webapp
+      dependency: true
+      method: github_release_asset
+      repo: neurodesk/webapps
+      asset: niimath-{version}-linux-x64.tar.gz
+      version_regex: 'niimath-v(?P<version>\d+\.\d+\.\d+)'
+      scanner_descriptor: true
+      target:
+        file: niimath_webapp_archive
+        variables:
+          niimath_webapp_version: version
+          niimath_webapp_descriptor_sha256: scanner_descriptor_sha256
+    - id: base_image
+      dependency: true
+      method: oci_digest
+      image: ubuntu
+      tag: "22.04"
+      target:
+        variable: base_image_digest
+    - id: openrecon_ismrmrd
+      dependency: true
+      method: github_release
+      repo: ismrmrd/ismrmrd
+      target:
+        variable: openrecon_ismrmrd_version
+        value: version
+    - id: openrecon_siemens
+      dependency: true
+      method: github_commit
+      repo: ismrmrd/siemens_to_ismrmrd
+      ref: HEAD
+      target:
+        variable: openrecon_siemens_commit
+    - id: openrecon_python_tools
+      dependency: true
+      method: github_commit
+      repo: ismrmrd/ismrmrd-python-tools
+      ref: HEAD
+      target:
+        variable: openrecon_python_tools_commit
+    - id: openrecon_server
+      dependency: true
+      method: github_commit
+      repo: astewartau/python-ismrmrd-server
+      ref: fix/ismrmrd-compatibility
+      target:
+        variable: openrecon_server_commit
 
 build:
   kind: neurodocker
-  base-image: ubuntu:22.04
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
   pkg-manager: apt
   directives:
     - install: build-essential git libz-dev file
     - group:
         - variables:
             github_url: https://github.com/rordenlab/niimath.git
-            revision: 'v{{ context.version }}'
+            revision: 'v{{ context.niimath_version }}'
         - run:
             - git clone --branch {{ local.revision }} {{ local.github_url }} /tmp/niimath
             - cd /tmp/niimath
@@ -27,9 +97,63 @@ build:
             - make static -j{{ parallel_jobs }}
             - cp niimath /usr/bin
             - rm -rf /tmp/niimath
+
+    # OpenRecon runs on x86_64 scanner hosts, so the aarch64 image has only the
+    # native command line tool built above.
+    - condition: arch == "x86_64"
+      install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - condition: arch == "x86_64"
+      include: macros/openrecon/neurodocker.yaml
+    - condition: arch == "x86_64"
+      include: macros/openrecon_webapp/neurodocker.yaml
+
+    - condition: arch == "x86_64"
+      environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.niimath_webapp_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.niimath_webapp_descriptor_sha256 }}"
+
+    # Installed outside PATH: `niimath` stays the native build.
+    - condition: arch == "x86_64"
+      run:
+        - mkdir -p /opt/niimath-webapp
+        - tar -xzf {{ get_file("niimath_webapp_archive") }} -C /opt/niimath-webapp --strip-components=1
+        - /opt/niimath-webapp/niimath self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/niimath-webapp/scanner.json'), expected_sha256='{{ context.niimath_webapp_descriptor_sha256 }}', expected_app='niimath', expected_operation='process')"
+
+    - condition: arch == "x86_64"
+      run:
+        - install -m 0755 {{ get_file("niimath.py") }} /opt/code/python-ismrmrd-server/niimath.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/niimath
+        - chmod 1777 /tmp/share /tmp/share/niimath
+
+    - condition: arch == "x86_64"
+      workdir: /
+
     - deploy:
         bins:
           - niimath
+files:
+  - name: niimath_webapp_archive
+    condition: arch=="x86_64"
+    url: https://github.com/neurodesk/webapps/releases/download/niimath-v{{ context.niimath_webapp_version }}/niimath-{{ context.niimath_webapp_version }}-linux-x64.tar.gz
+    sha256: 78e23b6a03b734cfeb129b21bceb2fd744cea9e58bb43f925f6d01d982e8437b
+  - name: niimath.py
+    filename: niimath.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
 domains:
   - neuroimaging
   - microscopy
@@ -59,6 +183,10 @@ readme: |-
   ```
   Rorden C, Webster M, Drake C, Jenkinson M, Clayden JD, Li N, Hanayik T (2024) niimath and fslmaths: replication as a method to enhance popular neuroimaging tools. Aperture Neuro.4. doi:10.52294/001c.94384
   ```
+
+  On x86_64 the container also provides a Siemens OpenRecon image filter that
+  runs the portable niimath build from neurodesk/webapps. See
+  `recipes/niimath/OpenReconREADME.md`.
 
   To run container outside of this environment: ml niimath/{{ context.version }}
 

@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "app": "niimath",
+  "operation": "process",
+  "config_id": "niimath",
+  "software_name": "niimath",
+  "install_dir": "/opt/niimath-webapp",
+  "input": {
+    "role": "image",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "command": {
+      "expose": {
+        "id": "filter",
+        "label": "Filter",
+        "type": "choice",
+        "default": "smooth-1mm",
+        "values": [
+          {
+            "id": "smooth-1mm",
+            "name": "Gaussian smoothing, sigma 1 mm (FWHM 2.4 mm)"
+          },
+          {
+            "id": "smooth-2mm",
+            "name": "Gaussian smoothing, sigma 2 mm (FWHM 4.7 mm)"
+          },
+          {
+            "id": "smooth-3mm",
+            "name": "Gaussian smoothing, sigma 3 mm (FWHM 7.1 mm)"
+          },
+          {
+            "id": "smooth-4mm",
+            "name": "Gaussian smoothing, sigma 4 mm (FWHM 9.4 mm)"
+          },
+          {
+            "id": "fmedian",
+            "name": "Median, 3 x 3 x 3 voxels"
+          },
+          {
+            "id": "unsharp",
+            "name": "Unsharp mask, sigma 1 mm, amount 0.5"
+          }
+        ],
+        "information": "Filter applied to the whole volume. Sigma and FWHM are in millimetres."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "result",
+      "product": "OR_NIIMATH",
+      "series_suffix": "_niimath",
+      "delivery": "source-image",
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 300,
+    "workspace_root": "/tmp/share/niimath",
+    "threads": 1,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW NIIMATH OUTPUT BEFORE USE"
+  },
+  "label": {
+    "name": "niimath",
+    "information": "Research-only smoothing, median and unsharp filters (niimath) for reconstructed MR images.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Filtering can hide or exaggerate small structures. Review filtered images alongside original scans before use.",
+    "special_operating_instructions": "OpenRecon niimath filtering of a single reconstructed magnitude 3D/2D-stack MRI series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable niimath CLI (WebAssembly) on CPU and returns optional restamped originals followed by the filtered series on the source geometry.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 2,
+    "can_use_gpu": false
+  }
+}
