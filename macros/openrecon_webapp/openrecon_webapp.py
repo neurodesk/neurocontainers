@@ -81,7 +81,8 @@ def _load_helper(name: str, source_dir: str):
 
 openrecon_metadata = _load_helper("openrecon_metadata", "openrecon")
 qmr = _load_helper("qmr", "openrecon_webapp")
-HELPER_MODULES = (qmr,)
+dwi = _load_helper("dwi", "openrecon_webapp")
+HELPER_MODULES = (qmr, dwi)
 
 SCANNER_DESCRIPTOR_SCHEMA_VERSION = 1
 PROFILE_SCHEMA_VERSION = 1
@@ -142,8 +143,9 @@ _VALID_CAPABILITIES = frozenset(
         "output.qc-report",
     }
 )
+_SUPPORTED_STREAMS = frozenset({"single-magnitude-volume", dwi.STREAM})
 _SUPPORTED_DELIVERIES = frozenset(
-    {"source-image", "source-label", "source-quantitative"}
+    {"source-image", "source-label", "source-quantitative", dwi.DELIVERY}
 )
 _SUPPORTED_SOURCE_INT_DTYPES = (
     frozenset(
@@ -536,7 +538,7 @@ def validate_profile(
     input_cfg = profile.get("input")
     if not isinstance(input_cfg, dict):
         raise ValueError("Profile requires an input object")
-    if input_cfg.get("stream") != "single-magnitude-volume":
+    if input_cfg.get("stream") not in _SUPPORTED_STREAMS:
         raise ValueError(
             f"Unsupported profile input.stream: {input_cfg.get('stream')!r}"
         )
@@ -621,6 +623,13 @@ def validate_profile(
                 f"Output {role!r} has unsupported delivery {delivery!r} "
                 f"(supported: {sorted(_SUPPORTED_DELIVERIES)})"
             )
+        if delivery == dwi.DELIVERY and input_cfg["stream"] != dwi.STREAM:
+            raise ValueError(
+                f"Output {role!r} delivery {delivery!r} requires input.stream "
+                f"{dwi.STREAM!r}"
+            )
+        if not isinstance(out.get("optional", False), bool):
+            raise ValueError(f"Output {role!r} optional must be a boolean")
         suffix = out.get("series_suffix", "")
         if not isinstance(suffix, str) or not suffix.strip() or len(suffix) > 32:
             raise ValueError(f"Output {role!r} requires series_suffix (1..32 chars)")
@@ -659,6 +668,14 @@ def validate_profile(
             raise ValueError(
                 f"Profile input.role={input_role!r} does not match scanner.json "
                 f"single required input {[item['role'] for item in required_inputs]!r}"
+            )
+        if (
+            input_cfg["stream"] == dwi.STREAM
+            and dwi.CAPABILITY not in descriptor["invocation"]["capabilities"]
+        ):
+            raise ValueError(
+                f"Profile input.stream {dwi.STREAM!r} requires scanner.json "
+                f"capability {dwi.CAPABILITY!r}"
             )
         desc_options = {opt["name"]: opt for opt in descriptor.get("options", [])}
         for opt_name, spec in options_cfg.items():
@@ -717,6 +734,17 @@ def validate_profile(
                 raise ValueError(
                     f"Output {role!r} delivery 'source-quantitative' requires "
                     "quantitative-map or intensity-image encoding"
+                )
+            if (out["delivery"] == dwi.DELIVERY) != (
+                desc_out["encoding"] == dwi.ENCODING
+            ):
+                raise ValueError(
+                    f"Output {role!r}: delivery {dwi.DELIVERY!r} and encoding "
+                    f"{dwi.ENCODING!r} require each other"
+                )
+            if out.get("optional", False) and desc_out.get("required", True):
+                raise ValueError(
+                    f"Profile output {role!r} is optional, but scanner.json requires it"
                 )
     return profile
 
@@ -828,8 +856,14 @@ def resolve_report_artifacts(
     expected_output_dir_stat: tuple[int, int] | None = None,
     expected_run_dir_real: Path | None = None,
     require_nifti_extensions: bool = True,
+    optional_roles: frozenset[str] = frozenset(),
+    table_roles: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Path], dict[str, Any]]:
-    """Parse structured --report JSON and enforce strict transaction containment."""
+    """Parse structured --report JSON and enforce strict transaction containment.
+
+    ``optional_roles`` may be absent from the report. ``table_roles`` are resolved
+    when present and hold text files, such as corrected gradient tables.
+    """
     if not report_path.exists():
         raise WebappCliError(f"CLI did not write required report JSON at {report_path}")
     if report_path.is_symlink():
@@ -890,7 +924,8 @@ def resolve_report_artifacts(
             f"{report.get('operation')!r}), expected ({expected_app!r}, "
             f"{expected_operation!r})"
         )
-    artifacts = report.get("artifacts")
+    # Several released CLIs name the same v1 list "outputs".
+    artifacts = report.get("artifacts", report.get("outputs"))
     if not isinstance(artifacts, list):
         raise WebappCliError("CLI report JSON is missing an artifacts list")
 
@@ -919,14 +954,19 @@ def resolve_report_artifacts(
         by_role.setdefault(role, []).append(resolved)
 
     resolved_map: dict[str, Path] = {}
-    for role in requested_roles:
+    for role in [*requested_roles, *sorted(table_roles)]:
         matches = by_role.get(role, [])
+        if not matches and (role in optional_roles or role in table_roles):
+            continue
         if len(matches) != 1:
             raise WebappCliError(
                 f"CLI report expected exactly 1 artifact for role {role!r}, "
                 f"found {len(matches)}"
             )
         artifact_path = matches[0]
+        if role in table_roles:
+            resolved_map[role] = artifact_path
+            continue
         if require_nifti_extensions and not artifact_path.name.lower().endswith(
             _NIFTI_EXTENSIONS
         ):
@@ -1857,7 +1897,6 @@ def process_profile(
     mrd_mod: Any = None,
 ) -> None:
     """Generic ISMRMRD process() entrypoint driven by profile + scanner.json."""
-    del metadata
     mrd_mod = mrd_mod or ismrmrd
     if mrd_mod is None:
         raise RuntimeError("ismrmrd module is required at OpenRecon runtime")
@@ -1907,8 +1946,9 @@ def process_profile(
 
         if not groups:
             raise ValueError("No magnitude MRD images were received")
+        is_dwi = profile["input"]["stream"] == dwi.STREAM
         reject_multi = bool(profile["input"].get("reject_multiple_groups", True))
-        if reject_multi and len(groups) > 1:
+        if reject_multi and len(groups) > 1 and not is_dwi:
             raise ValueError(
                 f"{profile['app']} accepts a single magnitude volume per transaction; "
                 f"received {len(groups)} groups: {sorted(groups)}"
@@ -1929,6 +1969,44 @@ def process_profile(
         allow_3d = bool(profile["input"].get("allow_explicit_3d", True))
 
         prepared_volumes: list[PreparedVolume] = []
+        dwi_series = None
+        if is_dwi:
+            images = [image for group in groups.values() for image in group]
+            groups = {}
+            originals = dwi.raw_original_view(images)
+            try:
+                dwi_series = dwi.assemble_dwi_series(
+                    images,
+                    metadata,
+                    engine=sys.modules[__name__],
+                    min_slices=min_slices,
+                    min_volumes=max(
+                        int(profile["input"].get("min_volumes", 2)),
+                        *(int(i.get("minContrasts", 1)) for i in descriptor["inputs"]),
+                    ),
+                    require_directions=bool(
+                        profile["input"].get("require_directions", True)
+                    ),
+                    allow_explicit_3d=allow_3d,
+                    mrd_mod=mrd_mod,
+                )
+                originals = dwi_series
+                logging.info("Diffusion series: %s", dwi.summary(dwi_series))
+                prepared_volumes.append(dwi_series.reference)
+            finally:
+                # A series this app cannot process is still returned.
+                if send_original:
+                    _send_images(
+                        connection,
+                        build_original_series(
+                            originals,
+                            next_series_index,
+                            software_tag=software_tag,
+                            mrd_mod=mrd_mod,
+                        ),
+                        "original",
+                    )
+                    next_series_index += 1
         for group_key in sorted(groups):
             prepared = mrd_images_to_volume(
                 groups[group_key],
@@ -1991,15 +2069,21 @@ def process_profile(
                 else None
             )
 
-            nifti = nib.Nifti1Image(prepared.volume_xyz, prepared.affine)
-            nifti.header.set_xyzt_units(xyz="mm")
-            nifti.set_qform(prepared.affine, code=1)
-            nifti.set_sform(prepared.affine, code=1)
-            nib.save(nifti, str(input_nifti))
+            if dwi_series is not None:
+                input_paths = dwi.write_inputs(
+                    dwi_series, input_dir, descriptor, profile["input"]["role"], nib
+                )
+            else:
+                input_paths = {profile["input"]["role"]: str(input_nifti)}
+                nifti = nib.Nifti1Image(prepared.volume_xyz, prepared.affine)
+                nifti.header.set_xyzt_units(xyz="mm")
+                nifti.set_qform(prepared.affine, code=1)
+                nifti.set_sform(prepared.affine, code=1)
+                nib.save(nifti, str(input_nifti))
 
             argv = expand_scanner_command(
                 descriptor,
-                inputs={profile["input"]["role"]: str(input_nifti)},
+                inputs=input_paths,
                 output_dir=str(output_dir),
                 output_file=output_file_path,
                 report_path=str(report_path),
@@ -2022,6 +2106,16 @@ def process_profile(
                 expected_output_dir_real=output_dir_real,
                 expected_output_dir_stat=output_dir_stat,
                 expected_run_dir_real=run_dir_real,
+                optional_roles=frozenset(
+                    out["role"]
+                    for out in profile["outputs"]
+                    if out.get("optional", False)
+                ),
+                table_roles=(
+                    frozenset({"bval", "bvec"})
+                    if dwi_series is not None
+                    else frozenset()
+                ),
             )
 
             provenance_params = {
@@ -2034,6 +2128,8 @@ def process_profile(
                 "openrecon_helpers_sha256": helper_sha256,
                 "options": resolved_options,
             }
+            if dwi_series is not None:
+                provenance_params["diffusion"] = dwi.summary(dwi_series)
             if metrics:
                 provenance_params["cli_metrics"] = metrics
             processing = openrecon_metadata.processing_metadata(
@@ -2047,12 +2143,25 @@ def process_profile(
             for out_cfg in profile["outputs"]:
                 role = out_cfg["role"]
                 desc_out = desc_outputs[role]
+                if role not in artifact_paths:
+                    message = f"{profile['app']} did not produce optional output {role}"
+                    logging.warning(message)
+                    connection.send_logging(constants.MRD_LOGGING_WARNING, message)
+                    continue
+                is_4d = out_cfg["delivery"] == dwi.DELIVERY
                 out_img = nib.load(str(artifact_paths[role]))
-                out_data = np.asarray(out_img.dataobj, dtype=np.float64)
-                if out_data.shape != prepared.volume_xyz.shape:
+                out_data = np.asarray(
+                    out_img.dataobj, dtype=np.float32 if is_4d else np.float64
+                )
+                expected_shape = (
+                    dwi_series.shape
+                    if is_4d and dwi_series is not None
+                    else prepared.volume_xyz.shape
+                )
+                if out_data.shape != expected_shape:
                     raise ValueError(
                         f"Output {role!r} shape {out_data.shape} != "
-                        f"source shape {prepared.volume_xyz.shape}"
+                        f"source shape {expected_shape}"
                     )
                 if not np.allclose(out_img.affine, prepared.affine, atol=1e-3):
                     raise ValueError(
@@ -2070,6 +2179,28 @@ def process_profile(
                         desc_out.get("requireNonzeroVoxels", True),
                     )
                 )
+                if is_4d and dwi_series is not None:
+                    series_images = dwi.build_dwi_series(
+                        out_data,
+                        dwi_series,
+                        dwi.read_output_bvecs(
+                            dwi_series,
+                            artifact_paths.get("bvec"),
+                            artifact_paths.get("bval"),
+                        ),
+                        engine=sys.modules[__name__],
+                        series_index=next_series_index,
+                        suffix=out_cfg["series_suffix"],
+                        product=out_cfg["product"],
+                        software_tag=software_tag,
+                        comment=warning,
+                        processing=processing,
+                        require_nonzero_voxels=require_nonzero,
+                        mrd_mod=mrd_mod,
+                    )
+                    staged_outputs.append((role, series_images))
+                    next_series_index += 1
+                    continue
                 series_images = build_derived_series(
                     out_data,
                     prepared,
@@ -2088,6 +2219,10 @@ def process_profile(
                     window=qmr.finite_pair(out_cfg.get("window")),
                     mrd_mod=mrd_mod,
                 )
+                if dwi_series is not None:
+                    dwi.finish_map_series(
+                        series_images, engine=sys.modules[__name__], mrd_mod=mrd_mod
+                    )
                 staged_outputs.append((role, series_images))
                 next_series_index += 1
 
