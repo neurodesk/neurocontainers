@@ -22,6 +22,20 @@ on four CPU cores.
 The `robustfov` methods of the CLI and the web app crop slices of the neck. They would not
 fit the slices of the scan and are not available on the scanner.
 
+## Check Before Sending
+
+The command line also reports success when the template lands on the wrong part of the head,
+for example because the orientation in the header is wrong. The face is then left. So the
+adapter checks every result, which takes about a minute:
+
+- The tissue classes of the registered template must explain the intensities of the scan.
+- At most 10 % of the tissue under the face mask of the template may be left.
+
+If one of them fails, the scan returns its original images and an error that starts with
+`Not defaced`, and no `_defaced` series. With `sendoriginal` off it then returns no images.
+The check finds a template in the wrong place. It cannot find small remains of the face, so
+still look at every series. It may also refuse a scan that shows only a part of the head.
+
 ## Scanner Parameters
 
 `OpenReconLabel.json` is generated from `openrecon_profile.json` via:

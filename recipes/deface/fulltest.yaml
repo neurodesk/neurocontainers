@@ -48,23 +48,29 @@ tests:
 
   - name: OpenRecon round trip
     description: >-
-      Deface a real head on the scanner path and directly. The eyes must be gone and the
-      brain unchanged. The registration amplifies the rounding of the geometry in the MRD
+      Deface a real head on the scanner path and directly. In the returned series the eyes
+      must be gone and the brain unchanged. The registration amplifies the rounding of the geometry in the MRD
       headers, which moves the edge of the mask in 0.5 % of the voxels.
     script: |
       set -euo pipefail
       rm -rf "${output_dir}/check"
       python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/head.nii.gz" \
         --work "${output_dir}/check" --scanner method=allineate --may-differ image=0.01
-      python3 - "${output_dir}/head.nii.gz" "${output_dir}/check/direct/output/defaced.nii" <<'PY'
+      grep "Face check: template alignment" "${output_dir}/check/server.log"
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${output_dir}/check" <<'PY'
       import sys
+      from pathlib import Path
 
-      import nibabel as nib
       import numpy as np
+      from openrecon_webapp_check import read_series
 
+      series = read_series(Path(sys.argv[1]) / "output.h5")
+      assert len(series) == 2
       head, result = (
-          np.asarray(nib.load(path).dataobj, dtype=float) for path in sys.argv[1:]
+          np.stack([np.asarray(image.data)[0, 0].T for image in images], axis=2)
+          for images in series
       )
+      print("returned series:", result.shape)
       grid = np.indices(head.shape)
 
       def ball(x, y, z, radius):
@@ -83,6 +89,36 @@ tests:
     expected_output_contains:
       - "deface replay matches the command line: 1"
       - "allineate: the eyes are gone and the brain is unchanged"
+
+  - name: Head in the wrong orientation is refused
+    description: >-
+      Turn the head by 180 degrees but keep the header, so that the template lands on the
+      wrong side. The command line reports success and leaves both eyes. The scan must return
+      its original images and an error, but no defaced series.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/turned"
+      python3 - "${output_dir}/head.nii.gz" "${output_dir}/turned.nii.gz" <<'PY'
+      import sys
+
+      import nibabel as nib
+      import numpy as np
+
+      head = nib.load(sys.argv[1])
+      turned = np.asarray(head.dataobj)[::-1, ::-1]
+      nib.save(nib.Nifti1Image(turned, head.affine, head.header), sys.argv[2])
+      PY
+      if python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py \
+        "${output_dir}/turned.nii.gz" --work "${output_dir}/turned" \
+        > "${output_dir}/turned.log" 2>&1; then
+        echo "a defaced series was returned"
+        exit 1
+      fi
+      grep -o "Not defaced: the template does not fit this scan" "${output_dir}/turned/server.log" | head -1
+      grep -o "Received 0 derived series for 1 outputs" "${output_dir}/turned.log" | head -1
+    expected_output_contains:
+      - "Not defaced: the template does not fit this scan"
+      - "Received 0 derived series for 1 outputs"
 
   - name: Brain extraction with a border of 8 mm
     description: Deface the head with the neural network, which takes some minutes on the CPU.

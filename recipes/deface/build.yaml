@@ -104,6 +104,7 @@ build:
         - mkdir -p /opt/deface
         - tar -xzf {{ get_file("deface_archive") }} -C /opt/deface --strip-components=1
         - ln -s /opt/deface/deface /usr/local/bin/deface
+        - install -m 0644 {{ get_file("deface_probe.mjs") }} /opt/deface/deface_probe.mjs
         - deface self-check
         - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/deface/scanner.json'), expected_sha256='{{ context.deface_descriptor_sha256 }}', expected_app='deface', expected_operation='deface')"
 
@@ -134,6 +135,8 @@ files:
     sha256: 22883be33e47066dd569649d10feb31f177addbffdae40ef30bd0bbeefa24f81
   - name: deface.py
     filename: deface.py
+  - name: deface_probe.mjs
+    filename: deface_probe.mjs
   - name: openrecon_profile.json
     filename: openrecon_profile.json
   - name: OpenReconLabel.json
@@ -161,8 +164,10 @@ readme: |-
 
   Citation:
 
-  Cox RW (1996). AFNI: software for analysis and visualization of functional magnetic
-  resonance neuroimages. Comput Biomed Res 29:162-173. https://doi.org/10.1006/cbmr.1996.0014
+  Rorden C et al. (2024). niimath and fslmaths: replication as a method to enhance popular
+  neuroimaging tools. Aperture Neuro 4. https://doi.org/10.52294/001c.94384
+  Fani A et al. (2025). MindGrab for BrainChop: fast and accurate skull stripping for command
+  line and browser. https://arxiv.org/abs/2506.11860
   Fonov V et al. (2011). Unbiased average age-appropriate atlases for pediatric studies.
   NeuroImage 54:313-327. https://doi.org/10.1016/j.neuroimage.2010.07.033
 
