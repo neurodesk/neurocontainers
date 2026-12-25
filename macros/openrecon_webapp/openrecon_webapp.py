@@ -628,6 +628,12 @@ def validate_profile(
                 raise ValueError(f"Exposed parameter {pid!r} requires non-empty label")
             if "default" not in exp:
                 raise ValueError(f"Exposed parameter {pid!r} requires a default value")
+            if not isinstance(exp.get("required", False), bool):
+                raise ValueError(f"Exposed parameter {pid!r}: required must be boolean")
+            if exp.get("required") and has_derive:
+                raise ValueError(
+                    f"Exposed parameter {pid!r} cannot be both required and derived"
+                )
     if len(exposed_param_ids) > MAX_OPENRECON_PARAMETERS:
         raise ValueError(
             f"Profile exposes {len(exposed_param_ids)} OpenRecon parameters "
@@ -732,11 +738,12 @@ def validate_profile(
                     opt_def, spec["fixed"], f"options.{opt_name}.fixed"
                 )
             elif "derive" not in spec:
-                _validate_option_value(
-                    opt_def,
-                    spec["expose"]["default"],
-                    f"options.{opt_name}.expose.default",
-                )
+                if not spec["expose"].get("required"):
+                    _validate_option_value(
+                        opt_def,
+                        spec["expose"]["default"],
+                        f"options.{opt_name}.expose.default",
+                    )
             elif spec["derive"] in qmr.PER_FRAME_QUANTITIES and (
                 opt_def["type"] != "string"
             ):
@@ -1805,7 +1812,9 @@ def resolve_runtime_options(
     """Resolve sendoriginal and validated CLI options from profile + MRD config.
 
     An option with ``derive`` is only included when the operator changed it from
-    its default; ``qmr.derive_options`` adds the others.
+    its default; ``qmr.derive_options`` adds the others. An option exposed as
+    ``required`` is also left out at its default, which then means "not entered";
+    ``_check_required_options`` reports it once the original images are returned.
     """
     send_original_default = bool(profile["runtime"].get("send_original_default", True))
     send_original = _parse_bool(
@@ -1834,7 +1843,7 @@ def resolve_runtime_options(
                 value = float(raw)
             else:
                 value = str(raw).strip()
-            if "derive" in spec and value in (default, ""):
+            if ("derive" in spec or exp.get("required")) and value in (default, ""):
                 continue
         _validate_option_value(opt_def, value, f"runtime.options.{opt_name}")
         resolved[opt_name] = value
@@ -2002,6 +2011,19 @@ def _prepare_frame_stack(
     _check_derived_options(descriptor, options, resolved)
     logging.info("Combined %d frames", len(stack.volumes))
     return stack, resolved
+
+
+def _check_required_options(profile: dict[str, Any], options: dict[str, Any]) -> None:
+    """Stop when the operator did not enter a value that has no safe default."""
+    missing = [
+        spec["expose"]["label"]
+        for name, spec in (profile.get("options") or {}).items()
+        if spec.get("expose", {}).get("required") and name not in options
+    ]
+    if missing:
+        raise ValueError(
+            f"{profile['app']} needs a value that was not entered: {', '.join(missing)}"
+        )
 
 
 def _check_derived_options(
@@ -2238,6 +2260,7 @@ def process_profile(
             # Maps are returned on the slices of the first frame.
             prepared_volumes = stack.volumes[:1]
 
+        _check_required_options(profile, resolved_options)
         workspace_root = Path(profile["runtime"]["workspace_root"])
         timeout_seconds = int(profile["runtime"]["timeout_seconds"])
         threads = int(profile["runtime"].get("threads", 1))
@@ -2388,9 +2411,10 @@ def process_profile(
                         prepared,
                         out_cfg,
                         desc_out,
+                        source_grids=multi.grids() if multi is not None else None,
                         series_index=next_series_index,
                         software_tag=software_tag,
-                        comment=warning,
+                        comment=comment,
                         processing=processing,
                         mrd_mod=mrd_mod,
                     )

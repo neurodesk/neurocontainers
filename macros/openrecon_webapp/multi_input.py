@@ -3,6 +3,7 @@
 A profile with ``input.stream: "multi-role"`` lists in ``input.scans`` what one scan
 can contain and how to recognise each role in it. Roles that arrive in different
 scans of one study are kept in a private store until every required role is there.
+Roles in ``input.optional_roles`` are used when a scan of the study provided them.
 """
 
 from __future__ import annotations
@@ -95,6 +96,10 @@ def _all_required_roles(input_cfg: dict[str, Any]) -> set[str]:
     return {role for roles in required["values"].values() for role in roles}
 
 
+def _used_roles(input_cfg: dict[str, Any]) -> set[str]:
+    return _all_required_roles(input_cfg) | set(input_cfg.get("optional_roles", []))
+
+
 def validate_input(input_cfg: dict[str, Any]) -> None:
     """Validate the ``input`` block of a multi-role profile."""
     required = input_cfg.get("required_roles")
@@ -123,6 +128,18 @@ def validate_input(input_cfg: dict[str, Any]) -> None:
         raise ValueError(
             f"input.role {reference!r} sets the output grid, so it must always be "
             "one of input.required_roles"
+        )
+    optional = input_cfg.get("optional_roles", [])
+    if (
+        not isinstance(optional, list)
+        or len(set(optional)) != len(optional)
+        or set(optional) & _all_required_roles(input_cfg)
+        or (optional and not input_cfg.get("store"))
+    ):
+        # Without a store, a role either is in the scan or never arrives.
+        raise ValueError(
+            "input.optional_roles must list roles that are not required, and it needs "
+            "input.store"
         )
     if input_cfg.get("geometry") not in GEOMETRIES:
         raise ValueError(f"input.geometry must be one of {list(GEOMETRIES)}")
@@ -153,10 +170,11 @@ def validate_input(input_cfg: dict[str, Any]) -> None:
         if not isinstance(equal, list) or not set(equal) <= set(roles):
             raise ValueError(f"{where}: equal_counts must list roles of this scan")
         provided |= set(roles)
-    unknown = provided ^ _all_required_roles(input_cfg)
+    unknown = provided ^ _used_roles(input_cfg)
     if unknown:
         raise ValueError(
-            f"input.scans and input.required_roles disagree on {sorted(unknown)}"
+            "input.scans and input.required_roles or input.optional_roles disagree on "
+            f"{sorted(unknown)}"
         )
 
     _validate_scan_option(input_cfg, ids)
@@ -186,7 +204,7 @@ def validate_input(input_cfg: dict[str, Any]) -> None:
     for name, source in (input_cfg.get("header_options") or {}).items():
         if (
             not isinstance(source, dict)
-            or source.get("role") not in _all_required_roles(input_cfg)
+            or source.get("role") not in _used_roles(input_cfg)
             or source.get("parameter") not in HEADER_PARAMETERS
         ):
             raise ValueError(
@@ -245,7 +263,7 @@ def validate_descriptor(profile: dict[str, Any], descriptor: dict[str, Any]) -> 
     """Check the profile's roles and options against scanner.json."""
     input_cfg = profile["input"]
     roles = {item["role"]: item for item in descriptor["inputs"]}
-    used = _all_required_roles(input_cfg)
+    used = _used_roles(input_cfg)
     if used - set(roles):
         raise ValueError(
             f"Profile input roles {sorted(used - set(roles))} are not in scanner.json"
@@ -680,6 +698,13 @@ class MultiInput:
             paths[role] = str(path)
         return paths
 
+    def grids(self) -> list[tuple[Any, Any]]:
+        """The affine and shape of every input volume."""
+        return [
+            (item.reference.affine, item.data_xyzt.shape)
+            for item in self.roles.values()
+        ]
+
     def provenance(self) -> dict[str, Any]:
         return {
             role: {
@@ -722,10 +747,11 @@ def assemble(
     engine: Any,
     mrd_mod: Any,
 ) -> MultiInput:
-    """Build every required role from this scan and the study's stored scans."""
+    """Build the roles of one CLI run from this scan and the study's stored scans."""
     input_cfg = profile["input"]
     scan = _chosen_scan(input_cfg, config, options, engine)
     needed = required_roles(input_cfg, options)
+    wanted = [*needed, *input_cfg.get("optional_roles", [])]
 
     def build(scan_cfg: dict[str, Any], source: list[Any], info: dict[str, Any]):
         groups = _volume_groups(source, engine, mrd_mod)
@@ -767,7 +793,7 @@ def assemble(
     }
     # Building first means a scan that does not fit its description is never stored.
     roles = build(scan, images, info)
-    if input_cfg.get("store") and set(needed) - set(roles):
+    if input_cfg.get("store") and set(wanted) - set(roles):
         study_uid = _uid(
             images,
             metadata,
@@ -786,7 +812,7 @@ def assemble(
         store.save(scan["id"], list(scan["roles"]), images, info)
         by_id = {item["id"]: item for item in input_cfg["scans"]}
         measurement_uid = int(getattr(images[0].getHead(), "measurement_uid", 0))
-        for head, stored in store.load(sorted(set(needed) - set(roles)), mrd_mod):
+        for head, stored in store.load(sorted(set(wanted) - set(roles)), mrd_mod):
             if head["scan"] not in by_id:
                 continue
             _set_measurement_uid(stored, measurement_uid)
@@ -799,7 +825,7 @@ def assemble(
             raise ValueError(f"{scan['name']} does not provide {', '.join(missing)}")
         return MultiInput(waiting_for=missing, scan_name=scan["name"])
 
-    roles = {role: roles[role] for role in needed}
+    roles = {role: roles[role] for role in wanted if role in roles}
     reference = roles[input_cfg["role"]]
     if input_cfg["geometry"] == "same-grid":
         for role, item in roles.items():

@@ -61,6 +61,8 @@ EXCLUDED_APPS: dict[str, str] = {
     "cine as input, which no bundled model provides",
     "deface": "covered by the OpenRecon recipe defacing; removing the face does not "
     "de-identify the DICOM header",
+    "fireants": "FireANTs License 1.0 limits redistribution to forks and official "
+    "packages; the maintainers have to decide whether a container may include it",
     "gliomoda": "requires skull-stripped input on the 240x240x155 SRI24 atlas grid",
     "laynii": "requires an externally prepared cortical rim segmentation input",
     "openads": "requires a b0 or ADC volume with the DWI, although scanner.json marks "
@@ -161,8 +163,10 @@ def _existing_recipes(repo_root: Path) -> tuple[set[str], set[str]]:
     if not recipes_dir.is_dir():
         return set(), set()
     all_recipes = {path.parent.name for path in recipes_dir.glob("*/build.yaml")}
+    # The app can have another name than its recipe, e.g. ants in ants-webapp.
     webapp_recipes = {
-        path.parent.name for path in recipes_dir.glob("*/openrecon_profile.json")
+        json.loads(path.read_text(encoding="utf-8"))["app"]
+        for path in recipes_dir.glob("*/openrecon_profile.json")
     }
     return all_recipes, webapp_recipes
 
@@ -199,10 +203,12 @@ def classify_descriptor_for_openrecon(
             "archive does not include required models (modelsIncluded=false)"
         )
     elif len(required_inputs) != 1:
-        tier = "tier_c"
+        # The profile has to say how each input is recognised in the scans.
+        tier = "tier_b"
         reasons.append(
             f"requires {len(required_inputs)} input roles "
-            f"({', '.join(item['role'] for item in required_inputs)})"
+            f"({', '.join(item['role'] for item in required_inputs)}); needs "
+            f"input.stream {webapp_rt.multi_input.STREAM!r}"
         )
     else:
         cond_reasons: list[str] = []
@@ -254,7 +260,7 @@ def classify_descriptor_for_openrecon(
             )
 
     if app_id in onboarded:
-        notes.append(f"onboarded via openrecon_webapp (recipes/{app_id})")
+        notes.append(f"onboarded via openrecon_webapp (app {app_id})")
     elif app_id in existing and tier != "protected_bespoke":
         notes.append(f"existing recipe recipes/{app_id} (check for naming collision)")
 

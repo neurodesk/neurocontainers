@@ -1696,6 +1696,9 @@ def test_grid_delivery_rejects_sheared_misplaced_and_empty_outputs():
     moved[:3, 3] += 500.0
     with pytest.raises(ValueError, match="inside the source"):
         build(data, moved)
+    # A stitched output only has to lie inside the volumes it was made from.
+    both = [(affine, (8, 6, 4)), (moved, (8, 6, 4))]
+    assert build(data, moved, source_grids=both)
     with pytest.raises(ValueError, match="empty"):
         build(np.zeros((8, 6, 4)), affine)
     with pytest.raises(ValueError, match="NaN"):
@@ -1804,6 +1807,10 @@ def test_audit_accepts_grid_and_qc_apps():
     report = classify(desc)
     assert (report["tier"], report["eligible_for_onboarding"]) == ("tier_a", True)
     assert "resampled nifti-grid" in report["reasons"][0]
+    desc["inputs"].append({**desc["inputs"][0], "role": "second"})
+    report = classify(desc)
+    assert report["tier"] == "tier_b"
+    assert "input.stream 'multi-role'" in report["reasons"][0]
 
 
 @pytest.mark.parametrize("timeout, valid", [(1, True), (3600, True), (3601, False)])
@@ -1841,3 +1848,65 @@ def test_numeric_choice_option_has_string_label_default() -> None:
     config = {"parameters": {"folds": "3"}}
     _, options = webapp.resolve_runtime_options(profile, descriptor, config)
     assert options == {"folds": 3}
+
+
+def _required_venc_profile() -> tuple[dict, dict]:
+    descriptor = _degibbs_descriptor()
+    descriptor["options"].append(
+        {"name": "venc", "type": "number", "minimum": 0.01, "default": ""}
+    )
+    descriptor["invocation"].setdefault("optionArgs", {})["venc"] = [
+        "--venc",
+        "{opt:venc}",
+    ]
+    profile = _degibbs_profile()
+    profile["options"]["venc"] = {
+        "expose": {
+            "id": "venc",
+            "label": "VENC",
+            "type": "double",
+            "default": 0.0,
+            "minimum": 0.0,
+            "maximum": 999.0,
+            "required": True,
+        }
+    }
+    return profile, descriptor
+
+
+def test_required_option_may_have_a_default_the_cli_rejects() -> None:
+    profile, descriptor = _required_venc_profile()
+    webapp.validate_profile(profile, descriptor)
+    _, options = webapp.resolve_runtime_options(profile, descriptor, None)
+    assert "venc" not in options
+    config = {"parameters": {"venc": "100"}}
+    _, options = webapp.resolve_runtime_options(profile, descriptor, config)
+    assert options["venc"] == 100.0
+
+    profile["options"]["venc"]["expose"]["required"] = False
+    with pytest.raises(ValueError, match="minimum"):
+        webapp.validate_profile(profile, descriptor)
+    profile["options"]["venc"]["expose"]["required"] = "yes"
+    with pytest.raises(ValueError, match="required must be boolean"):
+        webapp.validate_profile(profile)
+
+
+def test_missing_required_option_returns_originals_without_running_the_cli(
+    tmp_path: Path, monkeypatch
+) -> None:
+    profile, descriptor = _required_venc_profile()
+    install_dir = tmp_path / "opt_required"
+    marker = tmp_path / "cli_ran"
+    _, digest = _install_fake_cli(
+        install_dir, descriptor, f"open({str(marker)!r}, 'w').close()"
+    )
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+    _patch_validate_for_tmp(monkeypatch)
+    profile_path = _write_test_profile(tmp_path, install_dir, base_profile=profile)
+    vol = np.full((8, 6, 3), 100, dtype=np.int16)
+    conn = RecordingConnection(_slice_volume_to_mrd(vol, _oblique_affine()))
+    webapp.process_profile(conn, None, None, profile_path, mrd_mod=FAKE_MRD)
+
+    assert len(conn.batches) == 1
+    assert any(level == "ERROR" and "not entered: VENC" in m for level, m in conn.logs)
+    assert not marker.exists()

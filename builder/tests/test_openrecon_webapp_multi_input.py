@@ -396,6 +396,33 @@ def test_output_uses_the_reference_grid_whichever_scan_is_last(run, order):
     assert "fixed=t1, moving=t2" in comment
 
 
+def test_optional_scans_extend_the_result_when_they_arrive(run):
+    slabs = ["slab1", "slab2", "slab3"]
+    scans = [{"id": s, "name": s.title(), "roles": {s: {}}} for s in slabs]
+    profile = _profile(
+        slabs[:1],
+        scans,
+        geometry="independent",
+        store={"hours": 24},
+        optional_roles=slabs[1:],
+    )
+    descriptor = _descriptor(slabs[:1])
+    template = descriptor["inputs"][0]
+    for slab in slabs[1:]:
+        descriptor["inputs"].append({**template, "role": slab, "required": False})
+        descriptor["invocation"]["optionalArgs"][slab] = [
+            f"--in-{slab}",
+            f"{{input:{slab}}}",
+        ]
+    used = []
+    for number, slab in enumerate(["slab3", "slab1", "slab2"], start=1):
+        last = run(profile, descriptor, _images(_volume(100 * number)), scaninput=slab)
+        assert _errors(last) == ""
+        used.append(sorted(_metrics(last)["roles"]) if number > 1 else [])
+    # The first scan has to wait for the required slab; each later one adds to it.
+    assert used == [[], ["slab1", "slab3"], ["slab1", "slab2", "slab3"]]
+
+
 def test_same_grid_apps_reject_a_moved_volume(run):
     roles = ["fixed", "moving"]
     profile = _profile(roles, PAIR, store={"hours": 24})
@@ -494,6 +521,8 @@ def test_empty_default_of_a_numeric_option_means_unset():
         ({"store": {"hours": 48}}, "input.store.hours"),
         ({"store": {"hours": 1, "root": "/home/x"}}, "must sit under /tmp/"),
         ({"role": "other"}, "sets the output grid"),
+        ({"optional_roles": ["moving"]}, "input.optional_roles"),
+        ({"optional_roles": ["third"]}, "disagree on"),
         ({"geometry": "any"}, "input.geometry"),
         ({"min_slices": 0}, "min_slices"),
         (
