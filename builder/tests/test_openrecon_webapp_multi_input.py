@@ -777,3 +777,182 @@ def test_invalid_scan_options_and_derived_options_are_rejected():
         changed["input"]["store"] = {"hours": 24}
 
     rejected("'derive' cannot be combined", store_only)
+
+
+def _opposite_pair(**input_cfg) -> tuple[dict, dict]:
+    roles = ["first", "second"]
+    axis = {"name": "peDir", "type": "string", "default": "j", "enum": ["i", "j"]}
+    scans = [
+        {"id": role, "name": role, "roles": {role: {"combine": "first-b0"}}}
+        for role in roles
+    ]
+    profile = _profile(
+        roles,
+        scans,
+        store={"hours": 24, "consume": True},
+        opposite_phase_encoding={"roles": roles, "option": "peDir"},
+        **input_cfg,
+    )
+    profile["options"] = {"peDir": _choice("pedir", ["j", "i"])}
+    profile["outputs"][0].update(input_role="second", input_range=256)
+    return profile, _descriptor(roles, (axis,))
+
+
+def _epi(values, *, bvalues=None, series_index=3, **meta) -> list[StoredImage]:
+    """An EPI scan of a few volumes with phase-encoding metadata."""
+    images = _series(values, series_index=series_index, description=f"s{series_index}")
+    for image in images:
+        stored = FakeMeta.deserialize(image.attribute_string)
+        for key, value in meta.items():
+            stored[key] = value
+        if bvalues is not None:
+            stored["DiffusionBValue"] = bvalues[image.getHead().repetition]
+        image.attribute_string = stored.serialize()
+    return images
+
+
+AP = {"InPlanePhaseEncodingDirection": "COL", "PhaseEncodingDirectionPositive": 1}
+PA = {**AP, "PhaseEncodingDirectionPositive": 0}
+
+
+def test_corrected_image_belongs_to_its_own_scan_at_its_own_scale(run):
+    profile, descriptor = _opposite_pair()
+    run(profile, descriptor, _epi([100], **AP), scaninput="first")
+    last = run(
+        profile, descriptor, _epi([356], series_index=4, **PA), scaninput="second"
+    )
+    assert _errors(last) == ""
+    derived = last.batches[-1]
+    meta = FakeMeta.deserialize(derived[0].attribute_string)
+    assert meta["SeriesDescription"].startswith("s4")
+    assert int(meta["PhaseEncodingDirectionPositive"]) == 0
+    assert "not checked" not in meta["ImageComments"]
+    # The fake CLI returns the mean, 356.01 of an input range of 100 to 357.
+    expected = round((356 + 1 / 90) * 257 / 256 + 100)
+    assert {int(v) for image in derived for v in np.unique(image.data)} == {expected}
+
+
+@pytest.mark.parametrize("order", [("first", "second"), ("second", "first")])
+def test_header_of_the_output_does_not_depend_on_the_order_of_the_scans(run, order):
+    profile, descriptor = _opposite_pair()
+    scans = {
+        "first": _epi([100], **AP),
+        "second": _epi([300], series_index=4, **PA),
+    }
+    for role in order:
+        last = run(profile, descriptor, scans[role], scaninput=role)
+    meta = FakeMeta.deserialize(last.batches[-1][0].attribute_string)
+    assert meta["SeriesDescription"].startswith("s4")
+
+
+@pytest.mark.parametrize(
+    ("second", "message"),
+    [
+        (AP, "same phase-encoding direction"),
+        ({**PA, "InPlanePhaseEncodingDirection": "ROW"}, "along image axis 'i'"),
+        ({**PA, "TotalReadoutTime": 0.08}, "different total readout times"),
+    ],
+)
+def test_scans_that_are_no_opposite_pair_are_refused(run, second, message):
+    profile, descriptor = _opposite_pair()
+    first = _epi([100], TotalReadoutTime=0.05, **AP)
+    run(profile, descriptor, first, scaninput="first")
+    scan = _epi([300], series_index=4, **second)
+    last = run(profile, descriptor, scan, scaninput="second")
+    assert message in _errors(last)
+    assert len(last.batches) == 1  # The originals
+
+
+def test_pair_without_direction_metadata_says_so_and_a_copy_is_refused(run):
+    profile, descriptor = _opposite_pair()
+    run(profile, descriptor, _epi([100]), scaninput="first")
+    copied = run(profile, descriptor, _epi([100]), scaninput="second")
+    assert "hold the same images" in _errors(copied)
+    run(profile, descriptor, _epi([100]), scaninput="first")
+    last = run(profile, descriptor, _epi([300]), scaninput="second")
+    comment = FakeMeta.deserialize(last.batches[-1][0].attribute_string)
+    assert "directions not in the images and not checked" in comment["ImageComments"]
+
+
+def test_a_used_pair_is_not_mixed_with_the_next_one(run, tmp_path):
+    profile, descriptor = _opposite_pair()
+    run(profile, descriptor, _epi([100], **AP), scaninput="first")
+    run(profile, descriptor, _epi([300], **PA), scaninput="second")
+    assert not list((tmp_path / "store").rglob("*.scan"))
+    third = run(profile, descriptor, _epi([110], **AP), scaninput="first")
+    assert "Waiting for second" in third.logs[-1][1] and len(third.batches) == 1
+
+
+def test_b0_volume_is_found_by_its_b_value_also_after_storage(run):
+    profile, descriptor = _opposite_pair()
+    diffusion = _epi([500, 100, 510], bvalues=[1000, 0, 1000], **AP)
+    run(profile, descriptor, diffusion, scaninput="first")
+    last = run(profile, descriptor, _epi([300, 310], **PA), scaninput="second")
+    assert _errors(last) == ""
+    roles = _metrics(last)["roles"]
+    assert roles["first"][1] == pytest.approx(100 + 1 / 90)
+    assert roles["second"][1] == pytest.approx(300 + 1 / 90)
+
+    weighted = _epi([500, 510], bvalues=[1000, 1000], **AP)
+    assert "None of the 2 diffusion volumes has b=0" in _errors(
+        run(profile, descriptor, weighted, scaninput="first")
+    )
+    two = _epi([100], **AP) + _epi([200], series_index=9, **AP)
+    assert "Expected one diffusion series" in _errors(
+        run(profile, descriptor, two, scaninput="first")
+    )
+
+
+def test_b0_volume_is_found_in_the_table_of_a_stored_scan(run):
+    profile, descriptor = _opposite_pair()
+    header = "<h><diffusionDimension>repetition</diffusionDimension>{}</h>".format(
+        "".join(f"<diffusion><bvalue>{b}</bvalue></diffusion>" for b in (1000, 0))
+    )
+    run(
+        profile,
+        descriptor,
+        _epi([500, 100], **AP),
+        metadata=header,
+        scaninput="first",
+    )
+    last = run(profile, descriptor, _epi([300], **PA), scaninput="second")
+    assert _errors(last) == ""
+    assert _metrics(last)["roles"]["first"][1] == pytest.approx(100 + 1 / 90)
+
+
+def test_scans_of_different_scale_cannot_be_restored(run):
+    profile, descriptor = _opposite_pair()
+    run(profile, descriptor, _epi([100], **AP), scaninput="first")
+    other = _epi([300], RescaleSlope="1.0", **PA)
+    last = run(profile, descriptor, other, scaninput="second")
+    assert "different intensity scales" in _errors(last)
+    assert len(last.batches) == 1
+
+
+def test_invalid_opposite_pair_profiles_are_rejected():
+    profile, descriptor = _opposite_pair()
+    webapp.validate_profile(profile, descriptor)
+
+    def rejected(message, change):
+        broken = copy.deepcopy(profile)
+        change(broken)
+        with pytest.raises(ValueError, match=message):
+            webapp.validate_profile(broken, descriptor)
+
+    pair = profile["input"]["opposite_phase_encoding"]
+    for wrong in ({**pair, "roles": ["first"]}, {**pair, "roles": ["first", "x"]}):
+        rejected(
+            "needs two input roles",
+            lambda p, w=wrong: p["input"].update(opposite_phase_encoding=w),
+        )
+    rejected(
+        "must be a profile option",
+        lambda p: p["input"].update(opposite_phase_encoding={**pair, "option": "x"}),
+    )
+    rejected("consume", lambda p: p["input"]["store"].update(consume="yes"))
+    rejected("input_role must be", lambda p: p["outputs"][0].update(input_role="x"))
+    rejected("input_range must be", lambda p: p["outputs"][0].update(input_range=0))
+    rejected(
+        "require input.stream",
+        lambda p: p["outputs"][0].update(delivery="source-label"),
+    )

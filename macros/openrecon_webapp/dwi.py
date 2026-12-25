@@ -565,12 +565,10 @@ def _volume_gradient(
 # ---------------------------------------------------------------------------
 
 
-def _phase_encoding_direction(frame: _Frame) -> str | None:
-    """BIDS PhaseEncodingDirection along the axes of the NIfTI that is written.
+def phase_encoding(frame: _Frame) -> tuple[str | None, bool | None]:
+    """In-plane phase-encoding axis (``i`` rows, ``j`` columns) and Siemens polarity.
 
-    The adapter keeps MRD row order (NIfTI y runs along +phase_dir), so a positive
-    Siemens polarity is ``i``/``j``. dcm2niix flips rows and reports ``j-`` for the
-    same acquisition.
+    Each is None when the image does not carry it.
     """
     axis = (
         _text(frame.meta, "InPlanePhaseEncodingDirectionDICOM")
@@ -580,10 +578,40 @@ def _phase_encoding_direction(frame: _Frame) -> str | None:
     positive = _number(frame.meta, "PhaseEncodingDirectionPositive")
     if positive is None:
         positive = _minihead_number(frame.minihead, "PhaseEncodingDirectionPositive")
-    letter = {"COL": "j", "COLUMN": "j", "ROW": "i"}.get(axis)
-    if letter is None or positive not in (0.0, 1.0):
+    return (
+        {"COL": "j", "COLUMN": "j", "ROW": "i"}.get(axis),
+        positive == 1.0 if positive in (0.0, 1.0) else None,
+    )
+
+
+def _phase_encoding_direction(frame: _Frame) -> str | None:
+    """BIDS PhaseEncodingDirection along the axes of the NIfTI that is written.
+
+    The adapter keeps MRD row order (NIfTI y runs along +phase_dir), so a positive
+    Siemens polarity is ``i``/``j``. dcm2niix flips rows and reports ``j-`` for the
+    same acquisition.
+    """
+    letter, positive = phase_encoding(frame)
+    if letter is None or positive is None:
         return None
-    return letter if positive == 1.0 else f"{letter}-"
+    return letter if positive else f"{letter}-"
+
+
+def first_b0(
+    images: list[Any], xml: _XmlInfo, *, engine: Any, mrd_mod: Any
+) -> list[Any]:
+    """The first b=0 volume of the one acquired magnitude series in ``images``.
+
+    Without any b-value the scan is not a diffusion scan, and its first volume is used.
+    """
+    frames = _select_series([_Frame(image, engine, mrd_mod) for image in images])
+    volumes = split_volumes(frames, engine, mrd_mod)
+    if xml.table or any(frame.bvalue() is not None for frame in frames):
+        for index, members in enumerate(volumes):
+            if _volume_gradient(members, index, len(volumes), xml)[0] <= B0_MAX:
+                return [frame.image for frame in members]
+        raise ValueError(f"None of the {len(volumes)} diffusion volumes has b=0")
+    return [frame.image for frame in volumes[0]]
 
 
 def build_sidecar(

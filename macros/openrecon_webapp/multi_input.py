@@ -26,6 +26,7 @@ try:
 except ImportError:  # pragma: no cover - minimal host validation env without numpy
     np = None  # type: ignore[assignment]
 
+import dwi
 import qmr
 
 STREAM = "multi-role"
@@ -34,9 +35,11 @@ DEFAULT_STORE_ROOT = "/tmp/share/openrecon_webapp_store"
 
 IMAGE_TYPES = {"magnitude": (0, 1), "phase": (2,), "real": (3,), "imag": (4,)}
 COUNTERS = ("contrast", "phase", "repetition", "set", "average")
-COMBINES = ("single", "mean", "first")
+COMBINES = ("single", "mean", "first", "first-b0")
 GEOMETRIES = ("same-grid", "independent")
 GRID_TOLERANCE_MM = 1e-2
+# Opposite EPI scans have to distort by the same amount.
+READOUT_TOLERANCE = 0.02
 # ISMRMRD sequenceParameters a CLI option can take from the header of a role's scan.
 HEADER_PARAMETERS = ("TR", "TE", "TI", "flipAngle_deg")
 
@@ -200,6 +203,22 @@ def validate_input(input_cfg: dict[str, Any]) -> None:
             or ".." in Path(root).parts
         ):
             raise ValueError(f"input.store.root must sit under /tmp/: {root!r}")
+        if not isinstance(store.get("consume", False), bool):
+            raise ValueError("input.store.consume must be a boolean")
+
+    pair = input_cfg.get("opposite_phase_encoding")
+    if pair is not None and (
+        not isinstance(pair, dict)
+        or set(pair) != {"roles", "option"}
+        or not isinstance(pair["option"], str)
+        or not isinstance(pair["roles"], list)
+        or len(set(pair["roles"])) != 2
+        or not set(pair["roles"]) <= _used_roles(input_cfg)
+    ):
+        raise ValueError(
+            "input.opposite_phase_encoding needs two input roles and the option that "
+            "holds their phase-encoding axis"
+        )
 
     for name, source in (input_cfg.get("header_options") or {}).items():
         if (
@@ -285,6 +304,12 @@ def validate_descriptor(profile: dict[str, Any], descriptor: dict[str, Any]) -> 
         raise ValueError(
             f"input.required_roles.option {required['option']!r} must be a profile "
             "option"
+        )
+    pair = input_cfg.get("opposite_phase_encoding")
+    if pair is not None and pair["option"] not in configured:
+        raise ValueError(
+            f"input.opposite_phase_encoding.option {pair['option']!r} must be a "
+            "profile option"
         )
     choice = input_cfg.get("scan_option")
     if choice is not None:
@@ -491,6 +516,7 @@ def build_role(
     min_slices: int,
     allow_explicit_3d: bool,
     mrd_mod: Any,
+    diffusion: Any = None,
 ) -> RoleInput:
     """Turn the images selected for one role into the array its NIfTI file holds."""
     chosen = _select_groups(spec, groups)
@@ -516,6 +542,12 @@ def build_role(
         )
     elif combine == "first":
         chosen = chosen[:1]
+    elif combine == "first-b0":
+        everything = [image for _, images in chosen for image in images]
+        volume = dwi.first_b0(
+            everything, diffusion or dwi._XmlInfo(), engine=engine, mrd_mod=mrd_mod
+        )
+        chosen = [(chosen[0][0], volume)]
 
     volumes = [
         engine.mrd_images_to_volume(
@@ -562,6 +594,71 @@ def _uid(images: list[Any], metadata: Any, name: str, section: str, engine, mrd_
     # The XML schema spells the attributes studyInstanceUID, frameOfReferenceUID.
     value = value or _attribute(metadata, section, name[0].lower() + name[1:])
     return str(value or "").strip()
+
+
+def check_opposite_phase_encoding(
+    pair: dict[str, Any],
+    roles: dict[str, RoleInput],
+    options: dict[str, Any],
+    *,
+    engine: Any,
+    mrd_mod: Any,
+) -> str:
+    """Reject two scans that cannot be a pair; return a note when images do not tell."""
+    first, second = (roles[role] for role in pair["roles"])
+    if np.array_equal(first.data_xyzt, second.data_xyzt):
+        raise ValueError(
+            f"Inputs {pair['roles']} hold the same images, not two opposite scans"
+        )
+    chosen = str(options[pair["option"]])[:1]
+    signs = []
+    readouts = []
+    for role, item in zip(pair["roles"], (first, second)):
+        frame = dwi._Frame(item.reference.sources[0], engine, mrd_mod)
+        axis, positive = dwi.phase_encoding(frame)
+        if axis is not None and axis != chosen:
+            raise ValueError(
+                f"Input {role!r} is phase encoded along image axis {axis!r}, but "
+                f"{pair['option']} is {chosen!r} (i: rows, j: columns)"
+            )
+        signs.append(None if axis is None else positive)
+        sidecar = dwi.build_sidecar(
+            frame, item.reference.volume_xyz.shape, dwi._XmlInfo()
+        )
+        readouts.append(sidecar.get("TotalReadoutTime"))
+    if None in signs:
+        return "phase-encoding directions not in the images and not checked"
+    if signs[0] == signs[1]:
+        raise ValueError(
+            f"Inputs {pair['roles']} have the same phase-encoding direction; one of "
+            "them must be acquired with the opposite direction"
+        )
+    if None not in readouts and not np.isclose(*readouts, rtol=READOUT_TOLERANCE):
+        raise ValueError(
+            f"Inputs {pair['roles']} have different total readout times: "
+            f"{readouts[0]:g} s and {readouts[1]:g} s"
+        )
+    return ""
+
+
+def restore_range(
+    values: Any, roles: dict[str, RoleInput], top: float, *, engine: Any, mrd_mod: Any
+) -> Any:
+    """Undo a CLI's scaling of the common range of all its inputs to 0..``top``."""
+    scales = {
+        engine._calibration_signature(item.reference.sources[0], mrd_mod)
+        for item in roles.values()
+    }
+    if len(scales) > 1:
+        raise ValueError(f"The inputs have different intensity scales: {scales}")
+    low = min(float(np.min(item.data_xyzt)) for item in roles.values())
+    high = max(float(np.max(item.data_xyzt)) for item in roles.values())
+    return np.asarray(values, dtype=np.float64) * ((high - low) / top) + low
+
+
+def _diffusion_info(metadata: Any) -> dict[str, Any]:
+    xml = dwi._parse_xml(metadata)
+    return {"dimension": xml.dimension, "table": xml.table} if xml.table else {}
 
 
 def _header_values(metadata: Any) -> dict[str, float]:
@@ -637,6 +734,11 @@ class _StudyStore:
             if path.name != f"{scan_id}.scan":
                 path.unlink(missing_ok=True)
 
+    def clear(self) -> None:
+        """Forget the scans of this study."""
+        for path in self.study_dir.glob("*.scan"):
+            path.unlink(missing_ok=True)
+
     def _entries(self) -> list[tuple[Path, dict[str, Any]]]:
         entries = []
         oldest = time.time() - self.max_age
@@ -677,6 +779,13 @@ class MultiInput:
     options: dict[str, Any] = field(default_factory=dict)
     waiting_for: list[str] = field(default_factory=list)
     scan_name: str = ""
+    note: str = ""
+    store: _StudyStore | None = None
+
+    def finish(self) -> None:
+        """Call after the result was sent: a used-up set of scans is not used again."""
+        if self.store is not None:
+            self.store.clear()
 
     @property
     def waiting_message(self) -> str:
@@ -719,6 +828,7 @@ class MultiInput:
         """The research warning, the CLI's one-line result, and which scans were used."""
         summary = metrics.get("summary")
         parts = [warning, summary if isinstance(summary, str) else ""]
+        parts.append(self.note)
         parts.append(
             "inputs "
             + ", ".join(f"{role}={v.description}" for role, v in self.roles.items())
@@ -755,6 +865,7 @@ def assemble(
 
     def build(scan_cfg: dict[str, Any], source: list[Any], info: dict[str, Any]):
         groups = _volume_groups(source, engine, mrd_mod)
+        diffusion = dwi._XmlInfo(**(info.get("diffusion") or {}))
         built = {
             role: build_role(
                 role,
@@ -764,6 +875,7 @@ def assemble(
                 min_slices=int(input_cfg.get("min_slices", 2)),
                 allow_explicit_3d=bool(input_cfg.get("allow_explicit_3d", True)),
                 mrd_mod=mrd_mod,
+                diffusion=diffusion,
             )
             for role, spec in scan_cfg["roles"].items()
         }
@@ -782,6 +894,7 @@ def assemble(
 
     info = {
         "header": _header_values(metadata),
+        "diffusion": _diffusion_info(metadata),
         "frame_of_reference": _uid(
             images,
             metadata,
@@ -793,6 +906,7 @@ def assemble(
     }
     # Building first means a scan that does not fit its description is never stored.
     roles = build(scan, images, info)
+    store = None
     if input_cfg.get("store") and set(wanted) - set(roles):
         study_uid = _uid(
             images,
@@ -838,6 +952,13 @@ def assemble(
                 raise ValueError(f"{pair} have different frames of reference")
             _check_same_grid(reference.reference, item.reference, pair)
 
+    note = ""
+    pair_cfg = input_cfg.get("opposite_phase_encoding")
+    if pair_cfg and set(pair_cfg["roles"]) <= set(roles):
+        note = check_opposite_phase_encoding(
+            pair_cfg, roles, options, engine=engine, mrd_mod=mrd_mod
+        )
+
     header_options = {}
     for name, source in (input_cfg.get("header_options") or {}).items():
         if source["role"] not in roles:
@@ -869,6 +990,8 @@ def assemble(
         roles=roles,
         options={**resolved, **header_options},
         scan_name=scan["name"],
+        note=note,
+        store=store if (input_cfg.get("store") or {}).get("consume") else None,
     )
     logging.info("Inputs: %s", json.dumps(result.provenance(), sort_keys=True))
     return result
