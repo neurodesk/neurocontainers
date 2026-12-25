@@ -1,11 +1,12 @@
 # GlioMODA webapp container and OpenRecon multi-role adapter tests
 #
-# Uses the real 4-sequence glioblastoma study UPENN-GBM-00002 (TCIA, CC BY 4.0)
-# to verify T1c-only, unsupported combination holding, and 4-sequence OpenRecon
-# study replay against direct CLI execution.
+# Uses the real native full-head 4-sequence glioblastoma study
+# OpenNeuro ds007045 sub-BO101 (CC0, four distinct clinical grids) to verify
+# T1c-only, unsupported combination holding, and 4-sequence OpenRecon study
+# replay against direct CLI execution.
 
 name: gliomoda-webapp
-version: "0.3.20261225"
+version: "0.2.20261219"
 default_timeout: 3600
 
 test_data:
@@ -15,14 +16,14 @@ setup:
   host_script: |
     set -e
     mkdir -p "${output_dir}"
-    curl -fsSL -o "${output_dir}/t1c.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/cddf84f3c1decfa10ed3b750648fc062911c4223/gliomoda/examples/UPENN-GBM-00002_11/UPENN-GBM-00002_11_T1GD.nii.gz"
-    echo "462062c55658b10cd28d50a8e09c76704ff6c3b33d69c234db4953c1ec6f87a0  ${output_dir}/t1c.nii.gz" | sha256sum -c -
-    curl -fsSL -o "${output_dir}/t2f.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/cddf84f3c1decfa10ed3b750648fc062911c4223/gliomoda/examples/UPENN-GBM-00002_11/UPENN-GBM-00002_11_FLAIR.nii.gz"
-    echo "43317039045422dc9005c494dbce3ed8e2fc147fc5768521f7b0e879a4f301f1  ${output_dir}/t2f.nii.gz" | sha256sum -c -
-    curl -fsSL -o "${output_dir}/t1n.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/cddf84f3c1decfa10ed3b750648fc062911c4223/gliomoda/examples/UPENN-GBM-00002_11/UPENN-GBM-00002_11_T1.nii.gz"
-    echo "725cc586cc5e397e012ff563719382ae45ba98a67cc690f38429954d4aadd134  ${output_dir}/t1n.nii.gz" | sha256sum -c -
-    curl -fsSL -o "${output_dir}/t2w.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/cddf84f3c1decfa10ed3b750648fc062911c4223/gliomoda/examples/UPENN-GBM-00002_11/UPENN-GBM-00002_11_T2.nii.gz"
-    echo "d38f1b5912c36b12a81dbfcb45044e802d7daafd5ffd3198137d683880ae6988  ${output_dir}/t2w.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t1c.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/3151744f502eeb90e1b72420b80b02150110cd60/gliomoda/examples/ds007045_sub-BO101/sub-BO101_t1c.nii.gz"
+    echo "61f04b861610074296370e7184b46105b20b0814d246e862667e66caf3cd6baa  ${output_dir}/t1c.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t2f.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/3151744f502eeb90e1b72420b80b02150110cd60/gliomoda/examples/ds007045_sub-BO101/sub-BO101_t2f.nii.gz"
+    echo "cb32dc375275b18f3ff5ace3c0ef69c6867d0329ad63d2733abf4242d98c9424  ${output_dir}/t2f.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t1n.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/3151744f502eeb90e1b72420b80b02150110cd60/gliomoda/examples/ds007045_sub-BO101/sub-BO101_t1n.nii.gz"
+    echo "3b8992b2d053cbcc27f4ad1d58e7eb2b8b2cbe925ed67abe24fc5cf7d7929d4c  ${output_dir}/t1n.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t2w.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/3151744f502eeb90e1b72420b80b02150110cd60/gliomoda/examples/ds007045_sub-BO101/sub-BO101_t2w.nii.gz"
+    echo "36610341bcae9321ff1e4912ef5c46e569a567a07fa875109cbd31799aa6850a  ${output_dir}/t2w.nii.gz" | sha256sum -c -
 
 tests:
   - name: GlioMODA CLI self-check and verified scanner.json

@@ -1,5 +1,5 @@
 name: gliomoda-webapp
-version: "0.3.20261225"
+version: "0.2.20261219"
 
 copyright:
   - license: Apache-2.0
@@ -8,6 +8,10 @@ copyright:
     url: https://github.com/BrainLesion/GlioMODA/blob/main/LICENSE
   - license: CC-BY-4.0
     url: https://zenodo.org/records/15625233
+  - license: CC-BY-SA-3.0
+    url: https://github.com/CBICA/CaPTk/blob/cce88180d3159546a057b32ca9b4172d3ee2624d/LICENSE
+  - license: GPL-3.0-or-later
+    url: https://github.com/pyushkevich/greedy/blob/master/LICENSE.txt
 
 architectures:
   - x86_64
@@ -19,10 +23,8 @@ variables:
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
   base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  # Phase 1 placeholder version and descriptor SHA-256; pinned to the verified
-  # neurodesk/webapps archive in Phase 2.
-  gliomoda_version: "0.3.20261225"
-  gliomoda_descriptor_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  gliomoda_version: "0.2.20261219"
+  gliomoda_descriptor_sha256: "b13edcb52a522de9b2d750535f5e98c7e0a12c84ff79538e489df38018d0e71d"
 
 auto_update:
   container_version: gliomoda
@@ -133,7 +135,7 @@ categories:
 files:
   - name: gliomoda_archive
     url: https://github.com/neurodesk/webapps/releases/download/gliomoda-v{{ context.gliomoda_version }}/gliomoda-{{ context.gliomoda_version }}-linux-x64.tar.gz
-    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    sha256: "eff70f1decec267a96a4363dfb99c5bb26233bc00c67f8712414f7ee32356a94"
   - name: gliomodawebapp.py
     filename: gliomodawebapp.py
   - name: openrecon_profile.json

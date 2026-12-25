@@ -5,7 +5,7 @@
 # written by the aurora CLI.
 
 name: aurora
-version: "0.2.20261225"
+version: "0.1.20261126"
 default_timeout: 2100
 
 test_data:

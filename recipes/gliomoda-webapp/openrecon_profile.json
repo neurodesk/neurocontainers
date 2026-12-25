@@ -116,7 +116,7 @@
   ],
   "runtime": {
     "send_original_default": true,
-    "timeout_seconds": 2400,
+    "timeout_seconds": 3000,
     "workspace_root": "/tmp/share/gliomoda",
     "threads": 4,
     "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSIS OR SURGICAL PLANNING; REVIEW THE SEGMENTATION"
