@@ -853,6 +853,90 @@ def test_post_conversion_all_zero_unsigned_output_is_rejected():
         )
 
 
+def _decoded(quantized) -> np.ndarray:
+    # Decode from the serialized decimal strings, as a DICOM reader would.
+    meta: dict[str, str] = {}
+    webapp.qmr.stamp_quantitative_meta(meta, quantized)
+    assert all(
+        len(meta[key]) <= 16
+        for key in ("RescaleSlope", "RescaleIntercept", "WindowCenter", "WindowWidth")
+    )
+    return quantized.codes * float(meta["RescaleSlope"]) + float(
+        meta["RescaleIntercept"]
+    )
+
+
+@pytest.mark.parametrize(
+    "low, high",
+    [(0.0, 5873.4), (0.0, 3.1e-3), (-412.0, 180.0), (-0.02, 1.7), (0.0, 7e7)],
+)
+def test_quantitative_scaling_recovers_physical_values(low: float, high: float):
+    data = np.random.default_rng(1).uniform(low, high, size=(12, 10, 6))
+    data[0, 0, 0], data[1, 0, 0], data[2, 0, 0] = 0.0, low, high
+    quantized = webapp.qmr.quantize_quantitative_map(data, unit="ms")
+    decoded = _decoded(quantized)
+
+    assert quantized.codes.dtype == np.uint16
+    assert quantized.codes.max() <= 4095
+    assert np.max(np.abs(decoded - data)) <= quantized.slope * 0.5001
+    # At most 0.1 % coarser than the best possible scale, and zero is exact.
+    levels = 2047 if low < 0 else 4095
+    assert quantized.slope <= max(-low, high) / levels * 1.0011
+    assert decoded[0, 0, 0] == 0.0
+    assert quantized.clipped_voxels == quantized.nonfinite_voxels == 0
+
+
+def test_quantitative_fixed_range_saturates_and_counts_invalid_voxels():
+    data = np.full((8, 6, 3), 45.0)
+    data[0, 0, 0] = 1e9
+    data[1, 0, 0] = -3.0
+    data[2, 0, 0] = np.nan
+    data[3, 0, 0] = np.inf
+    quantized = webapp.qmr.quantize_quantitative_map(
+        data, unit="ms", valid_range=(0.0, 2000.0), window=(60.0, 120.0)
+    )
+    decoded = _decoded(quantized)
+    assert decoded[0, 0, 0] == pytest.approx(2000.0, abs=quantized.slope)
+    assert decoded[1, 0, 0] == decoded[2, 0, 0] == decoded[3, 0, 0] == 0.0
+    assert decoded[4, 0, 0] == pytest.approx(45.0, abs=quantized.slope / 2)
+    assert (quantized.clipped_voxels, quantized.nonfinite_voxels) == (2, 2)
+    # A fixed range gives the same scale whatever the data.
+    other = webapp.qmr.quantize_quantitative_map(
+        np.full((8, 6, 3), 3.0), valid_range=(0.0, 2000.0)
+    )
+    assert other.slope == quantized.slope
+
+    with pytest.raises(ValueError, match="no finite voxels"):
+        webapp.qmr.quantize_quantitative_map(np.full((4, 4, 2), np.nan))
+
+
+def test_quantitative_profile_outputs_are_validated():
+    desc = _degibbs_descriptor()
+    desc["outputs"][0]["encoding"] = "quantitative-map"
+    profile = _degibbs_profile()
+    out = profile["outputs"][0]
+    with pytest.raises(ValueError, match="requires intensity-image encoding"):
+        webapp.validate_profile(profile, desc)
+    out["valid_range"] = [0, 100]
+    with pytest.raises(ValueError, match="only apply to"):
+        webapp.validate_profile(profile, desc)
+    out["delivery"] = "source-quantitative"
+    webapp.validate_profile(profile, desc)
+    for key, bad in (
+        ("valid_range", [10, 100]),
+        ("valid_range", [0, float("inf")]),
+        ("window", [50, 0]),
+        ("unit", ""),
+    ):
+        broken = copy.deepcopy(profile)
+        broken["outputs"][0][key] = bad
+        with pytest.raises(ValueError, match=key):
+            webapp.validate_profile(broken, desc)
+    desc["outputs"][0]["encoding"] = "label-map"
+    with pytest.raises(ValueError, match="requires quantitative-map"):
+        webapp.validate_profile(profile, desc)
+
+
 # ---------------------------------------------------------------------------
 # 4. End-to-end process_profile(), H5 privacy, M2 output_file, M5 timeout, M6 report
 # ---------------------------------------------------------------------------
@@ -927,6 +1011,56 @@ report.write_text(json.dumps({
     assert len(params["openrecon_webapp_sha256"]) == 64
     assert len(params["openrecon_profile_sha256"]) == 64
     assert not list((tmp_path / "work").glob("*"))
+
+
+def test_process_profile_delivers_signed_quantitative_map(tmp_path: Path, monkeypatch):
+    install_dir = tmp_path / "opt_degibbs"
+    desc = _degibbs_descriptor()
+    desc["outputs"][0].update(encoding="quantitative-map", ucumUnit="Hz")
+    cli_code = """
+import json, sys
+from pathlib import Path
+import nibabel as nib
+import numpy as np
+
+inp, out_dir = Path(sys.argv[1]), Path(sys.argv[2])
+report = Path(sys.argv[sys.argv.index("--report") + 1])
+img = nib.load(str(inp))
+data = np.asarray(img.dataobj, dtype=np.float32) - 50.0
+data[0, 0, 0] = np.nan
+out_path = out_dir / "b0.nii.gz"
+nib.save(nib.Nifti1Image(data, img.affine), str(out_path))
+report.write_text(json.dumps({
+    "schemaVersion": 1, "app": "degibbs", "operation": "degibbs",
+    "artifacts": [{"role": "image", "path": str(out_path)}],
+}), encoding="utf-8")
+"""
+    _, digest = _install_fake_cli(install_dir, desc, cli_code)
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+    _patch_validate_for_tmp(monkeypatch)
+    profile = _degibbs_profile()
+    profile["outputs"][0]["delivery"] = "source-quantitative"
+    profile_path = _write_test_profile(tmp_path, install_dir, base_profile=profile)
+
+    vol = np.random.default_rng(2).integers(0, 400, (10, 8, 4)).astype(np.uint16)
+    conn = RecordingConnection(_slice_volume_to_mrd(vol, _oblique_affine()))
+    webapp.process_profile(conn, {}, None, profile_path, mrd_mod=FAKE_MRD)
+
+    assert not any(level == "ERROR" for level, _ in conn.logs), conn.logs
+    originals, derived = conn.batches
+    # The source calibration stays on the originals and is replaced on the map.
+    assert FakeMeta.deserialize(originals[0].attribute_string)["RescaleSlope"] == "2.0"
+    meta = FakeMeta.deserialize(derived[0].attribute_string)
+    stored = np.stack([im.data[0, 0].T for im in derived], axis=2)
+    decoded = stored * float(meta["RescaleSlope"]) + float(meta["RescaleIntercept"])
+    expected = vol.astype(float) - 50.0
+    expected[0, 0, 0] = 0.0
+    assert np.max(np.abs(decoded - expected)) <= float(meta["RescaleSlope"]) * 0.5001
+    assert meta["RescaleType"] == meta["OpenReconUnits"] == "Hz"
+    assert meta["OpenReconNonfiniteVoxels"] == "1"
+    assert "Hz" in meta["ImageComments"]
+    params = json.loads(meta["OpenReconParameters"])
+    assert len(params["openrecon_helpers_sha256"]["qmr"]) == 64
 
 
 def test_process_profile_supports_output_file_descriptors(tmp_path: Path, monkeypatch):

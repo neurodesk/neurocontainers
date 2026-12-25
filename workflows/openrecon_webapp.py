@@ -203,7 +203,11 @@ def classify_descriptor_for_openrecon(
         if caps != ["input.3d-nifti"]:
             cond_reasons.append(f"extra capabilities: {', '.join(caps)}")
         for out in required_outputs:
-            if out["encoding"] not in ("intensity-image", "label-map"):
+            if out["encoding"] not in (
+                "intensity-image",
+                "label-map",
+                "quantitative-map",
+            ):
                 cond_reasons.append(
                     f"output {out['role']!r} uses encoding {out['encoding']!r}"
                 )
