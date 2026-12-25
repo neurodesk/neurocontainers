@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "lst-ai 0.3.20261219": {
+      "version": "20261225",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "structural imaging",
+    "machine learning"
+  ]
+}

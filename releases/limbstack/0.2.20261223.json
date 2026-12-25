@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "limbstack 0.2.20261223": {
+      "version": "20261225",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "body",
+    "image reconstruction"
+  ]
+}
