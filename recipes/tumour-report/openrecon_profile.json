@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "app": "tumour-report",
+  "operation": "analyze",
+  "config_id": "tumourreport",
+  "software_name": "TumourReport",
+  "install_dir": "/opt/tumour-report",
+  "input": {
+    "role": "t1c",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "tumourType": {
+      "expose": {
+        "id": "tumourtype",
+        "label": "Tumour type",
+        "type": "choice",
+        "default": "glioblastoma",
+        "values": [
+          {
+            "id": "glioblastoma",
+            "name": "Glioblastoma"
+          },
+          {
+            "id": "meningioma",
+            "name": "Meningioma"
+          },
+          {
+            "id": "metastasis",
+            "name": "Metastasis"
+          }
+        ],
+        "information": "Tumour type used in the report. It does not change the segmentation."
+      }
+    },
+    "computeMniReport": {
+      "expose": {
+        "id": "mnireport",
+        "label": "Report tumour location",
+        "type": "boolean",
+        "default": true,
+        "information": "Register to MNI space and report laterality and involved lobes."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "tumourMask",
+      "product": "OR_TUMOUR",
+      "series_suffix": "_tumour",
+      "delivery": "source-label",
+      "display_max": 1,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "brainMask",
+      "product": "OR_TUMOUR_BRAIN",
+      "series_suffix": "_brain_mask",
+      "delivery": "source-label",
+      "display_max": 1
+    },
+    {
+      "role": "qcReport",
+      "product": "OR_TUMOUR_REPORT",
+      "series_suffix": "_tumour_report",
+      "delivery": "secondary-capture",
+      "report_source": "reportJson",
+      "include_fields": [
+        "tumourType",
+        "morphometry.status",
+        "morphometry.lesionCount",
+        "morphometry.totalVolumeMl",
+        "morphometry.brainVolumeMl",
+        "morphometry.maxMinFociDistanceMm",
+        "morphometry.lesions.id",
+        "morphometry.lesions.volumeMl",
+        "morphometry.lesions.maxDiameter3dMm",
+        "morphometry.lesions.axialBidimensional.longAxisMm",
+        "morphometry.lesions.axialBidimensional.shortAxisMm",
+        "rads.laterality.leftPct",
+        "rads.laterality.rightPct",
+        "rads.laterality.midlineCrossing",
+        "rads.cortical.mniLobes.involved.region",
+        "rads.cortical.mniLobes.involved.laterality",
+        "rads.cortical.mniLobes.involved.overlapPct",
+        "warnings",
+        "notice"
+      ]
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/tumour-report",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSIS OR SURGICAL PLANNING; REVIEW THE SEGMENTATION"
+  },
+  "label": {
+    "name": "tumourreport",
+    "information": "Research-only segmentation of contrast-enhancing brain tumours on a post-contrast T1w series, with a size and location report (Raidionics).",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Lesions can be missed or wrongly outlined. Review the masks and measurements alongside the original images.",
+    "special_operating_instructions": "OpenRecon TumourReport on a single reconstructed post-contrast T1-weighted 3D brain series that includes the skull.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable TumourReport CLI on CPU and returns optional restamped originals, a tumour mask, a brain mask and a report with lesion sizes, laterality and involved lobes.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

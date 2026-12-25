@@ -1,0 +1,176 @@
+name: aria-report
+version: "0.2.20261219"
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/aria-report-v{{ context.aria_report_version }}/packages/aria-report/LICENSE
+  - license: CC-BY-NC-SA-4.0
+    url: https://github.com/pboutinaud/SHIVA_CMB
+  - license: CC-BY-4.0
+    url: https://github.com/neurodesk/webapps/blob/aria-report-v{{ context.aria_report_version }}/packages/aria-report/NOTICE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  aria_report_version: "0.2.20261219"
+  aria_report_descriptor_sha256: "ae2d73bdccd42f71c0ad6b9074aadf7ae99c3c6881c02938b93eafe7fcbbffab"
+
+auto_update:
+  container_version: aria_report
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: aria_report
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: aria-report-{version}-linux-x64.tar.gz
+    version_regex: 'aria-report-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: aria_report_archive
+      variables:
+        aria_report_version: version
+        aria_report_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.aria_report_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.aria_report_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/aria-report
+        - tar -xzf {{ get_file("aria_report_archive") }} -C /opt/aria-report --strip-components=1
+        - ln -s /opt/aria-report/aria-report /usr/local/bin/aria-report
+        - aria-report self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/aria-report/scanner.json'), expected_sha256='{{ context.aria_report_descriptor_sha256 }}', expected_app='aria-report', expected_operation='analyze')"
+
+    - run:
+        - install -m 0755 {{ get_file("ariareport.py") }} /opt/code/python-ismrmrd-server/ariareport.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/aria-report
+        - chmod 1777 /tmp/share /tmp/share/aria-report
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - aria-report
+
+domains:
+  - neuroimaging
+
+categories:
+  - image segmentation
+  - quantitative imaging
+
+files:
+  - name: aria_report_archive
+    url: https://github.com/neurodesk/webapps/releases/download/aria-report-v{{ context.aria_report_version }}/aria-report-{{ context.aria_report_version }}-linux-x64.tar.gz
+    sha256: 2ad4b6fc83bfc038e718a4472ad0695576a191f81a6f9302f99754e3a63639d5
+  - name: ariareport.py
+    filename: ariareport.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## aria-report/{{ context.version }} ##
+
+  Offline ARIA monitoring: ARIA-E on FLAIR and ARIA-H (microbleeds, superficial
+  siderosis) on T2*-GRE or SWI, with a report, packaged from the Neurodesk web app's
+  portable command-line release for use as a command and as an inline Siemens
+  OpenRecon image-to-image container.
+
+  Example (CLI):
+  ```bash
+  aria-report output_dir --hemo t2star.nii.gz --offline --report report.json
+  ```
+
+  The SHIVA-CMB model weights are licensed CC BY-NC-SA 4.0 (non-commercial use only).
+
+  See `recipes/aria-report/OpenReconREADME.md` for the Siemens OpenRecon
+  parameters and outputs. Research use only, not for diagnosis.
+
+  Citation:
+  ```{% raw %}
+  @article{Tsuchida2024,
+    author = {Tsuchida, Ami and others},
+    journal = {Scientific Reports},
+    volume = {14},
+    pages = {30901},
+    year = {2024},
+    doi = {10.1038/s41598-024-81870-5}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxwYXRoIGQ9Ik0xMiA0LjVjLTMuOSAwLTcgMi44LTcgNi4yIDAgMS4zLjQgMi40IDEuMSAzLjQtLjMuNy0uNSAxLjQtLjUgMi4yIDAgMi4zIDEuOSAzLjcgNC4xIDMuN2g0LjZjMi4yIDAgNC4xLTEuNCA0LjEtMy43IDAtLjgtLjItMS41LS41LTIuMi43LTEgMS4xLTIuMSAxLjEtMy40IDAtMy40LTMuMS02LjItNy02LjJ6IiBmaWxsPSIjOTRhM2I4Ii8+PGNpcmNsZSBjeD0iOS41IiBjeT0iMTAiIHI9IjEuMiIgZmlsbD0iI2RjMjYyNiIvPjxjaXJjbGUgY3g9IjE0IiBjeT0iOC41IiByPSIuOSIgZmlsbD0iI2RjMjYyNiIvPjxjaXJjbGUgY3g9IjEzLjUiIGN5PSIxNCIgcj0iMS4zIiBmaWxsPSIjZGMyNjI2Ii8+PC9zdmc+
