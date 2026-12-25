@@ -1815,3 +1815,29 @@ def test_profile_timeout_covers_the_longest_scanner_cli(timeout: int, valid: boo
     else:
         with pytest.raises(ValueError, match="1..3600"):
             webapp.validate_profile(profile)
+
+
+def test_numeric_choice_option_has_string_label_default() -> None:
+    profile = _degibbs_profile()
+    profile["options"] = {
+        "folds": {
+            "expose": {
+                "id": "folds",
+                "label": "Folds",
+                "type": "choice",
+                "default": 1,
+                "values": [{"id": 1, "name": "1 fold"}, {"id": 3, "name": "3 folds"}],
+            }
+        }
+    }
+    label = render_openrecon_label(profile)
+    param = next(p for p in label["parameters"] if p["id"] == "folds")
+    assert param["default"] == "1"
+    assert [value["id"] for value in param["values"]] == ["1", "3"]
+
+    descriptor = {
+        "options": [{"name": "folds", "type": "integer", "enum": [1, 3], "default": 1}]
+    }
+    config = {"parameters": {"folds": "3"}}
+    _, options = webapp.resolve_runtime_options(profile, descriptor, config)
+    assert options == {"folds": 3}

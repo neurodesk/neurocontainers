@@ -2181,9 +2181,7 @@ def process_profile(
                 if out_cfg["delivery"] in grid_qc.DELIVERIES:
                     series_images = grid_qc.build_output_series(
                         sys.modules[__name__],
-                        artifact_paths[artifact_role]
-                        if artifact_role
-                        else report_path,
+                        artifact_paths[artifact_role] if artifact_role else report_path,
                         prepared,
                         out_cfg,
                         desc_out,

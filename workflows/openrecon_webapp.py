@@ -372,6 +372,8 @@ def render_openrecon_label(profile: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(
                     f"Choice option {opt_name!r} requires non-empty values"
                 )
+            # Choice ids are strings, also when the CLI option is numeric.
+            param["default"] = str(exp["default"])
             param["values"] = [
                 {"id": str(v["id"]), "name": {"en": str(v["name"])}} for v in values
             ]
