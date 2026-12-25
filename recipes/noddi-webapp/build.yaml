@@ -1,0 +1,179 @@
+name: noddi-webapp
+version: "0.10.20261220"
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/noddi-v{{ context.noddi_version }}/packages/noddi/LICENSE
+  - license: BSD-3-Clause
+    url: https://github.com/neurodesk/webapps/blob/noddi-v{{ context.noddi_version }}/packages/noddi/NOTICE
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/noddi-v{{ context.noddi_version }}/packages/noddi/NOTICE
+  - license: Artistic-2.0
+    url: https://github.com/neurodesk/webapps/blob/noddi-v{{ context.noddi_version }}/packages/noddi/NOTICE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  noddi_version: "0.10.20261220"
+  noddi_descriptor_sha256: "5029ebc4b8613b709240db0349df257df1ba2cb2ee5a4563c183b2ded8ef4a7c"
+
+auto_update:
+  container_version: noddi
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: noddi
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: noddi-{version}-linux-x64.tar.gz
+    version_regex: 'noddi-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: noddi_archive
+      variables:
+        noddi_version: version
+        noddi_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.noddi_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.noddi_descriptor_sha256 }}"
+
+    # Install the portable neurodesk/webapps NODDI release and verify both
+    # its self-check and its embedded canonical scanner.json digest.
+    - run:
+        - mkdir -p /opt/noddi-webapp
+        - tar -xzf {{ get_file("noddi_archive") }} -C /opt/noddi-webapp --strip-components=1
+        - ln -s /opt/noddi-webapp/noddi /usr/local/bin/noddi
+        - noddi self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/noddi-webapp/scanner.json'), expected_sha256='{{ context.noddi_descriptor_sha256 }}', expected_app='noddi', expected_operation='fit')"
+
+    - run:
+        - install -m 0755 {{ get_file("noddiwebapp.py") }} /opt/code/python-ismrmrd-server/noddiwebapp.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/noddi-webapp
+        - chmod 1777 /tmp/share /tmp/share/noddi-webapp
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - noddi
+
+domains:
+  - neuroimaging
+
+categories:
+  - diffusion imaging
+  - quantitative imaging
+
+files:
+  - name: noddi_archive
+    url: https://github.com/neurodesk/webapps/releases/download/noddi-v{{ context.noddi_version }}/noddi-{{ context.noddi_version }}-linux-x64.tar.gz
+    sha256: 3b78bd2c188f0e813f5f8448656635fc8ba4311bf15e7831e23e828152660564
+  - name: noddiwebapp.py
+    filename: noddiwebapp.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## noddi-webapp/{{ context.version }} ##
+
+  NODDI microstructure maps (ICVF, ISOVF, ODI) with tensor FA and MD.
+
+  Fits the diffusion tensor and, when the series has two or more shells, the NODDI
+  model with the AMICO method inside a MindGrab brain mask.
+
+  Packaged from the portable Neurodesk web app release, for the command line and
+  for inline processing on Siemens scanners with OpenRecon.
+
+  Example (CLI):
+  ```bash
+  noddi dwi.nii.gz output_dir --bval dwi.bval --bvec dwi.bvec
+  ```
+
+  See `recipes/noddi-webapp/OpenReconREADME.md` for the OpenRecon parameters and outputs.
+
+  Citation:
+  ```{% raw %}
+  @article{Zhang2012,
+    author = {Zhang, Hui and Schneider, Torben and Wheeler-Kingshott, Claudia A. and Alexander, Daniel C.},
+    title = {{NODDI: practical in vivo neurite orientation dispersion and density imaging of the human brain}},
+    journal = {NeuroImage}, volume = {61}, number = {4}, pages = {1000--1016},
+    year = {2012},
+    doi = {10.1016/j.neuroimage.2012.03.072}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxnIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik00IDdoMTZNNCAxMmgxNk00IDE3aDE2IiBzdHJva2U9IiM5NGEzYjgiLz48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSI1IiBzdHJva2U9IiMzOGJkZjgiLz48L2c+PC9zdmc+

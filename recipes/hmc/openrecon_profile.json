@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "app": "hmc",
+  "operation": "correct",
+  "config_id": "hmc",
+  "software_name": "HMC",
+  "install_dir": "/opt/hmc",
+  "input": {
+    "role": "image",
+    "stream": "dwi-4d-series",
+    "min_slices": 2,
+    "min_volumes": 7,
+    "require_directions": true,
+    "allow_explicit_3d": true
+  },
+  "options": {
+    "method": {
+      "expose": {
+        "id": "hmcmethod",
+        "label": "Registration target",
+        "type": "choice",
+        "default": "gp",
+        "values": [
+          {
+            "id": "gp",
+            "name": "Gaussian-process prediction"
+          },
+          {
+            "id": "trivial",
+            "name": "Mean b0 (low b-values only)"
+          }
+        ],
+        "information": "Register each volume to its predicted signal, or to the mean b0."
+      }
+    },
+    "workers": {
+      "fixed": 4
+    }
+  },
+  "outputs": [
+    {
+      "role": "image",
+      "product": "OR_HMC",
+      "series_suffix": "_hmc",
+      "delivery": "source-dwi"
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 3600,
+    "workspace_root": "/tmp/share/hmc",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW HMC OUTPUT BEFORE USE"
+  },
+  "label": {
+    "name": "hmc",
+    "information": "Research only. Rigid head-motion correction of a 4D diffusion series (NiFreeze and ANTs).",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Review the results alongside the original images before use.",
+    "special_operating_instructions": "OpenRecon HMC on one complete diffusion series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps hmc command line on CPU. Returns the original images first, then the results on the source geometry.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

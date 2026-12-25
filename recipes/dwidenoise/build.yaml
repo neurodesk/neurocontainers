@@ -1,0 +1,173 @@
+name: dwidenoise
+version: "0.5.20261219"
+
+copyright:
+  - license: BSD-3-Clause
+    url: https://github.com/neurodesk/webapps/blob/dwidenoise-v{{ context.dwidenoise_version }}/packages/dwidenoise/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  dwidenoise_version: "0.5.20261219"
+  dwidenoise_descriptor_sha256: "1621dd02283d8d943dc4abb3b745e56ec6b2b64727e22f8111331e2c748d4aba"
+
+auto_update:
+  container_version: dwidenoise
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: dwidenoise
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: dwidenoise-{version}-linux-x64.tar.gz
+    version_regex: 'dwidenoise-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: dwidenoise_archive
+      variables:
+        dwidenoise_version: version
+        dwidenoise_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.dwidenoise_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.dwidenoise_descriptor_sha256 }}"
+
+    # Install the portable neurodesk/webapps DWIDenoise release and verify both
+    # its self-check and its embedded canonical scanner.json digest.
+    - run:
+        - mkdir -p /opt/dwidenoise
+        - tar -xzf {{ get_file("dwidenoise_archive") }} -C /opt/dwidenoise --strip-components=1
+        - ln -s /opt/dwidenoise/dwidenoise /usr/local/bin/dwidenoise
+        - dwidenoise self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/dwidenoise/scanner.json'), expected_sha256='{{ context.dwidenoise_descriptor_sha256 }}', expected_app='dwidenoise', expected_operation='denoise')"
+
+    - run:
+        - install -m 0755 {{ get_file("dwidenoise.py") }} /opt/code/python-ismrmrd-server/dwidenoise.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/dwidenoise
+        - chmod 1777 /tmp/share /tmp/share/dwidenoise
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - dwidenoise
+
+domains:
+  - neuroimaging
+
+categories:
+  - diffusion imaging
+  - image reconstruction
+
+files:
+  - name: dwidenoise_archive
+    url: https://github.com/neurodesk/webapps/releases/download/dwidenoise-v{{ context.dwidenoise_version }}/dwidenoise-{{ context.dwidenoise_version }}-linux-x64.tar.gz
+    sha256: 4b97942165346a337a4fda5d95a7a4c4c17a1658c14f44653b1f4f256bd91abc
+  - name: dwidenoise.py
+    filename: dwidenoise.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## dwidenoise/{{ context.version }} ##
+
+  Patch2Self denoising of a 4D diffusion series (DIPY 1.12.1 port).
+
+  Patch2Self learns each diffusion volume from all the others and keeps only
+  the signal they share, so noise is removed without a noise model.
+
+  Packaged from the portable Neurodesk web app release, for the command line and
+  for inline processing on Siemens scanners with OpenRecon.
+
+  Example (CLI):
+  ```bash
+  dwidenoise dwi.nii.gz output_dir --bval dwi.bval
+  ```
+
+  See `recipes/dwidenoise/OpenReconREADME.md` for the OpenRecon parameters and outputs.
+
+  Citation:
+  ```{% raw %}
+  @inproceedings{Fadnavis2020,
+    author = {Fadnavis, Shreyas and Batson, Joshua and Garyfallidis, Eleftherios},
+    title = {{Patch2Self: Denoising Diffusion MRI with Self-Supervised Learning}},
+    booktitle = {Advances in Neural Information Processing Systems 33},
+    year = {2020},
+    url = {https://arxiv.org/abs/2011.01355}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxnIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0zIDEyaDJsMS01IDIgOSAyLTcgMS41IDUiIHN0cm9rZT0iIzk0YTNiOCIvPjxwYXRoIGQ9Ik0xMiAxMmMyIDAgMi00IDQuNTAwLTRTMTkgMTIgMjEgMTIiIHN0cm9rZT0iIzM4YmRmOCIvPjwvZz48L3N2Zz4=

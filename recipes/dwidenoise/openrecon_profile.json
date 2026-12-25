@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "app": "dwidenoise",
+  "operation": "denoise",
+  "config_id": "dwidenoise",
+  "software_name": "DWIDenoise",
+  "install_dir": "/opt/dwidenoise",
+  "input": {
+    "role": "image",
+    "stream": "dwi-4d-series",
+    "min_slices": 2,
+    "min_volumes": 10,
+    "require_directions": false,
+    "allow_explicit_3d": true
+  },
+  "options": {},
+  "outputs": [
+    {
+      "role": "image",
+      "product": "OR_DWIDENOISE",
+      "series_suffix": "_denoised",
+      "delivery": "source-dwi"
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/dwidenoise",
+    "threads": 1,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW DWIDENOISE OUTPUT BEFORE USE"
+  },
+  "label": {
+    "name": "dwidenoise",
+    "information": "Research only. Patch2Self denoising of a 4D diffusion series (DIPY 1.12.1 port).",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Review the results alongside the original images before use.",
+    "special_operating_instructions": "OpenRecon DWIDenoise on one complete diffusion series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps dwidenoise command line on CPU. Returns the original images first, then the results on the source geometry.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 2,
+    "can_use_gpu": false
+  }
+}

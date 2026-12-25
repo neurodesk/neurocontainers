@@ -1,0 +1,177 @@
+name: dwi2trx
+version: "0.11.20261220"
+
+copyright:
+  - license: BSD-2-Clause
+    url: https://github.com/neurodesk/webapps/blob/dwi2trx-v{{ context.dwi2trx_version }}/packages/dwi2trx/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/dwi2trx-v{{ context.dwi2trx_version }}/packages/dwi2trx/NOTICE
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/dwi2trx-v{{ context.dwi2trx_version }}/packages/dwi2trx/NOTICE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  dwi2trx_version: "0.11.20261220"
+  dwi2trx_descriptor_sha256: "90561afcc30c0eb5c5c653dd1f249f0209bc6eb1000e03f5faaa64fcbfe801ae"
+
+auto_update:
+  container_version: dwi2trx
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: dwi2trx
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: dwi2trx-{version}-linux-x64.tar.gz
+    version_regex: 'dwi2trx-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: dwi2trx_archive
+      variables:
+        dwi2trx_version: version
+        dwi2trx_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.dwi2trx_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.dwi2trx_descriptor_sha256 }}"
+
+    # Install the portable neurodesk/webapps DWI2TRX release and verify both
+    # its self-check and its embedded canonical scanner.json digest.
+    - run:
+        - mkdir -p /opt/dwi2trx
+        - tar -xzf {{ get_file("dwi2trx_archive") }} -C /opt/dwi2trx --strip-components=1
+        - ln -s /opt/dwi2trx/dwi2trx /usr/local/bin/dwi2trx
+        - dwi2trx self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/dwi2trx/scanner.json'), expected_sha256='{{ context.dwi2trx_descriptor_sha256 }}', expected_app='dwi2trx', expected_operation='fit')"
+
+    - run:
+        - install -m 0755 {{ get_file("dwi2trx.py") }} /opt/code/python-ismrmrd-server/dwi2trx.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/dwi2trx
+        - chmod 1777 /tmp/share /tmp/share/dwi2trx
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - dwi2trx
+
+domains:
+  - neuroimaging
+
+categories:
+  - diffusion imaging
+  - quantitative imaging
+
+files:
+  - name: dwi2trx_archive
+    url: https://github.com/neurodesk/webapps/releases/download/dwi2trx-v{{ context.dwi2trx_version }}/dwi2trx-{{ context.dwi2trx_version }}-linux-x64.tar.gz
+    sha256: f1c769914b5b93bf8f7777fcaaa0f12f0bc83887692d9da3ed1bc2db243ac2f4
+  - name: dwi2trx.py
+    filename: dwi2trx.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## dwi2trx/{{ context.version }} ##
+
+  Diffusion tensor maps (FA, MD, AD and S0) from a 4D diffusion series.
+
+  Fits the diffusion tensor with niimath inside a MindGrab brain mask. The
+  tractography of the web app is not part of the command line or this container.
+
+  Packaged from the portable Neurodesk web app release, for the command line and
+  for inline processing on Siemens scanners with OpenRecon.
+
+  Example (CLI):
+  ```bash
+  dwi2trx dwi.nii.gz output_dir --bval dwi.bval --bvec dwi.bvec
+  ```
+
+  See `recipes/dwi2trx/OpenReconREADME.md` for the OpenRecon parameters and outputs.
+
+  Citation:
+  ```{% raw %}
+  @article{Basser1994,
+    author = {Basser, Peter J. and Mattiello, James and LeBihan, Denis},
+    title = {{MR diffusion tensor spectroscopy and imaging}},
+    journal = {Biophysical Journal}, volume = {66}, number = {1}, pages = {259--267},
+    year = {1994},
+    doi = {10.1016/S0006-3495(94)80775-1}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxnIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxlbGxpcHNlIGN4PSIxMiIgY3k9IjEyIiByeD0iOSIgcnk9IjQiIHRyYW5zZm9ybT0icm90YXRlKC0zMCAxMiAxMikiIHN0cm9rZT0iIzk0YTNiOCIvPjxwYXRoIGQ9Ik00LjUwMCAxNi4zMDAgMTkuNTAwIDcuNzAwIiBzdHJva2U9IiMzOGJkZjgiLz48L2c+PC9zdmc+

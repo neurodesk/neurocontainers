@@ -1,0 +1,179 @@
+name: dwicorrect
+version: "0.3.20261222"
+
+copyright:
+  - license: GPL-3.0-or-later
+    url: https://github.com/neurodesk/webapps/blob/dwicorrect-v{{ context.dwicorrect_version }}/packages/dwicorrect/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/dwicorrect-v{{ context.dwicorrect_version }}/packages/dwicorrect/NOTICE
+  - license: BSD-3-Clause
+    url: https://github.com/neurodesk/webapps/blob/dwicorrect-v{{ context.dwicorrect_version }}/packages/dwicorrect/NOTICE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  dwicorrect_version: "0.3.20261222"
+  dwicorrect_descriptor_sha256: "0ce0211ff0cf29b7b85037e7103b8a5c829a2d5d5c55461a373cac4de696118f"
+
+auto_update:
+  container_version: dwicorrect
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: dwicorrect
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: dwicorrect-{version}-linux-x64.tar.gz
+    version_regex: 'dwicorrect-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: dwicorrect_archive
+      variables:
+        dwicorrect_version: version
+        dwicorrect_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.dwicorrect_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.dwicorrect_descriptor_sha256 }}"
+
+    # Install the portable neurodesk/webapps DWICorrect release and verify both
+    # its self-check and its embedded canonical scanner.json digest.
+    - run:
+        - mkdir -p /opt/dwicorrect
+        - tar -xzf {{ get_file("dwicorrect_archive") }} -C /opt/dwicorrect --strip-components=1
+        - ln -s /opt/dwicorrect/dwicorrect /usr/local/bin/dwicorrect
+        - dwicorrect self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/dwicorrect/scanner.json'), expected_sha256='{{ context.dwicorrect_descriptor_sha256 }}', expected_app='dwicorrect', expected_operation='correct')"
+
+    - run:
+        - install -m 0755 {{ get_file("dwicorrect.py") }} /opt/code/python-ismrmrd-server/dwicorrect.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/dwicorrect
+        - chmod 1777 /tmp/share /tmp/share/dwicorrect
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - dwicorrect
+
+domains:
+  - neuroimaging
+
+categories:
+  - diffusion imaging
+  - image registration
+  - image reconstruction
+
+files:
+  - name: dwicorrect_archive
+    url: https://github.com/neurodesk/webapps/releases/download/dwicorrect-v{{ context.dwicorrect_version }}/dwicorrect-{{ context.dwicorrect_version }}-linux-x64.tar.gz
+    sha256: 363b707b8fe31197db758ab40782fe8813ec4b60de1a332adde57bcda533537a
+  - name: dwicorrect.py
+    filename: dwicorrect.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## dwicorrect/{{ context.version }} ##
+
+  Motion, eddy-current and outlier correction of a 4D diffusion series.
+
+  Each volume is predicted from the others and registered to its prediction,
+  which corrects head motion and eddy-current distortion and replaces slices that
+  lost signal to motion.
+
+  Packaged from the portable Neurodesk web app release, for the command line and
+  for inline processing on Siemens scanners with OpenRecon.
+
+  Example (CLI):
+  ```bash
+  dwicorrect dwi.nii.gz output_dir --bval dwi.bval --bvec dwi.bvec
+  ```
+
+  See `recipes/dwicorrect/OpenReconREADME.md` for the OpenRecon parameters and outputs.
+
+  Citation:
+  ```{% raw %}
+  @article{Andersson2016,
+    author = {Andersson, Jesper L. R. and Sotiropoulos, Stamatios N.},
+    title = {{An integrated approach to correction for off-resonance effects and subject movement in diffusion MR imaging}},
+    journal = {NeuroImage}, volume = {125}, pages = {1063--1078},
+    year = {2016},
+    doi = {10.1016/j.neuroimage.2015.10.019}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxnIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik00IDhjNC0zIDggMyAxMiAwczQgMCA0IDBNNCAxNmM0IDMgOC0zIDEyIDBzNCAwIDQgMCIgc3Ryb2tlPSIjOTRhM2I4Ii8+PHBhdGggZD0iTTQgMTJoMTZNMTcgOWwzIDMtMyAzIiBzdHJva2U9IiMzOGJkZjgiLz48L2c+PC9zdmc+
