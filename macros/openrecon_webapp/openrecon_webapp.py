@@ -2388,9 +2388,10 @@ def process_profile(
                         prepared,
                         out_cfg,
                         desc_out,
+                        source_grids=multi.grids() if multi is not None else None,
                         series_index=next_series_index,
                         software_tag=software_tag,
-                        comment=warning,
+                        comment=comment,
                         processing=processing,
                         mrd_mod=mrd_mod,
                     )

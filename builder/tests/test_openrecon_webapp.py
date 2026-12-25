@@ -1696,6 +1696,9 @@ def test_grid_delivery_rejects_sheared_misplaced_and_empty_outputs():
     moved[:3, 3] += 500.0
     with pytest.raises(ValueError, match="inside the source"):
         build(data, moved)
+    # A stitched output only has to lie inside the volumes it was made from.
+    both = [(affine, (8, 6, 4)), (moved, (8, 6, 4))]
+    assert build(data, moved, source_grids=both)
     with pytest.raises(ValueError, match="empty"):
         build(np.zeros((8, 6, 4)), affine)
     with pytest.raises(ValueError, match="NaN"):
@@ -1804,6 +1807,10 @@ def test_audit_accepts_grid_and_qc_apps():
     report = classify(desc)
     assert (report["tier"], report["eligible_for_onboarding"]) == ("tier_a", True)
     assert "resampled nifti-grid" in report["reasons"][0]
+    desc["inputs"].append({**desc["inputs"][0], "role": "second"})
+    report = classify(desc)
+    assert report["tier"] == "tier_b"
+    assert "input.stream 'multi-role'" in report["reasons"][0]
 
 
 @pytest.mark.parametrize("timeout, valid", [(1, True), (3600, True), (3601, False)])

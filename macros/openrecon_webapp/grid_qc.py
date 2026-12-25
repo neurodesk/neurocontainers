@@ -173,16 +173,20 @@ def conventional_grid(data: Any, affine: Any) -> tuple[np.ndarray, np.ndarray]:
     )
 
 
-def percent_inside_source(
-    affine: np.ndarray, shape: Any, source_affine: np.ndarray, source_shape: Any
-) -> float:
-    """Percentage of an output grid lying inside the acquired source volume."""
+def percent_inside_sources(affine: np.ndarray, shape: Any, sources: Any) -> float:
+    """Percentage of an output grid lying inside at least one acquired volume.
+
+    ``sources`` lists the affine and shape of each volume the output was made from.
+    """
     axes = [np.linspace(0, count - 1, min(int(count), 24)) for count in shape]
     voxels = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
-    to_source = np.linalg.inv(source_affine) @ affine
-    mapped = voxels @ to_source[:3, :3].T + to_source[:3, 3]
-    limits = np.asarray(source_shape, dtype=float) - 0.5
-    return float(100.0 * np.mean(np.all((mapped >= -0.5) & (mapped <= limits), axis=1)))
+    inside = np.zeros(len(voxels), dtype=bool)
+    for source_affine, source_shape in sources:
+        to_source = np.linalg.inv(source_affine) @ affine
+        mapped = voxels @ to_source[:3, :3].T + to_source[:3, 3]
+        limits = np.asarray(source_shape[:3], dtype=float) - 0.5
+        inside |= np.all((mapped >= -0.5) & (mapped <= limits), axis=1)
+    return float(100.0 * np.mean(inside))
 
 
 def scale_grid_image(data: np.ndarray) -> tuple[np.ndarray, float]:
@@ -267,6 +271,7 @@ def build_grid_series(
     require_nonzero_voxels: bool,
     allow_empty_mask: bool,
     display_max_override: int | None,
+    source_grids: Any = None,
     **stamp: Any,
 ) -> list[Any]:
     """Pack an output NIfTI on its own grid into MRD image messages."""
@@ -278,8 +283,10 @@ def build_grid_series(
         # anatomy, so every image has to say it cannot be used for localization.
         comment = f"{space} TEMPLATE SPACE, NOT PATIENT COORDINATES; {comment}"
     else:
-        inside = percent_inside_source(
-            affine, volume.shape, prepared.affine, prepared.volume_xyz.shape
+        inside = percent_inside_sources(
+            affine,
+            volume.shape,
+            source_grids or [(prepared.affine, prepared.volume_xyz.shape)],
         )
         if inside < min_in_bounds_percent:
             raise ValueError(
@@ -595,6 +602,7 @@ def build_output_series(
     prepared: Any,
     out_cfg: dict[str, Any],
     desc_out: dict[str, Any],
+    source_grids: Any = None,
     **stamp: Any,
 ) -> list[Any]:
     """Load one CLI artifact and build the MRD series its profile delivery asks for."""
@@ -630,6 +638,7 @@ def build_output_series(
             out_cfg.get("allow_empty_mask", desc_out.get("allowEmptyMask", False))
         ),
         display_max_override=out_cfg.get("display_max"),
+        source_grids=source_grids,
         **common,
         **stamp,
     )

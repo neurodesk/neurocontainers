@@ -228,9 +228,7 @@ def read_series(path: Path) -> list[list[Any]]:
 def run_cli(
     work: Path, profile, descriptor, inputs, affine, options
 ) -> dict[str, Path]:
-    output_dir = work / "direct" / "output"
-    report = work / "direct" / "report.json"
-    output_dir.mkdir(parents=True)
+    (work / "direct").mkdir(parents=True)
     paths = {}
     for role, data in inputs.items():
         pixels = data if data.shape[3] > 1 else data[..., 0]
@@ -240,6 +238,16 @@ def run_cli(
         image.set_sform(affine, code=1)
         paths[role] = str(work / "direct" / f"{role}.nii.gz")
         nib.save(image, paths[role])
+    return run_command(work, profile, descriptor, paths, options)
+
+
+def run_command(
+    work: Path, profile, descriptor, paths: dict[str, str], options
+) -> dict[str, Path]:
+    """Run the command line on input files and return its output files by role."""
+    output_dir = work / "direct" / "output"
+    report = work / "direct" / "report.json"
+    output_dir.mkdir(parents=True)
     executable = Path(profile["install_dir"]) / descriptor["executable"]
     arguments = openrecon_webapp.expand_scanner_command(
         descriptor,
@@ -309,6 +317,10 @@ def check_series(images, sources, expected, output) -> dict[str, Any]:
             expected = np.clip(expected, *output["valid_range"])
         tolerance = 0.5001 * slope + 1e-6
     else:
+        if np.issubdtype(stored.dtype, np.integer):
+            # Interpolation can overshoot what the pixels of the scanner can hold.
+            limits = np.iinfo(stored.dtype)
+            expected = np.clip(expected, limits.min, limits.max)
         tolerance = 0.5001
     difference = float(np.max(np.abs(values - expected)))
     if difference > tolerance:
