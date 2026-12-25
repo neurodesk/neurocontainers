@@ -20,7 +20,8 @@ The plan is a JSON file next to the NIfTI files it names:
      "expect": {"cbf": [42.0, 1.0]}}
 
 ``frames`` is a Python slice. A series may set ``kind`` (magnitude or phase) and
-``counter`` (the MRD counter that numbers its frames, default repetition). A scan may
+``counter`` (the MRD counter that numbers its frames, default repetition), and ``meta``
+(more MRD metadata of its images, one value or one per frame). A scan may
 set ``header`` with TR, TE, TI and flipAngle_deg. ``full_scale`` is the value, such as
 the VENC, that signed data reaches at the ends of the unsigned 12-bit phase range.
 ``shift`` moves the images by [x, y, z] mm. ``options`` are the command line's.
@@ -28,12 +29,16 @@ the VENC, that signed data reaches at the ends of the unsigned 12-bit phase rang
 ``aligned`` says what a registration output should look like, with the lowest accepted
 ``correlation``: the ``nifti`` file that a ``shift`` moved away from its true position,
 or, for scans of the same contrast, the ``reference`` role (``moving`` is the other one).
+``agreement`` says that a correction makes two images alike: ``inputs`` and ``outputs``
+name both roles, and ``correlation`` is the lowest accepted value inside the head.
+``error`` is what the last scan must report instead of returning a result.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +51,8 @@ from scipy.ndimage import affine_transform
 
 multi_input = openrecon_webapp.multi_input
 
-STUDY_UID = f"{check.SERIES_UID}.99"
+# A new study each time, so scans that an earlier run stored are not picked up.
+STUDY_UID = f"2.25.{uuid.uuid4().int}"
 
 
 def load(folder: Path, spec: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
@@ -102,6 +108,8 @@ def series_images(pixels, affine, spec, number: int, scan: int) -> list[Any]:
             meta["SeriesDescription"] = f"scan{scan}"
             meta["SeriesInstanceUID"] = uid
             meta["SOPInstanceUID"] = f"{uid}.{head.image_index}"
+            for key, value in spec.get("meta", {}).items():
+                meta[key] = value[frame] if isinstance(value, list) else value
             meta["ImageType"] = f"ORIGINAL\\PRIMARY\\{'P' if phase else 'M'}\\ND"
             image.attribute_string = meta.serialize()
             images.append(image)
@@ -226,6 +234,31 @@ def check_alignment(
         raise AssertionError(f"{role} is not aligned with the reference")
 
 
+def check_agreement(images: dict[str, list[Any]], roles, spec: dict[str, Any]) -> None:
+    """Two opposite scans have to look alike after the correction, at the same scale."""
+    before = [np.asarray(roles[r].data_xyzt, dtype=float) for r in spec["inputs"]]
+    after = [
+        np.stack([np.asarray(im.data, dtype=float)[0, 0].T for im in images[r]], axis=2)
+        for r in spec["outputs"]
+    ]
+    total = before[0] + before[1]
+    head = total > 0.2 * np.quantile(total, 0.98)
+    if head.sum() < 1000 or any(np.ptp(image[head]) == 0 for image in after):
+        raise AssertionError("There is no image content to compare")
+    if np.array_equal(*after):
+        raise AssertionError("Both outputs are the same image")
+    old, new = (float(np.corrcoef(a[head], b[head])[0, 1]) for a, b in (before, after))
+    scales = [float(a[head].mean() / b[head].mean()) for a, b in zip(after, before)]
+    print(
+        f"agreement of {spec['outputs']}: {new:.4f}, {old:.4f} before the correction; "
+        f"mean intensity x{scales[0]:.3f} and x{scales[1]:.3f}"
+    )
+    if not (new >= spec["correlation"] and new > old):
+        raise AssertionError("The correction did not make the two images alike")
+    if not all(abs(scale - 1.0) <= 0.1 for scale in scales):
+        raise AssertionError("The corrected images are not at the scale of the scans")
+
+
 def check_grid(images, path: Path, out: dict[str, Any]) -> dict[str, Any]:
     """Compare a series on its own grid with the NIfTI file, point by point.
 
@@ -312,12 +345,18 @@ def main() -> None:
             extra = len(returned) - len(sent)
             if scan < len(plan["scans"]) and extra:
                 raise AssertionError(f"Scan {scan} returned {extra} series too early")
-            if scan == len(plan["scans"]) and not extra:
+            if scan == len(plan["scans"]) and "error" in plan:
+                if extra or plan["error"] not in log:
+                    raise AssertionError(f"Expected the error {plan['error']!r}")
+            elif scan == len(plan["scans"]) and not extra:
                 raise AssertionError("The last scan returned no result")
         except AssertionError:
             print(log[-4000:])
             raise
         print(f"scan {scan}: {len(sent)} original and {extra} derived series")
+    if "error" in plan:
+        print(f"{profile['app']} refused the scans: {plan['error']}")
+        return
 
     roles = engine_inputs(profile, descriptor, plan["scans"], sent_scans)
     check_inputs(roles, folder, plan)
@@ -332,14 +371,24 @@ def main() -> None:
     derived = returned[len(sent) :]
     if len(derived) != len(outputs):
         raise AssertionError(f"{len(derived)} derived series, {len(outputs)} outputs")
-    pixels, affine = load(folder, plan["inputs"][profile["input"]["role"]])
-    grid = series_images(pixels[..., :1], affine, {}, 1, 1)
     results = {}
     for out, images in zip(outputs, derived):
         if out["delivery"].startswith("grid-"):
             results[out["role"]] = check_grid(images, artifacts[out["role"]], out)
             continue
+        source = out.get("input_role", profile["input"]["role"])
+        pixels, affine = load(folder, plan["inputs"][source])
+        grid = series_images(pixels[..., :1], affine, {}, 1, 1)
         expected = np.asarray(nib.load(artifacts[out["role"]]).dataobj, dtype=float)
+        if "input_range" in out:
+            expected = multi_input.restore_range(expected, roles, out["input_range"])
+        title = ismrmrd.Meta.deserialize(images[0].attribute_string)[
+            "SeriesDescription"
+        ]
+        if not title.startswith(roles[source].description):
+            raise AssertionError(
+                f"{out['role']}: made from {source}, but named {title}"
+            )
         results[out["role"]] = check.check_series(images, grid, expected, out)
     uids = [result.pop("series_uid") for result in results.values()]
     if len(set(uids)) != len(uids) or any(check.SERIES_UID in uid for uid in uids):
@@ -352,6 +401,9 @@ def main() -> None:
             )
     for role, spec in plan.get("aligned", {}).items():
         check_alignment(role, artifacts[role], folder, spec, paths)
+    if "agreement" in plan:
+        by_role = {out["role"]: images for out, images in zip(outputs, derived)}
+        check_agreement(by_role, roles, plan["agreement"])
     print(f"{profile['app']} study replay matches the command line: {len(outputs)}")
 
 

@@ -513,18 +513,20 @@ def split_volumes(
     return [list(volume) for volume in zip(*stacks)]
 
 
-def _volume_gradient(
+def _volume_bvalue(
     frames: list[_Frame], index: int, total: int, xml: _XmlInfo
-) -> tuple[float, np.ndarray | None]:
-    """The (b-value, unit LPS direction or None) every slice of a volume agrees on."""
+) -> tuple[float, tuple[float, float, float] | None]:
+    """The b-value every slice of a volume agrees on, and its direction in the header.
+
+    The direction is None when the images carry the b-value themselves.
+    """
     bvalues = [frame.bvalue() for frame in frames]
-    directions: list[np.ndarray | None]
-    if all(value is not None for value in bvalues):
-        directions = [frame.direction_lps() for frame in frames]
-        bvalue = float(bvalues[0])  # type: ignore[arg-type]
-    elif any(value is not None for value in bvalues):
-        raise ValueError(f"Diffusion volume {index} has a b-value on only some slices")
-    else:
+    vector = None
+    if any(value is None for value in bvalues):
+        if any(value is not None for value in bvalues):
+            raise ValueError(
+                f"Diffusion volume {index} has a b-value on only some slices"
+            )
         row = index
         if xml.dimension in VOLUME_COUNTERS:
             row = frames[0].counter(xml.dimension)
@@ -535,15 +537,30 @@ def _volume_gradient(
                 f"Diffusion volume {index} has no b-value in its MRD metadata, "
                 "IceMiniHead or the MRD XML header"
             )
-        bvalue, vector = xml.table[row]
-        bvalues = [bvalue]
-        directions = [None if vector is None else np.asarray(vector, dtype=float)]
-
-    if bvalue < 0 or any(abs(float(b) - bvalue) > BVALUE_TOLERANCE for b in bvalues):
+        value, vector = xml.table[row]
+        bvalues = [value]
+    bvalue = float(bvalues[0])  # type: ignore[arg-type]
+    if bvalue < 0 or any(
+        abs(float(b) - bvalue) > BVALUE_TOLERANCE
+        for b in bvalues  # type: ignore[arg-type]
+    ):
         raise ValueError(
             f"Diffusion volume {index} has invalid or conflicting b-values: "
-            f"{sorted({float(b) for b in bvalues})}"
+            f"{sorted({float(b) for b in bvalues})}"  # type: ignore[arg-type]
         )
+    return bvalue, vector
+
+
+def _volume_gradient(
+    frames: list[_Frame], index: int, total: int, xml: _XmlInfo
+) -> tuple[float, np.ndarray | None]:
+    """The (b-value, unit LPS direction or None) every slice of a volume agrees on."""
+    bvalue, vector = _volume_bvalue(frames, index, total, xml)
+    directions: list[np.ndarray | None]
+    if frames[0].bvalue() is not None:
+        directions = [frame.direction_lps() for frame in frames]
+    else:
+        directions = [None if vector is None else np.asarray(vector, dtype=float)]
     units = [
         _unit_rows(vector[np.newaxis])[0]
         for vector in directions
@@ -565,12 +582,10 @@ def _volume_gradient(
 # ---------------------------------------------------------------------------
 
 
-def _phase_encoding_direction(frame: _Frame) -> str | None:
-    """BIDS PhaseEncodingDirection along the axes of the NIfTI that is written.
+def phase_encoding(frame: _Frame) -> tuple[str | None, bool | None]:
+    """In-plane phase-encoding axis (``i`` rows, ``j`` columns) and Siemens polarity.
 
-    The adapter keeps MRD row order (NIfTI y runs along +phase_dir), so a positive
-    Siemens polarity is ``i``/``j``. dcm2niix flips rows and reports ``j-`` for the
-    same acquisition.
+    Each is None when the image does not carry it.
     """
     axis = (
         _text(frame.meta, "InPlanePhaseEncodingDirectionDICOM")
@@ -580,10 +595,59 @@ def _phase_encoding_direction(frame: _Frame) -> str | None:
     positive = _number(frame.meta, "PhaseEncodingDirectionPositive")
     if positive is None:
         positive = _minihead_number(frame.minihead, "PhaseEncodingDirectionPositive")
-    letter = {"COL": "j", "COLUMN": "j", "ROW": "i"}.get(axis)
-    if letter is None or positive not in (0.0, 1.0):
+    return (
+        {"COL": "j", "COLUMN": "j", "ROW": "i"}.get(axis),
+        positive == 1.0 if positive in (0.0, 1.0) else None,
+    )
+
+
+def _phase_encoding_direction(frame: _Frame) -> str | None:
+    """BIDS PhaseEncodingDirection along the axes of the NIfTI that is written.
+
+    The adapter keeps MRD row order (NIfTI y runs along +phase_dir), so a positive
+    Siemens polarity is ``i``/``j``. dcm2niix flips rows and reports ``j-`` for the
+    same acquisition.
+    """
+    letter, positive = phase_encoding(frame)
+    if letter is None or positive is None:
         return None
-    return letter if positive == 1.0 else f"{letter}-"
+    return letter if positive else f"{letter}-"
+
+
+def readout_time(frame: _Frame, steps: int) -> float | None:
+    """Total readout time in s, from the images' own value or their echo spacing."""
+
+    def number(name: str) -> float | None:
+        value = _number(frame.meta, name)
+        if value is None:
+            value = _minihead_number(frame.minihead, name)
+        return value if value is not None and value > 0 else None
+
+    readout = number("TotalReadoutTime")
+    if readout is not None or steps < 2:
+        return readout
+    spacing = number("EffectiveEchoSpacing")
+    bandwidth = number("BandwidthPerPixelPhaseEncode")
+    if spacing is None and bandwidth is not None:
+        spacing = 1.0 / (bandwidth * steps)
+    return None if spacing is None else spacing * (steps - 1)
+
+
+def first_b0(
+    images: list[Any], xml: _XmlInfo, *, engine: Any, mrd_mod: Any
+) -> list[Any]:
+    """The first volume with b <= B0_MAX of the one magnitude series in ``images``.
+
+    Without any b-value the scan is not a diffusion scan, and its first volume is used.
+    """
+    frames = _select_series([_Frame(image, engine, mrd_mod) for image in images])
+    volumes = split_volumes(frames, engine, mrd_mod)
+    if xml.table or any(frame.bvalue() is not None for frame in frames):
+        for index, members in enumerate(volumes):
+            if _volume_bvalue(members, index, len(volumes), xml)[0] <= B0_MAX:
+                return [frame.image for frame in members]
+        raise ValueError(f"None of the {len(volumes)} diffusion volumes has b=0")
+    return [frame.image for frame in volumes[0]]
 
 
 def build_sidecar(
