@@ -208,7 +208,7 @@ def recipe_text_fields(compiled: CompiledRecipe) -> dict[str, str]:
         "citation": citation
         if isinstance(citation, str) and citation.strip()
         else parse_readme_citation(readme),
-        "description": description
+        "description": drop_lead_in(description)
         if isinstance(description, str) and description.strip()
         else parse_readme_description(readme),
     }
@@ -234,7 +234,7 @@ CITATION_STOP = re.compile(
     re.IGNORECASE,
 )
 FENCE = re.compile(r"^(\\*`){3}")
-README_TITLE = re.compile(r"^##\s+.+##\s*$")
+README_TITLE = re.compile(r"^##\s+(.+##|[\w.+-]+/\S+)\s*$")
 DESCRIPTION_STOP = re.compile(
     r"^(#{2,6}\s|```|Example|---+$|More documentation|To setup|To run|License|"
     r"Licensing|Usage)",
@@ -287,8 +287,21 @@ def parse_readme_citation(readme_text: str) -> str | None:
     return text or None
 
 
+def drop_lead_in(description: str) -> str:
+    """Drop a closing sentence such as "Tools included:".
+
+    It introduces a list or code block that the description leaves out.
+    """
+    if not description.rstrip().endswith(":"):
+        return description
+    *body, last = re.split(r"\n\s*\n", description.strip())
+    sentences = re.split(r"(?<=[.!?])\s+", last)[:-1]
+    kept = "\n\n".join([*body, " ".join(sentences)]).strip()
+    return kept or description
+
+
 def parse_readme_description(readme_text: str) -> str | None:
-    """Extract the paragraph after the ``## name/version ##`` readme title."""
+    """Extract the text between the ``## name/version`` title and the first section."""
     lines = readme_text.splitlines()
     start = next(
         (i + 1 for i, line in enumerate(lines) if README_TITLE.match(line.strip())),
@@ -304,8 +317,8 @@ def parse_readme_description(readme_text: str) -> str | None:
             break
         description_lines.append(stripped)
 
-    text = re.sub(r"\s+", " ", "\n".join(description_lines)).strip()
-    return text or None
+    text = drop_lead_in("\n".join(description_lines))
+    return re.sub(r"\s+", " ", text).strip() or None
 
 
 def generate_apps_json(

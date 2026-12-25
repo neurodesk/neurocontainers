@@ -329,6 +329,40 @@ readme: |
     assert catalog_entry(tmp_path)["description"] == "Concise summary of the tool."
 
 
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ("Demo converts data\n\nTools included:", "Demo converts data"),
+        (
+            "Demo converts data. It is\nfast. Run it\nwith:",
+            "Demo converts data. It is fast.",
+        ),
+        (
+            "Demo has modes: a, b.\n\nIt needs no GPU.",
+            "Demo has modes: a, b. It needs no GPU.",
+        ),
+        ("Demo commands:", "Demo commands:"),
+    ],
+)
+@pytest.mark.parametrize("title", ["## demo/1.0.0 ##", "## demo/1.0.0"])
+def test_catalog_drops_the_lead_in_to_an_omitted_block(
+    tmp_path, title, body, expected
+) -> None:
+    readme = f"{title}\n\n{body}\n```\ndemo\n```\n"
+    write_catalog_source(tmp_path, f"readme: {json.dumps(readme)}\n")
+
+    assert catalog_entry(tmp_path)["description"] == expected
+
+
+def test_catalog_drops_the_lead_in_from_structured_descriptions(tmp_path) -> None:
+    description = "Demo converts data. Reasons for this tool:"
+    write_catalog_source(
+        tmp_path, f"structured_readme:\n  description: {json.dumps(description)}\n"
+    )
+
+    assert catalog_entry(tmp_path)["description"] == "Demo converts data."
+
+
 def test_catalog_renders_readme_templates(tmp_path) -> None:
     write_catalog_source(
         tmp_path,
