@@ -1,0 +1,235 @@
+{
+  "schema_version": 1,
+  "app": "pc-flow",
+  "operation": "analyze",
+  "config_id": "pcflow",
+  "software_name": "PCMRIFlow",
+  "install_dir": "/opt/pc-flow",
+  "input": {
+    "stream": "multi-role",
+    "role": "phase",
+    "required_roles": [
+      "phase",
+      "magnitude"
+    ],
+    "geometry": "same-grid",
+    "min_slices": 1,
+    "allow_explicit_3d": false,
+    "scans": [
+      {
+        "id": "cine",
+        "name": "Phase-contrast cine",
+        "equal_counts": [
+          "phase",
+          "magnitude"
+        ],
+        "roles": {
+          "magnitude": {
+            "select": {
+              "image_type": "magnitude"
+            },
+            "frames": "phase"
+          },
+          "phase": {
+            "select": {
+              "image_type": "phase"
+            },
+            "frames": "phase"
+          }
+        }
+      }
+    ]
+  },
+  "options": {
+    "vencCmS": {
+      "expose": {
+        "id": "venc",
+        "label": "VENC (cm/s)",
+        "type": "string",
+        "default": "auto",
+        "required": true,
+        "information": "Velocity encoding of the protocol in cm/s, for example 100. It must be entered; the run stops without it."
+      }
+    },
+    "phaseEncoding": {
+      "expose": {
+        "id": "phaseencoding",
+        "label": "Phase pixel range",
+        "type": "choice",
+        "default": "siemens_unsigned_4096",
+        "values": [
+          {
+            "id": "siemens_unsigned_4096",
+            "name": "0 to 4095, zero at 2048"
+          },
+          {
+            "id": "siemens_signed_4096",
+            "name": "-4096 to 4095"
+          },
+          {
+            "id": "siemens_signed_2048",
+            "name": "-2048 to 2047"
+          }
+        ],
+        "information": "How the scanner stores the phase images."
+      }
+    },
+    "backgroundOrder": {
+      "expose": {
+        "id": "background",
+        "label": "Background correction",
+        "type": "choice",
+        "default": "auto",
+        "values": [
+          {
+            "id": "auto",
+            "name": "Automatic"
+          },
+          {
+            "id": "none",
+            "name": "None"
+          },
+          {
+            "id": "constant",
+            "name": "Constant"
+          },
+          {
+            "id": "linear",
+            "name": "Linear"
+          },
+          {
+            "id": "quadratic",
+            "name": "Quadratic"
+          }
+        ],
+        "information": "Removes the phase offset measured in static tissue."
+      }
+    },
+    "unwrapAliasing": {
+      "expose": {
+        "id": "unwrap",
+        "label": "Correct aliasing",
+        "type": "choice",
+        "default": "off",
+        "values": [
+          {
+            "id": "off",
+            "name": "Off"
+          },
+          {
+            "id": "on",
+            "name": "On"
+          }
+        ],
+        "information": "Unwraps velocities beyond the VENC in space and time."
+      }
+    },
+    "rrIntervalMs": {
+      "expose": {
+        "id": "rrinterval",
+        "label": "RR interval",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 5000.0,
+        "unit": "ms",
+        "information": "Only used for the stroke volume. 0 leaves it out."
+      }
+    },
+    "vesselThresholdPct": {
+      "expose": {
+        "id": "vesselthreshold",
+        "label": "Vessel threshold (% of VENC)",
+        "type": "double",
+        "default": 15.0,
+        "minimum": 5.0,
+        "maximum": 80.0,
+        "information": "Lowest velocity over the cardiac cycle that counts as a vessel."
+      }
+    },
+    "minVesselAreaMm2": {
+      "expose": {
+        "id": "minarea",
+        "label": "Smallest vessel (mm2)",
+        "type": "double",
+        "default": 4.0,
+        "minimum": 0.5,
+        "maximum": 500.0,
+        "information": "Smaller vessels are ignored."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "mean_velocity",
+      "product": "OR_PC_MEANVEL",
+      "series_suffix": "_mean_velocity",
+      "delivery": "source-quantitative",
+      "unit": "cm/s",
+      "valid_range": [
+        -409.6,
+        409.4
+      ],
+      "window": [
+        0,
+        100
+      ]
+    },
+    {
+      "role": "peak_speed",
+      "product": "OR_PC_PEAKSPD",
+      "series_suffix": "_peak_speed",
+      "delivery": "source-quantitative",
+      "unit": "cm/s",
+      "valid_range": [
+        0,
+        409.5
+      ],
+      "window": [
+        50,
+        100
+      ]
+    },
+    {
+      "role": "background_offset",
+      "product": "OR_PC_BGOFFSET",
+      "series_suffix": "_background_offset",
+      "delivery": "source-quantitative",
+      "unit": "cm/s",
+      "valid_range": [
+        -40.96,
+        40.94
+      ],
+      "window": [
+        0,
+        5
+      ]
+    },
+    {
+      "role": "lumen_mask",
+      "product": "OR_PC_LUMEN",
+      "series_suffix": "_vessels",
+      "delivery": "source-label",
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 600,
+    "workspace_root": "/tmp/share/pc-flow",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; CHECK THE VESSEL OUTLINES AND THE VENC"
+  },
+  "label": {
+    "name": "pcflow",
+    "information": "Research-only blood and CSF flow from a 2D phase-contrast cine.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Vessels are found automatically and can be missed or merged. A wrong VENC gives wrong flow values.",
+    "special_operating_instructions": "Send one single-slice phase-contrast cine with magnitude and phase images, and enter its VENC.",
+    "additional_relevant_information": "Runs the Neurodesk webapps pc-flow command line on the CPU. Returns the original images, then velocity maps with a DICOM rescale to cm/s and the detected vessels. The flow of the vessels is in the image comments.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

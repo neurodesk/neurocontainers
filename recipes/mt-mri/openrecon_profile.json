@@ -1,0 +1,214 @@
+{
+  "schema_version": 1,
+  "app": "mt-mri",
+  "operation": "analyze",
+  "config_id": "mtmri",
+  "software_name": "MTMRI",
+  "install_dir": "/opt/mt-mri",
+  "input": {
+    "stream": "multi-role",
+    "role": "pdw",
+    "required_roles": {
+      "option": "mode",
+      "values": {
+        "mtsat": [
+          "mtw",
+          "pdw",
+          "t1w"
+        ],
+        "mtr": [
+          "mtw",
+          "pdw"
+        ]
+      }
+    },
+    "geometry": "same-grid",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "store": {
+      "hours": 24
+    },
+    "header_options": {
+      "mtFlipDeg": {
+        "role": "mtw",
+        "parameter": "flipAngle_deg"
+      },
+      "mtTrMs": {
+        "role": "mtw",
+        "parameter": "TR"
+      },
+      "pdFlipDeg": {
+        "role": "pdw",
+        "parameter": "flipAngle_deg"
+      },
+      "pdTrMs": {
+        "role": "pdw",
+        "parameter": "TR"
+      },
+      "t1FlipDeg": {
+        "role": "t1w",
+        "parameter": "flipAngle_deg"
+      },
+      "t1TrMs": {
+        "role": "t1w",
+        "parameter": "TR"
+      }
+    },
+    "scans": [
+      {
+        "id": "mtw",
+        "name": "MT-weighted (MT pulse on)",
+        "roles": {
+          "mtw": {}
+        }
+      },
+      {
+        "id": "pdw",
+        "name": "PD-weighted (MT pulse off)",
+        "roles": {
+          "pdw": {}
+        }
+      },
+      {
+        "id": "t1w",
+        "name": "T1-weighted (MT pulse off, larger flip angle)",
+        "roles": {
+          "t1w": {}
+        }
+      }
+    ]
+  },
+  "options": {
+    "mode": {
+      "expose": {
+        "id": "mode",
+        "label": "Maps",
+        "type": "choice",
+        "default": "mtsat",
+        "values": [
+          {
+            "id": "mtsat",
+            "name": "MTsat, T1, R1 and MTR from three scans"
+          },
+          {
+            "id": "mtr",
+            "name": "MTR from two scans"
+          }
+        ],
+        "information": "Choose the same setting in all scans of the study."
+      }
+    },
+    "angleApprox": {
+      "expose": {
+        "id": "angle",
+        "label": "Flip angle model",
+        "type": "choice",
+        "default": "tangent",
+        "values": [
+          {
+            "id": "tangent",
+            "name": "Tangent (Edwards 2026, hMRI)"
+          },
+          {
+            "id": "small_angle",
+            "name": "Small angle (Helms 2008, qMRLab)"
+          }
+        ],
+        "information": "Approximation used for R1 and MTsat."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "mtsat",
+      "product": "OR_MTSAT",
+      "series_suffix": "_MTsat",
+      "delivery": "source-quantitative",
+      "unit": "p.u.",
+      "valid_range": [
+        -10.24,
+        30.71
+      ],
+      "window": [
+        2.5,
+        5
+      ],
+      "optional": true
+    },
+    {
+      "role": "t1_s",
+      "product": "OR_MT_T1",
+      "series_suffix": "_T1",
+      "delivery": "source-quantitative",
+      "unit": "s",
+      "valid_range": [
+        0,
+        8.19
+      ],
+      "window": [
+        1.5,
+        3
+      ],
+      "optional": true
+    },
+    {
+      "role": "r1_s1",
+      "product": "OR_MT_R1",
+      "series_suffix": "_R1",
+      "delivery": "source-quantitative",
+      "unit": "1/s",
+      "valid_range": [
+        0,
+        8.19
+      ],
+      "window": [
+        0.75,
+        1.5
+      ],
+      "optional": true
+    },
+    {
+      "role": "mtr",
+      "product": "OR_MTR",
+      "series_suffix": "_MTR",
+      "delivery": "source-quantitative",
+      "unit": "%",
+      "valid_range": [
+        -102.4,
+        102.35
+      ],
+      "window": [
+        30,
+        60
+      ],
+      "optional": true
+    },
+    {
+      "role": "valid_mask",
+      "product": "OR_MT_VALID",
+      "series_suffix": "_MT_valid",
+      "delivery": "source-label",
+      "display_max": 1,
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 600,
+    "workspace_root": "/tmp/share/mt-mri",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; NO MOTION OR B1 CORRECTION BETWEEN SCANS"
+  },
+  "label": {
+    "name": "mtmri",
+    "information": "Research-only magnetization transfer maps (MTsat, T1, R1 and MTR) from spoiled gradient-echo scans.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Movement between the scans and an uneven transmit field change the values.",
+    "special_operating_instructions": "Run on the MT-weighted, PD-weighted and T1-weighted scans of one study with the same slices, and say in each scan which one it is.",
+    "additional_relevant_information": "Runs the Neurodesk webapps mt-mri command line on the CPU. Repetition times and flip angles come from the scan headers. The scan that completes the set returns its images and then the maps with a DICOM rescale.",
+    "min_required_memory": 6144,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

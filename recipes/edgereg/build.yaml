@@ -1,0 +1,161 @@
+name: edgereg
+version: "0.6.20261219"
+
+copyright:
+  - license: BSD-2-Clause
+    url: https://github.com/neurodesk/webapps/blob/edgereg-v{{ context.edgereg_version }}/packages/edgereg/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  edgereg_version: "0.6.20261219"
+  edgereg_descriptor_sha256: "e7bd4a4650e269dc8392d60cadad08fdb5f19109d29752235f0864f7568ee18b"
+
+auto_update:
+  container_version: edgereg
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: edgereg
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: edgereg-{version}-linux-x64.tar.gz
+    version_regex: 'edgereg-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: edgereg_archive
+      variables:
+        edgereg_version: version
+        edgereg_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.edgereg_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.edgereg_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/edgereg
+        - tar -xzf {{ get_file("edgereg_archive") }} -C /opt/edgereg --strip-components=1
+        - ln -s /opt/edgereg/edgereg /usr/local/bin/edgereg
+        - edgereg self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/edgereg/scanner.json'), expected_sha256='{{ context.edgereg_descriptor_sha256 }}', expected_app='edgereg', expected_operation='register')"
+
+    - run:
+        - install -m 0755 {{ get_file("edgereg.py") }} /opt/code/python-ismrmrd-server/edgereg.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/edgereg
+        - chmod 1777 /tmp/share /tmp/share/edgereg
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - edgereg
+
+domains:
+  - neuroimaging
+
+categories:
+  - image registration
+
+files:
+  - name: edgereg_archive
+    url: https://github.com/neurodesk/webapps/releases/download/edgereg-v{{ context.edgereg_version }}/edgereg-{{ context.edgereg_version }}-linux-x64.tar.gz
+    sha256: 653e9c6a1cc15d2f3dce2935d6fff5304174ada9ef19cf5f2faf0f7ef64237f5
+  - name: edgereg.py
+    filename: edgereg.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## edgereg/{{ context.version }} ##
+
+  Fast affine image registration with niimath's port of AFNI 3dAllineate.
+  Packaged from the Neurodesk web app's portable command-line release for standalone
+  NeuroDesk CLI use and inline Siemens OpenRecon execution via `macros/openrecon_webapp`.
+
+  Example (CLI):
+  ```bash
+  edgereg moving.nii.gz fixed.nii.gz output_dir
+  ```
+
+  See `recipes/edgereg/OpenReconREADME.md` for Siemens OpenRecon parameters and
+  output contracts.
+
+  Citation:
+
+  Cox RW. AFNI 3dAllineate: affine image registration [Computer software].
+  https://afni.nimh.nih.gov/pub/dist/doc/program_help/3dAllineate.html
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxyZWN0IHg9IjQiIHk9IjQiIHdpZHRoPSIxMSIgaGVpZ2h0PSIxMSIgcng9IjIiIGZpbGw9IiNhM2U2MzUiLz48cmVjdCB4PSI5IiB5PSI5IiB3aWR0aD0iMTEiIGhlaWdodD0iMTEiIHJ4PSIyIiBmaWxsPSIjMGVhNWU5IiBmaWxsLW9wYWNpdHk9Ii44Ii8+PC9zdmc+

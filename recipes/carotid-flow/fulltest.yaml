@@ -1,0 +1,93 @@
+# Carotid Flow container and OpenRecon webapp adapter tests
+#
+# Uses a real 3T neck phase-contrast cine (PCMCalculator test data, MIT licence). Its
+# velocities are sent as unsigned 12-bit phase images, as a Siemens scanner stores them.
+
+name: carotid-flow
+version: "0.5.20261225"
+default_timeout: 900
+
+test_data:
+  output_dir: test_output/carotid-flow
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/modulus.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/5e761108b54e15077da78ae7d1b11adf137e0c37/pc-flow/examples/neck_pc_modulus.nii.gz"
+    echo "f3f9b7c00cb57c758db9463abe087c62ae4d2441c598d2f62f33af4c72b69893  ${output_dir}/modulus.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/velocity.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/5e761108b54e15077da78ae7d1b11adf137e0c37/pc-flow/examples/neck_pc_velocity.nii.gz"
+    echo "d3ccb40d7d2ea6ed045f4f7616a5e1e7a529b9327dd1d170bc7ccdb2bb9cbff7  ${output_dir}/velocity.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      carotid-flow self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import carotidflow
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/carotid-flow/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='carotid-flow',
+          expected_operation='detect-pair',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'carotidflow'
+      assert callable(carotidflow.process)
+      print('carotid-flow OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "carotid-flow OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, neck cine
+    description: Send the magnitude and phase cine and compare the labels with a direct run.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/check0"
+      cat > "${output_dir}/plan0.json" <<'JSON'
+      {
+        "scans": [
+          {
+            "parameters": {
+              "venc": 100
+            },
+            "series": [
+              {
+                "nifti": "modulus.nii.gz",
+                "counter": "phase"
+              },
+              {
+                "nifti": "velocity.nii.gz",
+                "kind": "phase",
+                "counter": "phase",
+                "full_scale": 100
+              }
+            ]
+          }
+        ],
+        "inputs": {
+          "amplitude": {
+            "nifti": "modulus.nii.gz",
+            "counter": "phase"
+          },
+          "phase": {
+            "nifti": "velocity.nii.gz",
+            "kind": "phase",
+            "counter": "phase",
+            "full_scale": 100
+          }
+        }
+      }
+      JSON
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_scans_check.py \
+        "${output_dir}/plan0.json" --work "${output_dir}/check0"
+    expected_output_contains: "carotid-flow study replay matches the command line: 2"

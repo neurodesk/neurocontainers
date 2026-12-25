@@ -1,0 +1,157 @@
+# ASL Perfusion container and OpenRecon webapp adapter tests
+#
+# Uses the raw pCASL scan of subject 01 of OpenNeuro ds000240 (Siemens Prisma, CC0):
+# 10 M0 volumes, then 50 label/control pairs.
+
+name: asl-perfusion
+version: "0.1.20261213"
+default_timeout: 900
+
+test_data:
+  output_dir: test_output/asl-perfusion
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/asl.nii.gz" "https://s3.amazonaws.com/openneuro.org/ds000240/sub-01/perf/sub-01_asl.nii.gz?versionId=KLJsN.yyDu1b8bM4OnKLPkwDXDNLjRI2"
+    echo "ed1b1dd0394af2a5b041e8d6653ebd6c042146703e58c60e7bd720effb273904  ${output_dir}/asl.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      asl-perfusion self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import aslperfusion
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/asl-perfusion/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='asl-perfusion',
+          expected_operation='analyze',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'aslperfusion'
+      assert callable(aslperfusion.process)
+      print('asl-perfusion OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "asl-perfusion OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, M0 and pairs in separate scans
+    description: Send the M0 scan and then the 50 pairs, and compare the CBF map with a direct run on the averaged images.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/check0"
+      cat > "${output_dir}/plan0.json" <<'JSON'
+      {
+        "scans": [
+          {
+            "parameters": {
+              "scaninput": "m0"
+            },
+            "series": [
+              {
+                "nifti": "asl.nii.gz",
+                "frames": [0, 10]
+              }
+            ]
+          },
+          {
+            "parameters": {
+              "scaninput": "lc",
+              "delay": 1500,
+              "duration": 1600,
+              "efficiency": 0.72,
+              "floor": 1644
+            },
+            "series": [
+              {
+                "nifti": "asl.nii.gz",
+                "frames": [10, null]
+              }
+            ]
+          }
+        ],
+        "inputs": {
+          "m0": {
+            "nifti": "asl.nii.gz",
+            "frames": [0, 10],
+            "mean": true
+          },
+          "label": {
+            "nifti": "asl.nii.gz",
+            "frames": [10, null, 2],
+            "mean": true
+          },
+          "control": {
+            "nifti": "asl.nii.gz",
+            "frames": [11, null, 2],
+            "mean": true
+          }
+        },
+        "expect": {
+          "cbf": [40.1, 1]
+        }
+      }
+      JSON
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_scans_check.py \
+        "${output_dir}/plan0.json" --work "${output_dir}/check0"
+    expected_output_contains: "asl-perfusion study replay matches the command line: 2"
+
+  - name: OpenRecon round trip, M0 and pairs in one scan
+    description: Send one M0 volume followed by the 50 pairs as a single scan.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/check1"
+      cat > "${output_dir}/plan1.json" <<'JSON'
+      {
+        "scans": [
+          {
+            "parameters": {
+              "scaninput": "m0lc",
+              "delay": 1500,
+              "duration": 1600,
+              "efficiency": 0.72,
+              "floor": 1644
+            },
+            "series": [
+              {
+                "nifti": "asl.nii.gz",
+                "frames": [9, null]
+              }
+            ]
+          }
+        ],
+        "inputs": {
+          "m0": {
+            "nifti": "asl.nii.gz",
+            "frames": [9, 10]
+          },
+          "label": {
+            "nifti": "asl.nii.gz",
+            "frames": [10, null, 2],
+            "mean": true
+          },
+          "control": {
+            "nifti": "asl.nii.gz",
+            "frames": [11, null, 2],
+            "mean": true
+          }
+        },
+        "expect": {
+          "cbf": [40.1, 1]
+        }
+      }
+      JSON
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_scans_check.py \
+        "${output_dir}/plan1.json" --work "${output_dir}/check1"
+    expected_output_contains: "asl-perfusion study replay matches the command line: 2"

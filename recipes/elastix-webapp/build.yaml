@@ -1,0 +1,163 @@
+name: elastix-webapp
+version: "0.6.20261219"
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/elastix-v{{ context.elastix_version }}/packages/elastix/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  elastix_version: "0.6.20261219"
+  elastix_descriptor_sha256: "660910473d281031eec5e6ac914bd1bb808eea20040807acb93b6aa0ab758d7a"
+
+auto_update:
+  container_version: elastix
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: elastix
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: elastix-register-{version}-linux-x64.tar.gz
+    version_regex: 'elastix-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: elastix_archive
+      variables:
+        elastix_version: version
+        elastix_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.elastix_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.elastix_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/elastix
+        - tar -xzf {{ get_file("elastix_archive") }} -C /opt/elastix --strip-components=1
+        - ln -s /opt/elastix/elastix-register /usr/local/bin/elastix-register
+        - elastix-register self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/elastix/scanner.json'), expected_sha256='{{ context.elastix_descriptor_sha256 }}', expected_app='elastix', expected_operation='register')"
+
+    - run:
+        - install -m 0755 {{ get_file("elastix.py") }} /opt/code/python-ismrmrd-server/elastix.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/elastix
+        - chmod 1777 /tmp/share /tmp/share/elastix
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - elastix-register
+
+domains:
+  - neuroimaging
+
+categories:
+  - image registration
+
+files:
+  - name: elastix_archive
+    url: https://github.com/neurodesk/webapps/releases/download/elastix-v{{ context.elastix_version }}/elastix-register-{{ context.elastix_version }}-linux-x64.tar.gz
+    sha256: d88e71ba857304b81bd14bb10685ad2b86a828d6e92e6ca8cc004be0ef75497c
+  - name: elastix.py
+    filename: elastix.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## elastix-webapp/{{ context.version }} ##
+
+  Rigid, affine and B-spline image registration with elastix, compiled to WebAssembly.
+  For the native elastix tools, use the `elastix` container.
+  Packaged from the Neurodesk web app's portable command-line release for standalone
+  NeuroDesk CLI use and inline Siemens OpenRecon execution via `macros/openrecon_webapp`.
+
+  Example (CLI):
+  ```bash
+  elastix-register moving.nii.gz fixed.nii.gz output_dir --method rigid
+  ```
+
+  See `recipes/elastix-webapp/OpenReconREADME.md` for Siemens OpenRecon parameters and
+  output contracts.
+
+  Citation:
+
+  Klein S, Staring M, Murphy K, Viergever MA, Pluim JPW. elastix: a toolbox for
+  intensity-based medical image registration. IEEE Trans Med Imaging 29, 196-205 (2010).
+  https://doi.org/10.1109/TMI.2009.2035616
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxyZWN0IHg9IjQiIHk9IjQiIHdpZHRoPSIxMSIgaGVpZ2h0PSIxMSIgcng9IjIiIGZpbGw9IiNjMDg0ZmMiLz48cmVjdCB4PSI5IiB5PSI5IiB3aWR0aD0iMTEiIGhlaWdodD0iMTEiIHJ4PSIyIiBmaWxsPSIjMjJkM2VlIiBmaWxsLW9wYWNpdHk9Ii44Ii8+PC9zdmc+

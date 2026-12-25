@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "app": "edgereg",
+  "operation": "register",
+  "config_id": "edgereg",
+  "software_name": "EdgeReg",
+  "install_dir": "/opt/edgereg",
+  "input": {
+    "stream": "multi-role",
+    "role": "fixed",
+    "required_roles": [
+      "fixed",
+      "moving"
+    ],
+    "geometry": "independent",
+    "min_slices": 4,
+    "allow_explicit_3d": true,
+    "store": {
+      "hours": 24
+    },
+    "scans": [
+      {
+        "id": "fixed",
+        "name": "Reference (defines the slices)",
+        "roles": {
+          "fixed": {}
+        }
+      },
+      {
+        "id": "moving",
+        "name": "Scan to align",
+        "roles": {
+          "moving": {}
+        }
+      }
+    ]
+  },
+  "options": {
+    "robustFov": {
+      "expose": {
+        "id": "robustfov",
+        "label": "Crop the neck first",
+        "type": "boolean",
+        "default": false,
+        "information": "Crops the scan to align to the head before the registration. Only for head scans that include the neck."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "registered",
+      "product": "OR_EDGEREG",
+      "series_suffix": "_edgereg",
+      "delivery": "source-image",
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1200,
+    "workspace_root": "/tmp/share/edgereg",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; CHECK THE ALIGNMENT AGAINST THE REFERENCE"
+  },
+  "label": {
+    "name": "edgereg",
+    "information": "Research-only registration of one scan onto the slices of another scan with EdgeReg.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the alignment on both images. A deformable registration changes the shape of structures.",
+    "special_operating_instructions": "Run on two 3D or multi-slice scans of one study, and say in each scan whether it is the reference or the scan to align.",
+    "additional_relevant_information": "Runs the Neurodesk webapps edgereg command line on the CPU. The scan that completes the pair returns its own images and then the aligned images on the slices of the reference.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}
