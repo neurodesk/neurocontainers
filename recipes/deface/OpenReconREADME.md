@@ -1,0 +1,62 @@
+# Deface OpenRecon Adapter
+
+Inline Siemens OpenRecon container that removes the face from head MRI, powered by the
+Neurodesk webapps `deface` CLI and the shared `macros/openrecon_webapp` engine.
+
+**The original images still show the face.** They stay on the scanner, and this app returns
+them as well unless `sendoriginal` is off. Share only the series that ends in `_defaced`.
+The app changes the pixels only: names, dates and other patient data in the DICOM header are
+not removed. Look at every defaced series before you share it.
+
+| `method` | What is left | Eyes, nose and mouth removed |
+| --- | --- | --- |
+| `allineate` | Most of the head without face, front of the neck and ears | 87 %, 100 %, 100 % |
+| `mindgrab8` | The brain with a border of 8 mm | 88 %, 100 %, 100 % |
+| `mindgrab` | The brain only | eyes 100 %, only one head tested |
+
+The last column is the median over 14 T1w, T2w and PD-weighted heads of the IXI dataset. The
+part of the eye region that is left is mostly behind the eyes, next to the brain. The largest
+loss of brain was 0.1 ml. The neural network of the `mindgrab` methods takes 7 to 8 minutes
+on four CPU cores.
+
+The `robustfov` methods of the CLI and the web app crop slices of the neck. They would not
+fit the slices of the scan and are not available on the scanner.
+
+## Check Before Sending
+
+The command line also reports success when the template lands on the wrong part of the head,
+for example because the orientation in the header is wrong. The face is then left. So the
+adapter checks every result, which takes about a minute:
+
+- The registered template must explain the intensities of the scan, in the whole head and in
+  the block around the eyes.
+- At most 25 % of each eye and 10 % of the rest of the face may be left.
+
+If one of them fails, the scan returns its original images and an error that starts with
+`Not defaced`, and no `_defaced` series. With `sendoriginal` off it then returns no images.
+The check finds a template in the wrong place. It cannot find small remains of the face, so
+still look at every series. It may refuse a good result, for example from a thin block of
+slices or an image with strong wraparound. Then use another scan.
+
+The field of view must be longer than the head from front to back. Otherwise the face can fold
+onto the back of the brain, where no method can remove it, and the check may not notice.
+
+## Scanner Parameters
+
+`OpenReconLabel.json` is generated from `openrecon_profile.json` via:
+
+```bash
+python3 workflows/openrecon_webapp.py render-label recipes/deface/openrecon_profile.json --write
+```
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `config` | choice | `deface` | Selects the `deface` MRD server module |
+| `sendoriginal` | boolean | `true` | Returns the original images before running `deface` |
+| `method` | choice | `allineate` | How to remove the face, see above |
+
+## Output Contract
+
+1. **Original images** (when `sendoriginal=true`), **with the face**.
+2. **Defaced images** (`_defaced`) on the slices of the scan. All voxels that are left keep
+   their value.

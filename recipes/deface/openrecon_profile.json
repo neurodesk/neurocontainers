@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "app": "deface",
+  "operation": "deface",
+  "config_id": "deface",
+  "software_name": "Deface",
+  "install_dir": "/opt/deface",
+  "input": {
+    "stream": "single-magnitude-volume",
+    "role": "image",
+    "min_slices": 10,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "method": {
+      "expose": {
+        "id": "method",
+        "label": "Method",
+        "type": "choice",
+        "default": "allineate",
+        "values": [
+          {
+            "id": "allineate",
+            "name": "Remove the face (template)"
+          },
+          {
+            "id": "mindgrab8",
+            "name": "Keep brain and 8 mm around it"
+          },
+          {
+            "id": "mindgrab",
+            "name": "Keep only the brain"
+          }
+        ],
+        "information": "How to remove the face. The template method keeps most of the head. The others keep the brain, found by a neural network, and are slower."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "image",
+      "product": "OR_DEFACE",
+      "series_suffix": "_defaced",
+      "delivery": "source-image",
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1200,
+    "workspace_root": "/tmp/share/deface",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; CHECK THAT THE FACE IS GONE AND THE BRAIN IS COMPLETE"
+  },
+  "label": {
+    "name": "deface",
+    "information": "Research-only removal of the face from head MRI.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. The original images still show the face: share only the defaced series. Names and other patient data in the DICOM header are not removed. Check every result.",
+    "special_operating_instructions": "Run on one 3D head scan, such as T1w, T2w or PD, that covers the whole head from front to back, without wraparound. Before sharing, make sure that only the series ending in _defaced is exported.",
+    "additional_relevant_information": "Runs the Neurodesk webapps deface command line on the CPU. Returns the original images, unless sendoriginal is off, and then the defaced images on the same slices.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}
