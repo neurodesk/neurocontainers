@@ -200,14 +200,25 @@ def classify_descriptor_for_openrecon(
         )
     else:
         cond_reasons: list[str] = []
-        if caps != ["input.3d-nifti"]:
-            cond_reasons.append(f"extra capabilities: {', '.join(caps)}")
+        is_dwi = webapp_rt.dwi.CAPABILITY in caps
+        supported_caps = (
+            {
+                webapp_rt.dwi.CAPABILITY,
+                "input.bval",
+                "input.bvec",
+                "input.json-sidecar",
+            }
+            if is_dwi
+            else {"input.3d-nifti"}
+        )
+        extra_caps = [cap for cap in caps if cap not in supported_caps]
+        if extra_caps:
+            cond_reasons.append(f"extra capabilities: {', '.join(extra_caps)}")
+        encodings = {"intensity-image", "label-map", "quantitative-map"}
+        if is_dwi:
+            encodings.add(webapp_rt.dwi.ENCODING)
         for out in required_outputs:
-            if out["encoding"] not in (
-                "intensity-image",
-                "label-map",
-                "quantitative-map",
-            ):
+            if out["encoding"] not in encodings:
                 cond_reasons.append(
                     f"output {out['role']!r} uses encoding {out['encoding']!r}"
                 )
@@ -223,7 +234,8 @@ def classify_descriptor_for_openrecon(
             tier = "tier_a"
             eligible_for_onboarding = True
             reasons.append(
-                "single required 3D NIfTI input with exact-input source-slice outputs"
+                f"single required {'4D diffusion' if is_dwi else '3D NIfTI'} input "
+                "with exact-input source-slice outputs"
             )
 
     if app_id in onboarded:
