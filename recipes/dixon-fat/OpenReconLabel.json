@@ -1,0 +1,220 @@
+{
+  "general": {
+    "name": {
+      "en": "dixonfat"
+    },
+    "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+    "vendor": "neurodesk",
+    "information": {
+      "en": "Research-only signal fat fraction, water, fat, R2* and field maps from multi-echo gradient-echo images."
+    },
+    "id": "dixonfat",
+    "regulatory_information": {
+      "device_trade_name": "dixonfat",
+      "production_identifier": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "manufacturer_address": "Erlangen, Germany",
+      "made_in": "DE",
+      "manufacture_date": "2026/12/25",
+      "material_number": "dixonfat_VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "gtin": "00860000171212",
+      "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "safety_advices": "Research use only. Check the maps against the original images before use.",
+      "special_operating_instructions": "Send one multi-echo gradient-echo scan with at least 4 echoes, with magnitude and phase images.",
+      "additional_relevant_information": "Runs the Neurodesk webapps dixon-fat command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units."
+    }
+  },
+  "reconstruction": {
+    "transfer_protocol": {
+      "protocol": "ISMRMRD",
+      "version": "1.4.1"
+    },
+    "port": 9002,
+    "emitter": "image",
+    "injector": "image",
+    "can_process_adjustment_data": false,
+    "can_use_gpu": false,
+    "min_count_required_gpus": 0,
+    "min_required_gpu_memory": 0,
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "content_qualification_type": "RESEARCH"
+  },
+  "parameters": [
+    {
+      "id": "config",
+      "label": {
+        "en": "config"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "dixonfat",
+          "name": {
+            "en": "dixonfat"
+          }
+        }
+      ],
+      "default": "dixonfat",
+      "information": {
+        "en": "Select the DixonFat MRD server configuration."
+      }
+    },
+    {
+      "id": "sendoriginal",
+      "label": {
+        "en": "Keep original images"
+      },
+      "type": "boolean",
+      "default": true,
+      "information": {
+        "en": "Return a restamped copy of the input series before derived outputs."
+      }
+    },
+    {
+      "id": "mode",
+      "label": {
+        "en": "Images"
+      },
+      "type": "choice",
+      "default": "multi-echo-complex",
+      "information": {
+        "en": "Magnitude and phase resolve fat-dominant voxels better than magnitude alone."
+      },
+      "values": [
+        {
+          "id": "multi-echo-complex",
+          "name": {
+            "en": "Magnitude and phase"
+          }
+        },
+        {
+          "id": "multi-echo-mag",
+          "name": {
+            "en": "Magnitude only"
+          }
+        }
+      ]
+    },
+    {
+      "id": "echotimes",
+      "label": {
+        "en": "Echo times (ms)"
+      },
+      "type": "string",
+      "default": "auto",
+      "information": {
+        "en": "Comma-separated, one per echo in acquisition order. 'auto' reads it from the images or the protocol."
+      }
+    },
+    {
+      "id": "frequency",
+      "label": {
+        "en": "Imaging frequency (MHz)"
+      },
+      "type": "double",
+      "default": 0.0,
+      "information": {
+        "en": "0 reads it from the protocol."
+      },
+      "minimum": 0.0,
+      "maximum": 600.0,
+      "unit": {
+        "en": "MHz"
+      }
+    },
+    {
+      "id": "phasesign",
+      "label": {
+        "en": "Phase sign"
+      },
+      "type": "choice",
+      "default": "auto",
+      "information": {
+        "en": "Set it if automatic detection swaps water and fat."
+      },
+      "values": [
+        {
+          "id": "auto",
+          "name": {
+            "en": "Automatic"
+          }
+        },
+        {
+          "id": "+1",
+          "name": {
+            "en": "Positive"
+          }
+        },
+        {
+          "id": "-1",
+          "name": {
+            "en": "Negative"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fatdominance",
+      "label": {
+        "en": "Fat range, magnitude only"
+      },
+      "type": "choice",
+      "default": "water-dominant",
+      "information": {
+        "en": "Magnitude images alone cannot tell a fat-dominant from a water-dominant voxel reliably."
+      },
+      "values": [
+        {
+          "id": "water-dominant",
+          "name": {
+            "en": "Water dominant"
+          }
+        },
+        {
+          "id": "full-range",
+          "name": {
+            "en": "Full range"
+          }
+        },
+        {
+          "id": "fat-dominant",
+          "name": {
+            "en": "Fat dominant"
+          }
+        }
+      ]
+    },
+    {
+      "id": "maxoffset",
+      "label": {
+        "en": "Largest off-resonance (Hz)"
+      },
+      "type": "double",
+      "default": 300.0,
+      "information": {
+        "en": "Search limit for magnitude and phase fits."
+      },
+      "minimum": 50.0,
+      "maximum": 2000.0,
+      "unit": {
+        "en": "Hz"
+      }
+    },
+    {
+      "id": "mask",
+      "label": {
+        "en": "Foreground threshold (%)"
+      },
+      "type": "double",
+      "default": 5.0,
+      "information": {
+        "en": "Voxels below this percentage of the 99th signal percentile are set to 0."
+      },
+      "minimum": 0.0,
+      "maximum": 95.0,
+      "unit": {
+        "en": "%"
+      }
+    }
+  ]
+}

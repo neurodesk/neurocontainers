@@ -1,0 +1,163 @@
+name: r2star-iron
+version: "0.2.20261225"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/r2star-iron-v{{ context.r2star_iron_version }}/packages/r2star-iron/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  r2star_iron_version: "0.2.20261225"
+  r2star_iron_descriptor_sha256: "9acad3a63cf9f17bd5ac02f1b64ac905ee808fcebed28ed8f5340330a6d72407"
+
+auto_update:
+  container_version: r2star-iron
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: r2star-iron
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: r2star-iron-{version}-linux-x64.tar.gz
+    version_regex: 'r2star-iron-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: r2star_iron_archive
+      variables:
+        r2star_iron_version: version
+        r2star_iron_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.r2star_iron_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.r2star_iron_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/r2star-iron
+        - tar -xzf {{ get_file("r2star_iron_archive") }} -C /opt/r2star-iron --strip-components=1
+        - ln -s /opt/r2star-iron/r2star-iron /usr/local/bin/r2star-iron
+        - r2star-iron self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/r2star-iron/scanner.json'), expected_sha256='{{ context.r2star_iron_descriptor_sha256 }}', expected_app='r2star-iron', expected_operation='analyze')"
+
+    - run:
+        - install -m 0755 {{ get_file("r2stariron.py") }} /opt/code/python-ismrmrd-server/r2stariron.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/r2star-iron
+        - chmod 1777 /tmp/share /tmp/share/r2star-iron
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - r2star-iron
+
+domains:
+  - neuroimaging
+
+categories:
+  - quantitative imaging
+  - body
+
+files:
+  - name: r2star_iron_archive
+    url: https://github.com/neurodesk/webapps/releases/download/r2star-iron-v{{ context.r2star_iron_version }}/r2star-iron-{{ context.r2star_iron_version }}-linux-x64.tar.gz
+    sha256: 99ba932b9b4835082b8c517e1af70599b51cdddaeacae694855e8b857416ba54
+  - name: r2stariron.py
+    filename: r2stariron.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## r2star-iron/{{ context.version }} ##
+
+  Computes R2* and T2* maps, and optionally liver iron concentration, from
+  multi-echo gradient-echo images. This is the command line of the Neurodesk
+  web app, which also runs as a Siemens OpenRecon reconstruction. For research
+  use only.
+
+  List the options and their defaults:
+  ```bash
+  r2star-iron --help
+  ```
+
+  The OpenRecon parameters and output series are described in
+  recipes/r2star-iron/OpenReconREADME.md.
+
+  Citation:
+  ```{% raw %}
+  @article{Hernando_2023, title={Multicenter Reproducibility of Liver Iron Quantification with 1.5-T                     and 3.0-T MRI}, volume={306}, ISSN={1527-1315}, url={http://dx.doi.org/10.1148/radiol.213256}, DOI={10.1148/radiol.213256}, number={2}, journal={Radiology}, publisher={Radiological Society of North America (RSNA)}, author={Hernando, Diego and Zhao, Ruiyang and Yuan, Qing and Aliyari Ghasabeh, Mounes and Ruschke, Stefan and Miao, Xinran and Karampinos, Dimitrios C. and Mao, Lu and Harris, David T. and Mattison, Ryan J. and Jeng, Michael R. and Pedrosa, Ivan and Kamel, Ihab R. and Vasanawala, Shreyas and Yokoo, Takeshi and Reeder, Scott B.}, year={2023}, month=Feb }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJnIiB4MT0iMCIgeTE9IjEiIHgyPSIxIiB5Mj0iMCI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjOWEzNDEyIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjZmRiYTc0Ii8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwZjE3MmEiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjMyIiByPSIyNiIgZmlsbD0idXJsKCNnKSIvPjx0ZXh0IHg9IjMyIiB5PSIzOSIgZm9udC1mYW1pbHk9IkFyaWFsLHNhbnMtc2VyaWYiIGZvbnQtd2VpZ2h0PSI3MDAiIGZvbnQtc2l6ZT0iMjAiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPlIyKjwvdGV4dD48L3N2Zz4=

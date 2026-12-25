@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "app": "cartilage-t1rho",
+  "operation": "analyze",
+  "config_id": "cartilaget1rho",
+  "software_name": "CartilageT1rho",
+  "install_dir": "/opt/cartilage-t1rho",
+  "input": {
+    "role": "image",
+    "stream": "multi-frame",
+    "min_slices": 1,
+    "allow_explicit_3d": true,
+    "frames": {
+      "min": 3,
+      "axes": [
+        "contrast",
+        "set",
+        "repetition",
+        "phase",
+        "series"
+      ],
+      "order_by": "counter"
+    }
+  },
+  "options": {
+    "contrast": {
+      "fixed": "t1rho"
+    },
+    "timesMs": {
+      "derive": "spin_lock_times_ms",
+      "expose": {
+        "id": "spinlocktimes",
+        "label": "Spin-lock times (ms)",
+        "type": "string",
+        "default": "auto",
+        "information": "Comma-separated, one per image set in acquisition order. The protocol header does not hold them, so enter them unless the sequence writes SpinLockTime metadata."
+      }
+    },
+    "model": {
+      "expose": {
+        "id": "model",
+        "label": "Decay model",
+        "type": "choice",
+        "default": "mono_nls",
+        "values": [
+          {
+            "id": "mono_nls",
+            "name": "Mono-exponential"
+          },
+          {
+            "id": "mono_offset_nls",
+            "name": "Mono-exponential plus offset"
+          },
+          {
+            "id": "mono_loglinear",
+            "name": "Log-linear"
+          }
+        ],
+        "information": "The offset model adds a constant baseline."
+      }
+    },
+    "r2Threshold": {
+      "expose": {
+        "id": "minr2",
+        "label": "Minimum fit R2",
+        "type": "choice",
+        "default": 0.7,
+        "values": [
+          {
+            "id": "0",
+            "name": "0 (keep all)"
+          },
+          {
+            "id": "0.5",
+            "name": "0.5"
+          },
+          {
+            "id": "0.7",
+            "name": "0.7"
+          },
+          {
+            "id": "0.8",
+            "name": "0.8"
+          },
+          {
+            "id": "0.9",
+            "name": "0.9"
+          }
+        ],
+        "information": "Voxels with a poorer fit are set to 0."
+      }
+    },
+    "maxTimeMs": {
+      "expose": {
+        "id": "maxtime",
+        "label": "Longest T1rho (ms)",
+        "type": "double",
+        "default": 250.0,
+        "minimum": 10.0,
+        "maximum": 2000.0,
+        "unit": "ms",
+        "information": "Voxels that reach this limit are set to 0."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "relaxation_time_ms",
+      "product": "OR_T1RHO",
+      "series_suffix": "_T1rho",
+      "delivery": "source-quantitative",
+      "unit": "ms",
+      "valid_range": [
+        0,
+        409.5
+      ],
+      "window": [
+        60,
+        120
+      ]
+    },
+    {
+      "role": "r2_map",
+      "product": "OR_T1RHO_FITR2",
+      "series_suffix": "_T1rho_fitR2",
+      "delivery": "source-quantitative",
+      "unit": "1",
+      "valid_range": [
+        0,
+        1.02375
+      ],
+      "window": [
+        0.5,
+        1.0
+      ]
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 900,
+    "workspace_root": "/tmp/share/cartilage-t1rho",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; ENTER THE SPIN-LOCK TIMES IN ACQUISITION ORDER"
+  },
+  "label": {
+    "name": "cartilaget1rho",
+    "information": "Research-only T1rho maps of articular cartilage from spin-lock prepared images.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the maps against the original images before use.",
+    "special_operating_instructions": "Send one series with an image set per spin-lock time.",
+    "additional_relevant_information": "Runs the Neurodesk webapps cartilage-t1rho command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

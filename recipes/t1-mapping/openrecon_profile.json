@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "app": "t1-mapping",
+  "operation": "analyze",
+  "config_id": "t1mapping",
+  "software_name": "T1Mapping",
+  "install_dir": "/opt/t1-mapping",
+  "input": {
+    "role": "image",
+    "stream": "multi-frame",
+    "min_slices": 1,
+    "allow_explicit_3d": true,
+    "frames": {
+      "min": 2,
+      "axes": [
+        "contrast",
+        "set",
+        "repetition",
+        "phase",
+        "series"
+      ],
+      "order_by": {
+        "option": "mode",
+        "cases": {
+          "molli": "inversion_time",
+          "ir": "inversion_time",
+          "vfa": "flip_angle"
+        }
+      }
+    }
+  },
+  "options": {
+    "mode": {
+      "expose": {
+        "id": "mode",
+        "label": "Acquisition",
+        "type": "choice",
+        "default": "molli",
+        "values": [
+          {
+            "id": "molli",
+            "name": "MOLLI Look-Locker"
+          },
+          {
+            "id": "ir",
+            "name": "Inversion recovery"
+          },
+          {
+            "id": "vfa",
+            "name": "Variable flip angle SPGR"
+          }
+        ],
+        "information": "Signal model of the acquired series."
+      }
+    },
+    "inversionTimesMs": {
+      "derive": "inversion_times_ms",
+      "when": {
+        "mode": [
+          "molli",
+          "ir"
+        ]
+      },
+      "expose": {
+        "id": "inversiontimes",
+        "label": "Inversion times (ms)",
+        "type": "string",
+        "default": "auto",
+        "information": "Comma-separated, one per image set in acquisition order. 'auto' reads it from the images or the protocol."
+      }
+    },
+    "flipAnglesDeg": {
+      "derive": "flip_angles_deg",
+      "when": {
+        "mode": [
+          "vfa"
+        ]
+      },
+      "expose": {
+        "id": "flipangles",
+        "label": "Flip angles (deg)",
+        "type": "string",
+        "default": "auto",
+        "information": "Comma-separated, one per image set in acquisition order. 'auto' reads it from the images or the protocol."
+      }
+    },
+    "trMs": {
+      "derive": "repetition_time_ms",
+      "when": {
+        "mode": [
+          "vfa"
+        ]
+      },
+      "expose": {
+        "id": "trms",
+        "label": "SPGR repetition time (ms)",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 5000.0,
+        "unit": "ms",
+        "information": "Excitation repetition time for variable flip angle fits. 0 reads it from the protocol."
+      }
+    },
+    "maskThresholdPct": {
+      "expose": {
+        "id": "mask",
+        "label": "Foreground threshold (%)",
+        "type": "double",
+        "default": 10.0,
+        "minimum": 0.0,
+        "maximum": 95.0,
+        "unit": "%",
+        "information": "Voxels below this percentage of the 99th signal percentile are set to 0."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "t1_ms",
+      "product": "OR_T1",
+      "series_suffix": "_T1",
+      "delivery": "source-quantitative",
+      "unit": "ms",
+      "valid_range": [
+        0,
+        4095
+      ],
+      "window": [
+        1300,
+        2600
+      ]
+    },
+    {
+      "role": "fit_r2",
+      "product": "OR_T1_FITR2",
+      "series_suffix": "_T1_fitR2",
+      "delivery": "source-quantitative",
+      "unit": "1",
+      "valid_range": [
+        0,
+        1.02375
+      ],
+      "window": [
+        0.5,
+        1.0
+      ]
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 900,
+    "workspace_root": "/tmp/share/t1-mapping",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; VARIABLE FLIP ANGLE T1 IS NOT CORRECTED FOR B1"
+  },
+  "label": {
+    "name": "t1mapping",
+    "information": "Research-only T1 maps from MOLLI, inversion-recovery or variable flip angle (SPGR) images.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the maps against the original images before use.",
+    "special_operating_instructions": "Send one series with an image set per inversion time or flip angle.",
+    "additional_relevant_information": "Runs the Neurodesk webapps t1-mapping command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

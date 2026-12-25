@@ -1,0 +1,120 @@
+name: b1-b0-mapping
+version: "0.2.20261225"
+default_timeout: 1200
+
+test_data:
+  output_dir: test_output/b1-b0-mapping
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/b0_narps_sub001_magnitude1.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/44f508b8efa6b934bd602f5a8a559f895cd578b6/b1-b0-mapping/examples/b0_narps_sub001_magnitude1.nii.gz
+    echo "fe998b074c9f4c9f9bd79417e9baad7b556080b78092304a1c8c53ca81b23561  ${output_dir}/b0_narps_sub001_magnitude1.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/b0_narps_sub001_phasediff.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/44f508b8efa6b934bd602f5a8a559f895cd578b6/b1-b0-mapping/examples/b0_narps_sub001_phasediff.nii.gz
+    echo "bf54aa76a48d59515afc444ad7bf31c8a12381aa16ea3e4a70890efe5b0db01f  ${output_dir}/b0_narps_sub001_phasediff.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/afi_human_brain_tr1.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/44f508b8efa6b934bd602f5a8a559f895cd578b6/b1-b0-mapping/examples/afi_human_brain_tr1.nii.gz
+    echo "90b3e7bcb5b70f7fcbdf022628b5c079175ff359ee3d3a54131d454ef780c72a  ${output_dir}/afi_human_brain_tr1.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/afi_human_brain_tr2.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/44f508b8efa6b934bd602f5a8a559f895cd578b6/b1-b0-mapping/examples/afi_human_brain_tr2.nii.gz
+    echo "70e9e7df1869b749886f4b2e96f65d36ca8091ce87a62852106224469108aac8  ${output_dir}/afi_human_brain_tr2.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/dam_human_brain_60deg.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/44f508b8efa6b934bd602f5a8a559f895cd578b6/b1-b0-mapping/examples/dam_human_brain_60deg.nii.gz
+    echo "9c555f398c776c3f6c46b0b24b93cc3505e985c171aca0a11e3cadc90073fbdb  ${output_dir}/dam_human_brain_60deg.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/dam_human_brain_120deg.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/44f508b8efa6b934bd602f5a8a559f895cd578b6/b1-b0-mapping/examples/dam_human_brain_120deg.nii.gz
+    echo "1ce740051acc17fe9e7bfb6755450fc400b36429bd849567a41525cb93ab6680  ${output_dir}/dam_human_brain_120deg.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      b1-b0-mapping self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import b1b0mapping
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/b1-b0-mapping/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='b1-b0-mapping',
+          expected_operation='analyze',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'b1b0mapping'
+      assert callable(b1b0mapping.process)
+      print('b1-b0-mapping OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "b1-b0-mapping OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, dual-echo B0 field map
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check0"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/b0_narps_sub001_magnitude1.nii.gz" \
+        --work "${output_dir}/check0" \
+        --phase ${output_dir}/b0_narps_sub001_phasediff.nii.gz \
+        --echo-times 4.92,7.38 \
+        --field 2.89 \
+        --input primary=phase \
+        --input magnitude=magnitude:0 \
+        --cli deltaTeMs=2.46 \
+        --cli fieldStrengthT=2.89 \
+        --expect b0_hz=1:1
+    expected_output_contains: "b1-b0-mapping replay matches the command line: 2 maps"
+
+  - name: OpenRecon round trip, actual flip angle B1
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check1"
+      python3 -c "
+      import sys
+      import nibabel as nib
+      import numpy as np
+      pair = [nib.load(path) for path in sys.argv[1:3]]
+      np.testing.assert_allclose(pair[0].affine, pair[1].affine, atol=1e-3)
+      nib.save(nib.concat_images(pair, check_affines=False), sys.argv[3])
+      " "${output_dir}/afi_human_brain_tr1.nii.gz" "${output_dir}/afi_human_brain_tr2.nii.gz" "${output_dir}/afi_pair.nii.gz"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/afi_pair.nii.gz" \
+        --work "${output_dir}/check1" \
+        --tr 20,100 \
+        --flip-angles 60 \
+        --input primary=magnitude:0 \
+        --input secondary=magnitude:1 \
+        --scanner mode=b1_afi \
+        --cli nominalFlipDeg=60 \
+        --cli tr1Ms=20 \
+        --cli tr2Ms=100 \
+        --expect b1_relative=0.886:0.005
+    expected_output_contains: "b1-b0-mapping replay matches the command line: 1 maps"
+
+  - name: OpenRecon round trip, double angle B1
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check2"
+      python3 -c "
+      import sys
+      import nibabel as nib
+      import numpy as np
+      pair = [nib.load(path) for path in sys.argv[1:3]]
+      np.testing.assert_allclose(pair[0].affine, pair[1].affine, atol=1e-3)
+      nib.save(nib.concat_images(pair, check_affines=False), sys.argv[3])
+      " "${output_dir}/dam_human_brain_60deg.nii.gz" "${output_dir}/dam_human_brain_120deg.nii.gz" "${output_dir}/dam_pair.nii.gz"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/dam_pair.nii.gz" \
+        --work "${output_dir}/check2" \
+        --frames set \
+        --flip-angles 60,120 \
+        --input primary=magnitude:0 \
+        --input secondary=magnitude:1 \
+        --scanner mode=b1_dam \
+        --scanner flipangle=60 \
+        --cli nominalFlipDeg=60 \
+        --expect b1_relative=0.86:0.005
+    expected_output_contains: "b1-b0-mapping replay matches the command line: 1 maps"

@@ -1,0 +1,271 @@
+{
+  "schema_version": 1,
+  "app": "dixon-fat",
+  "operation": "analyze",
+  "config_id": "dixonfat",
+  "software_name": "DixonFat",
+  "install_dir": "/opt/dixon-fat",
+  "input": {
+    "role": "image",
+    "stream": "multi-role",
+    "geometry": "same-grid",
+    "min_slices": 1,
+    "allow_explicit_3d": true,
+    "required_roles": {
+      "option": "mode",
+      "values": {
+        "multi-echo-complex": [
+          "image",
+          "phase"
+        ],
+        "multi-echo-mag": [
+          "image"
+        ]
+      }
+    },
+    "scan_option": {
+      "option": "mode",
+      "values": {
+        "multi-echo-complex": "complex",
+        "multi-echo-mag": "magnitude"
+      }
+    },
+    "scans": [
+      {
+        "id": "complex",
+        "name": "Magnitude and phase echoes",
+        "equal_counts": [
+          "image",
+          "phase"
+        ],
+        "roles": {
+          "image": {
+            "select": {
+              "image_type": "magnitude"
+            },
+            "frames": "contrast"
+          },
+          "phase": {
+            "select": {
+              "image_type": "phase"
+            },
+            "frames": "contrast"
+          }
+        }
+      },
+      {
+        "id": "magnitude",
+        "name": "Magnitude echoes",
+        "roles": {
+          "image": {
+            "select": {
+              "image_type": "magnitude"
+            },
+            "frames": "contrast"
+          }
+        }
+      }
+    ]
+  },
+  "options": {
+    "mode": {
+      "expose": {
+        "id": "mode",
+        "label": "Images",
+        "type": "choice",
+        "default": "multi-echo-complex",
+        "values": [
+          {
+            "id": "multi-echo-complex",
+            "name": "Magnitude and phase"
+          },
+          {
+            "id": "multi-echo-mag",
+            "name": "Magnitude only"
+          }
+        ],
+        "information": "Magnitude and phase resolve fat-dominant voxels better than magnitude alone."
+      }
+    },
+    "echoTimesMs": {
+      "derive": "echo_times_ms",
+      "expose": {
+        "id": "echotimes",
+        "label": "Echo times (ms)",
+        "type": "string",
+        "default": "auto",
+        "information": "Comma-separated, one per echo in acquisition order. 'auto' reads it from the images or the protocol."
+      }
+    },
+    "imagingFrequencyMHz": {
+      "derive": "imaging_frequency_mhz",
+      "expose": {
+        "id": "frequency",
+        "label": "Imaging frequency (MHz)",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 600.0,
+        "unit": "MHz",
+        "information": "0 reads it from the protocol."
+      }
+    },
+    "phaseSign": {
+      "expose": {
+        "id": "phasesign",
+        "label": "Phase sign",
+        "type": "choice",
+        "default": "auto",
+        "values": [
+          {
+            "id": "auto",
+            "name": "Automatic"
+          },
+          {
+            "id": "+1",
+            "name": "Positive"
+          },
+          {
+            "id": "-1",
+            "name": "Negative"
+          }
+        ],
+        "information": "Set it if automatic detection swaps water and fat."
+      }
+    },
+    "fatDominance": {
+      "expose": {
+        "id": "fatdominance",
+        "label": "Fat range, magnitude only",
+        "type": "choice",
+        "default": "water-dominant",
+        "values": [
+          {
+            "id": "water-dominant",
+            "name": "Water dominant"
+          },
+          {
+            "id": "full-range",
+            "name": "Full range"
+          },
+          {
+            "id": "fat-dominant",
+            "name": "Fat dominant"
+          }
+        ],
+        "information": "Magnitude images alone cannot tell a fat-dominant from a water-dominant voxel reliably."
+      }
+    },
+    "maxOffResonanceHz": {
+      "expose": {
+        "id": "maxoffset",
+        "label": "Largest off-resonance (Hz)",
+        "type": "double",
+        "default": 300.0,
+        "minimum": 50.0,
+        "maximum": 2000.0,
+        "unit": "Hz",
+        "information": "Search limit for magnitude and phase fits."
+      }
+    },
+    "maskThresholdPct": {
+      "expose": {
+        "id": "mask",
+        "label": "Foreground threshold (%)",
+        "type": "double",
+        "default": 5.0,
+        "minimum": 0.0,
+        "maximum": 95.0,
+        "unit": "%",
+        "information": "Voxels below this percentage of the 99th signal percentile are set to 0."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "fat_fraction",
+      "product": "OR_FATFRAC",
+      "series_suffix": "_FatFraction",
+      "delivery": "source-quantitative",
+      "unit": "%",
+      "valid_range": [
+        -127.9375,
+        127.9375
+      ],
+      "window": [
+        50,
+        100
+      ],
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "water",
+      "product": "OR_WATER",
+      "series_suffix": "_Water",
+      "delivery": "source-quantitative",
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "fat",
+      "product": "OR_FAT",
+      "series_suffix": "_Fat",
+      "delivery": "source-quantitative",
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "r2star",
+      "product": "OR_DIXON_R2STAR",
+      "series_suffix": "_Dixon_R2star",
+      "delivery": "source-quantitative",
+      "unit": "s-1",
+      "valid_range": [
+        0,
+        2047.5
+      ],
+      "window": [
+        100,
+        200
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "off_resonance_hz",
+      "product": "OR_DIXON_B0",
+      "series_suffix": "_Dixon_B0",
+      "delivery": "source-quantitative",
+      "unit": "Hz",
+      "valid_range": [
+        -1023.5,
+        1023.5
+      ],
+      "window": [
+        0,
+        400
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/dixon-fat",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; SIGNAL FAT FRACTION IS NOT CORRECTED FOR T1"
+  },
+  "label": {
+    "name": "dixonfat",
+    "information": "Research-only signal fat fraction, water, fat, R2* and field maps from multi-echo gradient-echo images.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the maps against the original images before use.",
+    "special_operating_instructions": "Send one multi-echo gradient-echo scan with at least 4 echoes, with magnitude and phase images.",
+    "additional_relevant_information": "Runs the Neurodesk webapps dixon-fat command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

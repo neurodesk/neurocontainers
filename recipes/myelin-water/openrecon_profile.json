@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "app": "myelin-water",
+  "operation": "analyze",
+  "config_id": "myelinwater",
+  "software_name": "MyelinWater",
+  "install_dir": "/opt/myelin-water",
+  "input": {
+    "role": "image",
+    "stream": "multi-frame",
+    "min_slices": 1,
+    "allow_explicit_3d": true,
+    "frames": {
+      "min": 8,
+      "axes": [
+        "contrast",
+        "set",
+        "series"
+      ],
+      "order_by": "echo_time"
+    }
+  },
+  "options": {
+    "echoSpacingMs": {
+      "derive": "echo_spacing_ms",
+      "expose": {
+        "id": "echospacing",
+        "label": "Echo spacing (ms)",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 500.0,
+        "unit": "ms",
+        "information": "0 reads it from the protocol. The first echo time must equal the echo spacing."
+      }
+    },
+    "model": {
+      "expose": {
+        "id": "model",
+        "label": "Signal model",
+        "type": "choice",
+        "default": "epg",
+        "values": [
+          {
+            "id": "epg",
+            "name": "Extended phase graph"
+          },
+          {
+            "id": "exponential",
+            "name": "Pure exponential"
+          }
+        ],
+        "information": "The extended phase graph corrects stimulated echoes."
+      }
+    },
+    "regularization": {
+      "expose": {
+        "id": "regularization",
+        "label": "Regularization",
+        "type": "choice",
+        "default": "chi2",
+        "values": [
+          {
+            "id": "chi2",
+            "name": "Chi-squared"
+          },
+          {
+            "id": "lcurve",
+            "name": "L-curve"
+          },
+          {
+            "id": "none",
+            "name": "None"
+          }
+        ],
+        "information": "Smoothing of the T2 distribution."
+      }
+    },
+    "t1Ms": {
+      "expose": {
+        "id": "t1",
+        "label": "Tissue T1 (ms)",
+        "type": "double",
+        "default": 1000.0,
+        "minimum": 100.0,
+        "maximum": 5000.0,
+        "unit": "ms",
+        "information": "One value for all voxels, used by the extended phase graph."
+      }
+    },
+    "maskThresholdPct": {
+      "expose": {
+        "id": "mask",
+        "label": "Foreground threshold (%)",
+        "type": "double",
+        "default": 10.0,
+        "minimum": 0.0,
+        "maximum": 95.0,
+        "unit": "%",
+        "information": "Voxels below this percentage of the largest first-echo signal are set to 0."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "mwf_pct",
+      "product": "OR_MWF",
+      "series_suffix": "_MWF",
+      "delivery": "source-quantitative",
+      "unit": "%",
+      "valid_range": [
+        0,
+        102.375
+      ],
+      "window": [
+        15,
+        30
+      ],
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "ie_gmt2_ms",
+      "product": "OR_IE_T2",
+      "series_suffix": "_IE_T2",
+      "delivery": "source-quantitative",
+      "unit": "ms",
+      "valid_range": [
+        0,
+        1023.75
+      ],
+      "window": [
+        80,
+        160
+      ]
+    },
+    {
+      "role": "alpha_deg",
+      "product": "OR_REFOC",
+      "series_suffix": "_refocusing",
+      "delivery": "source-quantitative",
+      "unit": "deg",
+      "valid_range": [
+        0,
+        204.75
+      ],
+      "window": [
+        135,
+        90
+      ],
+      "optional": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/myelin-water",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; VOXELS OUTSIDE THE BRAIN ARE FITTED TOO"
+  },
+  "label": {
+    "name": "myelinwater",
+    "information": "Research-only myelin water fraction maps from multi-echo T2-weighted images.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the maps against the original images before use.",
+    "special_operating_instructions": "Send one multi-echo spin-echo or GRASE series with evenly spaced echoes.",
+    "additional_relevant_information": "Runs the Neurodesk webapps myelin-water command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

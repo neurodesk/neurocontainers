@@ -1,0 +1,311 @@
+{
+  "schema_version": 1,
+  "app": "dce-mri",
+  "operation": "analyze",
+  "config_id": "dcemri",
+  "software_name": "DCEMRI",
+  "install_dir": "/opt/dce-mri",
+  "input": {
+    "role": "dce",
+    "stream": "multi-frame",
+    "min_slices": 1,
+    "allow_explicit_3d": true,
+    "frames": {
+      "min": 6,
+      "axes": [
+        "contrast",
+        "set",
+        "repetition",
+        "phase",
+        "series"
+      ],
+      "order_by": "counter"
+    }
+  },
+  "options": {
+    "model": {
+      "expose": {
+        "id": "model",
+        "label": "Model",
+        "type": "choice",
+        "default": "iAUC",
+        "values": [
+          {
+            "id": "iAUC",
+            "name": "Initial area under the curve"
+          },
+          {
+            "id": "ExtendedTofts",
+            "name": "Extended Tofts"
+          },
+          {
+            "id": "Tofts",
+            "name": "Tofts"
+          },
+          {
+            "id": "Patlak",
+            "name": "Patlak"
+          }
+        ],
+        "information": "iAUC needs no T1 or arterial input. The pharmacokinetic models need the SPGR signal conversion."
+      }
+    },
+    "signalMode": {
+      "expose": {
+        "id": "signal",
+        "label": "Signal conversion",
+        "type": "choice",
+        "default": "relative",
+        "values": [
+          {
+            "id": "relative",
+            "name": "Relative enhancement"
+          },
+          {
+            "id": "spgr",
+            "name": "SPGR concentration"
+          }
+        ],
+        "information": "Relative enhancement, or gadolinium concentration from the SPGR signal equation."
+      }
+    },
+    "frameTimesS": {
+      "derive": "frame_times_s"
+    },
+    "bolusArrivalS": {
+      "expose": {
+        "id": "bolusarrival",
+        "label": "Bolus arrival (s)",
+        "type": "double",
+        "default": 20.0,
+        "minimum": 0.0,
+        "maximum": 3600.0,
+        "unit": "s",
+        "information": "Time from the start of the first dynamic to contrast arrival."
+      }
+    },
+    "baselineFrames": {
+      "expose": {
+        "id": "baseline",
+        "label": "Baseline dynamics",
+        "type": "int",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 100,
+        "information": "Dynamics averaged before contrast arrival."
+      }
+    },
+    "trMs": {
+      "derive": "repetition_time_ms",
+      "when": {
+        "signalMode": [
+          "spgr"
+        ]
+      },
+      "expose": {
+        "id": "trms",
+        "label": "SPGR repetition time (ms)",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 500.0,
+        "unit": "ms",
+        "information": "Excitation spacing for the SPGR conversion. 0 reads it from the protocol; enter it for sequences whose protocol TR is the partition loop."
+      }
+    },
+    "flipAngleDeg": {
+      "derive": "flip_angle_deg",
+      "when": {
+        "signalMode": [
+          "spgr"
+        ]
+      }
+    },
+    "t10Ms": {
+      "expose": {
+        "id": "t10",
+        "label": "Tissue T1 before contrast (ms)",
+        "type": "double",
+        "default": 1500.0,
+        "minimum": 50.0,
+        "maximum": 10000.0,
+        "unit": "ms",
+        "information": "One value for all voxels, used by the SPGR conversion."
+      }
+    },
+    "relaxivity": {
+      "expose": {
+        "id": "relaxivity",
+        "label": "Contrast relaxivity (1/(mM s))",
+        "type": "double",
+        "default": 3.7,
+        "minimum": 0.1,
+        "maximum": 50.0,
+        "information": "r1 of the contrast agent at the scanner's field strength."
+      }
+    },
+    "doseScale": {
+      "expose": {
+        "id": "dose",
+        "label": "Dose relative to 0.1 mmol/kg",
+        "type": "double",
+        "default": 1.0,
+        "minimum": 0.1,
+        "maximum": 10.0,
+        "information": "Scales the Parker population arterial input."
+      }
+    },
+    "minR2": {
+      "expose": {
+        "id": "minr2",
+        "label": "Minimum fit R2",
+        "type": "double",
+        "default": 0.5,
+        "minimum": 0.0,
+        "maximum": 0.9,
+        "information": "Voxels with a poorer model fit are set to 0."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "iauc",
+      "product": "OR_IAUC",
+      "series_suffix": "_iAUC",
+      "delivery": "source-quantitative",
+      "unit": "min",
+      "valid_range": [
+        -4.094,
+        4.094
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "peak_conc",
+      "product": "OR_DCE_PEAK",
+      "series_suffix": "_DCE_peak",
+      "delivery": "source-quantitative",
+      "unit": "1",
+      "valid_range": [
+        0,
+        20.475
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "ktrans",
+      "product": "OR_KTRANS",
+      "series_suffix": "_Ktrans",
+      "delivery": "source-quantitative",
+      "unit": "min-1",
+      "valid_range": [
+        0,
+        2.0475
+      ],
+      "window": [
+        0.25,
+        0.5
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "ve",
+      "product": "OR_VE",
+      "series_suffix": "_ve",
+      "delivery": "source-quantitative",
+      "unit": "1",
+      "valid_range": [
+        0,
+        1.02375
+      ],
+      "window": [
+        0.5,
+        1.0
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "vp",
+      "product": "OR_VP",
+      "series_suffix": "_vp",
+      "delivery": "source-quantitative",
+      "unit": "1",
+      "valid_range": [
+        0,
+        0.4095
+      ],
+      "window": [
+        0.1,
+        0.2
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "kep",
+      "product": "OR_KEP",
+      "series_suffix": "_kep",
+      "delivery": "source-quantitative",
+      "unit": "min-1",
+      "valid_range": [
+        0,
+        20.475
+      ],
+      "window": [
+        1,
+        2
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "ttp_s",
+      "product": "OR_DCE_TTP",
+      "series_suffix": "_DCE_TTP",
+      "delivery": "source-quantitative",
+      "unit": "s",
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "fit_r2",
+      "product": "OR_DCE_FITR2",
+      "series_suffix": "_DCE_fitR2",
+      "delivery": "source-quantitative",
+      "unit": "1",
+      "valid_range": [
+        0,
+        1.02375
+      ],
+      "window": [
+        0.5,
+        1.0
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 900,
+    "workspace_root": "/tmp/share/dce-mri",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; SET THE BOLUS ARRIVAL; KTRANS USES A POPULATION ARTERIAL INPUT AND ONE TISSUE T1"
+  },
+  "label": {
+    "name": "dcemri",
+    "information": "Research-only contrast-enhancement and permeability maps from dynamic contrast-enhanced images.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the maps against the original images before use.",
+    "special_operating_instructions": "Send one dynamic T1-weighted series with at least 6 dynamics, starting before contrast arrival.",
+    "additional_relevant_information": "Runs the Neurodesk webapps dce-mri command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

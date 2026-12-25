@@ -1,0 +1,278 @@
+{
+  "schema_version": 1,
+  "app": "b1-b0-mapping",
+  "operation": "analyze",
+  "config_id": "b1b0mapping",
+  "software_name": "B1B0Mapping",
+  "install_dir": "/opt/b1-b0-mapping",
+  "input": {
+    "role": "primary",
+    "stream": "multi-role",
+    "geometry": "same-grid",
+    "min_slices": 1,
+    "allow_explicit_3d": true,
+    "required_roles": {
+      "option": "mode",
+      "values": {
+        "b0_dual_echo": [
+          "primary",
+          "magnitude"
+        ],
+        "b1_afi": [
+          "primary",
+          "secondary"
+        ],
+        "b1_dam": [
+          "primary",
+          "secondary"
+        ]
+      }
+    },
+    "scan_option": {
+      "option": "mode",
+      "values": {
+        "b0_dual_echo": "fieldmap",
+        "b1_afi": "pair",
+        "b1_dam": "pair"
+      }
+    },
+    "scans": [
+      {
+        "id": "fieldmap",
+        "name": "Dual-echo field map",
+        "roles": {
+          "primary": {
+            "select": {
+              "image_type": "phase"
+            }
+          },
+          "magnitude": {
+            "select": {
+              "image_type": "magnitude"
+            },
+            "combine": "first"
+          }
+        }
+      },
+      {
+        "id": "pair",
+        "name": "B1 magnitude pair",
+        "roles": {
+          "primary": {
+            "select": {
+              "image_type": "magnitude",
+              "rank": 0
+            }
+          },
+          "secondary": {
+            "select": {
+              "image_type": "magnitude",
+              "rank": 1
+            }
+          }
+        }
+      }
+    ]
+  },
+  "options": {
+    "mode": {
+      "expose": {
+        "id": "mode",
+        "label": "Acquisition",
+        "type": "choice",
+        "default": "b0_dual_echo",
+        "values": [
+          {
+            "id": "b0_dual_echo",
+            "name": "B0: phase difference and magnitude"
+          },
+          {
+            "id": "b1_afi",
+            "name": "B1: actual flip angle (AFI)"
+          },
+          {
+            "id": "b1_dam",
+            "name": "B1: double angle (DAM)"
+          }
+        ],
+        "information": "What the scan contains."
+      }
+    },
+    "deltaTeMs": {
+      "derive": "echo_time_difference_ms",
+      "when": {
+        "mode": [
+          "b0_dual_echo"
+        ]
+      },
+      "expose": {
+        "id": "deltate",
+        "label": "Echo time difference (ms)",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 100.0,
+        "unit": "ms",
+        "information": "0 reads it from the protocol."
+      }
+    },
+    "fieldStrengthT": {
+      "derive": "field_strength_t",
+      "when": {
+        "mode": [
+          "b0_dual_echo"
+        ]
+      }
+    },
+    "nominalFlipDeg": {
+      "derive": "flip_angle_deg",
+      "when": {
+        "mode": [
+          "b1_afi",
+          "b1_dam"
+        ]
+      },
+      "expose": {
+        "id": "flipangle",
+        "label": "Nominal flip angle (deg)",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 175.0,
+        "unit": "deg",
+        "information": "The smaller angle for the double-angle method. 0 reads it from the protocol."
+      }
+    },
+    "tr1Ms": {
+      "derive": "repetition_time_ms",
+      "when": {
+        "mode": [
+          "b1_afi"
+        ]
+      },
+      "expose": {
+        "id": "tr1",
+        "label": "AFI short repetition time (ms)",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 5000.0,
+        "unit": "ms",
+        "information": "0 reads it from the protocol."
+      }
+    },
+    "tr2Ms": {
+      "derive": "repetition_time_ms",
+      "when": {
+        "mode": [
+          "b1_afi"
+        ]
+      },
+      "expose": {
+        "id": "tr2",
+        "label": "AFI long repetition time (ms)",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 10000.0,
+        "unit": "ms",
+        "information": "0 reads it from the protocol."
+      },
+      "role": "secondary"
+    },
+    "maskThresholdFraction": {
+      "expose": {
+        "id": "mask",
+        "label": "Foreground threshold",
+        "type": "double",
+        "default": 0.1,
+        "minimum": 0.0,
+        "maximum": 0.9,
+        "information": "Voxels below this fraction of the 99th signal percentile are set to 0."
+      }
+    },
+    "smoothingFwhmMm": {
+      "expose": {
+        "id": "smoothing",
+        "label": "B1 smoothing (mm)",
+        "type": "double",
+        "default": 6.0,
+        "minimum": 0.0,
+        "maximum": 40.0,
+        "unit": "mm",
+        "information": "Width of the Gaussian filter within the mask. 0 turns it off."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "b0_hz",
+      "product": "OR_B0_HZ",
+      "series_suffix": "_B0_Hz",
+      "delivery": "source-quantitative",
+      "unit": "Hz",
+      "valid_range": [
+        -1023.5,
+        1023.5
+      ],
+      "window": [
+        0,
+        400
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "b0_ppm",
+      "product": "OR_B0_PPM",
+      "series_suffix": "_B0_ppm",
+      "delivery": "source-quantitative",
+      "unit": "[ppm]",
+      "valid_range": [
+        -10.235,
+        10.235
+      ],
+      "window": [
+        0,
+        3
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "b1_relative",
+      "product": "OR_B1REL",
+      "series_suffix": "_B1_relative",
+      "delivery": "source-quantitative",
+      "unit": "1",
+      "valid_range": [
+        0,
+        2.0475
+      ],
+      "window": [
+        1,
+        1
+      ],
+      "optional": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 600,
+    "workspace_root": "/tmp/share/b1-b0-mapping",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; SELECT THE ACQUISITION THAT WAS SCANNED"
+  },
+  "label": {
+    "name": "b1b0mapping",
+    "information": "Research-only B0 field maps from dual-echo field-map scans, or relative transmit B1 maps from AFI or double-angle scans.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the maps against the original images before use.",
+    "special_operating_instructions": "Send one gradient-echo field map with phase difference and magnitude, or one scan with the two magnitude volumes of an AFI or double-angle acquisition.",
+    "additional_relevant_information": "Runs the Neurodesk webapps b1-b0-mapping command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

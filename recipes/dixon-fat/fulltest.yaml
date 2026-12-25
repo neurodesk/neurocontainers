@@ -1,0 +1,80 @@
+name: dixon-fat
+version: "0.2.20261225"
+default_timeout: 1200
+
+test_data:
+  output_dir: test_output/dixon-fat
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/knee_megre6_mag.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/7ea7f8f22082a2bccf074e4431b868bb2cf76f89/dixon-fat/examples/knee_megre6_mag.nii.gz
+    echo "ba7f1b6110162e0e311f6cb3bda460e4385f6941a54b921a8c2d6e482dc424a4  ${output_dir}/knee_megre6_mag.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/knee_megre6_phase.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/7ea7f8f22082a2bccf074e4431b868bb2cf76f89/dixon-fat/examples/knee_megre6_phase.nii.gz
+    echo "51d22d87ef81332cad44be039ba2485af3292cc4f137f3f971ef0b7770e5c161  ${output_dir}/knee_megre6_phase.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      dixon-fat self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import dixonfat
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/dixon-fat/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='dixon-fat',
+          expected_operation='analyze',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'dixonfat'
+      assert callable(dixonfat.process)
+      print('dixon-fat OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "dixon-fat OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, knee magnitude and phase, six echoes at 3 T
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check0"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/knee_megre6_mag.nii.gz" \
+        --work "${output_dir}/check0" \
+        --phase ${output_dir}/knee_megre6_phase.nii.gz \
+        --field 2.89475 \
+        --echo-times 1.34,3.32,5.3,7.28,9.26,11.24 \
+        --input image=magnitude \
+        --input phase=phase \
+        --scanner maxoffset=250 \
+        --scanner phasesign=+1 \
+        --cli echoTimesMs=1.34,3.32,5.3,7.28,9.26,11.24 \
+        --cli imagingFrequencyMHz=123.251156 \
+        --expect fat_fraction=91.1:0.5 \
+        --expect r2star=59.5:1
+    expected_output_contains: "dixon-fat replay matches the command line: 5 maps"
+
+  - name: OpenRecon round trip, knee magnitude only, six echoes at 3 T
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check1"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/knee_megre6_mag.nii.gz" \
+        --work "${output_dir}/check1" \
+        --field 2.89475 \
+        --echo-times 1.34,3.32,5.3,7.28,9.26,11.24 \
+        --scanner mode=multi-echo-mag \
+        --cli echoTimesMs=1.34,3.32,5.3,7.28,9.26,11.24 \
+        --cli imagingFrequencyMHz=123.251156 \
+        --expect fat_fraction=23.7:0.5 \
+        --expect r2star=90:1
+    expected_output_contains: "dixon-fat replay matches the command line: 4 maps"

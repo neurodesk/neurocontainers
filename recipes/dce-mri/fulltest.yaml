@@ -1,0 +1,79 @@
+name: dce-mri
+version: "0.2.20261225"
+default_timeout: 1200
+
+test_data:
+  output_dir: test_output/dce-mri
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/prostatex0000_dce_4d.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/2d5da8fbf4d10661211efa4316a045213cfdf6dd/dce-mri/examples/prostatex0000_dce_4d.nii.gz
+    echo "64a5acd87aa4e2adb0f7e23c6a144fcfa3c21998861202b327fd692aebfc6fb8  ${output_dir}/prostatex0000_dce_4d.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      dce-mri self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import dcemri
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/dce-mri/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='dce-mri',
+          expected_operation='analyze',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'dcemri'
+      assert callable(dcemri.process)
+      print('dce-mri OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "dce-mri OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, prostate DCE initial area under the curve
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check0"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/prostatex0000_dce_4d.nii.gz" \
+        --work "${output_dir}/check0" \
+        --frames repetition \
+        --frame-times 0.0000,3.3825,6.7675,10.1525,13.5375,16.9200,20.3050,23.6900,27.0750,30.4575,33.8425,37.2275,40.6125,43.9950,47.3800,50.7650,54.1475,57.5325,60.9175,64.3025,67.6850,71.0700,74.4550,77.8400,81.2225,84.6075,87.9925,91.3775,94.7600,98.1450,101.5300,104.9125,108.2975,111.6825,115.0675,118.4500,121.8350,125.2200,128.6050,131.9875,135.3725,138.7575,142.1425,145.5250,148.9100 \
+        --scanner bolusarrival=27 \
+        --scanner baseline=6 \
+        --cli frameTimesS=0.0000,3.3825,6.7675,10.1525,13.5375,16.9200,20.3050,23.6900,27.0750,30.4575,33.8425,37.2275,40.6125,43.9950,47.3800,50.7650,54.1475,57.5325,60.9175,64.3025,67.6850,71.0700,74.4550,77.8400,81.2225,84.6075,87.9925,91.3775,94.7600,98.1450,101.5300,104.9125,108.2975,111.6825,115.0675,118.4500,121.8350,125.2200,128.6050,131.9875,135.3725,138.7575,142.1425,145.5250,148.9100 \
+        --expect iauc=0.032:0.004
+    expected_output_contains: "dce-mri replay matches the command line: 3 maps"
+
+  - name: OpenRecon round trip, prostate DCE extended Tofts
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check1"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/prostatex0000_dce_4d.nii.gz" \
+        --work "${output_dir}/check1" \
+        --frames repetition \
+        --frame-times 0.0000,3.3825,6.7675,10.1525,13.5375,16.9200,20.3050,23.6900,27.0750,30.4575,33.8425,37.2275,40.6125,43.9950,47.3800,50.7650,54.1475,57.5325,60.9175,64.3025,67.6850,71.0700,74.4550,77.8400,81.2225,84.6075,87.9925,91.3775,94.7600,98.1450,101.5300,104.9125,108.2975,111.6825,115.0675,118.4500,121.8350,125.2200,128.6050,131.9875,135.3725,138.7575,142.1425,145.5250,148.9100 \
+        --tr 4 \
+        --flip-angles 14 \
+        --scanner model=ExtendedTofts \
+        --scanner signal=spgr \
+        --scanner bolusarrival=27 \
+        --scanner baseline=6 \
+        --cli frameTimesS=0.0000,3.3825,6.7675,10.1525,13.5375,16.9200,20.3050,23.6900,27.0750,30.4575,33.8425,37.2275,40.6125,43.9950,47.3800,50.7650,54.1475,57.5325,60.9175,64.3025,67.6850,71.0700,74.4550,77.8400,81.2225,84.6075,87.9925,91.3775,94.7600,98.1450,101.5300,104.9125,108.2975,111.6825,115.0675,118.4500,121.8350,125.2200,128.6050,131.9875,135.3725,138.7575,142.1425,145.5250,148.9100 \
+        --cli trMs=4 \
+        --cli flipAngleDeg=14 \
+        --expect ktrans=0.0425:0.002 \
+        --expect kep=0.53:0.03
+    expected_output_contains: "dce-mri replay matches the command line: 5 maps"

@@ -1,0 +1,172 @@
+name: dixon-fat
+version: "0.2.20261225"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/dixon-fat-v{{ context.dixon_fat_version }}/packages/dixon-fat/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  dixon_fat_version: "0.2.20261225"
+  dixon_fat_descriptor_sha256: "78f387db4bf34f07cdb261fa35bb862b7a61cd6a579fcc3154e5f85a705ad905"
+
+auto_update:
+  container_version: dixon-fat
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: dixon-fat
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: dixon-fat-{version}-linux-x64.tar.gz
+    version_regex: 'dixon-fat-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: dixon_fat_archive
+      variables:
+        dixon_fat_version: version
+        dixon_fat_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.dixon_fat_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.dixon_fat_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/dixon-fat
+        - tar -xzf {{ get_file("dixon_fat_archive") }} -C /opt/dixon-fat --strip-components=1
+        - ln -s /opt/dixon-fat/dixon-fat /usr/local/bin/dixon-fat
+        - dixon-fat self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/dixon-fat/scanner.json'), expected_sha256='{{ context.dixon_fat_descriptor_sha256 }}', expected_app='dixon-fat', expected_operation='analyze')"
+
+    - run:
+        - install -m 0755 {{ get_file("dixonfat.py") }} /opt/code/python-ismrmrd-server/dixonfat.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/dixon-fat
+        - chmod 1777 /tmp/share /tmp/share/dixon-fat
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - dixon-fat
+
+domains:
+  - neuroimaging
+
+categories:
+  - quantitative imaging
+  - body
+
+files:
+  - name: dixon_fat_archive
+    url: https://github.com/neurodesk/webapps/releases/download/dixon-fat-v{{ context.dixon_fat_version }}/dixon-fat-{{ context.dixon_fat_version }}-linux-x64.tar.gz
+    sha256: 8f19c080f7cfad205a9fa6a012756878395d52458565f78da97c1f7a81b8004f
+  - name: dixonfat.py
+    filename: dixonfat.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## dixon-fat/{{ context.version }} ##
+
+  Computes signal fat fraction, water, fat, R2* and field maps from multi-echo
+  gradient-echo images. This is the command line of the Neurodesk web app,
+  which also runs as a Siemens OpenRecon reconstruction. For research use
+  only.
+
+  List the options and their defaults:
+  ```bash
+  dixon-fat --help
+  ```
+
+  The OpenRecon parameters and output series are described in
+  recipes/dixon-fat/OpenReconREADME.md.
+
+  Citation:
+  ```{% raw %}
+  @article{Yu2008,
+    author  = {Yu, Huanzhou and Shimakawa, Ann and McKenzie, Charles A. and Brodsky, Ethan and Brittain, Jean H. and Reeder, Scott B.},
+    title   = {Multiecho water-fat separation and simultaneous R2* estimation with multifrequency fat spectrum modeling},
+    journal = {Magnetic Resonance in Medicine},
+    volume  = {60},
+    number  = {5},
+    pages   = {1122--1134},
+    year    = {2008},
+    doi     = {10.1002/mrm.21737}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJnIiB4MT0iMCIgeTE9IjEiIHgyPSIxIiB5Mj0iMCI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjODU0ZDBlIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjZmVmMDhhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwZjE3MmEiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjMyIiByPSIyNiIgZmlsbD0idXJsKCNnKSIvPjx0ZXh0IHg9IjMyIiB5PSIzOSIgZm9udC1mYW1pbHk9IkFyaWFsLHNhbnMtc2VyaWYiIGZvbnQtd2VpZ2h0PSI3MDAiIGZvbnQtc2l6ZT0iMjAiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPkZGPC90ZXh0Pjwvc3ZnPg==

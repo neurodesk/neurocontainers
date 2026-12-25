@@ -1,0 +1,57 @@
+name: cest-mri
+version: "0.2.20261225"
+default_timeout: 1200
+
+test_data:
+  output_dir: test_output/cest-mri
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/mouse_gbm_11p7t_m2_cest.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/8dbb19472c2f55025d0c8f6e83e6afa56de14b8e/cest-mri/examples/mouse_gbm_11p7t_m2_cest.nii.gz
+    echo "4cbf27e3bdb178c448b9effd1ea253118c637c82ebcb7daf4c5496c86d51d7b8  ${output_dir}/mouse_gbm_11p7t_m2_cest.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      cest-mri self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import cestmri
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/cest-mri/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='cest-mri',
+          expected_operation='analyze',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'cestmri'
+      assert callable(cestmri.process)
+      print('cest-mri OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "cest-mri OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, 11.7 T mouse Z-spectrum with entered offsets
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check0"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/mouse_gbm_11p7t_m2_cest.nii.gz" \
+        --work "${output_dir}/check0" \
+        --frames repetition \
+        --field 11.7 \
+        --scanner offsets=40,4,-4,3.8,-3.8,3.6,-3.6,3.4,-3.4,3.2,-3.2,3,-3,2.8,-2.8,2.6,-2.6,2.4,-2.4,2.2,-2.2,2,-2,1.8,-1.8,1.6,-1.6,1.4,-1.4,1.2,-1.2,1,-1,0.8,-0.8,0.6,-0.6,0.4,-0.4,0.2,-0.2,0 \
+        --scanner m0offset=20 \
+        --cli offsetsPpm=40,4,-4,3.8,-3.8,3.6,-3.6,3.4,-3.4,3.2,-3.2,3,-3,2.8,-2.8,2.6,-2.6,2.4,-2.4,2.2,-2.2,2,-2,1.8,-1.8,1.6,-1.6,1.4,-1.4,1.2,-1.2,1,-1,0.8,-0.8,0.6,-0.6,0.4,-0.4,0.2,-0.2,0 \
+        --expect mtr_asym_pct=-1.45:0.1
+    expected_output_contains: "cest-mri replay matches the command line: 3 maps"
