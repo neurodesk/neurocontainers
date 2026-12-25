@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "app": "gliomoda",
+  "operation": "segment",
+  "config_id": "gliomodawebapp",
+  "software_name": "GlioMODA",
+  "install_dir": "/opt/gliomoda",
+  "input": {
+    "stream": "multi-role",
+    "role": "t1c",
+    "required_roles": [
+      "t1c"
+    ],
+    "optional_roles": [
+      "t2f",
+      "t1n",
+      "t2w"
+    ],
+    "geometry": "independent",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "store": {
+      "hours": 24
+    },
+    "scans": [
+      {
+        "id": "t1c",
+        "name": "T1-weighted with contrast (T1c)",
+        "roles": {
+          "t1c": {}
+        }
+      },
+      {
+        "id": "t2f",
+        "name": "T2-FLAIR (optional)",
+        "roles": {
+          "t2f": {}
+        }
+      },
+      {
+        "id": "t1n",
+        "name": "T1-weighted without contrast (optional)",
+        "roles": {
+          "t1n": {}
+        }
+      },
+      {
+        "id": "t2w",
+        "name": "T2-weighted (optional)",
+        "roles": {
+          "t2w": {}
+        }
+      }
+    ]
+  },
+  "options": {
+    "mirror": {
+      "fixed": false
+    },
+    "preprocess": {
+      "fixed": "auto"
+    },
+    "skullStrip": {
+      "expose": {
+        "id": "skullstrip",
+        "label": "Brain extraction",
+        "type": "choice",
+        "default": "synthstrip",
+        "values": [
+          {
+            "id": "synthstrip",
+            "name": "SynthStrip (default)"
+          },
+          {
+            "id": "bet",
+            "name": "BET (fast classical)"
+          },
+          {
+            "id": "mindgrab",
+            "name": "MindGrab (T1w)"
+          },
+          {
+            "id": "none",
+            "name": "None (already skull-stripped)"
+          }
+        ],
+        "information": "Brain extraction method run inside the GlioMODA pipeline before atlas alignment."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "segmentation",
+      "product": "OR_GLIO_SEG",
+      "series_suffix": "_gliomoda",
+      "delivery": "source-label",
+      "display_max": 3,
+      "require_nonzero_voxels": false,
+      "allow_empty_mask": true
+    },
+    {
+      "role": "brain_mask",
+      "product": "OR_GLIO_BRAIN",
+      "series_suffix": "_brain_mask",
+      "delivery": "source-label",
+      "display_max": 1,
+      "optional": true
+    },
+    {
+      "role": "qc-report",
+      "product": "OR_GLIO_REPORT",
+      "series_suffix": "_gliomoda_report",
+      "delivery": "secondary-capture",
+      "title": "GlioMODA Glioma Report"
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 2400,
+    "workspace_root": "/tmp/share/gliomoda",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSIS OR SURGICAL PLANNING; REVIEW THE SEGMENTATION"
+  },
+  "label": {
+    "name": "gliomodawebapp",
+    "information": "Research-only multi-sequence glioma segmentation (BraTS labels 1-3) with built-in brain extraction, atlas alignment and a volume report (GlioMODA).",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Tumour subregions can be missed or wrongly outlined, and an empty mask does not rule out disease. Review the masks and volumes alongside the original images.",
+    "special_operating_instructions": "Run on the post-contrast T1w (T1c, required) and optional FLAIR, T1w or T2w scans of one study, setting scaninput on each scan. Supported sets: T1c, T1c+FLAIR, T1c+T1, T1c+T2, T1c+T1+T2, or all four.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable GlioMODA CLI on CPU. Scans without T1c, or unsupported sets (T1c+FLAIR+T1, T1c+FLAIR+T2), return originals and wait rather than running silently on a different subset. Results return on the T1c slices with a brain mask and a report naming the scans used.",
+    "min_required_memory": 12288,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

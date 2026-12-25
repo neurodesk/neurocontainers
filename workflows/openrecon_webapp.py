@@ -56,14 +56,12 @@ webapp_rt = _load_webapp_runtime()
 # Apps excluded from automated single-volume clinical MR OpenRecon conversion
 # even when their scanner.json declares one 3D NIfTI input.
 EXCLUDED_APPS: dict[str, str] = {
-    "aurora": "requires skull-stripped input on the 240x240x155 SRI24 atlas grid",
     "cardiac-cine": "requires a 4D left-ventricle and myocardium segmentation of the "
     "cine as input, which no bundled model provides",
     "deface": "has the OpenRecon recipe deface, whose adapter checks that the face is "
     "gone, which the generated adapter does not do",
     "fireants": "FireANTs License 1.0 limits redistribution to forks and official "
     "packages; the maintainers have to decide whether a container may include it",
-    "gliomoda": "requires skull-stripped input on the 240x240x155 SRI24 atlas grid",
     "laynii": "requires an externally prepared cortical rim segmentation input",
     "openads": "requires a b0 or ADC volume with the DWI, although scanner.json marks "
     "only the DWI as required",

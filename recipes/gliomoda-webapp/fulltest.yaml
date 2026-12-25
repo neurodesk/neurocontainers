@@ -1,0 +1,224 @@
+# GlioMODA webapp container and OpenRecon multi-role adapter tests
+#
+# Uses the real 4-sequence glioblastoma study UPENN-GBM-00002 (TCIA, CC BY 4.0)
+# to verify T1c-only, unsupported combination holding, and 4-sequence OpenRecon
+# study replay against direct CLI execution.
+
+name: gliomoda-webapp
+version: "0.3.20261225"
+default_timeout: 3600
+
+test_data:
+  output_dir: test_output/gliomoda-webapp
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/t1c.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/cddf84f3c1decfa10ed3b750648fc062911c4223/gliomoda/examples/UPENN-GBM-00002_11/UPENN-GBM-00002_11_T1GD.nii.gz"
+    echo "462062c55658b10cd28d50a8e09c76704ff6c3b33d69c234db4953c1ec6f87a0  ${output_dir}/t1c.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t2f.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/cddf84f3c1decfa10ed3b750648fc062911c4223/gliomoda/examples/UPENN-GBM-00002_11/UPENN-GBM-00002_11_FLAIR.nii.gz"
+    echo "43317039045422dc9005c494dbce3ed8e2fc147fc5768521f7b0e879a4f301f1  ${output_dir}/t2f.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t1n.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/cddf84f3c1decfa10ed3b750648fc062911c4223/gliomoda/examples/UPENN-GBM-00002_11/UPENN-GBM-00002_11_T1.nii.gz"
+    echo "725cc586cc5e397e012ff563719382ae45ba98a67cc690f38429954d4aadd134  ${output_dir}/t1n.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t2w.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/cddf84f3c1decfa10ed3b750648fc062911c4223/gliomoda/examples/UPENN-GBM-00002_11/UPENN-GBM-00002_11_T2.nii.gz"
+    echo "d38f1b5912c36b12a81dbfcb45044e802d7daafd5ffd3198137d683880ae6988  ${output_dir}/t2w.nii.gz" | sha256sum -c -
+
+tests:
+  - name: GlioMODA CLI self-check and verified scanner.json
+    description: Verify bundled models, scanner.json SHA-256, profile and OpenRecon label.
+    command: |
+      set -e
+      gliomoda self-check
+      cd /opt/code/python-ismrmrd-server
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - <<'PY'
+      import json
+      import os
+      from pathlib import Path
+
+      import gliomodawebapp
+      import openrecon_webapp
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      assert os.environ['OPENRECON_CONTAINER_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/gliomoda/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='gliomoda',
+          expected_operation='segment',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'gliomodawebapp'
+      assert callable(gliomodawebapp.process)
+      print('gliomoda-webapp OpenRecon assets verified:', descriptor['version'])
+      PY
+    expected_output_contains:
+      - "gliomoda-webapp OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon MRD round trip (T1c-only, unsupported set, and 4-sequence study)
+    description: Verify T1c-only execution, unsupported combination holding without CLI invocation, and 4-sequence completion with scan provenance in the report.
+    command: |
+      set -e
+      mkdir -p "${output_dir}/cli"
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${output_dir}" <<'PY'
+      import json
+      import shutil
+      import sys
+      from pathlib import Path
+
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+
+      import gliomodawebapp
+      import openrecon_webapp as webapp
+
+      data_dir = Path(sys.argv[1])
+      profile = json.loads(gliomodawebapp.PROFILE_PATH.read_text())
+      LPS = np.diag([-1.0, -1.0, 1.0])
+
+      files = {}
+      resolve = webapp.resolve_report_artifacts
+      def resolve_and_keep(*args, **kwargs):
+          artifacts, metrics = resolve(*args, **kwargs)
+          files.clear()
+          for role, path in artifacts.items():
+              files[role] = shutil.copy(path, data_dir / "cli" / path.name)
+          return artifacts, metrics
+      webapp.resolve_report_artifacts = resolve_and_keep
+
+      def make_scan(nifti_path: Path, *, study_uid: str, series_index: int, desc: str):
+          source = nib.load(str(nifti_path))
+          voxels = np.rint(np.asarray(source.dataobj, dtype=np.float64)).astype(np.int16)
+          nx, ny, nz = voxels.shape
+          steps = LPS @ source.affine[:3, :3]
+          spacing = np.linalg.norm(steps, axis=0)
+          directions = steps / spacing
+          images = []
+          for k in range(nz):
+              plane = np.ascontiguousarray(voxels[:, :, k].T)
+              image = ismrmrd.Image.from_array(plane[np.newaxis, np.newaxis], transpose=False)
+              head = image.getHead()
+              head.field_of_view[:] = (nx * spacing[0], ny * spacing[1], spacing[2])
+              head.position[:] = LPS @ source.affine[:3, 3] + steps @ [(nx - 1) / 2, (ny - 1) / 2, k]
+              head.read_dir[:], head.phase_dir[:], head.slice_dir[:] = directions.T
+              head.image_type = ismrmrd.IMTYPE_MAGNITUDE
+              head.measurement_uid = series_index
+              head.image_series_index = series_index
+              head.image_index = k + 1
+              head.slice = k
+              image.setHead(head)
+              meta = ismrmrd.Meta()
+              meta['StudyInstanceUID'] = study_uid
+              meta['SeriesDescription'] = desc
+              meta['SeriesInstanceUID'] = f'{study_uid}.{series_index}'
+              meta['SOPInstanceUID'] = f'{study_uid}.{series_index}.{k}'
+              meta['ImageType'] = 'ORIGINAL\\PRIMARY\\M\\ND'
+              image.attribute_string = meta.serialize()
+              images.append(image)
+          return source, voxels, images
+
+      class Connection:
+          def __init__(self, inputs):
+              self._inputs = inputs
+              self.images, self.logs, self.closed = [], [], False
+          def __iter__(self):
+              return iter([*self._inputs, None])
+          def send_image(self, batch):
+              self.images.extend(batch)
+          def send_logging(self, level, message):
+              self.logs.append((level, message))
+          def send_close(self):
+              self.closed = True
+
+      def split_series(images):
+          series = {}
+          for image in images:
+              series.setdefault(int(image.image_series_index), []).append(image)
+          assert list(series) == sorted(series)
+          return list(series.values())
+
+      def on_grid(images, affine, shape):
+          volume = np.full(shape, np.nan)
+          to_voxel = np.linalg.inv(affine)
+          for image in images:
+              head = image.getHead()
+              pixels = np.asarray(image.data)[0]
+              matrix = np.array(head.matrix_size, dtype=float)
+              offsets = np.indices(pixels.shape)[::-1].reshape(3, -1).T - (matrix - 1) / 2
+              basis = np.stack([head.read_dir, head.phase_dir, head.slice_dir])
+              lps = np.array(head.position) + offsets * (np.array(head.field_of_view) / matrix) @ basis
+              index = lps @ LPS @ to_voxel[:3, :3].T + to_voxel[:3, 3]
+              nearest = np.rint(index).astype(int)
+              assert np.allclose(index, nearest, atol=0.05), np.abs(index - nearest).max()
+              volume[tuple(nearest.T)] = pixels.ravel()
+          assert not np.isnan(volume).any()
+          return volume
+
+      # 1. T1c-only study
+      t1c_src, t1c_vox, t1c_imgs = make_scan(
+          data_dir / 't1c.nii.gz', study_uid='1.2.826.900.1', series_index=2, desc='T1c_MPRAGE'
+      )
+      conn = Connection(t1c_imgs)
+      gliomodawebapp.process(conn, {'parameters': {'sendoriginal': True, 'scaninput': 't1c'}}, None)
+      assert conn.closed and not any(level == 'ERROR' for level, _ in conn.logs), conn.logs
+      groups = split_series(conn.images)
+      expected_outputs = [out for out in profile['outputs'] if out['role'] in files]
+      assert len(groups) == 1 + len(expected_outputs)
+      assert np.array_equal(on_grid(groups[0], t1c_src.affine, t1c_vox.shape), t1c_vox)
+      for out, imgs in zip(expected_outputs, groups[1:]):
+          meta = ismrmrd.Meta.deserialize(imgs[0].attribute_string)
+          assert 't1c=T1c_MPRAGE' in str(meta['ImageComments'])
+          if out['delivery'] == 'secondary-capture':
+              pages = np.asarray(imgs[0].data)[0]
+              assert pages.shape[1:] == (1024, 1024) and all(p.any() for p in pages)
+          else:
+              written = nib.load(files[out['role']])
+              expected = np.asarray(written.dataobj, dtype=np.float64)
+              stored = on_grid(imgs, written.affine, expected.shape)
+              assert np.abs(stored - expected).max() == 0
+      print('T1c-only round trip ok')
+
+      # 2. 4-sequence study stepping through unsupported T1c+FLAIR+T1 before T2 completes it
+      study4 = '1.2.826.900.2'
+      for idx, (role, fname, desc, expect_wait) in enumerate(
+          [
+              ('t1n', 't1n.nii.gz', 'T1_pre', 'Waiting for t1c'),
+              ('t2f', 't2f.nii.gz', 'FLAIR_3D', 'Waiting for t1c'),
+              ('t1c', 't1c.nii.gz', 'T1c_post', 'no model for T1c+FLAIR+T1'),
+          ],
+          start=1,
+      ):
+          _, _, imgs = make_scan(data_dir / fname, study_uid=study4, series_index=idx, desc=desc)
+          c = Connection(imgs)
+          gliomodawebapp.process(c, {'parameters': {'sendoriginal': True, 'scaninput': role}}, None)
+          assert c.closed and not any(level == 'ERROR' for level, _ in c.logs), c.logs
+          assert len(split_series(c.images)) == 1, f'{role} should return originals only'
+          assert any(expect_wait in msg for _, msg in c.logs), c.logs
+      print('Unsupported combinations held cleanly')
+
+      _, _, t2w_imgs = make_scan(data_dir / 't2w.nii.gz', study_uid=study4, series_index=4, desc='T2_SPACE')
+      c4 = Connection(t2w_imgs)
+      gliomodawebapp.process(c4, {'parameters': {'sendoriginal': True, 'scaninput': 't2w'}}, None)
+      assert c4.closed and not any(level == 'ERROR' for level, _ in c4.logs), c4.logs
+      groups4 = split_series(c4.images)
+      expected_outputs4 = [out for out in profile['outputs'] if out['role'] in files]
+      assert len(groups4) == 1 + len(expected_outputs4)
+      for out, imgs in zip(expected_outputs4, groups4[1:]):
+          meta = ismrmrd.Meta.deserialize(imgs[0].attribute_string)
+          comment = str(meta['ImageComments'])
+          for token in ('t1c=T1c_post', 't2f=FLAIR_3D', 't1n=T1_pre', 't2w=T2_SPACE'):
+              assert token in comment, comment
+          if out['delivery'] == 'secondary-capture':
+              pages = np.asarray(imgs[0].data)[0]
+              assert pages.shape[1:] == (1024, 1024) and all(p.any() for p in pages)
+          else:
+              written = nib.load(files[out['role']])
+              expected = np.asarray(written.dataobj, dtype=np.float64)
+              stored = on_grid(imgs, written.affine, expected.shape)
+              assert np.abs(stored - expected).max() == 0
+      print('gliomoda-webapp MRD round trip ok')
+      PY
+    expected_output_contains: "gliomoda-webapp MRD round trip ok"

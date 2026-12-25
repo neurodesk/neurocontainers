@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "app": "aurora",
+  "operation": "segment",
+  "config_id": "aurora",
+  "software_name": "AURORA",
+  "install_dir": "/opt/aurora",
+  "input": {
+    "role": "t1c",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "preprocess": {
+      "fixed": "auto"
+    },
+    "skullStrip": {
+      "expose": {
+        "id": "skullstrip",
+        "label": "Brain extraction",
+        "type": "choice",
+        "default": "synthstrip",
+        "values": [
+          {
+            "id": "synthstrip",
+            "name": "SynthStrip (default)"
+          },
+          {
+            "id": "bet",
+            "name": "BET (fast classical)"
+          },
+          {
+            "id": "mindgrab",
+            "name": "MindGrab (T1w)"
+          },
+          {
+            "id": "none",
+            "name": "None (already skull-stripped)"
+          }
+        ],
+        "information": "Brain extraction method run inside the AURORA pipeline before atlas alignment."
+      }
+    },
+    "threshold": {
+      "expose": {
+        "id": "threshold",
+        "label": "Probability threshold",
+        "type": "double",
+        "default": 0.5,
+        "minimum": 0.1,
+        "maximum": 0.9,
+        "information": "Sigmoid probability threshold applied to both metastasis channels (default 0.5)."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "segmentation",
+      "product": "OR_AURORA_SEG",
+      "series_suffix": "_aurora",
+      "delivery": "source-label",
+      "display_max": 2,
+      "require_nonzero_voxels": false,
+      "allow_empty_mask": true
+    },
+    {
+      "role": "brain_mask",
+      "product": "OR_AURORA_BRAIN",
+      "series_suffix": "_brain_mask",
+      "delivery": "source-label",
+      "display_max": 1,
+      "optional": true
+    },
+    {
+      "role": "qc-report",
+      "product": "OR_AURORA_REPORT",
+      "series_suffix": "_aurora_report",
+      "delivery": "secondary-capture",
+      "title": "AURORA Metastasis Report"
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/aurora",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSIS OR SURGICAL PLANNING; REVIEW THE SEGMENTATION"
+  },
+  "label": {
+    "name": "aurora",
+    "information": "Research-only brain metastasis segmentation on a post-contrast T1w series with built-in brain extraction, atlas alignment and a lesion volume report (BrainLes AURORA).",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Lesions can be missed or wrongly outlined, and an empty mask does not rule out metastases. Review the masks and measurements alongside the original images.",
+    "special_operating_instructions": "OpenRecon AURORA on a single reconstructed post-contrast T1-weighted 3D brain series. Whole-head scans are skull-stripped and aligned automatically.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable AURORA CLI on CPU and returns optional restamped originals, a metastasis segmentation (1 peritumoral oedema, 2 metastasis core), a brain mask when skull stripping runs, and a lesion volume report.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

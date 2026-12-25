@@ -1106,3 +1106,343 @@ def test_invalid_opposite_pair_profiles_are_rejected():
         "require input.stream",
         lambda p: p["outputs"][0].update(delivery="source-label"),
     )
+
+
+# ---------------------------------------------------------------------------
+# AURORA & GlioMODA OpenRecon contracts (zero-lesion, optional brain_mask,
+# unsupported GlioMODA sequence combinations, and scan provenance in report)
+# ---------------------------------------------------------------------------
+
+_TUMOUR_CONTRACT_CLI = """
+import json, sys
+from pathlib import Path
+import nibabel as nib
+import numpy as np
+
+args = sys.argv[1:]
+app = Path(sys.argv[0]).name
+t1c = nib.load(args[0])
+out_dir = Path(args[1])
+report = Path(args[args.index("--report") + 1])
+skull_strip = args[args.index("--skull-strip") + 1] if "--skull-strip" in args else "synthstrip"
+
+# Zero lesions is a valid clinical result: write an all-zero segmentation mask.
+seg = np.zeros(t1c.shape[:3], dtype=np.uint8)
+seg_path = out_dir / "segmentation.nii.gz"
+nib.save(nib.Nifti1Image(seg, t1c.affine), str(seg_path))
+artifacts = [{"role": "segmentation", "path": str(seg_path)}]
+
+if skull_strip != "none":
+    mask = np.ones(t1c.shape[:3], dtype=np.uint8)
+    mask_path = out_dir / "brain_mask.nii.gz"
+    nib.save(nib.Nifti1Image(mask, t1c.affine), str(mask_path))
+    artifacts.append({"role": "brain_mask", "path": str(mask_path)})
+
+present = ["t1c"] + [r for r in ("t2f", "t1n", "t2w") if f"--{r}" in args]
+qc_path = out_dir / "qc-report.json"
+qc_path.write_text(
+    json.dumps({
+        "model": "-".join(present) if app == "gliomoda" else "t1c-o_best",
+        "channels": present,
+        "skull_strip": skull_strip,
+        "lesion_count": 0,
+        "args": args,
+    }),
+    encoding="utf-8",
+)
+artifacts.append({"role": "qc-report", "path": str(qc_path)})
+report.write_text(
+    json.dumps({
+        "schemaVersion": 1,
+        "app": app,
+        "operation": "segment",
+        "artifacts": artifacts,
+        "metrics": {"channels": present, "args": args},
+    }),
+    encoding="utf-8",
+)
+"""
+
+
+def _aurora_contract_descriptor() -> dict:
+    return {
+        "schemaVersion": 1,
+        "app": "aurora",
+        "operation": "segment",
+        "version": "0.2.20261225",
+        "target": "linux-x64",
+        "executable": "aurora",
+        "archiveLayout": "single-top-dir",
+        "displayName": "AURORA Metastases",
+        "description": "Brain metastasis segmentation on T1c MRI",
+        "notices": ["LICENSE", "NOTICE"],
+        "selfCheck": {"args": ["self-check"], "minFreeRamMiB": 4096},
+        "invocation": {
+            "args": [
+                "{input:t1c}",
+                "{output_dir}",
+                "--offline",
+                "--threads",
+                "{threads}",
+                "--report",
+                "{report}",
+            ],
+            "optionArgs": {
+                "threshold": ["--threshold", "{opt:threshold}"],
+                "preprocess": ["--preprocess", "{opt:preprocess}"],
+                "skullStrip": ["--skull-strip", "{opt:skullStrip}"],
+            },
+            "timeoutSecs": 1800,
+            "capabilities": ["input.3d-nifti", "output.qc-report"],
+            "reportFlag": "--report",
+        },
+        "inputs": [{"role": "t1c", "required": True}],
+        "options": [
+            {
+                "name": "threshold",
+                "type": "number",
+                "minimum": 0.05,
+                "maximum": 0.95,
+                "default": 0.5,
+            },
+            {
+                "name": "preprocess",
+                "type": "string",
+                "enum": ["auto", "always", "never"],
+                "default": "auto",
+            },
+            {
+                "name": "skullStrip",
+                "type": "string",
+                "enum": ["synthstrip", "bet", "mindgrab", "none"],
+                "default": "synthstrip",
+            },
+        ],
+        "outputs": [
+            {
+                "role": "segmentation",
+                "encoding": "label-map",
+                "gridMode": "source-slices",
+                "gridCheck": "exact-input",
+                "requireNonzeroVoxels": False,
+                "allowEmptyMask": True,
+            },
+            {
+                "role": "brain_mask",
+                "encoding": "label-map",
+                "gridMode": "source-slices",
+                "gridCheck": "exact-input",
+                "required": False,
+            },
+            {
+                "role": "qc-report",
+                "encoding": "qc-report",
+                "seriesDescription": "AURORA QC report",
+                "gridMode": "none",
+                "gridCheck": "none",
+                "required": False,
+            },
+        ],
+    }
+
+
+def _gliomoda_contract_descriptor() -> dict:
+    desc = _aurora_contract_descriptor()
+    desc["app"] = "gliomoda"
+    desc["version"] = "0.3.20261225"
+    desc["executable"] = "gliomoda"
+    desc["displayName"] = "GlioMODA Glioma"
+    desc["invocation"]["optionalArgs"] = {
+        role: [f"--{role}", f"{{input:{role}}}"] for role in ("t2f", "t1n", "t2w")
+    }
+    desc["invocation"]["optionArgs"] = {
+        "mirror": {"false": ["--no-mirror"]},
+        "preprocess": ["--preprocess", "{opt:preprocess}"],
+        "skullStrip": ["--skull-strip", "{opt:skullStrip}"],
+    }
+    desc["inputs"] = [
+        {"role": "t1c", "required": True},
+        {"role": "t2f", "required": False},
+        {"role": "t1n", "required": False},
+        {"role": "t2w", "required": False},
+    ]
+    desc["options"] = [
+        {"name": "mirror", "type": "boolean", "default": False},
+        {
+            "name": "preprocess",
+            "type": "string",
+            "enum": ["auto", "always", "never"],
+            "default": "auto",
+        },
+        {
+            "name": "skullStrip",
+            "type": "string",
+            "enum": ["synthstrip", "bet", "mindgrab", "none"],
+            "default": "synthstrip",
+        },
+    ]
+    desc["outputs"][2]["seriesDescription"] = "GlioMODA QC report"
+    return desc
+
+
+def _load_recipe_handler(recipe_name: str, module_name: str, monkeypatch):
+    import importlib.util
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[2]
+    monkeypatch.setitem(sys.modules, "openrecon_webapp", webapp)
+    path = repo_root / "recipes" / recipe_name / f"{module_name}.py"
+    spec = importlib.util.spec_from_file_location(f"test_{module_name}", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, mod.__name__, mod)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_aurora_profile_allows_zero_lesions_and_optional_brain_mask(
+    tmp_path: Path, monkeypatch
+):
+    pytest.importorskip("PIL")
+    repo_root = Path(__file__).resolve().parents[2]
+    profile = json.loads(
+        (repo_root / "recipes" / "aurora" / "openrecon_profile.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    descriptor = _aurora_contract_descriptor()
+    webapp.validate_profile(profile, descriptor)
+
+    install_dir = tmp_path / "opt_aurora"
+    _, digest = _install_fake_cli(install_dir, descriptor, _TUMOUR_CONTRACT_CLI)
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+    orig_validate = webapp.validate_profile
+
+    def validate_tmp(prof, desc=None):
+        patched = copy.deepcopy(prof)
+        patched["install_dir"] = "/opt/aurora"
+        patched["runtime"]["workspace_root"] = "/tmp/share/aurora"
+        return orig_validate(patched, desc)
+
+    monkeypatch.setattr(webapp, "validate_profile", validate_tmp)
+    profile["install_dir"] = str(install_dir)
+    profile["runtime"]["workspace_root"] = str(tmp_path / "work")
+    profile_path = tmp_path / "openrecon_profile.json"
+    profile_path.write_text(json.dumps(profile), encoding="utf-8")
+
+    # Default synthstrip: originals + empty segmentation + brain_mask + report.
+    conn = RecordingConnection(_images(_volume(250), description="T1c_MPRAGE"))
+    webapp.process_profile(conn, {"parameters": {}}, None, profile_path, mrd_mod=MRD)
+    assert conn.closed and _errors(conn) == ""
+    assert len(conn.batches) == 4
+    seg_meta = FakeMeta.deserialize(conn.batches[1][0].attribute_string)
+    assert seg_meta["ImageType"].endswith("OR_AURORA_SEG")
+    assert all(not np.any(im.data) for im in conn.batches[1])
+    args = _metrics(conn)["args"]
+    assert args[args.index("--preprocess") + 1] == "auto"
+    assert args[args.index("--skull-strip") + 1] == "synthstrip"
+    assert args[args.index("--threshold") + 1] == "0.5"
+    assert np.asarray(conn.batches[3][0].data).shape[-2:] == (1024, 1024)
+
+    # skullstrip=none omits optional brain_mask without failing.
+    conn_none = RecordingConnection(_images(_volume(250), description="T1c_stripped"))
+    webapp.process_profile(
+        conn_none,
+        {"parameters": {"skullstrip": "none", "threshold": 0.7}},
+        None,
+        profile_path,
+        mrd_mod=MRD,
+    )
+    assert conn_none.closed and _errors(conn_none) == ""
+    assert len(conn_none.batches) == 3
+    args = _metrics(conn_none)["args"]
+    assert args[args.index("--threshold") + 1] == "0.7"
+    assert args[args.index("--skull-strip") + 1] == "none"
+
+
+def test_gliomoda_holds_unsupported_sets_and_reports_used_scans(
+    tmp_path: Path, monkeypatch
+):
+    pytest.importorskip("PIL")
+    repo_root = Path(__file__).resolve().parents[2]
+    handler = _load_recipe_handler("gliomoda-webapp", "gliomodawebapp", monkeypatch)
+    profile = json.loads(
+        (repo_root / "recipes" / "gliomoda-webapp" / "openrecon_profile.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    descriptor = _gliomoda_contract_descriptor()
+    webapp.validate_profile(profile, descriptor)
+
+    install_dir = tmp_path / "opt_gliomoda"
+    _, digest = _install_fake_cli(install_dir, descriptor, _TUMOUR_CONTRACT_CLI)
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+    orig_validate = webapp.validate_profile
+
+    def validate_tmp(prof, desc=None):
+        patched = copy.deepcopy(prof)
+        patched["install_dir"] = "/opt/gliomoda"
+        patched["runtime"]["workspace_root"] = "/tmp/share/gliomoda"
+        patched["input"]["store"]["root"] = "/tmp/share/store"
+        return orig_validate(patched, desc)
+
+    monkeypatch.setattr(webapp, "validate_profile", validate_tmp)
+    monkeypatch.setattr(handler, "PROFILE_PATH", tmp_path / "openrecon_profile.json")
+    profile["install_dir"] = str(install_dir)
+    profile["runtime"]["workspace_root"] = str(tmp_path / "work")
+    profile["input"]["store"]["root"] = str(tmp_path / "store")
+    handler.PROFILE_PATH.write_text(json.dumps(profile), encoding="utf-8")
+
+    # Restore multi_input.assemble cleanly after this test.
+    monkeypatch.setattr(webapp.multi_input, "assemble", webapp.multi_input.assemble)
+    monkeypatch.setattr(webapp, "ismrmrd", MRD)
+
+    def send(study: str, role: str, desc: str, *, shift: float = 0.0, sendorig=True):
+        affine = _oblique_affine()
+        affine[:3, 3] += shift
+        imgs = _images(_volume(200), study=study, description=desc, affine=affine)
+        conn = RecordingConnection(imgs)
+        handler.process(
+            conn,
+            {"parameters": {"scaninput": role, "sendoriginal": sendorig}},
+            None,
+        )
+        assert conn.closed and _errors(conn) == ""
+        return conn
+
+    # 1. T1 alone and T1+T2 wait for T1c without running the CLI.
+    c_t1 = send("1.2.840.10", "t1n", "T1_pre")
+    assert len(c_t1.batches) == 1
+    assert "Waiting for t1c" in c_t1.logs[-1][1]
+
+    c_t1_t2 = send("1.2.840.10", "t2w", "T2_SPACE", shift=4.0)
+    assert len(c_t1_t2.batches) == 1
+    assert "Waiting for t1c" in c_t1_t2.logs[-1][1]
+
+    # 2. T1c+FLAIR+T1 has no exact model: must hold and wait for T2 (even when sendoriginal=False).
+    send("1.2.840.20", "t1n", "T1_MPRAGE", shift=2.0)
+    send("1.2.840.20", "t2f", "FLAIR_3D", shift=5.0)
+    c_3seq = send("1.2.840.20", "t1c", "T1c_MPRAGE", sendorig=False)
+    assert len(c_3seq.batches) == 1
+    assert "no model for T1c+FLAIR+T1" in c_3seq.logs[-1][1]
+    assert "Waiting for T2" in c_3seq.logs[-1][1]
+
+    # 3. Adding T2 completes the 4-sequence study, runs with --no-mirror, and reports all scans.
+    c_4seq = send("1.2.840.20", "t2w", "T2_TSE", shift=9.0)
+    assert len(c_4seq.batches) == 4
+    args = _metrics(c_4seq)["args"]
+    assert "--no-mirror" in args
+    assert args[args.index("--preprocess") + 1] == "auto"
+    assert args[args.index("--skull-strip") + 1] == "synthstrip"
+    assert _metrics(c_4seq)["channels"] == ["t1c", "t2f", "t1n", "t2w"]
+    report_meta = FakeMeta.deserialize(c_4seq.batches[3][0].attribute_string)
+    for token in ("t1c=T1c_MPRAGE", "t2f=FLAIR_3D", "t1n=T1_MPRAGE", "t2w=T2_TSE"):
+        assert token in report_meta["ImageComments"]
+
+    # 4. T1c+FLAIR+T2 has no exact model: must hold and wait for T1.
+    send("1.2.840.30", "t2f", "FLAIR_3D")
+    send("1.2.840.30", "t2w", "T2_TSE")
+    c_3seq_b = send("1.2.840.30", "t1c", "T1c_MPRAGE")
+    assert len(c_3seq_b.batches) == 1
+    assert "no model for T1c+FLAIR+T2" in c_3seq_b.logs[-1][1]
+    assert "Waiting for T1" in c_3seq_b.logs[-1][1]

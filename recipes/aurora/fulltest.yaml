@@ -1,0 +1,176 @@
+# AURORA container and OpenRecon webapp adapter tests
+#
+# Runs a real whole-head post-contrast T1w scan with brain metastases through
+# the OpenRecon adapter and compares every returned voxel with the NIfTI files
+# written by the aurora CLI.
+
+name: aurora
+version: "0.2.20261225"
+default_timeout: 2100
+
+test_data:
+  output_dir: test_output/aurora
+  input_image: test_output/aurora/BEAMSTER_A_038_T1c.nii.gz
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${input_image}" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/0aa9c90cc668a9367dc8c3d4721825543f7fb582/tumour-report/examples/BEAMSTER_A_038/BEAMSTER_A_038_T1c.nii.gz
+    echo "d381a15574371be0d3b93f40dc1e27f2d09b13ccae0a6c01c3a37858149ccce3  ${input_image}" | sha256sum -c -
+
+tests:
+  - name: AURORA CLI self-check and verified scanner.json
+    description: Verify bundled models, scanner.json SHA-256, profile and OpenRecon label.
+    command: |
+      set -e
+      aurora self-check
+      cd /opt/code/python-ismrmrd-server
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - <<'PY'
+      import json
+      import os
+      from pathlib import Path
+
+      import aurora
+      import openrecon_webapp
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      assert os.environ['OPENRECON_CONTAINER_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/aurora/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='aurora',
+          expected_operation='segment',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'aurora'
+      assert callable(aurora.process)
+      print('aurora OpenRecon assets verified:', descriptor['version'])
+      PY
+    expected_output_contains:
+      - "aurora OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon MRD round trip matches the CLI output
+    description: Send a real whole-head T1c scan through the adapter and check originals, geometry, voxels and report pages.
+    command: |
+      set -e
+      mkdir -p "${output_dir}/cli"
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${input_image}" "${output_dir}/cli" <<'PY'
+      import json
+      import shutil
+      import sys
+      from pathlib import Path
+
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+
+      import aurora
+      import openrecon_webapp as webapp
+
+      profile = json.loads(aurora.PROFILE_PATH.read_text())
+      LPS = np.diag([-1.0, -1.0, 1.0])
+
+      files = {}
+      resolve = webapp.resolve_report_artifacts
+      def resolve_and_keep(*args, **kwargs):
+          artifacts, metrics = resolve(*args, **kwargs)
+          for role, path in artifacts.items():
+              files[role] = shutil.copy(path, Path(sys.argv[2]) / path.name)
+          return artifacts, metrics
+      webapp.resolve_report_artifacts = resolve_and_keep
+
+      source = nib.load(sys.argv[1])
+      voxels = np.rint(np.asarray(source.dataobj, dtype=np.float64)).astype(np.int16)
+      nx, ny, nz = voxels.shape
+      steps = LPS @ source.affine[:3, :3]
+      spacing = np.linalg.norm(steps, axis=0)
+      directions = steps / spacing
+      inputs = []
+      for k in range(nz):
+          plane = np.ascontiguousarray(voxels[:, :, k].T)
+          image = ismrmrd.Image.from_array(plane[np.newaxis, np.newaxis], transpose=False)
+          head = image.getHead()
+          head.field_of_view[:] = (nx * spacing[0], ny * spacing[1], spacing[2])
+          head.position[:] = LPS @ source.affine[:3, 3] + steps @ [(nx - 1) / 2, (ny - 1) / 2, k]
+          head.read_dir[:], head.phase_dir[:], head.slice_dir[:] = directions.T
+          head.image_type = ismrmrd.IMTYPE_MAGNITUDE
+          head.image_series_index = 2
+          head.image_index = k + 1
+          head.slice = k
+          image.setHead(head)
+          meta = ismrmrd.Meta()
+          meta['SeriesDescription'] = 't1c_mprage'
+          meta['SeriesInstanceUID'] = '1.2.8.1'
+          meta['SOPInstanceUID'] = f'1.2.8.1.{k}'
+          meta['ImageType'] = 'ORIGINAL\\PRIMARY\\M\\ND'
+          image.attribute_string = meta.serialize()
+          inputs.append(image)
+
+      class Connection:
+          def __init__(self):
+              self.images, self.logs, self.closed = [], [], False
+          def __iter__(self):
+              return iter([*inputs, None])
+          def send_image(self, batch):
+              self.images.extend(batch)
+          def send_logging(self, level, message):
+              self.logs.append((level, message))
+          def send_close(self):
+              self.closed = True
+
+      connection = Connection()
+      aurora.process(connection, {'parameters': {'sendoriginal': True, 'skullstrip': 'synthstrip', 'threshold': 0.5}}, None)
+      assert connection.closed
+      assert not any(level == 'ERROR' for level, _ in connection.logs), connection.logs
+
+      series = {}
+      for image in connection.images:
+          series.setdefault(int(image.image_series_index), []).append(image)
+      expected_outputs = [out for out in profile['outputs'] if out['role'] in files]
+      assert list(series) == sorted(series) and len(series) == 1 + len(expected_outputs)
+      metas = [[ismrmrd.Meta.deserialize(i.attribute_string) for i in s] for s in series.values()]
+      uids = [{str(meta['SeriesInstanceUID']) for meta in group} for group in metas]
+      assert all(len(group) == 1 for group in uids) and len(set.union(*uids)) == len(series)
+
+      def on_grid(images, affine, shape):
+          volume = np.full(shape, np.nan)
+          to_voxel = np.linalg.inv(affine)
+          for image in images:
+              head = image.getHead()
+              pixels = np.asarray(image.data)[0]
+              matrix = np.array(head.matrix_size, dtype=float)
+              offsets = np.indices(pixels.shape)[::-1].reshape(3, -1).T - (matrix - 1) / 2
+              basis = np.stack([head.read_dir, head.phase_dir, head.slice_dir])
+              lps = np.array(head.position) + offsets * (np.array(head.field_of_view) / matrix) @ basis
+              index = lps @ LPS @ to_voxel[:3, :3].T + to_voxel[:3, 3]
+              nearest = np.rint(index).astype(int)
+              assert np.allclose(index, nearest, atol=0.05), np.abs(index - nearest).max()
+              volume[tuple(nearest.T)] = pixels.ravel()
+          assert not np.isnan(volume).any()
+          return volume
+
+      originals, *derived = series.values()
+      assert np.array_equal(on_grid(originals, source.affine, voxels.shape), voxels)
+      volumes = {}
+      for output, images, group in zip(expected_outputs, derived, metas[1:]):
+          role, delivery, meta = output['role'], output['delivery'], group[0]
+          assert str(meta['ImageType']).endswith(output['product']), meta['ImageType']
+          if delivery == 'secondary-capture':
+              pages = np.asarray(images[0].data)[0]
+              assert pages.shape[1:] == (1024, 1024) and all(page.any() for page in pages)
+              print(role, 'report pages:', len(pages))
+              continue
+          written = nib.load(files[role])
+          expected = np.asarray(written.dataobj, dtype=np.float64)
+          stored = on_grid(images, written.affine, expected.shape)
+          assert np.abs(stored - expected).max() == 0, (role, np.abs(stored - expected).max())
+          volumes[role] = stored
+          print(role, 'matches CLI:', expected.shape, 'nonzero voxels', np.count_nonzero(stored))
+      assert 'segmentation' in volumes
+      assert volumes.get('brain_mask', np.array([1])).any()
+      print('aurora MRD round trip ok')
+      PY
+    expected_output_contains: "aurora MRD round trip ok"
