@@ -1,5 +1,5 @@
 name: neurovue
-version: "0.2.17"
+version: "0.2.19"
 
 architectures:
   - x86_64
@@ -15,8 +15,8 @@ copyright:
     url: https://github.com/apptainer/apptainer/blob/v{{ context.apptainer_version }}/LICENSE.md
 
 variables:
-  upstream_version: "0.2.17"
-  neurovue_web_sha256: "9ac365f62820471b88537aca591dfbf3c2cc5e3a819e3c8684ad0ad20f46d1a7"
+  upstream_version: "0.2.19"
+  neurovue_web_sha256: "72fc1127557815d5455353f5fed2c669de8cc873b1b5e10b21e00b852126f7dc"
   # Pipelines: the NeuroFlow engine and gallery (same release) and its spec.
   neuroflow_version: "0.7.1"
   neuroflow_mcp_sha256: "cdd8496a368c809347c29702d8fa82c8525ee2cfa174589f3522e747e66044d0"
