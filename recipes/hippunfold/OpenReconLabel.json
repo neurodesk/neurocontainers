@@ -1,0 +1,136 @@
+{
+  "general": {
+    "name": {
+      "en": "hippunfold"
+    },
+    "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+    "vendor": "neurodesk",
+    "information": {
+      "en": "Research-only segmentation of the hippocampal subfields by surface unfolding (HippUnfold), with a quality report."
+    },
+    "id": "hippunfold",
+    "regulatory_information": {
+      "device_trade_name": "hippunfold",
+      "production_identifier": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "manufacturer_address": "Erlangen, Germany",
+      "made_in": "DE",
+      "manufacture_date": "2026/12/25",
+      "material_number": "hippunfold_VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "gtin": "00860000171212",
+      "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "safety_advices": "Research use only. Automated subfield labels must be reviewed alongside the original images.",
+      "special_operating_instructions": "OpenRecon HippUnfold on a single reconstructed magnitude 3D/2D-stack brain series. Choose the model that matches the contrast.",
+      "additional_relevant_information": "Runs the Neurodesk webapps portable HippUnfold CLI on CPU and returns optional restamped originals, subfield labels on the source geometry and a quality report. Surfaces are not returned. A run takes 15 to 30 minutes."
+    }
+  },
+  "reconstruction": {
+    "transfer_protocol": {
+      "protocol": "ISMRMRD",
+      "version": "1.4.1"
+    },
+    "port": 9002,
+    "emitter": "image",
+    "injector": "image",
+    "can_process_adjustment_data": false,
+    "can_use_gpu": false,
+    "min_count_required_gpus": 0,
+    "min_required_gpu_memory": 0,
+    "min_required_memory": 12288,
+    "min_count_required_cpu_cores": 4,
+    "content_qualification_type": "RESEARCH"
+  },
+  "parameters": [
+    {
+      "id": "config",
+      "label": {
+        "en": "config"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "hippunfold",
+          "name": {
+            "en": "hippunfold"
+          }
+        }
+      ],
+      "default": "hippunfold",
+      "information": {
+        "en": "Select the HippUnfold MRD server configuration."
+      }
+    },
+    {
+      "id": "sendoriginal",
+      "label": {
+        "en": "Keep original images"
+      },
+      "type": "boolean",
+      "default": true,
+      "information": {
+        "en": "Return a restamped copy of the input series before derived outputs."
+      }
+    },
+    {
+      "id": "model",
+      "label": {
+        "en": "Segmentation model"
+      },
+      "type": "choice",
+      "default": "t1w",
+      "information": {
+        "en": "Select the tissue model that matches the input contrast."
+      },
+      "values": [
+        {
+          "id": "t1w",
+          "name": {
+            "en": "T1w"
+          }
+        },
+        {
+          "id": "t2w",
+          "name": {
+            "en": "T2w"
+          }
+        },
+        {
+          "id": "synthseg",
+          "name": {
+            "en": "Any contrast (SynthSeg)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hemispheres",
+      "label": {
+        "en": "Hemispheres"
+      },
+      "type": "choice",
+      "default": "both",
+      "information": {
+        "en": "Hemispheres to unfold."
+      },
+      "values": [
+        {
+          "id": "both",
+          "name": {
+            "en": "Both"
+          }
+        },
+        {
+          "id": "L",
+          "name": {
+            "en": "Left"
+          }
+        },
+        {
+          "id": "R",
+          "name": {
+            "en": "Right"
+          }
+        }
+      ]
+    }
+  ]
+}
