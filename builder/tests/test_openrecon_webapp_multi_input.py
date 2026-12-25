@@ -817,10 +817,10 @@ PA = {**AP, "PhaseEncodingDirectionPositive": 0}
 
 def test_corrected_image_belongs_to_its_own_scan_at_its_own_scale(run):
     profile, descriptor = _opposite_pair()
-    run(profile, descriptor, _epi([100], **AP), scaninput="first")
-    last = run(
-        profile, descriptor, _epi([356], series_index=4, **PA), scaninput="second"
-    )
+    first = _epi([100], TotalReadoutTime=0.05, **AP)
+    run(profile, descriptor, first, scaninput="first")
+    second = _epi([356], series_index=4, TotalReadoutTime=0.05, **PA)
+    last = run(profile, descriptor, second, scaninput="second")
     assert _errors(last) == ""
     derived = last.batches[-1]
     meta = FakeMeta.deserialize(derived[0].attribute_string)
@@ -851,6 +851,11 @@ def test_header_of_the_output_does_not_depend_on_the_order_of_the_scans(run, ord
         (AP, "same phase-encoding direction"),
         ({**PA, "InPlanePhaseEncodingDirection": "ROW"}, "along image axis 'i'"),
         ({**PA, "TotalReadoutTime": 0.08}, "different total readout times"),
+        # Every known value counts, also when another one is missing.
+        (
+            {"InPlanePhaseEncodingDirection": "COL", "TotalReadoutTime": 0.08},
+            "different total readout times",
+        ),
     ],
 )
 def test_scans_that_are_no_opposite_pair_are_refused(run, second, message):
@@ -871,7 +876,50 @@ def test_pair_without_direction_metadata_says_so_and_a_copy_is_refused(run):
     run(profile, descriptor, _epi([100]), scaninput="first")
     last = run(profile, descriptor, _epi([300]), scaninput="second")
     comment = FakeMeta.deserialize(last.batches[-1][0].attribute_string)
-    assert "directions not in the images and not checked" in comment["ImageComments"]
+    assert (
+        "phase-encoding axis, direction, readout time not in all images and not checked"
+        in comment["ImageComments"]
+    )
+
+
+def test_every_slice_counts_for_the_phase_encoding(run):
+    profile, descriptor = _opposite_pair()
+    run(profile, descriptor, _epi([100], **AP), scaninput="first")
+    mixed = _epi([300], **PA)
+    mixed[1:] = _epi([300], **AP)[1:]
+    last = run(profile, descriptor, mixed, scaninput="second")
+    assert "slices of input 'second' disagree on their phase-encoding direction" in (
+        _errors(last)
+    )
+
+
+def test_a_refused_scan_is_not_used_for_the_next_pair(run, tmp_path):
+    profile, descriptor = _opposite_pair()
+    run(profile, descriptor, _epi([100], **AP), scaninput="first")
+    refused = run(profile, descriptor, _epi([200], **AP), scaninput="second")
+    assert "same phase-encoding direction" in _errors(refused)
+    # The first scan still waits, so the second one can simply be repeated.
+    assert [p.name for p in (tmp_path / "store").rglob("*.scan")] == ["first.scan"]
+    new = run(profile, descriptor, _epi([300], **PA), scaninput="first")
+    assert "Waiting for second" in new.logs[-1][1]
+
+
+def test_a_scan_that_arrives_during_a_run_is_kept(run, tmp_path, monkeypatch):
+    profile, descriptor = _opposite_pair()
+    run(profile, descriptor, _epi([100], **AP), scaninput="first")
+    finish = multi_input.MultiInput.finish
+
+    def replaced_meanwhile(self):
+        (path,) = (tmp_path / "store").rglob("*.scan")
+        newer = path.with_suffix(".new")
+        newer.write_bytes(path.read_bytes())
+        os.replace(newer, path)
+        finish(self)
+
+    monkeypatch.setattr(multi_input.MultiInput, "finish", replaced_meanwhile)
+    last = run(profile, descriptor, _epi([300], **PA), scaninput="second")
+    assert _errors(last) == ""
+    assert len(list((tmp_path / "store").rglob("*.scan"))) == 1
 
 
 def test_a_used_pair_is_not_mixed_with_the_next_one(run, tmp_path):
@@ -892,6 +940,10 @@ def test_b0_volume_is_found_by_its_b_value_also_after_storage(run):
     roles = _metrics(last)["roles"]
     assert roles["first"][1] == pytest.approx(100 + 1 / 90)
     assert roles["second"][1] == pytest.approx(300 + 1 / 90)
+
+    # Gradient directions are not needed, so an unknown frame for them does not matter.
+    framed = _epi([500, 100], bvalues=[1000, 0], DiffusionGradientFrame="FSL", **AP)
+    assert _errors(run(profile, descriptor, framed, scaninput="first")) == ""
 
     weighted = _epi([500, 510], bvalues=[1000, 1000], **AP)
     assert "None of the 2 diffusion volumes has b=0" in _errors(
@@ -927,6 +979,8 @@ def test_scans_of_different_scale_cannot_be_restored(run):
     last = run(profile, descriptor, other, scaninput="second")
     assert "different intensity scales" in _errors(last)
     assert len(last.batches) == 1
+    same = _epi([300], RescaleSlope="2.0000001", **PA)
+    assert _errors(run(profile, descriptor, same, scaninput="second")) == ""
 
 
 def test_invalid_opposite_pair_profiles_are_rejected():
@@ -940,10 +994,12 @@ def test_invalid_opposite_pair_profiles_are_rejected():
             webapp.validate_profile(broken, descriptor)
 
     pair = profile["input"]["opposite_phase_encoding"]
-    for wrong in ({**pair, "roles": ["first"]}, {**pair, "roles": ["first", "x"]}):
+    for names in (["first"], ["first", "x"], ["first", "second", "second"]):
         rejected(
             "needs two input roles",
-            lambda p, w=wrong: p["input"].update(opposite_phase_encoding=w),
+            lambda p, r=names: p["input"].update(
+                opposite_phase_encoding={**pair, "roles": r}
+            ),
         )
     rejected(
         "must be a profile option",

@@ -38,8 +38,9 @@ COUNTERS = ("contrast", "phase", "repetition", "set", "average")
 COMBINES = ("single", "mean", "first", "first-b0")
 GEOMETRIES = ("same-grid", "independent")
 GRID_TOLERANCE_MM = 1e-2
-# Opposite EPI scans have to distort by the same amount.
-READOUT_TOLERANCE = 0.02
+# Opposite EPI scans have to distort by the same amount. DICOM rounds the bandwidth that
+# the readout time comes from, so equal protocols can differ in the last digits.
+READOUT_TOLERANCE = 1e-3
 # ISMRMRD sequenceParameters a CLI option can take from the header of a role's scan.
 HEADER_PARAMETERS = ("TR", "TE", "TI", "flipAngle_deg")
 
@@ -212,6 +213,7 @@ def validate_input(input_cfg: dict[str, Any]) -> None:
         or set(pair) != {"roles", "option"}
         or not isinstance(pair["option"], str)
         or not isinstance(pair["roles"], list)
+        or len(pair["roles"]) != 2
         or len(set(pair["roles"])) != 2
         or not set(pair["roles"]) <= _used_roles(input_cfg)
     ):
@@ -596,6 +598,31 @@ def _uid(images: list[Any], metadata: Any, name: str, section: str, engine, mrd_
     return str(value or "").strip()
 
 
+def _phase_encoding(
+    role: str, item: RoleInput, axis: str, engine: Any, mrd_mod: Any
+) -> dict[str, Any]:
+    """What the slices of one input say about their phase encoding, without conflicts."""
+    steps = item.reference.volume_xyz.shape["ij".index(axis)]
+    found: dict[str, list[Any]] = {"axis": [], "direction": [], "readout time": []}
+    for image in item.reference.sources:
+        frame = dwi._Frame(image, engine, mrd_mod)
+        values = (*dwi.phase_encoding(frame), dwi.readout_time(frame, steps))
+        for known, value in zip(found.values(), values):
+            if value is not None:
+                known.append(value)
+    for name, known in found.items():
+        same = (
+            np.allclose(known, known[0], rtol=READOUT_TOLERANCE, atol=0.0)
+            if name == "readout time" and known
+            else len(set(known)) <= 1
+        )
+        if not same:
+            raise ValueError(
+                f"The slices of input {role!r} disagree on their phase-encoding {name}"
+            )
+    return {name: known[0] if known else None for name, known in found.items()}
+
+
 def check_opposite_phase_encoding(
     pair: dict[str, Any],
     roles: dict[str, RoleInput],
@@ -604,53 +631,65 @@ def check_opposite_phase_encoding(
     engine: Any,
     mrd_mod: Any,
 ) -> str:
-    """Reject two scans that cannot be a pair; return a note when images do not tell."""
-    first, second = (roles[role] for role in pair["roles"])
-    if np.array_equal(first.data_xyzt, second.data_xyzt):
-        raise ValueError(
-            f"Inputs {pair['roles']} hold the same images, not two opposite scans"
-        )
+    """Reject two scans that cannot be a pair; return a note on what was not checked."""
+    names = pair["roles"]
+    items = [roles[role] for role in names]
+    if np.array_equal(items[0].data_xyzt, items[1].data_xyzt):
+        raise ValueError(f"Inputs {names} hold the same images, not two opposite scans")
     chosen = str(options[pair["option"]])[:1]
-    signs = []
-    readouts = []
-    for role, item in zip(pair["roles"], (first, second)):
-        frame = dwi._Frame(item.reference.sources[0], engine, mrd_mod)
-        axis, positive = dwi.phase_encoding(frame)
-        if axis is not None and axis != chosen:
+    found = [
+        _phase_encoding(role, item, chosen, engine, mrd_mod)
+        for role, item in zip(names, items)
+    ]
+    for role, values in zip(names, found):
+        if values["axis"] not in (None, chosen):
             raise ValueError(
-                f"Input {role!r} is phase encoded along image axis {axis!r}, but "
-                f"{pair['option']} is {chosen!r} (i: rows, j: columns)"
+                f"Input {role!r} is phase encoded along image axis {values['axis']!r}, "
+                f"but {pair['option']} is {chosen!r} (i: rows, j: columns)"
             )
-        signs.append(None if axis is None else positive)
-        sidecar = dwi.build_sidecar(
-            frame, item.reference.volume_xyz.shape, dwi._XmlInfo()
-        )
-        readouts.append(sidecar.get("TotalReadoutTime"))
-    if None in signs:
-        return "phase-encoding directions not in the images and not checked"
-    if signs[0] == signs[1]:
+    known = {
+        name: [values[name] for values in found]
+        for name in found[0]
+        if all(values[name] is not None for values in found)
+    }
+    if "direction" in known and len(set(known["direction"])) == 1:
         raise ValueError(
-            f"Inputs {pair['roles']} have the same phase-encoding direction; one of "
+            f"Inputs {names} have the same phase-encoding direction; one of "
             "them must be acquired with the opposite direction"
         )
-    if None not in readouts and not np.isclose(*readouts, rtol=READOUT_TOLERANCE):
+    if "readout time" in known and not np.isclose(
+        *known["readout time"], rtol=READOUT_TOLERANCE, atol=0.0
+    ):
         raise ValueError(
-            f"Inputs {pair['roles']} have different total readout times: "
-            f"{readouts[0]:g} s and {readouts[1]:g} s"
+            f"Inputs {names} have different total readout times: "
+            "{:g} s and {:g} s".format(*known["readout time"])
         )
-    return ""
+    unknown = [name for name in found[0] if name not in known]
+    if not unknown:
+        return ""
+    return f"phase-encoding {', '.join(unknown)} not in all images and not checked"
+
+
+def _same_calibration(items: list[RoleInput], engine: Any, mrd_mod: Any) -> bool:
+    """Whether stored values of all inputs mean the same; no scaling means slope 1."""
+    scales = []
+    for item in items:
+        slope, intercept, _ = engine._calibration_signature(
+            item.reference.sources[0], mrd_mod
+        )
+        scales.append([1.0 if slope is None else slope, intercept or 0.0])
+    return np.allclose(scales, scales[0], rtol=1e-5, atol=1e-8)
 
 
 def restore_range(
     values: Any, roles: dict[str, RoleInput], top: float, *, engine: Any, mrd_mod: Any
 ) -> Any:
     """Undo a CLI's scaling of the common range of all its inputs to 0..``top``."""
-    scales = {
-        engine._calibration_signature(item.reference.sources[0], mrd_mod)
-        for item in roles.values()
-    }
-    if len(scales) > 1:
-        raise ValueError(f"The inputs have different intensity scales: {scales}")
+    if not _same_calibration(list(roles.values()), engine, mrd_mod):
+        raise ValueError(
+            "The inputs have different intensity scales (RescaleSlope or "
+            "RescaleIntercept)"
+        )
     low = min(float(np.min(item.data_xyzt)) for item in roles.values())
     high = max(float(np.max(item.data_xyzt)) for item in roles.values())
     return np.asarray(values, dtype=np.float64) * ((high - low) / top) + low
@@ -686,6 +725,7 @@ class _StudyStore:
         self.max_age = float(cfg["hours"]) * 3600.0
         digest = hashlib.sha256(f"{app}\n{study_uid}".encode()).hexdigest()
         self.study_dir = self.root / digest[:32]
+        self.loaded: list[tuple[Path, tuple[int, int]]] = []
 
     def _prepare(self) -> None:
         for path in (self.root, self.study_dir):
@@ -734,10 +774,18 @@ class _StudyStore:
             if path.name != f"{scan_id}.scan":
                 path.unlink(missing_ok=True)
 
-    def clear(self) -> None:
-        """Forget the scans of this study."""
-        for path in self.study_dir.glob("*.scan"):
-            path.unlink(missing_ok=True)
+    @staticmethod
+    def _generation(stat: os.stat_result) -> tuple[int, int]:
+        return stat.st_ino, stat.st_mtime_ns
+
+    def forget_loaded(self) -> None:
+        """Delete the scans that were loaded, but none that replaced them since."""
+        for path, generation in self.loaded:
+            try:
+                if self._generation(path.lstat()) == generation:
+                    path.unlink()
+            except FileNotFoundError:
+                continue
 
     def _entries(self) -> list[tuple[Path, dict[str, Any]]]:
         entries = []
@@ -758,6 +806,7 @@ class _StudyStore:
             if not set(head["roles"]) & set(roles):
                 continue
             with path.open("rb") as stream:
+                self.loaded.append((path, self._generation(os.fstat(stream.fileno()))))
                 stream.readline()
                 images = [
                     mrd_mod.Image.deserialize_from(stream.read)
@@ -785,7 +834,7 @@ class MultiInput:
     def finish(self) -> None:
         """Call after the result was sent: a used-up set of scans is not used again."""
         if self.store is not None:
-            self.store.clear()
+            self.store.forget_loaded()
 
     @property
     def waiting_message(self) -> str:
@@ -923,7 +972,9 @@ def assemble(
             )
         store = _StudyStore(input_cfg, profile["app"], study_uid)
         store.purge()
-        store.save(scan["id"], list(scan["roles"]), images, info)
+        consume = bool(input_cfg["store"].get("consume"))
+        if not consume:
+            store.save(scan["id"], list(scan["roles"]), images, info)
         by_id = {item["id"]: item for item in input_cfg["scans"]}
         measurement_uid = int(getattr(images[0].getHead(), "measurement_uid", 0))
         for head, stored in store.load(sorted(set(wanted) - set(roles)), mrd_mod):
@@ -932,6 +983,10 @@ def assemble(
             _set_measurement_uid(stored, measurement_uid)
             for role, item in build(by_id[head["scan"]], stored, head).items():
                 roles.setdefault(role, item)
+        if consume and set(needed) - set(roles):
+            # A scan that completes a set is not stored: if it is refused, it must not
+            # end up in the next set. The scan that waited stays for another try.
+            store.save(scan["id"], list(scan["roles"]), images, info)
 
     missing = [role for role in needed if role not in roles]
     if missing:

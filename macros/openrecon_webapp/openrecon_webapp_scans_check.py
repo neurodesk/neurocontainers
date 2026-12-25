@@ -243,15 +243,19 @@ def check_agreement(images: dict[str, list[Any]], roles, spec: dict[str, Any]) -
     ]
     total = before[0] + before[1]
     head = total > 0.2 * np.quantile(total, 0.98)
+    if head.sum() < 1000 or any(np.ptp(image[head]) == 0 for image in after):
+        raise AssertionError("There is no image content to compare")
+    if np.array_equal(*after):
+        raise AssertionError("Both outputs are the same image")
     old, new = (float(np.corrcoef(a[head], b[head])[0, 1]) for a, b in (before, after))
     scales = [float(a[head].mean() / b[head].mean()) for a, b in zip(after, before)]
     print(
         f"agreement of {spec['outputs']}: {new:.4f}, {old:.4f} before the correction; "
         f"mean intensity x{scales[0]:.3f} and x{scales[1]:.3f}"
     )
-    if new < spec["correlation"] or new <= old:
+    if not (new >= spec["correlation"] and new > old):
         raise AssertionError("The correction did not make the two images alike")
-    if any(abs(scale - 1.0) > 0.1 for scale in scales):
+    if not all(abs(scale - 1.0) <= 0.1 for scale in scales):
         raise AssertionError("The corrected images are not at the scale of the scans")
 
 
