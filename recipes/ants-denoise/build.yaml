@@ -1,0 +1,164 @@
+name: ants-denoise
+version: "0.5.20261225"
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/ants-denoise-v{{ context.ants_denoise_version }}/packages/ants-denoise/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  ants_denoise_version: "0.5.20261225"
+  ants_denoise_descriptor_sha256: "694ebc4c7728e58953889a02ae43801715f05181e9234a0ede8d0695d4abcda2"
+
+auto_update:
+  container_version: ants_denoise
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: ants_denoise
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: ants-denoise-{version}-linux-x64.tar.gz
+    version_regex: 'ants-denoise-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: ants_denoise_archive
+      variables:
+        ants_denoise_version: version
+        ants_denoise_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.ants_denoise_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.ants_denoise_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/ants-denoise
+        - tar -xzf {{ get_file("ants_denoise_archive") }} -C /opt/ants-denoise --strip-components=1
+        - ln -s /opt/ants-denoise/ants-denoise /usr/local/bin/ants-denoise
+        - ants-denoise self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/ants-denoise/scanner.json'), expected_sha256='{{ context.ants_denoise_descriptor_sha256 }}', expected_app='ants-denoise', expected_operation='denoise')"
+
+    - run:
+        - install -m 0755 {{ get_file("antsdenoise.py") }} /opt/code/python-ismrmrd-server/antsdenoise.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/ants-denoise
+        - chmod 1777 /tmp/share /tmp/share/ants-denoise
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - ants-denoise
+
+domains:
+  - neuroimaging
+
+categories:
+  - structural imaging
+  - image reconstruction
+
+files:
+  - name: ants_denoise_archive
+    url: https://github.com/neurodesk/webapps/releases/download/ants-denoise-v{{ context.ants_denoise_version }}/ants-denoise-{{ context.ants_denoise_version }}-linux-x64.tar.gz
+    sha256: 3e099af51a00644c6284d1c3be634d8d2a9fbc9d40663586d1e731191ac312d8
+  - name: antsdenoise.py
+    filename: antsdenoise.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## ants-denoise/{{ context.version }} ##
+
+  ANTs DenoiseImage: adaptive non-local means denoising of a 3D MR image
+  (Manjón et al., 2010). This is the portable neurodesk/webapps command line,
+  a WebAssembly build of the ANTs algorithm. The container is also a Siemens
+  OpenRecon image-to-image application. For the full ANTs toolbox, use the
+  `ants` container.
+
+  Example (CLI):
+  ```bash
+  ants-denoise input.nii.gz output_dir --noise-model Rician
+  ```
+
+  See `recipes/ants-denoise/OpenReconREADME.md` for the OpenRecon parameters
+  and outputs.
+
+  Citation:
+  ```
+  Manjón JV, Coupé P, Martí-Bonmatí L, Collins DL, Robles M. Adaptive non-local means denoising of MR images with spatially varying noise levels. Journal of Magnetic Resonance Imaging. 2010;31(1):192-203. doi:10.1002/jmri.22003
+  ```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxjaXJjbGUgY3g9IjQiIGN5PSI1IiByPSIwLjkiIGZpbGw9IiM5NGEzYjgiLz48Y2lyY2xlIGN4PSI3IiBjeT0iOSIgcj0iMC45IiBmaWxsPSIjOTRhM2I4Ii8+PGNpcmNsZSBjeD0iNSIgY3k9IjEzIiByPSIwLjkiIGZpbGw9IiM5NGEzYjgiLz48Y2lyY2xlIGN4PSI4IiBjeT0iMTYiIHI9IjAuOSIgZmlsbD0iIzk0YTNiOCIvPjxjaXJjbGUgY3g9IjQiIGN5PSIxOSIgcj0iMC45IiBmaWxsPSIjOTRhM2I4Ii8+PGNpcmNsZSBjeD0iOSIgY3k9IjYiIHI9IjAuOSIgZmlsbD0iIzk0YTNiOCIvPjxjaXJjbGUgY3g9IjYiIGN5PSIxMSIgcj0iMC45IiBmaWxsPSIjOTRhM2I4Ii8+PGNpcmNsZSBjeD0iOSIgY3k9IjIwIiByPSIwLjkiIGZpbGw9IiM5NGEzYjgiLz48Y2lyY2xlIGN4PSIzIiBjeT0iOSIgcj0iMC45IiBmaWxsPSIjOTRhM2I4Ii8+PGNpcmNsZSBjeD0iOCIgY3k9IjEzIiByPSIwLjkiIGZpbGw9IiM5NGEzYjgiLz48cGF0aCBkPSJNMTIgM3YxOCIgc3Ryb2tlPSIjMzhiZGY4IiBzdHJva2Utd2lkdGg9IjAuOCIvPjxwYXRoIGQ9Ik0xNCAxNmMyIDAgMi04IDQtOHMyIDUgMyA1IiBmaWxsPSJub25lIiBzdHJva2U9IiNlMmU4ZjAiIHN0cm9rZS13aWR0aD0iMS44IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48L3N2Zz4=

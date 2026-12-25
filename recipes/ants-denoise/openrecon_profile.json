@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "app": "ants-denoise",
+  "operation": "denoise",
+  "config_id": "antsdenoise",
+  "software_name": "ANTsDenoise",
+  "install_dir": "/opt/ants-denoise",
+  "input": {
+    "role": "image",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "noiseModel": {
+      "expose": {
+        "id": "noisemodel",
+        "label": "Noise model",
+        "type": "choice",
+        "default": "Gaussian",
+        "values": [
+          {
+            "id": "Gaussian",
+            "name": "Gaussian (ANTs default)"
+          },
+          {
+            "id": "Rician",
+            "name": "Rician (low-SNR magnitude images)"
+          }
+        ],
+        "information": "Noise distribution assumed by the filter."
+      }
+    },
+    "searchRadius": {
+      "expose": {
+        "id": "searchradius",
+        "label": "Search radius (voxels)",
+        "type": "int",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 2,
+        "information": "Neighbourhood searched for similar patches. 2 removes more noise but takes about 3 times as long."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "image",
+      "product": "OR_ANTSDENOISE",
+      "series_suffix": "_denoised",
+      "delivery": "source-image",
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/ants-denoise",
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW DENOISED IMAGES BEFORE USE"
+  },
+  "label": {
+    "name": "antsdenoise",
+    "information": "Research-only adaptive non-local means denoising of MR images (ANTs DenoiseImage).",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Denoising can remove fine detail. Review denoised images alongside original scans before use.",
+    "special_operating_instructions": "OpenRecon ANTs DenoiseImage on a single reconstructed magnitude 3D/2D-stack MRI series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable ants-denoise CLI (ANTs DenoiseImage in WebAssembly) on one CPU core and returns optional restamped originals followed by the denoised series on the source geometry.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 2,
+    "can_use_gpu": false
+  }
+}
