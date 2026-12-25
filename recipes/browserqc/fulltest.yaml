@@ -46,8 +46,8 @@ tests:
     command: |
       set -e
       rm -rf "${output_dir}/check"
-      cd /opt/code/python-ismrmrd-server
-      PYTHONPATH="$PWD" python3 - "$OLDPWD/${output_dir}/sub-000103_acq-standard_T1w.nii.gz" "$OLDPWD/${output_dir}/check" <<'PY'
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - \
+        "${output_dir}/sub-000103_acq-standard_T1w.nii.gz" "${output_dir}/check" <<'PY'
       import argparse
       import json
       import sys
@@ -59,9 +59,9 @@ tests:
       import openrecon_webapp
       import openrecon_webapp_check as check
 
-      work = Path(sys.argv[2])
+      work = Path(sys.argv[2]).resolve()
       work.mkdir(parents=True)
-      profile = json.loads(Path('openrecon_profile.json').read_text())
+      profile = json.loads((check.SERVER_DIR / 'openrecon_profile.json').read_text())
       descriptor = openrecon_webapp.load_and_verify_descriptor(
           Path('/opt/browserqc/scanner.json'),
           expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
