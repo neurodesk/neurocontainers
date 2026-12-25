@@ -59,8 +59,8 @@ EXCLUDED_APPS: dict[str, str] = {
     "aurora": "requires skull-stripped input on the 240x240x155 SRI24 atlas grid",
     "cardiac-cine": "requires a 4D left-ventricle and myocardium segmentation of the "
     "cine as input, which no bundled model provides",
-    "deface": "covered by the OpenRecon recipe defacing; removing the face does not "
-    "de-identify the DICOM header",
+    "deface": "has the OpenRecon recipe deface, whose adapter checks that the face is "
+    "gone, which the generated adapter does not do",
     "fireants": "FireANTs License 1.0 limits redistribution to forks and official "
     "packages; the maintainers have to decide whether a container may include it",
     "gliomoda": "requires skull-stripped input on the 240x240x155 SRI24 atlas grid",

@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1834,6 +1835,15 @@ def _parse_bool(raw: Any, default: bool) -> bool:
     return default
 
 
+def _check_offered(exp: dict[str, Any], value: Any) -> None:
+    """Refuse a value that the scanner does not offer, even if the CLI knows it."""
+    offered = [choice["id"] for choice in exp.get("values") or []]
+    if offered and value not in [type(value)(choice) for choice in offered]:
+        raise ValueError(
+            f"Parameter {exp['id']!r} must be one of {offered}, got {value!r}"
+        )
+
+
 def resolve_runtime_options(
     profile: dict[str, Any], descriptor: dict[str, Any], config: Any
 ) -> tuple[bool, dict[str, Any]]:
@@ -1873,6 +1883,7 @@ def resolve_runtime_options(
                 value = str(raw).strip()
             if ("derive" in spec or exp.get("required")) and value in (default, ""):
                 continue
+            _check_offered(exp, value)
         _validate_option_value(opt_def, value, f"runtime.options.{opt_name}")
         resolved[opt_name] = value
     return send_original, resolved
@@ -2075,9 +2086,14 @@ def process_profile(
     profile_path: str | Path,
     *,
     adapter_file: str | Path | None = None,
+    check_output: Callable[..., None] | None = None,
     mrd_mod: Any = None,
 ) -> None:
-    """Generic ISMRMRD process() entrypoint driven by profile + scanner.json."""
+    """Generic ISMRMRD process() entrypoint driven by profile + scanner.json.
+
+    ``check_output(inputs, artifacts, options, run_dir)`` lets an adapter look at
+    the files of the CLI by role. If it raises, no derived series is sent.
+    """
     mrd_mod = mrd_mod or ismrmrd
     if mrd_mod is None:
         raise RuntimeError("ismrmrd module is required at OpenRecon runtime")
@@ -2394,6 +2410,9 @@ def process_profile(
                     if out["delivery"] == grid_qc.QC_DELIVERY
                 ),
             )
+
+            if check_output is not None:
+                check_output(input_paths, artifact_paths, resolved_options, run_dir)
 
             provenance_params = {
                 "app": profile["app"],

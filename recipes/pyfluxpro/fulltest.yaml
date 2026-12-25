@@ -276,6 +276,8 @@ tests:
       cd "$example"
       pyfluxpro batch menu-batch.txt > menu-batch.log 2>&1 || { tail -20 menu-batch.log; exit 1; }
       [ "$(wc -l < menu.tsv)" -gt 17000 ]
+      grep "Skipped L5, add it to 'levels'" menu-batch.log
+      if grep "Skipped nc2csv_reddyproc" menu-batch.log; then exit 1; fi
       echo "export ok"
     expected_output_contains: "export ok"
 
@@ -520,9 +522,11 @@ tests:
       assert "Fe exists, Fh was not renamed" in log.toPlainText()
       assert messages == ["Variable Fe exists, Fh was not renamed"], messages
       for name in ("Year", "time", "latitude", "crs", "Fe_QCFlag", "a/b", ""):
+          messages.clear()
           rename(name)
           assert item.text() == "Fh" and "Fh" in root, f"renamed to {name!r}"
-          assert "Fh was not renamed" in messages.pop(), f"no message for {name!r}"
+          assert len(messages) == 1 and name in messages[0], (name, messages)
+          assert messages[0].endswith(", Fh was not renamed"), messages
       labels = set(root)
       rename("Fh_new")
       assert close_tab(), log.toPlainText()
