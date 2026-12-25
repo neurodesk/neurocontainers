@@ -1,0 +1,174 @@
+name: calmar
+version: "0.13.20261219"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/calmar-v{{ context.calmar_version }}/packages/calmar/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/calmar-v{{ context.calmar_version }}/packages/calmar/NOTICE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  calmar_version: "0.13.20261219"
+  calmar_descriptor_sha256: "bbcfef541bc4cbce9c9ce171adbbb72bd89df5c24d104aca45f045d687c7a9bb"
+
+auto_update:
+  container_version: calmar
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: calmar
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: calmar-{version}-linux-x64.tar.gz
+    version_regex: 'calmar-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: calmar_archive
+      variables:
+        calmar_version: version
+        calmar_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.calmar_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.calmar_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/calmar
+        - tar -xzf {{ get_file("calmar_archive") }} -C /opt/calmar --strip-components=1
+        - ln -s /opt/calmar/calmar /usr/local/bin/calmar
+        - calmar self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/calmar/scanner.json'), expected_sha256='{{ context.calmar_descriptor_sha256 }}', expected_app='calmar', expected_operation='prepare-lesion')"
+
+    - run:
+        - install -m 0755 {{ get_file("calmar.py") }} /opt/code/python-ismrmrd-server/calmar.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/calmar
+        - chmod 1777 /tmp/share /tmp/share/calmar
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - calmar
+
+domains:
+  - neuroimaging
+
+categories:
+  - structural imaging
+  - image segmentation
+  - machine learning
+
+files:
+  - name: calmar_archive
+    url: https://github.com/neurodesk/webapps/releases/download/calmar-v{{ context.calmar_version }}/calmar-{{ context.calmar_version }}-linux-x64.tar.gz
+    sha256: f77ed43f7753aff0d11896ee8c9c4353f428653dcb2a9249c672f7a665702920
+  - name: calmar.py
+    filename: calmar.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## calmar/{{ context.version }} ##
+
+  Stroke lesion candidate segmentation on a structural T1-weighted head MRI
+  (SynthStrip brain extraction and the SynthStroke baseline network), packaged
+  from the Neurodesk CALMaR web app's portable command-line release for
+  standalone NeuroDesk CLI use and inline Siemens OpenRecon image-to-image
+  execution via `macros/openrecon_webapp`.
+
+  The mask is a candidate: a person must review and correct it. Lesion network
+  mapping needs that reviewed mask and does not run on the scanner.
+
+  Example (CLI):
+  ```bash
+  calmar prepare t1.nii.gz output_dir --offline
+  ```
+
+  See `recipes/calmar/OpenReconREADME.md` for Siemens OpenRecon parameters and
+  output contracts.
+
+  Citation:
+
+  Hoopes A, Mora JS, Dalca AV, Fischl B, Hoffmann M. SynthStrip: skull-stripping
+  for any brain image. NeuroImage 260, 119474 (2022).
+  https://doi.org/10.1016/j.neuroimage.2022.119474
+
+  SynthStroke baseline model (Chalcroft et al.):
+  https://huggingface.co/liamchalcroft/synthstroke-baseline
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxwYXRoIGQ9Ik0xMiA0LjVjLTQuMiAwLTcgMy03IDdzMi42IDggNyA4IDctNCA3LTgtMi44LTctNy03WiIgZmlsbD0iIzk0YTNiOCIvPjxwYXRoIGQ9Ik0xMiA1djE0IiBzdHJva2U9IiMwZjE3MmEiLz48Y2lyY2xlIGN4PSIxNS4yIiBjeT0iMTAuNSIgcj0iMi40IiBmaWxsPSIjZjQzZjVlIi8+PC9zdmc+

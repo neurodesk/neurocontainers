@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "app": "calmar",
+  "operation": "prepare-lesion",
+  "config_id": "calmar",
+  "software_name": "CALMaR",
+  "install_dir": "/opt/calmar",
+  "input": {
+    "role": "structural",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {},
+  "outputs": [
+    {
+      "role": "candidate",
+      "product": "OR_CALMAR_LESION",
+      "series_suffix": "_calmar_candidate",
+      "delivery": "source-label",
+      "display_max": 1,
+      "require_nonzero_voxels": false,
+      "allow_empty_mask": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/calmar",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; LESION CANDIDATE NEEDS HUMAN REVIEW"
+  },
+  "label": {
+    "name": "calmar",
+    "information": "Research-only stroke lesion candidate mask from one T1w head MRI (SynthStrip and SynthStroke).",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. The mask is an unreviewed candidate that can miss lesions or mark healthy tissue. An empty mask does not rule out a lesion.",
+    "special_operating_instructions": "Run on one 3D T1-weighted head MRI series. Review and correct the candidate mask before any further use.",
+    "additional_relevant_information": "Runs the lesion preparation step of the Neurodesk CALMaR CLI on CPU and returns optional restamped originals followed by the candidate mask on the source geometry. Lesion network mapping needs a reviewed mask and is not run.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

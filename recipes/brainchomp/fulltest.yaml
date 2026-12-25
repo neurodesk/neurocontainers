@@ -1,0 +1,181 @@
+# Brainchomp container and OpenRecon webapp adapter tests
+#
+# Uses a real T2w mouse head MRI at 0.1 mm (CAMRI sub-012)
+# pinned in the neurodesk/webapps example data.
+
+name: brainchomp
+version: "0.3.20261219"
+default_timeout: 900
+
+test_data:
+  output_dir: test_output/brainchomp
+  source: test_output/brainchomp/source.nii.gz
+  input: test_output/brainchomp/input.nii.gz
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${source}" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/0d854703518ea00290069555664208316e7f80aa/brainchomp/camriMouse_sub-012_ses-1_t2w_image.nii.gz
+    echo "0c8c75d64f66c30838fdfe098f66eefc15d394df7ed079dcabdf485950fce79a  ${source}" | sha256sum -c -
+
+tests:
+  - name: CLI self-check and verified scanner.json
+    description: Verify the bundled models, the pinned scanner.json digest and the OpenRecon assets.
+    command: |
+      set -e
+      brainchomp self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import brainchomp
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      assert os.environ['OPENRECON_CONTAINER_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      desc = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/brainchomp/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='brainchomp',
+          expected_operation='extract',
+      )
+      openrecon_webapp.validate_profile(profile, desc)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'brainchomp'
+      assert callable(brainchomp.process)
+      print('brainchomp OpenRecon assets verified:', desc['version'])
+      "
+    expected_output_contains:
+      - "brainchomp OpenRecon assets verified: ${version}"
+
+  - name: MRD client and server return the direct CLI result
+    description: Run the CLI directly and through the MRD client and server, then compare voxels, geometry, UIDs and series order.
+    script: |
+      set -euo pipefail
+      server=/opt/code/python-ismrmrd-server
+      server_pid=
+      cleanup() {
+        if [ -n "$server_pid" ]; then
+          kill "$server_pid" 2>/dev/null || true
+          wait "$server_pid" 2>/dev/null || true
+        fi
+      }
+      trap cleanup EXIT
+      rm -rf "${output_dir}/cli" "${output_dir}/input.h5" "${output_dir}/output.h5"
+      mkdir -p "${output_dir}/cli"
+      python3 - "${source}" "${input}" "${output_dir}/input.h5" <<'PY'
+      import sys
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+
+      source, nifti, mrd = sys.argv[1:]
+      src = nib.load(source)
+      data = np.rint(np.asarray(src.dataobj, dtype=np.float32)).astype(np.int16)
+      img = nib.Nifti1Image(data, src.affine)
+      img.header.set_xyzt_units(xyz="mm")
+      img.set_qform(src.affine, code=1)
+      img.set_sform(src.affine, code=1)
+      nib.save(img, nifti)
+
+      lps = np.diag([-1.0, -1.0, 1.0])
+      mat = lps @ src.affine[:3, :3]
+      spacing = np.linalg.norm(mat, axis=0)
+      dirs = mat / spacing
+      nx, ny, nz = data.shape
+      with ismrmrd.Dataset(mrd, "dataset", create_if_needed=True) as dset:
+          for k in range(nz):
+              plane = np.ascontiguousarray(data[:, :, k].T)
+              im = ismrmrd.Image.from_array(plane[np.newaxis, np.newaxis], transpose=False)
+              h = im.getHead()
+              center = np.array([(nx - 1) / 2, (ny - 1) / 2, k])
+              h.matrix_size[:] = (nx, ny, 1)
+              h.field_of_view[:] = (nx * spacing[0], ny * spacing[1], spacing[2])
+              h.position[:] = lps @ src.affine[:3, 3] + mat @ center
+              h.read_dir[:] = dirs[:, 0]
+              h.phase_dir[:] = dirs[:, 1]
+              h.slice_dir[:] = dirs[:, 2]
+              h.image_type = ismrmrd.IMTYPE_MAGNITUDE
+              h.image_series_index = 2
+              h.image_index = k + 1
+              h.slice = k
+              im.setHead(h)
+              meta = ismrmrd.Meta()
+              meta["SeriesDescription"] = "source"
+              meta["SeriesInstanceUID"] = "1.2.9.1"
+              meta["SOPInstanceUID"] = f"1.2.9.1.{k + 1}"
+              meta["ImageType"] = "ORIGINAL\\PRIMARY\\M\\ND"
+              im.attribute_string = meta.serialize()
+              dset.append_image("image_0", im)
+      PY
+      brainchomp "${input}" "${output_dir}/cli" --offline --report "${output_dir}/cli/report.json"
+      python3 $server/main.py -p 9055 > "${output_dir}/server.log" 2>&1 &
+      server_pid=$!
+      python3 $server/client.py -p 9055 -c brainchomp -G brainchomp -o "${output_dir}/output.h5" "${output_dir}/input.h5" > "${output_dir}/client.log" 2>&1
+      grep -v "ISMRMRD_IMAGE\|Image is size" "${output_dir}/server.log"
+      PYTHONPATH=$server python3 - "${output_dir}" <<'PY'
+      import sys
+      from pathlib import Path
+      import h5py
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+      import openrecon_webapp
+
+      out = Path(sys.argv[1])
+      products = {"brain":"OR_CHOMP_BRAIN","mask":"OR_CHOMP_MASK"}
+      artifacts, _ = openrecon_webapp.resolve_report_artifacts(
+          out / "cli" / "report.json",
+          out / "cli",
+          expected_app="brainchomp",
+          expected_operation="extract",
+          requested_roles=list(products),
+      )
+
+      def read(path, group):
+          with h5py.File(path, "r") as handle:
+              names = [n for n in handle[group] if n.startswith("image")]
+          names.sort(key=lambda n: int(n.split("_")[1]))
+          with ismrmrd.Dataset(str(path), group, create_if_needed=False) as dset:
+              return [
+                  [dset.read_image(n, i) for i in range(dset.number_of_images(n))]
+                  for n in names
+              ]
+
+      source = read(out / "input.h5", "dataset")[0]
+      series = read(out / "output.h5", "brainchomp")
+      assert len(series) == 1 + len(products), [len(s) for s in series]
+
+      def volume(images):
+          return np.stack([np.asarray(im.data)[0, 0].T for im in images], axis=2)
+
+      def geometry(im):
+          h = im.getHead()
+          return np.concatenate(
+              [h.position, h.read_dir, h.phase_dir, h.slice_dir, h.field_of_view]
+          )
+
+      metas = [[ismrmrd.Meta.deserialize(im.attribute_string) for im in s] for s in series]
+      # The originals come first and are unchanged.
+      assert np.array_equal(volume(series[0]), volume(source))
+      assert "OR_" not in str(metas[0][0]["ImageType"])
+      for images in series:
+          assert len(images) == len(source)
+          for got, want in zip(images, source):
+              assert np.allclose(geometry(got), geometry(want), atol=1e-4)
+      for (role, product), images, meta in zip(products.items(), series[1:], metas[1:]):
+          assert str(meta[0]["ImageType"]).endswith(product), meta[0]["ImageType"]
+          cli = np.rint(np.asarray(nib.load(artifacts[role]).dataobj, dtype=np.float64))
+          got = volume(images)
+          assert np.array_equal(got, cli), (role, np.abs(got - cli).max())
+          assert got.any(), role
+          print(role, got.shape, "nonzero voxels", np.count_nonzero(got))
+      uids = [m["SeriesInstanceUID"] for s in metas for m in s]
+      assert len(set(uids)) == len(series) and "1.2.9.1" not in uids, set(uids)
+      # The scanner assigns new instance UIDs, so the source ones must be gone.
+      assert not any("SOPInstanceUID" in m for s in metas for m in s)
+      print("brainchomp MRD round trip matches the CLI")
+      PY
+    expected_output_contains: "brainchomp MRD round trip matches the CLI"
