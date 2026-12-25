@@ -146,7 +146,10 @@ _VALID_CAPABILITIES = frozenset(
         "output.qc-report",
     }
 )
-_SUPPORTED_STREAMS = frozenset({"single-magnitude-volume", dwi.STREAM})
+MULTI_FRAME_STREAM = "multi-frame"
+_SUPPORTED_STREAMS = frozenset(
+    {"single-magnitude-volume", dwi.STREAM, MULTI_FRAME_STREAM}
+)
 _SUPPORTED_DELIVERIES = grid_qc.DELIVERIES | {
     "source-image",
     "source-label",
@@ -544,21 +547,26 @@ def validate_profile(
     input_cfg = profile.get("input")
     if not isinstance(input_cfg, dict):
         raise ValueError("Profile requires an input object")
-    if input_cfg.get("stream") not in _SUPPORTED_STREAMS:
-        raise ValueError(
-            f"Unsupported profile input.stream: {input_cfg.get('stream')!r}"
-        )
+    stream = input_cfg.get("stream")
+    if stream not in _SUPPORTED_STREAMS:
+        raise ValueError(f"Unsupported profile input.stream: {stream!r}")
+    if stream == MULTI_FRAME_STREAM:
+        qmr.validate_frames_config(input_cfg)
+    elif "frames" in input_cfg:
+        raise ValueError(f"input.frames requires input.stream {MULTI_FRAME_STREAM!r}")
     input_role = input_cfg.get("role", "")
     if not _SAFE_FIELD_RE.fullmatch(str(input_role)):
         raise ValueError(f"Invalid profile input.role: {input_role!r}")
     min_slices = input_cfg.get("min_slices", 2)
+    # Relaxometry of a single slice is common; a single-volume input is a stack.
+    lowest = 1 if stream == MULTI_FRAME_STREAM else 2
     if (
         isinstance(min_slices, bool)
         or not isinstance(min_slices, int)
-        or min_slices < 2
+        or min_slices < lowest
     ):
         raise ValueError(
-            f"input.min_slices must be an integer >= 2, got {min_slices!r}"
+            f"input.min_slices must be an integer >= {lowest}, got {min_slices!r}"
         )
 
     options_cfg = profile.get("options", {})
@@ -570,11 +578,20 @@ def validate_profile(
             raise ValueError(f"Profile option {opt_name!r} must be an object")
         has_fixed = "fixed" in spec
         has_expose = "expose" in spec
-        if has_fixed == has_expose:
+        has_derive = "derive" in spec
+        if (has_fixed and (has_expose or has_derive)) or not (
+            has_fixed or has_expose or has_derive
+        ):
             raise ValueError(
-                f"Profile option {opt_name!r} must declare exactly one of "
-                "'fixed' or 'expose'"
+                f"Profile option {opt_name!r} must declare 'fixed', 'expose', "
+                "'derive', or 'expose' with 'derive'"
             )
+        if has_derive and stream != MULTI_FRAME_STREAM:
+            raise ValueError(
+                f"Profile option {opt_name!r}: 'derive' requires input.stream "
+                f"{MULTI_FRAME_STREAM!r}"
+            )
+        qmr.validate_derived_option(opt_name, spec)
         if has_expose:
             exp = spec["expose"]
             if not isinstance(exp, dict):
@@ -695,12 +712,25 @@ def validate_profile(
                 _validate_option_value(
                     opt_def, spec["fixed"], f"options.{opt_name}.fixed"
                 )
-            else:
+            elif "derive" not in spec:
                 _validate_option_value(
                     opt_def,
                     spec["expose"]["default"],
                     f"options.{opt_name}.expose.default",
                 )
+            elif spec["derive"] in qmr.PER_FRAME_QUANTITIES and (
+                opt_def["type"] != "string"
+            ):
+                raise ValueError(
+                    f"Profile option {opt_name!r} derives one value per frame, but "
+                    f"scanner.json declares type {opt_def['type']!r}"
+                )
+        unknown_conditions = qmr.referenced_options(profile) - set(desc_options)
+        if unknown_conditions:
+            raise ValueError(
+                f"Profile conditions use options that scanner.json does not declare: "
+                f"{sorted(unknown_conditions)}"
+            )
         desc_outputs = {out["role"]: out for out in descriptor["outputs"]}
         for out in outputs_cfg:
             role = out["role"]
@@ -1164,6 +1194,11 @@ def mrd_lps_to_nifti_ras_affine(
 
 
 def _slice_spacing(headers: list[Any], slice_axis: np.ndarray) -> float:
+    if len(headers) == 1:
+        thickness = float(headers[0].field_of_view[2])
+        if not (np.isfinite(thickness) and thickness > 0.0):
+            raise ValueError(f"MRD slice has an invalid thickness: {thickness}")
+        return thickness
     locations = sorted(
         float(np.dot(np.asarray(header.position, dtype=float), slice_axis))
         for header in headers
@@ -1745,7 +1780,11 @@ def _parse_bool(raw: Any, default: bool) -> bool:
 def resolve_runtime_options(
     profile: dict[str, Any], descriptor: dict[str, Any], config: Any
 ) -> tuple[bool, dict[str, Any]]:
-    """Resolve sendoriginal and validated CLI options from profile + MRD config."""
+    """Resolve sendoriginal and validated CLI options from profile + MRD config.
+
+    An option with ``derive`` is only included when the operator changed it from
+    its default; ``qmr.derive_options`` adds the others.
+    """
     send_original_default = bool(profile["runtime"].get("send_original_default", True))
     send_original = _parse_bool(
         _config_raw_value(config, "sendoriginal", send_original_default, "str"),
@@ -1757,6 +1796,8 @@ def resolve_runtime_options(
         opt_def = desc_options[opt_name]
         if "fixed" in spec:
             value = spec["fixed"]
+        elif "expose" not in spec:
+            continue
         else:
             exp = spec["expose"]
             pid = exp["id"]
@@ -1771,6 +1812,8 @@ def resolve_runtime_options(
                 value = float(raw)
             else:
                 value = str(raw).strip()
+            if "derive" in spec and value in (default, ""):
+                continue
         _validate_option_value(opt_def, value, f"runtime.options.{opt_name}")
         resolved[opt_name] = value
     return send_original, resolved
@@ -1907,6 +1950,44 @@ def _send_images(connection: Any, images: list[Any], label: str) -> None:
         connection.send_image(chunk)
 
 
+def _prepare_frame_stack(
+    profile: dict[str, Any],
+    descriptor: dict[str, Any],
+    options: dict[str, Any],
+    volumes: list[PreparedVolume],
+    metadata: Any,
+    mrd_mod: Any,
+) -> tuple[Any, dict[str, Any]]:
+    """Combine the frames and read the CLI options that depend on the protocol."""
+    sources = [image for volume in volumes for image in volume.sources]
+    _validate_uniform_group_metadata(sources, mrd_mod)
+    if _calibration_signature(sources[0], mrd_mod)[1]:
+        raise ValueError("Images with a nonzero RescaleIntercept cannot be fitted")
+    try:
+        stack = qmr.build_frame_stack(
+            volumes,
+            profile["input"]["frames"],
+            order_by=qmr.resolve_order_by(profile, options, descriptor),
+            metadata=metadata,
+            read_meta=lambda image: _meta_from_image(image, mrd_mod),
+            overrides=qmr.operator_frame_values(profile, options, descriptor),
+        )
+        resolved = qmr.derive_options(profile, options, descriptor, stack)
+    except qmr.MissingQuantityError as exc:
+        raise ValueError(qmr.operator_hint(profile, exc)) from exc
+    for opt in descriptor.get("options", []):
+        if opt["name"] in resolved:
+            _validate_option_value(
+                opt, resolved[opt["name"]], f"runtime.options.{opt['name']}"
+            )
+    logging.info(
+        "Combined %d frames; options from the protocol: %s",
+        len(stack.volumes),
+        json.dumps({name: resolved[name] for name in resolved if name not in options}),
+    )
+    return stack, resolved
+
+
 def process_profile(
     connection: Any,
     config: Any,
@@ -1967,8 +2048,9 @@ def process_profile(
         if not groups:
             raise ValueError("No magnitude MRD images were received")
         is_dwi = profile["input"]["stream"] == dwi.STREAM
+        multi_frame = profile["input"]["stream"] == MULTI_FRAME_STREAM
         reject_multi = bool(profile["input"].get("reject_multiple_groups", True))
-        if reject_multi and len(groups) > 1 and not is_dwi:
+        if reject_multi and len(groups) > 1 and not is_dwi and not multi_frame:
             raise ValueError(
                 f"{profile['app']} accepts a single magnitude volume per transaction; "
                 f"received {len(groups)} groups: {sorted(groups)}"
@@ -2027,6 +2109,20 @@ def process_profile(
                         "original",
                     )
                     next_series_index += 1
+        if multi_frame and send_original:
+            # Sent before any check, so a series this app cannot fit still returns.
+            for original in qmr.original_series(groups):
+                _send_images(
+                    connection,
+                    build_original_series(
+                        original,
+                        next_series_index,
+                        software_tag=software_tag,
+                        mrd_mod=mrd_mod,
+                    ),
+                    "original",
+                )
+                next_series_index += 1
         for group_key in sorted(groups):
             prepared = mrd_images_to_volume(
                 groups[group_key],
@@ -2037,7 +2133,7 @@ def process_profile(
             prepared_volumes.append(prepared)
             # Always send restamped originals BEFORE launching the CLI so a
             # crash or timeout can never drop the patient's acquired scan.
-            if send_original:
+            if send_original and not multi_frame:
                 _send_images(
                     connection,
                     build_original_series(
@@ -2049,6 +2145,22 @@ def process_profile(
                     "original",
                 )
                 next_series_index += 1
+
+        sidecar: dict[str, Any] | None = None
+        input_data: np.ndarray | None = None
+        if multi_frame:
+            stack, resolved_options = _prepare_frame_stack(
+                profile,
+                descriptor,
+                resolved_options,
+                prepared_volumes,
+                metadata,
+                mrd_mod,
+            )
+            sidecar = qmr.build_sidecar(stack)
+            input_data = stack.data
+            # Maps are returned on the slices of the first frame.
+            prepared_volumes = stack.volumes[:1]
 
         workspace_root = Path(profile["runtime"]["workspace_root"])
         timeout_seconds = int(profile["runtime"]["timeout_seconds"])
@@ -2098,11 +2210,18 @@ def process_profile(
                 )
             else:
                 input_paths = {profile["input"]["role"]: str(input_nifti)}
-                nifti = nib.Nifti1Image(prepared.volume_xyz, prepared.affine)
+                nifti = nib.Nifti1Image(
+                    prepared.volume_xyz if input_data is None else input_data,
+                    prepared.affine,
+                )
                 nifti.header.set_xyzt_units(xyz="mm")
                 nifti.set_qform(prepared.affine, code=1)
                 nifti.set_sform(prepared.affine, code=1)
                 nib.save(nifti, str(input_nifti))
+                if sidecar is not None:
+                    (input_dir / "input.json").write_text(
+                        f"{json.dumps(sidecar, indent=2)}\n", encoding="utf-8"
+                    )
 
             argv = expand_scanner_command(
                 descriptor,
@@ -2159,6 +2278,8 @@ def process_profile(
             }
             if dwi_series is not None:
                 provenance_params["diffusion"] = dwi.summary(dwi_series)
+            if sidecar is not None:
+                provenance_params["input_sidecar"] = sidecar
             if metrics:
                 provenance_params["cli_metrics"] = metrics
             processing = openrecon_metadata.processing_metadata(
@@ -2272,6 +2393,8 @@ def process_profile(
                 staged_outputs.append((role, series_images))
                 next_series_index += 1
 
+            if not staged_outputs:
+                raise ValueError(f"{profile['app']} produced none of its outputs")
             for role, series_images in staged_outputs:
                 _send_images(connection, series_images, role)
 
