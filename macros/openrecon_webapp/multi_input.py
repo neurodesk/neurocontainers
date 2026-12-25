@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import stat
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -26,17 +27,22 @@ try:
 except ImportError:  # pragma: no cover - minimal host validation env without numpy
     np = None  # type: ignore[assignment]
 
+import dwi
 import qmr
 
 STREAM = "multi-role"
 SCAN_PARAMETER_ID = "scaninput"
-DEFAULT_STORE_ROOT = "/tmp/share/openrecon_webapp_store"
+# Directly below a directory with the sticky bit: nobody else can replace it.
+STORE_ROOT = "/tmp/share/openrecon_webapp_store"
 
 IMAGE_TYPES = {"magnitude": (0, 1), "phase": (2,), "real": (3,), "imag": (4,)}
 COUNTERS = ("contrast", "phase", "repetition", "set", "average")
-COMBINES = ("single", "mean", "first")
+COMBINES = ("single", "mean", "first", "first-b0")
 GEOMETRIES = ("same-grid", "independent")
 GRID_TOLERANCE_MM = 1e-2
+# Opposite EPI scans have to distort by the same amount. DICOM rounds the bandwidth that
+# the readout time comes from, so equal protocols can differ in the last digits.
+READOUT_TOLERANCE = 1e-3
 # ISMRMRD sequenceParameters a CLI option can take from the header of a role's scan.
 HEADER_PARAMETERS = ("TR", "TE", "TI", "flipAngle_deg")
 
@@ -193,13 +199,25 @@ def validate_input(input_cfg: dict[str, Any]) -> None:
             or not 0 < hours <= 24
         ):
             raise ValueError("input.store.hours must be in (0, 24]")
-        root = store.get("root", DEFAULT_STORE_ROOT)
-        if (
-            not isinstance(root, str)
-            or not root.startswith("/tmp/")
-            or ".." in Path(root).parts
-        ):
-            raise ValueError(f"input.store.root must sit under /tmp/: {root!r}")
+        if set(store) - {"hours", "consume"}:
+            raise ValueError("input.store has only the settings hours and consume")
+        if not isinstance(store.get("consume", False), bool):
+            raise ValueError("input.store.consume must be a boolean")
+
+    pair = input_cfg.get("opposite_phase_encoding")
+    if pair is not None and (
+        not isinstance(pair, dict)
+        or set(pair) != {"roles", "option"}
+        or not isinstance(pair["option"], str)
+        or not isinstance(pair["roles"], list)
+        or len(pair["roles"]) != 2
+        or len(set(pair["roles"])) != 2
+        or not set(pair["roles"]) <= _used_roles(input_cfg)
+    ):
+        raise ValueError(
+            "input.opposite_phase_encoding needs two input roles and the option that "
+            "holds their phase-encoding axis"
+        )
 
     for name, source in (input_cfg.get("header_options") or {}).items():
         if (
@@ -286,6 +304,20 @@ def validate_descriptor(profile: dict[str, Any], descriptor: dict[str, Any]) -> 
             f"input.required_roles.option {required['option']!r} must be a profile "
             "option"
         )
+    pair = input_cfg.get("opposite_phase_encoding")
+    if pair is not None:
+        spec = (profile.get("options") or {}).get(pair["option"], {})
+        exposed = spec.get("expose", {})
+        axes = [value["id"] for value in exposed.get("values", [])]
+        if axes and "default" in exposed:
+            axes.append(exposed["default"])
+        if "fixed" in spec:
+            axes = [spec["fixed"]]
+        if not axes or any(str(axis)[:1] not in ("i", "j") for axis in axes):
+            raise ValueError(
+                f"input.opposite_phase_encoding.option {pair['option']!r} must be a "
+                "profile option whose values all start with i or j"
+            )
     choice = input_cfg.get("scan_option")
     if choice is not None:
         chooser = {o["name"]: o for o in descriptor.get("options", [])}.get(
@@ -440,6 +472,11 @@ class RoleInput:
     header: dict[str, float] = field(default_factory=dict)
     frame_of_reference: str = ""
 
+    @property
+    def images(self) -> list[Any]:
+        """The MRD images of all volumes that the input is made from."""
+        return [image for volume in self.prepared for image in volume.sources]
+
 
 def _select_groups(
     spec: dict[str, Any], groups: list[tuple[dict[str, int], list[Any]]]
@@ -491,6 +528,7 @@ def build_role(
     min_slices: int,
     allow_explicit_3d: bool,
     mrd_mod: Any,
+    diffusion: Any = None,
 ) -> RoleInput:
     """Turn the images selected for one role into the array its NIfTI file holds."""
     chosen = _select_groups(spec, groups)
@@ -516,6 +554,12 @@ def build_role(
         )
     elif combine == "first":
         chosen = chosen[:1]
+    elif combine == "first-b0":
+        everything = [image for _, images in chosen for image in images]
+        volume = dwi.first_b0(
+            everything, diffusion or dwi._XmlInfo(), engine=engine, mrd_mod=mrd_mod
+        )
+        chosen = [(chosen[0][0], volume)]
 
     volumes = [
         engine.mrd_images_to_volume(
@@ -564,6 +608,112 @@ def _uid(images: list[Any], metadata: Any, name: str, section: str, engine, mrd_
     return str(value or "").strip()
 
 
+def _phase_encoding(
+    role: str, item: RoleInput, axis: str, engine: Any, mrd_mod: Any
+) -> tuple[dict[str, Any], set[str]]:
+    """The phase encoding of one input, and which values some of its slices lack."""
+    steps = item.reference.volume_xyz.shape["ij".index(axis)]
+    found: dict[str, list[Any]] = {"axis": [], "direction": [], "readout time": []}
+    for image in item.images:
+        frame = dwi._Frame(image, engine, mrd_mod)
+        values = (*dwi.phase_encoding(frame), dwi.readout_time(frame, steps))
+        for known, value in zip(found.values(), values):
+            if value is not None:
+                known.append(value)
+    for name, known in found.items():
+        same = (
+            np.allclose(known, known[0], rtol=READOUT_TOLERANCE, atol=0.0)
+            if name == "readout time" and known
+            else len(set(known)) <= 1
+        )
+        if not same:
+            raise ValueError(
+                f"The slices of input {role!r} disagree on their phase-encoding {name}"
+            )
+    values = {name: known[0] if known else None for name, known in found.items()}
+    images = len(item.images)
+    return values, {name for name, known in found.items() if len(known) < images}
+
+
+def check_opposite_phase_encoding(
+    pair: dict[str, Any],
+    roles: dict[str, RoleInput],
+    options: dict[str, Any],
+    *,
+    engine: Any,
+    mrd_mod: Any,
+) -> str:
+    """Reject two scans that cannot be a pair; return a note on what was not checked."""
+    names = pair["roles"]
+    items = [roles[role] for role in names]
+    if np.array_equal(items[0].data_xyzt, items[1].data_xyzt):
+        raise ValueError(f"Inputs {names} hold the same images, not two opposite scans")
+    chosen = str(options[pair["option"]])[:1]
+    found, incomplete = zip(
+        *(
+            _phase_encoding(role, item, chosen, engine, mrd_mod)
+            for role, item in zip(names, items)
+        )
+    )
+    for role, values in zip(names, found):
+        if values["axis"] not in (None, chosen):
+            raise ValueError(
+                f"Input {role!r} is phase encoded along image axis {values['axis']!r}, "
+                f"but {pair['option']} is {chosen!r} (i: rows, j: columns)"
+            )
+    known = {
+        name: [values[name] for values in found]
+        for name in found[0]
+        if all(values[name] is not None for values in found)
+    }
+    if "direction" in known and len(set(known["direction"])) == 1:
+        raise ValueError(
+            f"Inputs {names} have the same phase-encoding direction; one of "
+            "them must be acquired with the opposite direction"
+        )
+    if "readout time" in known and not np.isclose(
+        *known["readout time"], rtol=READOUT_TOLERANCE, atol=0.0
+    ):
+        raise ValueError(
+            f"Inputs {names} have different total readout times: "
+            "{:g} s and {:g} s".format(*known["readout time"])
+        )
+    unknown = [name for name in found[0] if name in set().union(*incomplete)]
+    if not unknown:
+        return ""
+    return f"phase-encoding {', '.join(unknown)} not in all images and not checked"
+
+
+def _check_same_calibration(items: list[RoleInput], engine: Any, mrd_mod: Any) -> None:
+    """Reject inputs whose stored values differ in meaning; no scaling means slope 1."""
+    scales, units = [], set()
+    for volume in (volume for item in items for volume in item.prepared):
+        slope, intercept, unit = engine._calibration_signature(
+            volume.sources[0], mrd_mod
+        )
+        scales.append([1.0 if slope is None else slope, intercept or 0.0])
+        units.add(unit)
+    if len(units - {""}) > 1 or not np.allclose(
+        scales, scales[0], rtol=1e-5, atol=1e-8
+    ):
+        raise ValueError(
+            "The inputs have different intensity scales (RescaleSlope, "
+            "RescaleIntercept or RescaleType)"
+        )
+
+
+def restore_range(values: Any, roles: dict[str, RoleInput], top: float) -> Any:
+    """Undo a CLI's scaling of the common range of all its inputs to 0..``top``."""
+    low = min(float(np.min(item.data_xyzt)) for item in roles.values())
+    high = max(float(np.max(item.data_xyzt)) for item in roles.values())
+    return np.asarray(values, dtype=np.float64) * ((high - low) / top) + low
+
+
+def _diffusion_info(metadata: Any) -> dict[str, Any]:
+    xml = dwi._parse_xml(metadata)
+    return {"dimension": xml.dimension, "table": xml.table} if xml.table else {}
+
+
 def _header_values(metadata: Any) -> dict[str, float]:
     out = {}
     for name in HEADER_PARAMETERS:
@@ -585,36 +735,56 @@ class _StudyStore:
 
     def __init__(self, input_cfg: dict[str, Any], app: str, study_uid: str):
         cfg = input_cfg["store"]
-        self.root = Path(cfg.get("root", DEFAULT_STORE_ROOT))
+        self.root = Path(STORE_ROOT)
         self.max_age = float(cfg["hours"]) * 3600.0
         digest = hashlib.sha256(f"{app}\n{study_uid}".encode()).hexdigest()
         self.study_dir = self.root / digest[:32]
+        self.loaded: list[tuple[Path, tuple[int, int]]] = []
 
-    def _prepare(self) -> None:
-        for path in (self.root, self.study_dir):
-            if path.is_symlink():
-                raise RuntimeError(f"Scan store must not be a symlink: {path}")
+    @staticmethod
+    def _check_private(path: Path) -> None:
+        """Refuse a directory that other users could replace or have planted.
+
+        Everybody can write to the parent of the store. Inside a directory that only
+        this user can change, a path stays what it was when it was checked.
+        """
+        found = path.lstat()
+        if stat.S_ISLNK(found.st_mode):
+            raise RuntimeError(f"Scan store must not be a symlink: {path}")
+        if found.st_uid != os.geteuid() or found.st_mode & 0o022:
+            raise RuntimeError(f"Scan store can be changed by other users: {path}")
+
+    def _own(self, *paths: Path) -> None:
+        """Create directories, outermost first, and make sure that they are private.
+
+        Creating before checking leaves no moment in which a missing directory passes.
+        """
+        for path in paths:
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._check_private(path)
             os.chmod(path, 0o700)
 
     def purge(self) -> None:
         """Delete scans older than the limit, whichever study they belong to."""
-        if self.root.is_symlink() or not self.root.is_dir():
-            return
+        self._own(self.root)
         oldest = time.time() - self.max_age
-        for path in self.root.glob("*/*.scan*"):
+        for study in self.root.iterdir():
             try:
-                if path.lstat().st_mtime < oldest:
+                self._check_private(study)
+                scans = list(study.glob("*.scan*"))
+                old = [path for path in scans if path.lstat().st_mtime < oldest]
+                for path in old:
                     path.unlink()
-                    path.parent.rmdir()
-            except OSError:
-                continue  # Gone already, or the study still has other scans.
+                if old and len(old) == len(scans):
+                    study.rmdir()
+            except (OSError, RuntimeError):
+                continue  # Gone already, still in use, or not a directory of ours.
 
     def save(
         self, scan_id: str, roles: list[str], images: list[Any], info: dict[str, Any]
     ) -> None:
         """Write one scan, replacing earlier scans that hold any of its roles."""
-        self._prepare()
+        self._own(self.root, self.study_dir)
         fd, temporary = tempfile.mkstemp(
             prefix=f"{scan_id}.scan.", dir=str(self.study_dir)
         )
@@ -637,7 +807,22 @@ class _StudyStore:
             if path.name != f"{scan_id}.scan":
                 path.unlink(missing_ok=True)
 
+    @staticmethod
+    def _generation(found: os.stat_result) -> tuple[int, int]:
+        return found.st_ino, found.st_mtime_ns
+
+    def forget_loaded(self) -> None:
+        """Delete the scans that were loaded, but none that replaced them since."""
+        self._own(self.root, self.study_dir)
+        for path, generation in self.loaded:
+            try:
+                if self._generation(path.lstat()) == generation:
+                    path.unlink()
+            except FileNotFoundError:
+                continue
+
     def _entries(self) -> list[tuple[Path, dict[str, Any]]]:
+        self._own(self.root, self.study_dir)
         entries = []
         oldest = time.time() - self.max_age
         for path in sorted(self.study_dir.glob("*.scan")):
@@ -656,6 +841,7 @@ class _StudyStore:
             if not set(head["roles"]) & set(roles):
                 continue
             with path.open("rb") as stream:
+                self.loaded.append((path, self._generation(os.fstat(stream.fileno()))))
                 stream.readline()
                 images = [
                     mrd_mod.Image.deserialize_from(stream.read)
@@ -677,6 +863,13 @@ class MultiInput:
     options: dict[str, Any] = field(default_factory=dict)
     waiting_for: list[str] = field(default_factory=list)
     scan_name: str = ""
+    note: str = ""
+    store: _StudyStore | None = None
+
+    def finish(self) -> None:
+        """Call after the result was sent: a used-up set of scans is not used again."""
+        if self.store is not None:
+            self.store.forget_loaded()
 
     @property
     def waiting_message(self) -> str:
@@ -719,6 +912,7 @@ class MultiInput:
         """The research warning, the CLI's one-line result, and which scans were used."""
         summary = metrics.get("summary")
         parts = [warning, summary if isinstance(summary, str) else ""]
+        parts.append(self.note)
         parts.append(
             "inputs "
             + ", ".join(f"{role}={v.description}" for role, v in self.roles.items())
@@ -755,6 +949,7 @@ def assemble(
 
     def build(scan_cfg: dict[str, Any], source: list[Any], info: dict[str, Any]):
         groups = _volume_groups(source, engine, mrd_mod)
+        diffusion = dwi._XmlInfo(**(info.get("diffusion") or {}))
         built = {
             role: build_role(
                 role,
@@ -764,6 +959,7 @@ def assemble(
                 min_slices=int(input_cfg.get("min_slices", 2)),
                 allow_explicit_3d=bool(input_cfg.get("allow_explicit_3d", True)),
                 mrd_mod=mrd_mod,
+                diffusion=diffusion,
             )
             for role, spec in scan_cfg["roles"].items()
         }
@@ -782,6 +978,7 @@ def assemble(
 
     info = {
         "header": _header_values(metadata),
+        "diffusion": _diffusion_info(metadata),
         "frame_of_reference": _uid(
             images,
             metadata,
@@ -793,6 +990,7 @@ def assemble(
     }
     # Building first means a scan that does not fit its description is never stored.
     roles = build(scan, images, info)
+    store = None
     if input_cfg.get("store") and set(wanted) - set(roles):
         study_uid = _uid(
             images,
@@ -809,7 +1007,9 @@ def assemble(
             )
         store = _StudyStore(input_cfg, profile["app"], study_uid)
         store.purge()
-        store.save(scan["id"], list(scan["roles"]), images, info)
+        consume = bool(input_cfg["store"].get("consume"))
+        if not consume:
+            store.save(scan["id"], list(scan["roles"]), images, info)
         by_id = {item["id"]: item for item in input_cfg["scans"]}
         measurement_uid = int(getattr(images[0].getHead(), "measurement_uid", 0))
         for head, stored in store.load(sorted(set(wanted) - set(roles)), mrd_mod):
@@ -818,6 +1018,10 @@ def assemble(
             _set_measurement_uid(stored, measurement_uid)
             for role, item in build(by_id[head["scan"]], stored, head).items():
                 roles.setdefault(role, item)
+        if consume and set(needed) - set(roles):
+            # A scan that completes a set is not stored: if it is refused, it must not
+            # end up in the next set. The scan that waited stays for another try.
+            store.save(scan["id"], list(scan["roles"]), images, info)
 
     missing = [role for role in needed if role not in roles]
     if missing:
@@ -837,6 +1041,15 @@ def assemble(
             ):
                 raise ValueError(f"{pair} have different frames of reference")
             _check_same_grid(reference.reference, item.reference, pair)
+
+    if any("input_range" in output for output in profile["outputs"]):
+        _check_same_calibration(list(roles.values()), engine, mrd_mod)
+    note = ""
+    pair_cfg = input_cfg.get("opposite_phase_encoding")
+    if pair_cfg and set(pair_cfg["roles"]) <= set(roles):
+        note = check_opposite_phase_encoding(
+            pair_cfg, roles, options, engine=engine, mrd_mod=mrd_mod
+        )
 
     header_options = {}
     for name, source in (input_cfg.get("header_options") or {}).items():
@@ -869,6 +1082,8 @@ def assemble(
         roles=roles,
         options={**resolved, **header_options},
         scan_name=scan["name"],
+        note=note,
+        store=store if (input_cfg.get("store") or {}).get("consume") else None,
     )
     logging.info("Inputs: %s", json.dumps(result.provenance(), sort_keys=True))
     return result
