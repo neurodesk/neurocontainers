@@ -1,13 +1,13 @@
 name: brainles-preprocessing
-version: "0.6.14"
+version: "0.6.16"
 
 variables:
   cblas_ubuntu_snapshot: 20261025T000000Z
-  cblas_torch_commit: cf30153c4c131c8164ee7798e5022d810682e2cb
+  cblas_torch_commit: "ca1d0cb50750ece08c8a659b843c092167568c58"
   cblas_acl_commit: 007264fa740de5723ebddef16b7bb3657692c088
   cblas_ideep_commit: e087b6e4b32a7ba684db82231d1558123968ac1d
   cblas_onednn_commit: 80afa71049cd69a3df32adcccb623b12cd7baa22
-  cblas_openblas_commit: 62bcfb0dc9f1cfa685fc04135c50e2780c303137
+  cblas_openblas_commit: "2fd3b721d3c283b77417771db8341725cf12d056"
   cblas_provider_sha256: 84453b69508ec79902f899c5ed9495acb9e2bbe9fda5f1d5d6f19e3c3842e1a7
   cblas_libgfortran_so_5_sha256: 36f49edf8de93b5ad7e3324598b921f0229e0841eea3902a4d6fc9f949c77e94
   cblas_libgomp_so_1_sha256: 7e2abc1b84b1470fa53a0b679e066c11adbc3a8d42aebf37687f6b1254421391
@@ -148,10 +148,10 @@ variables:
   cblas_wheels_urllib3_version: 2.4.0
   cblas_wheels_wheel_sha256: 708e7481cc80179af0e556bbf0cc00b8444c7321e2700b8d8580231d13017248
   cblas_wheels_wheel_version: 0.45.1
-  upstream_version: "0.6.14"
+  upstream_version: "0.6.16"
   niftyreg_version: "1.5.77"
-  antspyx_version: "0.5.4"
-  arm_torch_version: "2.13.0"
+  antspyx_version: "0.6.3"
+  arm_torch_version: "2.16.0"
   base_image:
     try:
       - value: ubuntu:22.04
