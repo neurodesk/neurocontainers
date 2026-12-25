@@ -293,7 +293,13 @@ def cli_options(profile, descriptor, scanner: dict, entries: list[str]) -> dict:
     return options
 
 
-def check_series(images, sources, expected, output) -> dict[str, Any]:
+def check_series(
+    images, sources, expected, output, may_differ: float = 0.0
+) -> dict[str, Any]:
+    """Compare a returned series with the output of the command line.
+
+    ``may_differ`` is the part of the voxels that may have another value.
+    """
     role = output["role"]
     if len(images) != len(sources):
         raise AssertionError(f"{role}: {len(images)} images for {len(sources)} slices")
@@ -322,14 +328,17 @@ def check_series(images, sources, expected, output) -> dict[str, Any]:
             limits = np.iinfo(stored.dtype)
             expected = np.clip(expected, limits.min, limits.max)
         tolerance = 0.5001
-    difference = float(np.max(np.abs(values - expected)))
-    if difference > tolerance:
+    differences = np.abs(values - expected)
+    differing = float(np.mean(~(differences <= tolerance)))
+    if differing > may_differ:
         raise AssertionError(
-            f"{role}: differs from the command line by {difference:g} > {tolerance:g}"
+            f"{role}: differs from the command line by {np.max(differences):g} > "
+            f"{tolerance:g}, in {differing:.4%} of the voxels"
         )
     shown = values[values != 0.0]
     return {
         "voxels": int(shown.size),
+        "differing": round(differing, 6),
         "median": round(float(np.median(shown)), 4) if shown.size else 0.0,
         "p5_p95": [round(float(v), 4) for v in np.percentile(shown, [5, 95])]
         if shown.size
@@ -375,6 +384,13 @@ def main() -> None:
         default=[],
         help="median of the nonzero voxels of an output, ROLE=VALUE:TOLERANCE",
     )
+    parser.add_argument(
+        "--may-differ",
+        action="append",
+        default=[],
+        help="part of the voxels of an output that may differ from the direct run, "
+        "ROLE=FRACTION, for a registration that amplifies the rounding of the geometry",
+    )
     args = parser.parse_args()
 
     work = Path(args.work).resolve()
@@ -384,6 +400,13 @@ def main() -> None:
         Path(profile["install_dir"]) / "scanner.json",
         expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
     )
+    may_differ = {}
+    for entry in args.may_differ:
+        role, _, part = entry.partition("=")
+        may_differ[role] = float(part)
+        known = role in {out["role"] for out in profile["outputs"]}
+        if not known or not 0.0 <= may_differ[role] < 1.0:
+            parser.error(f"--may-differ needs an output and a fraction, got {entry!r}")
     source = nib.load(args.nifti)
     sent = {"magnitude": scanner_pixels(source)}
     if args.phase:
@@ -419,7 +442,11 @@ def main() -> None:
         for out, returned in zip(outputs, derived):
             expected = np.asarray(nib.load(artifacts[out["role"]]).dataobj, dtype=float)
             results[out["role"]] = check_series(
-                returned, images[0][: source.shape[2]], expected, out
+                returned,
+                images[0][: source.shape[2]],
+                expected,
+                out,
+                may_differ.get(out["role"], 0.0),
             )
         uids = {result.pop("series_uid") for result in results.values()}
         for original in originals:

@@ -509,6 +509,33 @@ def _validate_option_value(opt_def: dict[str, Any], value: Any, where: str) -> N
         raise ValueError(f"{where}: value {value!r} > maximum {opt_def['maximum']!r}")
 
 
+def _validate_multi_role_output(
+    out: dict[str, Any], input_cfg: dict[str, Any] | None
+) -> None:
+    """``input_role`` and ``input_range`` tie an output to the inputs of a multi-role CLI."""
+    role = out.get("role")
+    if not {"input_role", "input_range"} & set(out):
+        return
+    if input_cfg is None or out["delivery"] != "source-image":
+        raise ValueError(
+            f"Output {role!r}: input_role and input_range require input.stream "
+            f"{multi_input.STREAM!r} and delivery 'source-image'"
+        )
+    required = input_cfg["required_roles"]
+    always = [required] if isinstance(required, list) else required["values"].values()
+    if "input_role" in out and (
+        input_cfg["geometry"] != "same-grid"
+        or any(out["input_role"] not in listed for listed in always)
+    ):
+        raise ValueError(
+            f"Output {role!r}: input_role must be a role that a same-grid input "
+            "always requires"
+        )
+    top = out.get("input_range", 1)
+    if isinstance(top, bool) or not isinstance(top, (int, float)) or not top > 0:
+        raise ValueError(f"Output {role!r}: input_range must be a positive number")
+
+
 def validate_profile(
     profile: Any, descriptor: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -680,6 +707,7 @@ def validate_profile(
         if not isinstance(suffix, str) or not suffix.strip() or len(suffix) > 32:
             raise ValueError(f"Output {role!r} requires series_suffix (1..32 chars)")
         qmr.validate_quantitative_output(out)
+        _validate_multi_role_output(out, input_cfg if is_multi else None)
 
     runtime_cfg = profile.get("runtime")
     if not isinstance(runtime_cfg, dict):
@@ -2474,9 +2502,17 @@ def process_profile(
                     staged_outputs.append((role, series_images))
                     next_series_index += 1
                     continue
+                # Each corrected image keeps the header of the scan it was made from.
+                source = prepared
+                if multi is not None and "input_role" in out_cfg:
+                    source = multi.roles[out_cfg["input_role"]].reference
+                if multi is not None and "input_range" in out_cfg:
+                    out_data = multi_input.restore_range(
+                        out_data, multi.roles, float(out_cfg["input_range"])
+                    )
                 series_images = build_derived_series(
                     out_data,
-                    prepared,
+                    source,
                     series_index=next_series_index,
                     suffix=out_cfg["series_suffix"],
                     product=out_cfg["product"],
@@ -2503,6 +2539,8 @@ def process_profile(
                 raise ValueError(f"{profile['app']} produced none of its outputs")
             for role, series_images in staged_outputs:
                 _send_images(connection, series_images, role)
+            if multi is not None:
+                multi.finish()
 
             _cleanup_run_dir(run_dir)
             run_dir = None
