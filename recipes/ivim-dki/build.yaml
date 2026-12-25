@@ -1,0 +1,175 @@
+name: ivim-dki
+version: "0.2.20261225"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/ivim-dki-v{{ context.ivim_dki_version }}/packages/ivim-dki/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  ivim_dki_version: "0.2.20261225"
+  ivim_dki_descriptor_sha256: "b2cd77f9c0bc67173b0ca8cd85677745d205356cef7695c1e33c203176f854cf"
+
+auto_update:
+  container_version: ivim_dki
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: ivim_dki
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: ivim-dki-{version}-linux-x64.tar.gz
+    version_regex: 'ivim-dki-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: ivim_dki_archive
+      variables:
+        ivim_dki_version: version
+        ivim_dki_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.ivim_dki_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.ivim_dki_descriptor_sha256 }}"
+
+    # Install the portable neurodesk/webapps IVIM-DKI release and verify both
+    # its self-check and its embedded canonical scanner.json digest.
+    - run:
+        - mkdir -p /opt/ivim-dki
+        - tar -xzf {{ get_file("ivim_dki_archive") }} -C /opt/ivim-dki --strip-components=1
+        - ln -s /opt/ivim-dki/ivim-dki /usr/local/bin/ivim-dki
+        - ivim-dki self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/ivim-dki/scanner.json'), expected_sha256='{{ context.ivim_dki_descriptor_sha256 }}', expected_app='ivim-dki', expected_operation='analyze')"
+
+    - run:
+        - install -m 0755 {{ get_file("ivimdki.py") }} /opt/code/python-ismrmrd-server/ivimdki.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/ivim-dki
+        - chmod 1777 /tmp/share /tmp/share/ivim-dki
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - ivim-dki
+
+domains:
+  - neuroimaging
+
+categories:
+  - diffusion imaging
+  - quantitative imaging
+  - body
+
+files:
+  - name: ivim_dki_archive
+    url: https://github.com/neurodesk/webapps/releases/download/ivim-dki-v{{ context.ivim_dki_version }}/ivim-dki-{{ context.ivim_dki_version }}-linux-x64.tar.gz
+    sha256: c51893288928061b2d25fac2788fd691fc5608b865d98a15a1346cee54fa50d0
+  - name: ivimdki.py
+    filename: ivimdki.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## ivim-dki/{{ context.version }} ##
+
+  Diffusion kurtosis (MD, FA, MK) or IVIM perfusion (D, f, D*) maps.
+
+  Fits one of two voxelwise models: diffusion kurtosis for multi-shell data with
+  gradient directions, or bi-exponential intravoxel incoherent motion for data with
+  several low b-values.
+
+  Packaged from the portable Neurodesk web app release, for the command line and
+  for inline processing on Siemens scanners with OpenRecon.
+
+  Example (CLI):
+  ```bash
+  ivim-dki dwi.nii.gz output_dir --bval dwi.bval --mode ivim
+  ```
+
+  See `recipes/ivim-dki/OpenReconREADME.md` for the OpenRecon parameters and outputs.
+
+  Citation:
+  ```{% raw %}
+  @article{LeBihan1988,
+    author = {Le Bihan, Denis and Breton, Eric and Lallemand, Denis and Aubin, Marie-Louise and Vignaud, Jacqueline and Laval-Jeantet, Maurice},
+    title = {{Separation of diffusion and perfusion in intravoxel incoherent motion MR imaging}},
+    journal = {Radiology}, volume = {168}, number = {2}, pages = {497--505},
+    year = {1988},
+    doi = {10.1148/radiology.168.2.3393671}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxnIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik00IDR2MTZoMTYiIHN0cm9rZT0iIzk0YTNiOCIvPjxwYXRoIGQ9Ik01IDVjMSA3IDMgOSAxNSAxMSIgc3Ryb2tlPSIjMzhiZGY4Ii8+PGNpcmNsZSBjeD0iNyIgY3k9IjExIiByPSIxIiBzdHJva2U9IiM5NGEzYjgiLz48Y2lyY2xlIGN4PSIxMyIgY3k9IjE1IiByPSIxIiBzdHJva2U9IiM5NGEzYjgiLz48L2c+PC9zdmc+

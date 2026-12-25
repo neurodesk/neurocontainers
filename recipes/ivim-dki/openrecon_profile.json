@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "app": "ivim-dki",
+  "operation": "analyze",
+  "config_id": "ivimdki",
+  "software_name": "IVIM-DKI",
+  "install_dir": "/opt/ivim-dki",
+  "input": {
+    "role": "image",
+    "stream": "dwi-4d-series",
+    "min_slices": 2,
+    "min_volumes": 4,
+    "require_directions": false,
+    "allow_explicit_3d": true
+  },
+  "options": {
+    "mode": {
+      "expose": {
+        "id": "ivimdkimode",
+        "label": "Diffusion model",
+        "type": "choice",
+        "default": "dki",
+        "values": [
+          {
+            "id": "dki",
+            "name": "DKI (kurtosis, two or more shells)"
+          },
+          {
+            "id": "ivim",
+            "name": "IVIM (perfusion, several low b-values)"
+          }
+        ],
+        "information": "DKI needs two or more shells with gradient directions; IVIM needs several b-values below 200."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "s0",
+      "product": "OR_S0",
+      "series_suffix": "_s0",
+      "delivery": "source-image"
+    },
+    {
+      "role": "md",
+      "product": "OR_MD",
+      "series_suffix": "_md",
+      "delivery": "source-quantitative",
+      "unit": "10^-3 mm2/s",
+      "valid_range": [
+        0,
+        5
+      ],
+      "window": [
+        1.5,
+        3
+      ],
+      "optional": true
+    },
+    {
+      "role": "fa",
+      "product": "OR_FA",
+      "series_suffix": "_fa",
+      "delivery": "source-quantitative",
+      "valid_range": [
+        0,
+        1
+      ],
+      "window": [
+        0.5,
+        1
+      ],
+      "optional": true
+    },
+    {
+      "role": "mk",
+      "product": "OR_MK",
+      "series_suffix": "_mk",
+      "delivery": "source-quantitative",
+      "valid_range": [
+        -1,
+        3
+      ],
+      "window": [
+        1,
+        2
+      ],
+      "optional": true
+    },
+    {
+      "role": "ivim_d",
+      "product": "OR_IVIMD",
+      "series_suffix": "_ivimD",
+      "delivery": "source-quantitative",
+      "unit": "10^-3 mm2/s",
+      "valid_range": [
+        0,
+        5
+      ],
+      "window": [
+        1.5,
+        3
+      ],
+      "optional": true
+    },
+    {
+      "role": "ivim_f",
+      "product": "OR_IVIMF",
+      "series_suffix": "_ivimF",
+      "delivery": "source-quantitative",
+      "valid_range": [
+        0,
+        100
+      ],
+      "window": [
+        25,
+        50
+      ],
+      "optional": true
+    },
+    {
+      "role": "ivim_dstar",
+      "product": "OR_IVIMDSTAR",
+      "series_suffix": "_ivimDstar",
+      "delivery": "source-quantitative",
+      "unit": "10^-3 mm2/s",
+      "valid_range": [
+        0,
+        300
+      ],
+      "window": [
+        50,
+        100
+      ],
+      "optional": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1800,
+    "workspace_root": "/tmp/share/ivim-dki",
+    "threads": 1,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW IVIM-DKI OUTPUT BEFORE USE"
+  },
+  "label": {
+    "name": "ivim-dki",
+    "information": "Research only. Diffusion kurtosis (MD, FA, MK) or IVIM perfusion (D, f, D*) maps.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Review the results alongside the original images before use.",
+    "special_operating_instructions": "OpenRecon IVIM-DKI on one complete diffusion series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps ivim-dki command line on CPU. Returns the original images first, then the results on the source geometry.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 2,
+    "can_use_gpu": false
+  }
+}
