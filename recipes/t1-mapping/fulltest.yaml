@@ -1,0 +1,72 @@
+name: t1-mapping
+version: "0.2.20261225"
+default_timeout: 1200
+
+test_data:
+  output_dir: test_output/t1-mapping
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/renal_molli_3t.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/f669d2da44f869214a17408565b78955f4381621/t1-mapping/examples/renal_molli_3t.nii.gz
+    echo "18d6271244a84129a03187374541fbb6786558a9f8faa54e63be5dee158f421e  ${output_dir}/renal_molli_3t.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/brain_vfa_spgr.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/f669d2da44f869214a17408565b78955f4381621/t1-mapping/examples/brain_vfa_spgr.nii.gz
+    echo "ff9654b6e97c6690b10c48350873f8d244d2a079b5376c1ffc6874846de7b5da  ${output_dir}/brain_vfa_spgr.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      t1-mapping self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import t1mapping
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/t1-mapping/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='t1-mapping',
+          expected_operation='analyze',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 't1mapping'
+      assert callable(t1mapping.process)
+      print('t1-mapping OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "t1-mapping OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, renal MOLLI at 3 T
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check0"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/renal_molli_3t.nii.gz" \
+        --work "${output_dir}/check0" \
+        --inversion-times 118,201,1118,1205,2118,2201,3118,4118 \
+        --cli inversionTimesMs=118,201,1118,1205,2118,2201,3118,4118 \
+        --expect t1_ms=1178:10
+    expected_output_contains: "t1-mapping replay matches the command line: 2 maps"
+
+  - name: OpenRecon round trip, brain variable flip angle SPGR
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check1"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/brain_vfa_spgr.nii.gz" \
+        --work "${output_dir}/check1" \
+        --frames set \
+        --flip-angles 6,21 \
+        --tr 25 \
+        --scanner mode=vfa \
+        --cli flipAnglesDeg=6,21 \
+        --cli trMs=25 \
+        --expect t1_ms=1126:10
+    expected_output_contains: "t1-mapping replay matches the command line: 2 maps"

@@ -1,0 +1,54 @@
+name: cartilage-t1rho
+version: "0.2.20261225"
+default_timeout: 1200
+
+test_data:
+  output_dir: test_output/cartilage-t1rho
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/human_femoral_cartilage_t1rho_500hz.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/10761b770b5f185e5c495c1f079642bd023feefe/cartilage-t1rho/human_femoral_cartilage_t1rho_500hz.nii.gz
+    echo "3e0a80a3b3591fab111bcc07a4ec8da1731aebb13b989591dcceabdaa77df584  ${output_dir}/human_femoral_cartilage_t1rho_500hz.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      cartilage-t1rho self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import cartilaget1rho
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/cartilage-t1rho/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='cartilage-t1rho',
+          expected_operation='analyze',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'cartilaget1rho'
+      assert callable(cartilaget1rho.process)
+      print('cartilage-t1rho OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "cartilage-t1rho OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, femoral cartilage with entered spin-lock times
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check0"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/human_femoral_cartilage_t1rho_500hz.nii.gz" \
+        --work "${output_dir}/check0" \
+        --scanner spinlocktimes=0,4,8,16,32,64,128 \
+        --cli timesMs=0,4,8,16,32,64,128 \
+        --expect relaxation_time_ms=89.3:1
+    expected_output_contains: "cartilage-t1rho replay matches the command line: 2 maps"

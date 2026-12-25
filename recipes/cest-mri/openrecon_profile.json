@@ -1,0 +1,232 @@
+{
+  "schema_version": 1,
+  "app": "cest-mri",
+  "operation": "analyze",
+  "config_id": "cestmri",
+  "software_name": "CESTMRI",
+  "install_dir": "/opt/cest-mri",
+  "input": {
+    "role": "image",
+    "stream": "multi-frame",
+    "min_slices": 1,
+    "allow_explicit_3d": true,
+    "frames": {
+      "min": 6,
+      "axes": [
+        "contrast",
+        "set",
+        "repetition",
+        "phase",
+        "series"
+      ],
+      "order_by": "counter"
+    }
+  },
+  "options": {
+    "offsetsPpm": {
+      "derive": "saturation_offsets_ppm",
+      "expose": {
+        "id": "offsets",
+        "label": "Saturation offsets (ppm)",
+        "type": "string",
+        "default": "auto",
+        "information": "Comma-separated, one per image set in acquisition order, including the unsaturated reference. The protocol header does not hold them, so enter them unless the sequence writes SaturationOffsetPpm metadata."
+      }
+    },
+    "analysisMode": {
+      "expose": {
+        "id": "analysis",
+        "label": "Analysis",
+        "type": "choice",
+        "default": "asymmetry",
+        "values": [
+          {
+            "id": "asymmetry",
+            "name": "MTR asymmetry"
+          },
+          {
+            "id": "lorentzian",
+            "name": "Lorentzian pools"
+          }
+        ],
+        "information": "Asymmetry at the target offset, or a multi-pool Lorentzian fit."
+      }
+    },
+    "targetOffsetPpm": {
+      "expose": {
+        "id": "target",
+        "label": "Target offset (ppm)",
+        "type": "double",
+        "default": 3.5,
+        "minimum": 0.1,
+        "maximum": 20.0,
+        "unit": "ppm",
+        "information": "3.5 ppm for amide proton transfer."
+      }
+    },
+    "m0OffsetMinPpm": {
+      "expose": {
+        "id": "m0offset",
+        "label": "Reference offset limit (ppm)",
+        "type": "double",
+        "default": 200.0,
+        "minimum": 5.0,
+        "maximum": 1000.0,
+        "unit": "ppm",
+        "information": "Image sets saturated at least this far from water are used as the unsaturated reference."
+      }
+    },
+    "lorentzianModel": {
+      "expose": {
+        "id": "pools",
+        "label": "Lorentzian pools",
+        "type": "choice",
+        "default": "4pool",
+        "values": [
+          {
+            "id": "4pool",
+            "name": "Water, amide, Overhauser, MT"
+          },
+          {
+            "id": "3pool",
+            "name": "Water, amide, Overhauser"
+          }
+        ],
+        "information": "The 4-pool model needs offsets of 20 ppm or more."
+      }
+    },
+    "maskThresholdPct": {
+      "expose": {
+        "id": "mask",
+        "label": "Foreground threshold (%)",
+        "type": "double",
+        "default": 20.0,
+        "minimum": 0.0,
+        "maximum": 95.0,
+        "unit": "%",
+        "information": "Voxels below this percentage of the largest reference signal are set to 0."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "mtr_asym_pct",
+      "product": "OR_MTRASYM",
+      "series_suffix": "_MTRasym",
+      "delivery": "source-quantitative",
+      "unit": "%",
+      "valid_range": [
+        -51.175,
+        51.175
+      ],
+      "window": [
+        0,
+        10
+      ],
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "b0_ppm",
+      "product": "OR_CEST_B0",
+      "series_suffix": "_CEST_B0",
+      "delivery": "source-quantitative",
+      "unit": "[ppm]",
+      "valid_range": [
+        -10.235,
+        10.235
+      ],
+      "window": [
+        0,
+        2
+      ],
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "mtr_rex_pct",
+      "product": "OR_MTRREX",
+      "series_suffix": "_MTRrex",
+      "delivery": "source-quantitative",
+      "unit": "%",
+      "valid_range": [
+        -102.375,
+        102.375
+      ],
+      "window": [
+        0,
+        20
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "amide_amp_pct",
+      "product": "OR_CEST_AMIDE",
+      "series_suffix": "_CEST_amide",
+      "delivery": "source-quantitative",
+      "unit": "%",
+      "valid_range": [
+        0,
+        102.375
+      ],
+      "window": [
+        5,
+        10
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "noe_amp_pct",
+      "product": "OR_CEST_NOE",
+      "series_suffix": "_CEST_NOE",
+      "delivery": "source-quantitative",
+      "unit": "%",
+      "valid_range": [
+        0,
+        102.375
+      ],
+      "window": [
+        5,
+        10
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "mt_amp_pct",
+      "product": "OR_CEST_MT",
+      "series_suffix": "_CEST_MT",
+      "delivery": "source-quantitative",
+      "unit": "%",
+      "valid_range": [
+        0,
+        102.375
+      ],
+      "window": [
+        10,
+        20
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1200,
+    "workspace_root": "/tmp/share/cest-mri",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; ENTER THE SATURATION OFFSETS IN ACQUISITION ORDER"
+  },
+  "label": {
+    "name": "cestmri",
+    "information": "Research-only B0-corrected CEST asymmetry or Lorentzian pool maps from a Z-spectrum.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the maps against the original images before use.",
+    "special_operating_instructions": "Send one series with an image set per saturation offset, including an unsaturated reference.",
+    "additional_relevant_information": "Runs the Neurodesk webapps cest-mri command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

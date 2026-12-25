@@ -1,0 +1,171 @@
+name: b1-b0-mapping
+version: "0.2.20261225"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/b1-b0-mapping-v{{ context.b1_b0_mapping_version }}/packages/b1-b0-mapping/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  b1_b0_mapping_version: "0.2.20261225"
+  b1_b0_mapping_descriptor_sha256: "b9e09c51017d29f53f4d797cb88ff75b74e41d6b971ae00b3299904d126fc457"
+
+auto_update:
+  container_version: b1-b0-mapping
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: b1-b0-mapping
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: b1-b0-mapping-{version}-linux-x64.tar.gz
+    version_regex: 'b1-b0-mapping-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: b1_b0_mapping_archive
+      variables:
+        b1_b0_mapping_version: version
+        b1_b0_mapping_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.b1_b0_mapping_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.b1_b0_mapping_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/b1-b0-mapping
+        - tar -xzf {{ get_file("b1_b0_mapping_archive") }} -C /opt/b1-b0-mapping --strip-components=1
+        - ln -s /opt/b1-b0-mapping/b1-b0-mapping /usr/local/bin/b1-b0-mapping
+        - b1-b0-mapping self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/b1-b0-mapping/scanner.json'), expected_sha256='{{ context.b1_b0_mapping_descriptor_sha256 }}', expected_app='b1-b0-mapping', expected_operation='analyze')"
+
+    - run:
+        - install -m 0755 {{ get_file("b1b0mapping.py") }} /opt/code/python-ismrmrd-server/b1b0mapping.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/b1-b0-mapping
+        - chmod 1777 /tmp/share /tmp/share/b1-b0-mapping
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - b1-b0-mapping
+
+domains:
+  - neuroimaging
+
+categories:
+  - quantitative imaging
+
+files:
+  - name: b1_b0_mapping_archive
+    url: https://github.com/neurodesk/webapps/releases/download/b1-b0-mapping-v{{ context.b1_b0_mapping_version }}/b1-b0-mapping-{{ context.b1_b0_mapping_version }}-linux-x64.tar.gz
+    sha256: 087d6271c2972223b71681038bcdab28bdbb3cf908a77a0627dd63f4da7553c2
+  - name: b1b0mapping.py
+    filename: b1b0mapping.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## b1-b0-mapping/{{ context.version }} ##
+
+  Computes B0 field maps from dual-echo field-map scans, or relative transmit
+  B1 maps from AFI or double-angle scans. This is the command line of the
+  Neurodesk web app, which also runs as a Siemens OpenRecon reconstruction.
+  For research use only.
+
+  List the options and their defaults:
+  ```bash
+  b1-b0-mapping --help
+  ```
+
+  The OpenRecon parameters and output series are described in
+  recipes/b1-b0-mapping/OpenReconREADME.md.
+
+  Citation:
+  ```{% raw %}
+  @article{Yarnykh2007,
+    author  = {Yarnykh, Vasily L.},
+    title   = {Actual flip-angle imaging in the pulsed steady state: A method for rapid three-dimensional mapping of the transmitted radiofrequency field},
+    journal = {Magnetic Resonance in Medicine},
+    volume  = {57},
+    number  = {1},
+    pages   = {192--200},
+    year    = {2007},
+    doi     = {10.1002/mrm.21120}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJnIiB4MT0iMCIgeTE9IjEiIHgyPSIxIiB5Mj0iMCI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMzczMGEzIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjYTVmM2ZjIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwZjE3MmEiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjMyIiByPSIyNiIgZmlsbD0idXJsKCNnKSIvPjx0ZXh0IHg9IjMyIiB5PSIzNyIgZm9udC1mYW1pbHk9IkFyaWFsLHNhbnMtc2VyaWYiIGZvbnQtd2VpZ2h0PSI3MDAiIGZvbnQtc2l6ZT0iMTUiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPkIxL0IwPC90ZXh0Pjwvc3ZnPg==

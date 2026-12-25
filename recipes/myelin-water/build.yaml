@@ -1,0 +1,162 @@
+name: myelin-water
+version: "0.2.20261225"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/myelin-water-v{{ context.myelin_water_version }}/packages/myelin-water/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  myelin_water_version: "0.2.20261225"
+  myelin_water_descriptor_sha256: "23aab74f75c73251d7095c40ac25e18704703c24a161e44102a7fe4bbeb325ed"
+
+auto_update:
+  container_version: myelin-water
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: myelin-water
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: myelin-water-{version}-linux-x64.tar.gz
+    version_regex: 'myelin-water-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: myelin_water_archive
+      variables:
+        myelin_water_version: version
+        myelin_water_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.myelin_water_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.myelin_water_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/myelin-water
+        - tar -xzf {{ get_file("myelin_water_archive") }} -C /opt/myelin-water --strip-components=1
+        - ln -s /opt/myelin-water/myelin-water /usr/local/bin/myelin-water
+        - myelin-water self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/myelin-water/scanner.json'), expected_sha256='{{ context.myelin_water_descriptor_sha256 }}', expected_app='myelin-water', expected_operation='analyze')"
+
+    - run:
+        - install -m 0755 {{ get_file("myelinwater.py") }} /opt/code/python-ismrmrd-server/myelinwater.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/myelin-water
+        - chmod 1777 /tmp/share /tmp/share/myelin-water
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - myelin-water
+
+domains:
+  - neuroimaging
+
+categories:
+  - quantitative imaging
+  - structural imaging
+
+files:
+  - name: myelin_water_archive
+    url: https://github.com/neurodesk/webapps/releases/download/myelin-water-v{{ context.myelin_water_version }}/myelin-water-{{ context.myelin_water_version }}-linux-x64.tar.gz
+    sha256: 0a95e35ce6311422a21416b3980e413f336b4801602691d55b5a63dc5c3998ac
+  - name: myelinwater.py
+    filename: myelinwater.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## myelin-water/{{ context.version }} ##
+
+  Computes myelin water fraction maps from multi-echo T2-weighted images. This
+  is the command line of the Neurodesk web app, which also runs as a Siemens
+  OpenRecon reconstruction. For research use only.
+
+  List the options and their defaults:
+  ```bash
+  myelin-water --help
+  ```
+
+  The OpenRecon parameters and output series are described in
+  recipes/myelin-water/OpenReconREADME.md.
+
+  Citation:
+  ```{% raw %}
+  @article{Prasloski_2012, title={Rapid whole cerebrum myelin water imaging using a 3D GRASE sequence}, volume={63}, ISSN={1053-8119}, url={http://dx.doi.org/10.1016/j.neuroimage.2012.06.064}, DOI={10.1016/j.neuroimage.2012.06.064}, number={1}, journal={NeuroImage}, publisher={Elsevier BV}, author={Prasloski, Thomas and Rauscher, Alexander and MacKay, Alex L. and Hodgson, Madeleine and Vavasour, Irene M. and Laule, Corree and Mädler, Burkhard}, year={2012}, month=Oct, pages={533–539} }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJnIiB4MT0iMCIgeTE9IjEiIHgyPSIxIiB5Mj0iMCI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMTM0ZTRhIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjNWVlYWQ0Ii8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwZjE3MmEiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjMyIiByPSIyNiIgZmlsbD0idXJsKCNnKSIvPjx0ZXh0IHg9IjMyIiB5PSIzOSIgZm9udC1mYW1pbHk9IkFyaWFsLHNhbnMtc2VyaWYiIGZvbnQtd2VpZ2h0PSI3MDAiIGZvbnQtc2l6ZT0iMjAiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPk1XRjwvdGV4dD48L3N2Zz4=

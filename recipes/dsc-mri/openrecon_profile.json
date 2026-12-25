@@ -1,0 +1,227 @@
+{
+  "schema_version": 1,
+  "app": "dsc-mri",
+  "operation": "analyze",
+  "config_id": "dscmri",
+  "software_name": "DSCMRI",
+  "install_dir": "/opt/dsc-mri",
+  "input": {
+    "role": "image",
+    "stream": "multi-frame",
+    "min_slices": 1,
+    "allow_explicit_3d": true,
+    "frames": {
+      "min": 12,
+      "axes": [
+        "contrast",
+        "set",
+        "repetition",
+        "phase",
+        "series"
+      ],
+      "order_by": "counter"
+    }
+  },
+  "options": {
+    "teMs": {
+      "derive": "echo_time_ms",
+      "expose": {
+        "id": "tems",
+        "label": "Echo time (ms)",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 500.0,
+        "unit": "ms",
+        "information": "0 reads it from the protocol."
+      }
+    },
+    "trSec": {
+      "derive": "frame_interval_s",
+      "expose": {
+        "id": "trsec",
+        "label": "Time between dynamics (s)",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 30.0,
+        "unit": "s",
+        "information": "0 measures it from the acquisition times."
+      }
+    },
+    "deconvolutionMethod": {
+      "expose": {
+        "id": "deconvolution",
+        "label": "Deconvolution",
+        "type": "choice",
+        "default": "oSVD",
+        "values": [
+          {
+            "id": "oSVD",
+            "name": "Oscillation index (oSVD)"
+          },
+          {
+            "id": "cSVD",
+            "name": "Block-circulant (cSVD)"
+          },
+          {
+            "id": "sSVD",
+            "name": "Standard (sSVD)"
+          }
+        ],
+        "information": "Singular value decomposition variant."
+      }
+    },
+    "leakageCorrection": {
+      "expose": {
+        "id": "leakage",
+        "label": "Leakage correction",
+        "type": "choice",
+        "default": "bsw",
+        "values": [
+          {
+            "id": "bsw",
+            "name": "Boxerman-Schmainda-Weisskoff"
+          },
+          {
+            "id": "none",
+            "name": "None"
+          }
+        ],
+        "information": "Boxerman-Schmainda-Weisskoff correction of blood volume."
+      }
+    },
+    "aifVoxelCount": {
+      "expose": {
+        "id": "aifvoxels",
+        "label": "Arterial input voxels",
+        "type": "int",
+        "default": 8,
+        "minimum": 1,
+        "maximum": 50,
+        "information": "Voxels averaged for the automatic arterial input."
+      }
+    },
+    "maskThresholdPct": {
+      "expose": {
+        "id": "mask",
+        "label": "Foreground threshold (%)",
+        "type": "double",
+        "default": 20.0,
+        "minimum": 0.0,
+        "maximum": 95.0,
+        "unit": "%",
+        "information": "Voxels below this percentage of the 95th baseline percentile are set to 0."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "rcbv",
+      "product": "OR_RCBV",
+      "series_suffix": "_rCBV",
+      "delivery": "source-quantitative",
+      "unit": "mL/(100.g)",
+      "valid_range": [
+        0,
+        409.5
+      ]
+    },
+    {
+      "role": "rcbv_norm",
+      "product": "OR_RCBV_NORM",
+      "series_suffix": "_rCBV_norm",
+      "delivery": "source-quantitative",
+      "unit": "1",
+      "valid_range": [
+        0,
+        20.475
+      ],
+      "window": [
+        2.5,
+        5
+      ]
+    },
+    {
+      "role": "rcbf",
+      "product": "OR_RCBF",
+      "series_suffix": "_rCBF",
+      "delivery": "source-quantitative",
+      "unit": "mL/(100.g)/min",
+      "valid_range": [
+        0,
+        2047.5
+      ]
+    },
+    {
+      "role": "mtt",
+      "product": "OR_MTT",
+      "series_suffix": "_MTT",
+      "delivery": "source-quantitative",
+      "unit": "s",
+      "valid_range": [
+        0,
+        102.375
+      ],
+      "window": [
+        7.5,
+        15
+      ]
+    },
+    {
+      "role": "tmax",
+      "product": "OR_TMAX",
+      "series_suffix": "_Tmax",
+      "delivery": "source-quantitative",
+      "unit": "s",
+      "valid_range": [
+        0,
+        102.375
+      ],
+      "window": [
+        6,
+        12
+      ],
+      "require_nonzero_voxels": false
+    },
+    {
+      "role": "ttp",
+      "product": "OR_TTP",
+      "series_suffix": "_TTP",
+      "delivery": "source-quantitative",
+      "unit": "s"
+    },
+    {
+      "role": "k2",
+      "product": "OR_DSC_K2",
+      "series_suffix": "_K2",
+      "delivery": "source-quantitative",
+      "unit": "s-1",
+      "valid_range": [
+        -0.2047,
+        0.2047
+      ],
+      "optional": true,
+      "require_nonzero_voxels": false
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1200,
+    "workspace_root": "/tmp/share/dsc-mri",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; CBV AND CBF ARE RELATIVE; REVIEW THE AUTOMATIC ARTERIAL INPUT"
+  },
+  "label": {
+    "name": "dscmri",
+    "information": "Research-only brain perfusion maps (relative CBV, CBF, MTT, Tmax and TTP) from dynamic susceptibility contrast images.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the maps against the original images before use.",
+    "special_operating_instructions": "Send one single-echo T2*-weighted dynamic series with at least 12 dynamics, starting before contrast arrival.",
+    "additional_relevant_information": "Runs the Neurodesk webapps dsc-mri command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

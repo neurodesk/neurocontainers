@@ -1,0 +1,71 @@
+name: r2star-iron
+version: "0.2.20261225"
+default_timeout: 1200
+
+test_data:
+  output_dir: test_output/r2star-iron
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/abdomen_inphase_3t_12echo.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/5c077a639d649198db711ae2a51fc4f00b8417e5/r2star-iron/examples/abdomen_inphase_3t_12echo.nii.gz
+    echo "2900574d06af65b0caaa695d104550707388c12eb5ace602dda9e3bed6ede62c  ${output_dir}/abdomen_inphase_3t_12echo.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/iron_fecl3_vials_3t_11echo.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/5c077a639d649198db711ae2a51fc4f00b8417e5/r2star-iron/examples/iron_fecl3_vials_3t_11echo.nii.gz
+    echo "6624fcc282f635d716a75936b2fca159718377839c648206e28f499c83c6fa3a  ${output_dir}/iron_fecl3_vials_3t_11echo.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      r2star-iron self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import r2stariron
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/r2star-iron/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='r2star-iron',
+          expected_operation='analyze',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'r2stariron'
+      assert callable(r2stariron.process)
+      print('r2star-iron OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "r2star-iron OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, abdominal 12-echo GRE at 3 T with a liver iron map
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check0"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/abdomen_inphase_3t_12echo.nii.gz" \
+        --work "${output_dir}/check0" \
+        --echo-times 4.61,9.22,13.83,18.44,23.05,27.66,32.27,36.88,41.49,46.1,50.71,55.32 \
+        --scanner liccalibration=hernando_2023_289t \
+        --cli echoTimesMs=4.61,9.22,13.83,18.44,23.05,27.66,32.27,36.88,41.49,46.1,50.71,55.32 \
+        --expect r2star_s1=52.6:1 \
+        --expect t2star_ms=19:0.3
+    expected_output_contains: "r2star-iron replay matches the command line: 4 maps"
+
+  - name: OpenRecon round trip, iron vials with the noise-floor model
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check1"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/iron_fecl3_vials_3t_11echo.nii.gz" \
+        --work "${output_dir}/check1" \
+        --echo-times 4,6,8,10,12,14,16,18,20,22,24 \
+        --scanner model=sqexp \
+        --cli echoTimesMs=4,6,8,10,12,14,16,18,20,22,24 \
+        --expect r2star_s1=7:0.5
+    expected_output_contains: "r2star-iron replay matches the command line: 3 maps"

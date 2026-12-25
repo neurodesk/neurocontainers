@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "app": "r2star-iron",
+  "operation": "analyze",
+  "config_id": "r2stariron",
+  "software_name": "R2starIron",
+  "install_dir": "/opt/r2star-iron",
+  "input": {
+    "role": "image",
+    "stream": "multi-frame",
+    "min_slices": 1,
+    "allow_explicit_3d": true,
+    "frames": {
+      "min": 3,
+      "axes": [
+        "contrast",
+        "set",
+        "series"
+      ],
+      "order_by": "echo_time"
+    }
+  },
+  "options": {
+    "echoTimesMs": {
+      "derive": "echo_times_ms",
+      "expose": {
+        "id": "echotimes",
+        "label": "Echo times (ms)",
+        "type": "string",
+        "default": "auto",
+        "information": "Comma-separated, one per echo in acquisition order. 'auto' reads it from the images or the protocol."
+      }
+    },
+    "model": {
+      "expose": {
+        "id": "model",
+        "label": "Decay model",
+        "type": "choice",
+        "default": "mono_exp",
+        "values": [
+          {
+            "id": "mono_exp",
+            "name": "Mono-exponential"
+          },
+          {
+            "id": "sqexp",
+            "name": "Squared exponential (noise floor)"
+          },
+          {
+            "id": "offset",
+            "name": "Exponential plus offset"
+          },
+          {
+            "id": "truncation",
+            "name": "Truncation"
+          },
+          {
+            "id": "wls_loglin",
+            "name": "Weighted log-linear"
+          }
+        ],
+        "information": "Offset, squared-exponential and truncation models account for the noise floor at high iron."
+      }
+    },
+    "licCalibration": {
+      "expose": {
+        "id": "liccalibration",
+        "label": "Liver iron calibration",
+        "type": "choice",
+        "default": "none",
+        "values": [
+          {
+            "id": "none",
+            "name": "None"
+          },
+          {
+            "id": "hernando_2023_15t",
+            "name": "Hernando 2023, 1.5 T"
+          },
+          {
+            "id": "hernando_2023_289t",
+            "name": "Hernando 2023, 2.89 T"
+          },
+          {
+            "id": "hernando_2023_30t",
+            "name": "Hernando 2023, 3.0 T"
+          },
+          {
+            "id": "wood_2005_15t",
+            "name": "Wood 2005, 1.5 T"
+          },
+          {
+            "id": "hankins_2009_15t",
+            "name": "Hankins 2009, 1.5 T"
+          },
+          {
+            "id": "garbowski_2014_15t",
+            "name": "Garbowski 2014, 1.5 T"
+          }
+        ],
+        "information": "Adds a liver iron concentration map. Choose the calibration of the scanner's field strength."
+      }
+    },
+    "maskThresholdPct": {
+      "expose": {
+        "id": "mask",
+        "label": "Foreground threshold (%)",
+        "type": "double",
+        "default": 8.0,
+        "minimum": 0.0,
+        "maximum": 95.0,
+        "unit": "%",
+        "information": "Voxels below this percentage of the 99th percentile of the first echo are set to 0."
+      }
+    },
+    "minR2": {
+      "expose": {
+        "id": "minr2",
+        "label": "Minimum fit R2",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 0.9,
+        "information": "Voxels with a poorer fit are set to 0."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "r2star_s1",
+      "product": "OR_R2STAR",
+      "series_suffix": "_R2star",
+      "delivery": "source-quantitative",
+      "unit": "s-1",
+      "valid_range": [
+        0,
+        2047.5
+      ],
+      "window": [
+        100,
+        200
+      ]
+    },
+    {
+      "role": "t2star_ms",
+      "product": "OR_T2STAR",
+      "series_suffix": "_T2star",
+      "delivery": "source-quantitative",
+      "unit": "ms",
+      "valid_range": [
+        0,
+        409.5
+      ],
+      "window": [
+        25,
+        50
+      ]
+    },
+    {
+      "role": "fit_r2",
+      "product": "OR_R2STAR_FITR2",
+      "series_suffix": "_R2star_fitR2",
+      "delivery": "source-quantitative",
+      "unit": "1",
+      "valid_range": [
+        0,
+        1.02375
+      ],
+      "window": [
+        0.5,
+        1.0
+      ]
+    },
+    {
+      "role": "lic_mg_g",
+      "product": "OR_LIC",
+      "series_suffix": "_LIC",
+      "delivery": "source-quantitative",
+      "unit": "mg/g",
+      "valid_range": [
+        0,
+        102.375
+      ],
+      "window": [
+        10,
+        20
+      ],
+      "optional": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 900,
+    "workspace_root": "/tmp/share/r2star-iron",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; LIVER IRON VALUES NEED A FIELD-MATCHED CALIBRATION"
+  },
+  "label": {
+    "name": "r2stariron",
+    "information": "Research-only R2* and T2* maps, and optionally liver iron concentration, from multi-echo gradient-echo images.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the maps against the original images before use.",
+    "special_operating_instructions": "Send one multi-echo gradient-echo magnitude series with at least 3 echoes, in phase for liver.",
+    "additional_relevant_information": "Runs the Neurodesk webapps r2star-iron command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

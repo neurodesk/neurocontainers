@@ -1,0 +1,236 @@
+{
+  "general": {
+    "name": {
+      "en": "dcemri"
+    },
+    "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+    "vendor": "neurodesk",
+    "information": {
+      "en": "Research-only contrast-enhancement and permeability maps from dynamic contrast-enhanced images."
+    },
+    "id": "dcemri",
+    "regulatory_information": {
+      "device_trade_name": "dcemri",
+      "production_identifier": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "manufacturer_address": "Erlangen, Germany",
+      "made_in": "DE",
+      "manufacture_date": "2026/12/25",
+      "material_number": "dcemri_VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "gtin": "00860000171212",
+      "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "safety_advices": "Research use only. Check the maps against the original images before use.",
+      "special_operating_instructions": "Send one dynamic T1-weighted series with at least 6 dynamics, starting before contrast arrival.",
+      "additional_relevant_information": "Runs the Neurodesk webapps dce-mri command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units."
+    }
+  },
+  "reconstruction": {
+    "transfer_protocol": {
+      "protocol": "ISMRMRD",
+      "version": "1.4.1"
+    },
+    "port": 9002,
+    "emitter": "image",
+    "injector": "image",
+    "can_process_adjustment_data": false,
+    "can_use_gpu": false,
+    "min_count_required_gpus": 0,
+    "min_required_gpu_memory": 0,
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "content_qualification_type": "RESEARCH"
+  },
+  "parameters": [
+    {
+      "id": "config",
+      "label": {
+        "en": "config"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "dcemri",
+          "name": {
+            "en": "dcemri"
+          }
+        }
+      ],
+      "default": "dcemri",
+      "information": {
+        "en": "Select the DCEMRI MRD server configuration."
+      }
+    },
+    {
+      "id": "sendoriginal",
+      "label": {
+        "en": "Keep original images"
+      },
+      "type": "boolean",
+      "default": true,
+      "information": {
+        "en": "Return a restamped copy of the input series before derived outputs."
+      }
+    },
+    {
+      "id": "model",
+      "label": {
+        "en": "Model"
+      },
+      "type": "choice",
+      "default": "iAUC",
+      "information": {
+        "en": "iAUC needs no T1 or arterial input. The pharmacokinetic models need the SPGR signal conversion."
+      },
+      "values": [
+        {
+          "id": "iAUC",
+          "name": {
+            "en": "Initial area under the curve"
+          }
+        },
+        {
+          "id": "ExtendedTofts",
+          "name": {
+            "en": "Extended Tofts"
+          }
+        },
+        {
+          "id": "Tofts",
+          "name": {
+            "en": "Tofts"
+          }
+        },
+        {
+          "id": "Patlak",
+          "name": {
+            "en": "Patlak"
+          }
+        }
+      ]
+    },
+    {
+      "id": "signal",
+      "label": {
+        "en": "Signal conversion"
+      },
+      "type": "choice",
+      "default": "relative",
+      "information": {
+        "en": "Relative enhancement, or gadolinium concentration from the SPGR signal equation."
+      },
+      "values": [
+        {
+          "id": "relative",
+          "name": {
+            "en": "Relative enhancement"
+          }
+        },
+        {
+          "id": "spgr",
+          "name": {
+            "en": "SPGR concentration"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bolusarrival",
+      "label": {
+        "en": "Bolus arrival (s)"
+      },
+      "type": "double",
+      "default": 20.0,
+      "information": {
+        "en": "Time from the start of the first dynamic to contrast arrival."
+      },
+      "minimum": 0.0,
+      "maximum": 3600.0,
+      "unit": {
+        "en": "s"
+      }
+    },
+    {
+      "id": "baseline",
+      "label": {
+        "en": "Baseline dynamics"
+      },
+      "type": "int",
+      "default": 5,
+      "information": {
+        "en": "Dynamics averaged before contrast arrival."
+      },
+      "minimum": 1,
+      "maximum": 100
+    },
+    {
+      "id": "trms",
+      "label": {
+        "en": "SPGR repetition time (ms)"
+      },
+      "type": "double",
+      "default": 0.0,
+      "information": {
+        "en": "Excitation spacing for the SPGR conversion. 0 reads it from the protocol; enter it for sequences whose protocol TR is the partition loop."
+      },
+      "minimum": 0.0,
+      "maximum": 500.0,
+      "unit": {
+        "en": "ms"
+      }
+    },
+    {
+      "id": "t10",
+      "label": {
+        "en": "Tissue T1 before contrast (ms)"
+      },
+      "type": "double",
+      "default": 1500.0,
+      "information": {
+        "en": "One value for all voxels, used by the SPGR conversion."
+      },
+      "minimum": 50.0,
+      "maximum": 10000.0,
+      "unit": {
+        "en": "ms"
+      }
+    },
+    {
+      "id": "relaxivity",
+      "label": {
+        "en": "Contrast relaxivity (1/(mM s))"
+      },
+      "type": "double",
+      "default": 3.7,
+      "information": {
+        "en": "r1 of the contrast agent at the scanner's field strength."
+      },
+      "minimum": 0.1,
+      "maximum": 50.0
+    },
+    {
+      "id": "dose",
+      "label": {
+        "en": "Dose relative to 0.1 mmol/kg"
+      },
+      "type": "double",
+      "default": 1.0,
+      "information": {
+        "en": "Scales the Parker population arterial input."
+      },
+      "minimum": 0.1,
+      "maximum": 10.0
+    },
+    {
+      "id": "minr2",
+      "label": {
+        "en": "Minimum fit R2"
+      },
+      "type": "double",
+      "default": 0.5,
+      "information": {
+        "en": "Voxels with a poorer model fit are set to 0."
+      },
+      "minimum": 0.0,
+      "maximum": 0.9
+    }
+  ]
+}
