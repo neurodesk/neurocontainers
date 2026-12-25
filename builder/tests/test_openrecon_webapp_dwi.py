@@ -415,7 +415,12 @@ def test_output_bvecs_follow_the_cli_table_and_reject_a_wrong_frame(tmp_path: Pa
 
 @pytest.mark.parametrize(
     ("scale", "offset", "stored"),
-    [(1, 0, np.uint16), (1, -2000, np.int16), (100, 0, np.float32), (0.5, 0, np.float32)],
+    [
+        (1, 0, np.uint16),
+        (1, -2000, np.int16),
+        (100, 0, np.float32),
+        (0.5, 0, np.float32),
+    ],
 )
 def test_cli_input_keeps_16_bit_integers(tmp_path: Path, scale, offset, stored):
     # hmc overwrites floating-point volumes with a 0-255 map, but not integers.
