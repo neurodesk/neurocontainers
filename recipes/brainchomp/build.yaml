@@ -1,0 +1,166 @@
+name: brainchomp
+version: "0.3.20261219"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/brainchomp-v{{ context.brainchomp_version }}/packages/brainchomp/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/brainchomp-v{{ context.brainchomp_version }}/packages/brainchomp/NOTICE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  brainchomp_version: "0.3.20261219"
+  brainchomp_descriptor_sha256: "0fba232a72534c3e1432bb71dedf9b2530bcf3455f81a35737ea8f92d5560f85"
+
+auto_update:
+  container_version: brainchomp
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: brainchomp
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: brainchomp-{version}-linux-x64.tar.gz
+    version_regex: 'brainchomp-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: brainchomp_archive
+      variables:
+        brainchomp_version: version
+        brainchomp_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.brainchomp_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.brainchomp_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/brainchomp
+        - tar -xzf {{ get_file("brainchomp_archive") }} -C /opt/brainchomp --strip-components=1
+        - ln -s /opt/brainchomp/brainchomp /usr/local/bin/brainchomp
+        - brainchomp self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/brainchomp/scanner.json'), expected_sha256='{{ context.brainchomp_descriptor_sha256 }}', expected_app='brainchomp', expected_operation='extract')"
+
+    - run:
+        - install -m 0755 {{ get_file("brainchomp.py") }} /opt/code/python-ismrmrd-server/brainchomp.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/brainchomp
+        - chmod 1777 /tmp/share /tmp/share/brainchomp
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - brainchomp
+
+domains:
+  - neuroimaging
+
+categories:
+  - rodent imaging
+  - preclinical imaging
+  - image segmentation
+  - machine learning
+
+files:
+  - name: brainchomp_archive
+    url: https://github.com/neurodesk/webapps/releases/download/brainchomp-v{{ context.brainchomp_version }}/brainchomp-{{ context.brainchomp_version }}-linux-x64.tar.gz
+    sha256: 00cc3cd572ac0ebb78157cbc1ab4f3fb8d60505b98e9e4fee688082cd29919f9
+  - name: brainchomp.py
+    filename: brainchomp.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## brainchomp/{{ context.version }} ##
+
+  Brain extraction for mouse and rat MRI with the Brainchomp MeshNet network on
+  CPU WebAssembly, packaged from the Neurodesk web app's portable command-line
+  release for standalone NeuroDesk CLI use and inline Siemens OpenRecon
+  image-to-image execution via `macros/openrecon_webapp`.
+
+  Example (CLI):
+  ```bash
+  brainchomp rodent.nii.gz output_dir --offline
+  ```
+
+  See `recipes/brainchomp/OpenReconREADME.md` for Siemens OpenRecon parameters and
+  output contracts.
+
+  Citation:
+
+  Brainchomp: https://github.com/neuroneural/brainchomp
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxlbGxpcHNlIGN4PSIxMiIgY3k9IjE0IiByeD0iNi41IiByeT0iNSIgZmlsbD0iIzk0YTNiOCIvPjxjaXJjbGUgY3g9IjcuNSIgY3k9IjcuNSIgcj0iMi41IiBmaWxsPSIjOTRhM2I4Ii8+PGNpcmNsZSBjeD0iMTYuNSIgY3k9IjcuNSIgcj0iMi41IiBmaWxsPSIjOTRhM2I4Ii8+PGVsbGlwc2UgY3g9IjEyIiBjeT0iMTMiIHJ4PSIzLjUiIHJ5PSIyLjYiIGZpbGw9IiMzNGQzOTkiLz48L3N2Zz4=

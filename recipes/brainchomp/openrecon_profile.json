@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "app": "brainchomp",
+  "operation": "extract",
+  "config_id": "brainchomp",
+  "software_name": "Brainchomp",
+  "install_dir": "/opt/brainchomp",
+  "input": {
+    "role": "image",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "opening": {
+      "expose": {
+        "id": "opening",
+        "label": "Opening radius",
+        "type": "int",
+        "default": 4,
+        "minimum": 0,
+        "maximum": 10,
+        "information": "Morphological opening radius in 0.1 mm steps that detaches skull and muscle bridges from the brain. 0 disables it."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "brain",
+      "product": "OR_CHOMP_BRAIN",
+      "series_suffix": "_brain",
+      "delivery": "source-image",
+      "require_nonzero_voxels": true
+    },
+    {
+      "role": "mask",
+      "product": "OR_CHOMP_MASK",
+      "series_suffix": "_brain_mask",
+      "delivery": "source-label",
+      "display_max": 1,
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 900,
+    "workspace_root": "/tmp/share/brainchomp",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - RODENT MRI ONLY; REVIEW BRAIN MASK BEFORE USE"
+  },
+  "label": {
+    "name": "brainchomp",
+    "information": "Research-only brain extraction for mouse and rat MRI. Returns the extracted brain and a binary mask.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Animal research only. Do not use on human images. Review the brain mask alongside the original images.",
+    "special_operating_instructions": "Run on one 3D mouse or rat head MRI series with true voxel sizes. The slices must cover the whole head.",
+    "additional_relevant_information": "Runs the Neurodesk Brainchomp CLI (MeshNet, CPU WebAssembly) and returns optional restamped originals followed by the extracted brain and its binary mask on the source geometry.",
+    "min_required_memory": 6144,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}
