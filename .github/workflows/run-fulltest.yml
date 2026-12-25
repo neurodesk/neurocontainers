@@ -291,3 +291,4 @@ jobs:
         with:
           name: fulltest-results-${{ matrix.suite }}
           path: results/
+          retention-days: 14
