@@ -1,5 +1,6 @@
 name: totalsegmentator-mr
 version: "0.2.20261219"
+epoch: 1
 
 copyright:
   - license: Apache-2.0
