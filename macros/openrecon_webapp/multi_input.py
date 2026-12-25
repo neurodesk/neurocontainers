@@ -32,7 +32,8 @@ import qmr
 
 STREAM = "multi-role"
 SCAN_PARAMETER_ID = "scaninput"
-DEFAULT_STORE_ROOT = "/tmp/share/openrecon_webapp_store"
+# Directly below a directory with the sticky bit: nobody else can replace it.
+STORE_ROOT = "/tmp/share/openrecon_webapp_store"
 
 IMAGE_TYPES = {"magnitude": (0, 1), "phase": (2,), "real": (3,), "imag": (4,)}
 COUNTERS = ("contrast", "phase", "repetition", "set", "average")
@@ -198,13 +199,8 @@ def validate_input(input_cfg: dict[str, Any]) -> None:
             or not 0 < hours <= 24
         ):
             raise ValueError("input.store.hours must be in (0, 24]")
-        root = store.get("root", DEFAULT_STORE_ROOT)
-        if (
-            not isinstance(root, str)
-            or not root.startswith("/tmp/")
-            or ".." in Path(root).parts
-        ):
-            raise ValueError(f"input.store.root must sit under /tmp/: {root!r}")
+        if set(store) - {"hours", "consume"}:
+            raise ValueError("input.store has only the settings hours and consume")
         if not isinstance(store.get("consume", False), bool):
             raise ValueError("input.store.consume must be a boolean")
 
@@ -739,7 +735,7 @@ class _StudyStore:
 
     def __init__(self, input_cfg: dict[str, Any], app: str, study_uid: str):
         cfg = input_cfg["store"]
-        self.root = Path(cfg.get("root", DEFAULT_STORE_ROOT))
+        self.root = Path(STORE_ROOT)
         self.max_age = float(cfg["hours"]) * 3600.0
         digest = hashlib.sha256(f"{app}\n{study_uid}".encode()).hexdigest()
         self.study_dir = self.root / digest[:32]

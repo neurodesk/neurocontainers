@@ -164,11 +164,10 @@ def run(tmp_path: Path, monkeypatch):
         patched = copy.deepcopy(profile)
         patched["install_dir"] = "/opt/degibbs"
         patched["runtime"]["workspace_root"] = "/tmp/share/degibbs"
-        if patched["input"].get("store"):
-            patched["input"]["store"]["root"] = "/tmp/share/store"
         return validate(patched, descriptor)
 
     monkeypatch.setattr(webapp, "validate_profile", validate_tmp)
+    monkeypatch.setattr(multi_input, "STORE_ROOT", str(tmp_path / "store"))
 
     def _run(profile, descriptor, images, *, metadata=None, **parameters):
         profile = copy.deepcopy(profile)
@@ -176,8 +175,6 @@ def run(tmp_path: Path, monkeypatch):
         monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
         profile["install_dir"] = str(tmp_path / "app")
         profile["runtime"]["workspace_root"] = str(tmp_path / "work")
-        if profile["input"].get("store"):
-            profile["input"]["store"]["root"] = str(tmp_path / "store")
         path = tmp_path / "openrecon_profile.json"
         path.write_text(json.dumps(profile), encoding="utf-8")
         connection = RecordingConnection(images)
@@ -519,7 +516,7 @@ def test_empty_default_of_a_numeric_option_means_unset():
         ({"scans": PAIR[:1]}, "disagree on"),
         ({"store": None}, "input.store is required"),
         ({"store": {"hours": 48}}, "input.store.hours"),
-        ({"store": {"hours": 1, "root": "/home/x"}}, "must sit under /tmp/"),
+        ({"store": {"hours": 1, "root": "/tmp/x"}}, "input.store"),
         ({"role": "other"}, "sets the output grid"),
         ({"optional_roles": ["moving"]}, "input.optional_roles"),
         ({"optional_roles": ["third"]}, "disagree on"),
@@ -564,15 +561,14 @@ def test_label_asks_what_the_scan_contains_only_when_there_is_a_choice():
     assert "scaninput" not in [p["id"] for p in cine["parameters"]]
 
 
-def test_store_round_trip_with_real_ismrmrd_images(tmp_path: Path):
+def test_store_round_trip_with_real_ismrmrd_images(tmp_path: Path, monkeypatch):
     ismrmrd = pytest.importorskip("ismrmrd")
     image = ismrmrd.Image.from_array(
         np.arange(30, dtype=np.uint16).reshape(1, 1, 5, 6), transpose=False
     )
     image.attribute_string = "<ismrmrdMeta/>"
-    store = multi_input._StudyStore(
-        {"store": {"hours": 1, "root": str(tmp_path / "store")}}, "app", "1.2"
-    )
+    monkeypatch.setattr(multi_input, "STORE_ROOT", str(tmp_path / "store"))
+    store = multi_input._StudyStore({"store": {"hours": 1}}, "app", "1.2")
     store.save("fixed", ["fixed"], [image, image], {"header": {"TR": 5.0}})
     ((head, loaded),) = store.load(["fixed"], ismrmrd)
     assert head["header"] == {"TR": 5.0} and len(loaded) == 2
