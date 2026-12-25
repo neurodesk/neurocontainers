@@ -83,7 +83,8 @@ openrecon_metadata = _load_helper("openrecon_metadata", "openrecon")
 grid_qc = _load_helper("grid_qc", "openrecon_webapp")
 qmr = _load_helper("qmr", "openrecon_webapp")
 dwi = _load_helper("dwi", "openrecon_webapp")
-HELPER_MODULES = (grid_qc, qmr, dwi)
+multi_input = _load_helper("multi_input", "openrecon_webapp")
+HELPER_MODULES = (grid_qc, qmr, dwi, multi_input)
 
 SCANNER_DESCRIPTOR_SCHEMA_VERSION = 1
 PROFILE_SCHEMA_VERSION = 1
@@ -148,7 +149,12 @@ _VALID_CAPABILITIES = frozenset(
 )
 MULTI_FRAME_STREAM = "multi-frame"
 _SUPPORTED_STREAMS = frozenset(
-    {"single-magnitude-volume", dwi.STREAM, MULTI_FRAME_STREAM}
+    {
+        "single-magnitude-volume",
+        dwi.STREAM,
+        MULTI_FRAME_STREAM,
+        multi_input.STREAM,
+    }
 )
 _SUPPORTED_DELIVERIES = grid_qc.DELIVERIES | {
     "source-image",
@@ -557,9 +563,10 @@ def validate_profile(
     input_role = input_cfg.get("role", "")
     if not _SAFE_FIELD_RE.fullmatch(str(input_role)):
         raise ValueError(f"Invalid profile input.role: {input_role!r}")
+    is_multi = input_cfg["stream"] == multi_input.STREAM
     min_slices = input_cfg.get("min_slices", 2)
     # Relaxometry of a single slice is common; a single-volume input is a stack.
-    lowest = 1 if stream == MULTI_FRAME_STREAM else 2
+    lowest = 1 if stream == MULTI_FRAME_STREAM or is_multi else 2
     if (
         isinstance(min_slices, bool)
         or not isinstance(min_slices, int)
@@ -568,11 +575,16 @@ def validate_profile(
         raise ValueError(
             f"input.min_slices must be an integer >= {lowest}, got {min_slices!r}"
         )
+    if is_multi:
+        multi_input.validate_input(input_cfg)
 
     options_cfg = profile.get("options", {})
     if not isinstance(options_cfg, dict):
         raise ValueError("Profile options must be an object")
     exposed_param_ids: set[str] = {"config", "sendoriginal"}
+    exposed_param_ids.update(
+        param["id"] for param in multi_input.label_parameters(input_cfg)
+    )
     for opt_name, spec in options_cfg.items():
         if not isinstance(spec, dict):
             raise ValueError(f"Profile option {opt_name!r} must be an object")
@@ -688,7 +700,9 @@ def validate_profile(
                 f"({descriptor['app']}/{descriptor['operation']})"
             )
         required_inputs = [item for item in descriptor["inputs"] if item["required"]]
-        if len(required_inputs) != 1 or required_inputs[0]["role"] != input_role:
+        if is_multi:
+            multi_input.validate_descriptor(profile, descriptor)
+        elif len(required_inputs) != 1 or required_inputs[0]["role"] != input_role:
             raise ValueError(
                 f"Profile input.role={input_role!r} does not match scanner.json "
                 f"single required input {[item['role'] for item in required_inputs]!r}"
@@ -823,6 +837,8 @@ def expand_scanner_command(
             val = options[name]
         elif "default" in opt:
             val = opt["default"]
+            if val == "" and opt["type"] != "string":
+                continue  # Several descriptors write "no default" this way.
         else:
             continue
         _validate_option_value(opt, val, f"{descriptor['app']}.options.{name}")
@@ -1560,7 +1576,8 @@ def _stamp_mrd_image(
     header.data_type = output.data_type
     header.matrix_size[:] = output.getHead().matrix_size[:]
     header.channels = output.getHead().channels
-    header.image_type = mrd_mod.IMTYPE_MAGNITUDE
+    if product is not None or not header.image_type:
+        header.image_type = mrd_mod.IMTYPE_MAGNITUDE
     header.image_series_index = series_index
     header.image_index = image_index + 1
     output.setHead(header)
@@ -2032,25 +2049,25 @@ def process_profile(
             profile, descriptor, config
         )
 
+        is_multi = profile["input"]["stream"] == multi_input.STREAM
         groups: dict[tuple[int, str, int, int, int, int, int, int], list[Any]] = {}
         skipped = 0
         for item in connection:
             if item is None:
                 break
-            if isinstance(item, mrd_mod.Image) and int(item.image_type) in (
-                int(mrd_mod.IMTYPE_MAGNITUDE),
-                0,
+            if isinstance(item, mrd_mod.Image) and (
+                is_multi or int(item.image_type) in (int(mrd_mod.IMTYPE_MAGNITUDE), 0)
             ):
                 groups.setdefault(mrd_group_key(item, mrd_mod), []).append(item)
             else:
                 skipped += 1
 
         if not groups:
-            raise ValueError("No magnitude MRD images were received")
+            raise ValueError("No usable MRD images were received")
         is_dwi = profile["input"]["stream"] == dwi.STREAM
         multi_frame = profile["input"]["stream"] == MULTI_FRAME_STREAM
         reject_multi = bool(profile["input"].get("reject_multiple_groups", True))
-        if reject_multi and len(groups) > 1 and not is_dwi and not multi_frame:
+        if reject_multi and len(groups) > 1 and not (is_dwi or is_multi or multi_frame):
             raise ValueError(
                 f"{profile['app']} accepts a single magnitude volume per transaction; "
                 f"received {len(groups)} groups: {sorted(groups)}"
@@ -2071,6 +2088,50 @@ def process_profile(
         allow_3d = bool(profile["input"].get("allow_explicit_3d", True))
 
         prepared_volumes: list[PreparedVolume] = []
+        multi = None
+        if is_multi:
+            images = [image for group in groups.values() for image in group]
+            groups = {}
+
+            def return_originals() -> None:
+                nonlocal next_series_index
+                for view in multi_input.original_views(
+                    images, sys.modules[__name__], mrd_mod
+                ):
+                    _send_images(
+                        connection,
+                        build_original_series(
+                            view,
+                            next_series_index,
+                            software_tag=software_tag,
+                            mrd_mod=mrd_mod,
+                        ),
+                        "original",
+                    )
+                    next_series_index += 1
+
+            if send_original:
+                return_originals()
+            multi = multi_input.assemble(
+                images,
+                metadata,
+                profile,
+                config,
+                resolved_options,
+                engine=sys.modules[__name__],
+                mrd_mod=mrd_mod,
+            )
+            if multi.waiting_for:
+                if not send_original:
+                    return_originals()  # A scan never ends without any images.
+                logging.info(multi.waiting_message)
+                connection.send_logging(
+                    constants.MRD_LOGGING_INFO,
+                    f"{software_tag}: {multi.waiting_message}",
+                )
+                return
+            resolved_options = {**resolved_options, **multi.options}
+            prepared_volumes.append(multi.reference)
         dwi_series = None
         if is_dwi:
             images = [image for group in groups.values() for image in group]
@@ -2204,7 +2265,9 @@ def process_profile(
                 else None
             )
 
-            if dwi_series is not None:
+            if multi is not None:
+                input_paths = multi.write_inputs(input_dir, nib)
+            elif dwi_series is not None:
                 input_paths = dwi.write_inputs(
                     dwi_series, input_dir, descriptor, profile["input"]["role"], nib
                 )
@@ -2282,6 +2345,10 @@ def process_profile(
                 provenance_params["input_sidecar"] = sidecar
             if metrics:
                 provenance_params["cli_metrics"] = metrics
+            comment = warning
+            if multi is not None:
+                provenance_params["inputs"] = multi.provenance()
+                comment = multi.comment(warning, metrics)
             processing = openrecon_metadata.processing_metadata(
                 software_tag,
                 str(adapter_file or __file__),
@@ -2376,7 +2443,7 @@ def process_profile(
                     product=out_cfg["product"],
                     delivery=out_cfg["delivery"],
                     software_tag=software_tag,
-                    comment=warning,
+                    comment=comment,
                     processing=processing,
                     require_nonzero_voxels=require_nonzero,
                     allow_empty_mask=allow_empty,
