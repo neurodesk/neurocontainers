@@ -1,0 +1,288 @@
+{
+  "general": {
+    "name": {
+      "en": "aslperfusion"
+    },
+    "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+    "vendor": "neurodesk",
+    "information": {
+      "en": "Research-only cerebral blood flow maps from single-delay pCASL images."
+    },
+    "id": "aslperfusion",
+    "regulatory_information": {
+      "device_trade_name": "aslperfusion",
+      "production_identifier": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "manufacturer_address": "Erlangen, Germany",
+      "made_in": "DE",
+      "manufacture_date": "2026/12/25",
+      "material_number": "aslperfusion_VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "gtin": "00860000171212",
+      "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "safety_advices": "Research use only. Wrong timing or a swapped label and control order gives wrong blood flow values.",
+      "special_operating_instructions": "Enter the post-label delay and labelling duration of the protocol, and choose what the scan contains. Without an M0 image in the scan, run the M0 scan of the same study as well.",
+      "additional_relevant_information": "Runs the Neurodesk webapps asl-perfusion command line on the CPU. Averages label and control images, then returns the original images, a CBF map with a DICOM rescale to ml/100g/min and the mask of valid voxels."
+    }
+  },
+  "reconstruction": {
+    "transfer_protocol": {
+      "protocol": "ISMRMRD",
+      "version": "1.4.1"
+    },
+    "port": 9002,
+    "emitter": "image",
+    "injector": "image",
+    "can_process_adjustment_data": false,
+    "can_use_gpu": false,
+    "min_count_required_gpus": 0,
+    "min_required_gpu_memory": 0,
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "content_qualification_type": "RESEARCH"
+  },
+  "parameters": [
+    {
+      "id": "config",
+      "label": {
+        "en": "config"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "aslperfusion",
+          "name": {
+            "en": "aslperfusion"
+          }
+        }
+      ],
+      "default": "aslperfusion",
+      "information": {
+        "en": "Select the ASLPerfusion MRD server configuration."
+      }
+    },
+    {
+      "id": "sendoriginal",
+      "label": {
+        "en": "Keep original images"
+      },
+      "type": "boolean",
+      "default": true,
+      "information": {
+        "en": "Return a restamped copy of the input series before derived outputs."
+      }
+    },
+    {
+      "id": "scaninput",
+      "label": {
+        "en": "This scan contains"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "m0lc",
+          "name": {
+            "en": "M0 first, then label/control pairs"
+          }
+        },
+        {
+          "id": "m0cl",
+          "name": {
+            "en": "M0 first, then control/label pairs"
+          }
+        },
+        {
+          "id": "lc",
+          "name": {
+            "en": "Label/control pairs, M0 in another scan"
+          }
+        },
+        {
+          "id": "cl",
+          "name": {
+            "en": "Control/label pairs, M0 in another scan"
+          }
+        },
+        {
+          "id": "m0",
+          "name": {
+            "en": "M0 only"
+          }
+        }
+      ],
+      "default": "m0lc",
+      "information": {
+        "en": "Say what this scan contains. Images are kept for the other scans of this study until all inputs are there; the scan that completes the set returns the result."
+      }
+    },
+    {
+      "id": "delay",
+      "label": {
+        "en": "Post-label delay"
+      },
+      "type": "double",
+      "default": 1800.0,
+      "information": {
+        "en": "Time from the end of labelling to the readout."
+      },
+      "minimum": 0.0,
+      "maximum": 10000.0,
+      "unit": {
+        "en": "ms"
+      }
+    },
+    {
+      "id": "duration",
+      "label": {
+        "en": "Labelling duration"
+      },
+      "type": "double",
+      "default": 1800.0,
+      "information": {
+        "en": "Length of the pCASL labelling pulse train."
+      },
+      "minimum": 1.0,
+      "maximum": 10000.0,
+      "unit": {
+        "en": "ms"
+      }
+    },
+    {
+      "id": "efficiency",
+      "label": {
+        "en": "Labelling efficiency"
+      },
+      "type": "choice",
+      "default": "0.85",
+      "information": {
+        "en": "0.85 is the consensus value for pCASL without background suppression. Choose a lower value for background suppression."
+      },
+      "values": [
+        {
+          "id": "0.6",
+          "name": {
+            "en": "0.6"
+          }
+        },
+        {
+          "id": "0.65",
+          "name": {
+            "en": "0.65"
+          }
+        },
+        {
+          "id": "0.68",
+          "name": {
+            "en": "0.68"
+          }
+        },
+        {
+          "id": "0.7",
+          "name": {
+            "en": "0.7"
+          }
+        },
+        {
+          "id": "0.72",
+          "name": {
+            "en": "0.72"
+          }
+        },
+        {
+          "id": "0.75",
+          "name": {
+            "en": "0.75"
+          }
+        },
+        {
+          "id": "0.77",
+          "name": {
+            "en": "0.77"
+          }
+        },
+        {
+          "id": "0.8",
+          "name": {
+            "en": "0.8"
+          }
+        },
+        {
+          "id": "0.82",
+          "name": {
+            "en": "0.82"
+          }
+        },
+        {
+          "id": "0.85",
+          "name": {
+            "en": "0.85"
+          }
+        },
+        {
+          "id": "0.88",
+          "name": {
+            "en": "0.88"
+          }
+        },
+        {
+          "id": "0.9",
+          "name": {
+            "en": "0.9"
+          }
+        },
+        {
+          "id": "0.95",
+          "name": {
+            "en": "0.95"
+          }
+        },
+        {
+          "id": "1.0",
+          "name": {
+            "en": "1.0"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bloodt1",
+      "label": {
+        "en": "Blood T1"
+      },
+      "type": "double",
+      "default": 1650.0,
+      "information": {
+        "en": "1650 ms at 3 T, 1350 ms at 1.5 T."
+      },
+      "minimum": 1.0,
+      "maximum": 5000.0,
+      "unit": {
+        "en": "ms"
+      }
+    },
+    {
+      "id": "partition",
+      "label": {
+        "en": "Partition coefficient"
+      },
+      "type": "double",
+      "default": 0.9,
+      "information": {
+        "en": "Blood-brain partition coefficient in mL/g."
+      },
+      "minimum": 0.1,
+      "maximum": 2.0
+    },
+    {
+      "id": "floor",
+      "label": {
+        "en": "Minimum M0 signal"
+      },
+      "type": "double",
+      "default": 0.0,
+      "information": {
+        "en": "Voxels with a lower M0 signal, in scanner units, are set to 0."
+      },
+      "minimum": 0.0,
+      "maximum": 100000.0
+    }
+  ]
+}

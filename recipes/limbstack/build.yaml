@@ -1,0 +1,162 @@
+name: limbstack
+version: "0.2.20261223"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/limbstack-v{{ context.limbstack_version }}/packages/limbstack/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  limbstack_version: "0.2.20261223"
+  limbstack_descriptor_sha256: "47e68fd5991b91016295436c63f0728e407d93b34f8c37de7d991368ba1d6fdc"
+
+auto_update:
+  container_version: limbstack
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: limbstack
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: limbstack-{version}-linux-x64.tar.gz
+    version_regex: 'limbstack-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: limbstack_archive
+      variables:
+        limbstack_version: version
+        limbstack_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.limbstack_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.limbstack_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/limbstack
+        - tar -xzf {{ get_file("limbstack_archive") }} -C /opt/limbstack --strip-components=1
+        - ln -s /opt/limbstack/limbstack /usr/local/bin/limbstack
+        - limbstack self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/limbstack/scanner.json'), expected_sha256='{{ context.limbstack_descriptor_sha256 }}', expected_app='limbstack', expected_operation='process')"
+
+    - run:
+        - install -m 0755 {{ get_file("limbstack.py") }} /opt/code/python-ismrmrd-server/limbstack.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/limbstack
+        - chmod 1777 /tmp/share /tmp/share/limbstack
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - limbstack
+
+domains:
+  - neuroimaging
+
+categories:
+  - body
+  - image reconstruction
+
+files:
+  - name: limbstack_archive
+    url: https://github.com/neurodesk/webapps/releases/download/limbstack-v{{ context.limbstack_version }}/limbstack-{{ context.limbstack_version }}-linux-x64.tar.gz
+    sha256: 6d889bcf571626707afcd097a1a77d3baa930432feaddb560ea788ea37a620ca
+  - name: limbstack.py
+    filename: limbstack.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## limbstack/{{ context.version }} ##
+
+  Joins axial MRI slabs of an arm or leg into one volume and makes a mask of the limb.
+  Packaged from the Neurodesk web app's portable command-line release for standalone
+  NeuroDesk CLI use and inline Siemens OpenRecon execution via `macros/openrecon_webapp`.
+  The web app also processes diffusion scans of the muscles.
+
+  Example (CLI):
+  ```bash
+  limbstack slab1.nii.gz output_dir --slab2 slab2.nii.gz
+  ```
+
+  See `recipes/limbstack/OpenReconREADME.md` for Siemens OpenRecon parameters and
+  output contracts.
+
+  Citation:
+
+  Neurodesk webapps, LimbStack: https://github.com/neurodesk/webapps
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxyZWN0IHg9IjgiIHk9IjMuNSIgd2lkdGg9IjgiIGhlaWdodD0iNyIgcng9IjIiIGZpbGw9IiMzOGJkZjgiLz48cmVjdCB4PSI4IiB5PSIxMy41IiB3aWR0aD0iOCIgaGVpZ2h0PSI3IiByeD0iMiIgZmlsbD0iIzM4YmRmOCIgZmlsbC1vcGFjaXR5PSIuNiIvPjxwYXRoIGQ9Ik02IDEyaDEyIiBzdHJva2U9IiNmOTczMTYiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+

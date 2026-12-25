@@ -1,0 +1,102 @@
+# EdgeReg container and OpenRecon webapp adapter tests
+#
+# Aligns a real clinical T1w scan with the FLAIR scan of the same patient (MSLesSeg P57,
+# CC BY 4.0). The two scans have different matrices, pixel sizes and slice thicknesses.
+# The T1w scan is moved by 14 mm first, and the registration has to bring it back.
+
+name: edgereg
+version: "0.6.20261219"
+default_timeout: 900
+
+test_data:
+  output_dir: test_output/edgereg
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/flair.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/d16b3a04f7b7799420bbcd4ab3c7890b11d7f700/white-matter-lesions/examples/MSLesSeg_P57_T1_FLAIR.nii.gz"
+    echo "179472456b8591364c0a1d4912d95c69e2b5743c87a9397aa9409fb58436f70c  ${output_dir}/flair.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t1.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/54c14abbd35ca30834914f1eca83aa7f839a7025/lst-ai/examples/MSLesSeg_P57_T1_T1.nii.gz"
+    echo "182cef498474835c411c5464c5219a3a2b0511f374a3b05db69e1c8f49e1f56f  ${output_dir}/t1.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      edgereg self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import edgereg
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/edgereg/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='edgereg',
+          expected_operation='register',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'edgereg'
+      assert callable(edgereg.process)
+      print('edgereg OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "edgereg OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, T1w to FLAIR
+    description: Send the scan to align, then the reference, and compare the result with a direct run.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/check0"
+      cat > "${output_dir}/plan0.json" <<'JSON'
+      {
+        "scans": [
+          {
+            "parameters": {
+              "scaninput": "moving"
+            },
+            "series": [
+              {
+                "nifti": "t1.nii.gz",
+                "shift": [8, -6, 10]
+              }
+            ]
+          },
+          {
+            "parameters": {
+              "scaninput": "fixed"
+            },
+            "series": [
+              {
+                "nifti": "flair.nii.gz"
+              }
+            ]
+          }
+        ],
+        "inputs": {
+          "fixed": {
+            "nifti": "flair.nii.gz"
+          },
+          "moving": {
+            "nifti": "t1.nii.gz",
+            "shift": [8, -6, 10]
+          }
+        },
+        "aligned": {
+          "registered": {
+            "nifti": "t1.nii.gz",
+            "shift": [8, -6, 10],
+            "correlation": 0.9
+          }
+        }
+      }
+      JSON
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_scans_check.py \
+        "${output_dir}/plan0.json" --work "${output_dir}/check0"
+    expected_output_contains: "edgereg study replay matches the command line: 1"

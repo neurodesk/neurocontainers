@@ -1,0 +1,129 @@
+{
+  "general": {
+    "name": {
+      "en": "carotidflow"
+    },
+    "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+    "vendor": "neurodesk",
+    "information": {
+      "en": "Research-only detection of both carotid arteries and their flow from a 2D phase-contrast cine."
+    },
+    "id": "carotidflow",
+    "regulatory_information": {
+      "device_trade_name": "carotidflow",
+      "production_identifier": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "manufacturer_address": "Erlangen, Germany",
+      "made_in": "DE",
+      "manufacture_date": "2026/12/25",
+      "material_number": "carotidflow_VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "gtin": "00860000171212",
+      "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "safety_advices": "Research use only. The arteries are found automatically and other vessels can be picked by mistake. A wrong VENC gives wrong flow values.",
+      "special_operating_instructions": "Send one axial single-slice phase-contrast cine through the neck with magnitude and phase images, and enter its VENC.",
+      "additional_relevant_information": "Runs the Neurodesk webapps carotid-flow command line on the CPU. Returns the original images, then the labels of the left (1) and right (2) carotid artery and a velocity variability image. The flow is in the image comments."
+    }
+  },
+  "reconstruction": {
+    "transfer_protocol": {
+      "protocol": "ISMRMRD",
+      "version": "1.4.1"
+    },
+    "port": 9002,
+    "emitter": "image",
+    "injector": "image",
+    "can_process_adjustment_data": false,
+    "can_use_gpu": false,
+    "min_count_required_gpus": 0,
+    "min_required_gpu_memory": 0,
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "content_qualification_type": "RESEARCH"
+  },
+  "parameters": [
+    {
+      "id": "config",
+      "label": {
+        "en": "config"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "carotidflow",
+          "name": {
+            "en": "carotidflow"
+          }
+        }
+      ],
+      "default": "carotidflow",
+      "information": {
+        "en": "Select the CarotidFlow MRD server configuration."
+      }
+    },
+    {
+      "id": "sendoriginal",
+      "label": {
+        "en": "Keep original images"
+      },
+      "type": "boolean",
+      "default": true,
+      "information": {
+        "en": "Return a restamped copy of the input series before derived outputs."
+      }
+    },
+    {
+      "id": "venc",
+      "label": {
+        "en": "VENC (cm/s)"
+      },
+      "type": "double",
+      "default": 0.0,
+      "information": {
+        "en": "Velocity encoding of the protocol. It must be entered; the run stops at 0."
+      },
+      "minimum": 0.0,
+      "maximum": 999.0
+    },
+    {
+      "id": "candidate",
+      "label": {
+        "en": "Vessel percentile"
+      },
+      "type": "double",
+      "default": 99.9,
+      "information": {
+        "en": "Percentile of the velocity that a carotid candidate must reach."
+      },
+      "minimum": 50.1,
+      "maximum": 99.9
+    },
+    {
+      "id": "tiltlimit",
+      "label": {
+        "en": "Largest head tilt"
+      },
+      "type": "double",
+      "default": 30.0,
+      "information": {
+        "en": "Head tilt that the search allows for."
+      },
+      "minimum": 0.5,
+      "maximum": 60.0,
+      "unit": {
+        "en": "deg"
+      }
+    },
+    {
+      "id": "minseparation",
+      "label": {
+        "en": "Smallest separation (pixels)"
+      },
+      "type": "double",
+      "default": 5.0,
+      "information": {
+        "en": "Smallest distance between the two arteries."
+      },
+      "minimum": 1.0,
+      "maximum": 100.0
+    }
+  ]
+}

@@ -1,0 +1,327 @@
+{
+  "schema_version": 1,
+  "app": "asl-perfusion",
+  "operation": "analyze",
+  "config_id": "aslperfusion",
+  "software_name": "ASLPerfusion",
+  "install_dir": "/opt/asl-perfusion",
+  "input": {
+    "stream": "multi-role",
+    "role": "control",
+    "required_roles": [
+      "control",
+      "label",
+      "m0"
+    ],
+    "geometry": "same-grid",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "store": {
+      "hours": 24
+    },
+    "scans": [
+      {
+        "id": "m0lc",
+        "name": "M0 first, then label/control pairs",
+        "equal_counts": [
+          "control",
+          "label"
+        ],
+        "roles": {
+          "control": {
+            "select": {
+              "rank": {
+                "start": 2,
+                "step": 2
+              }
+            },
+            "combine": "mean"
+          },
+          "label": {
+            "select": {
+              "rank": {
+                "start": 1,
+                "step": 2
+              }
+            },
+            "combine": "mean"
+          },
+          "m0": {
+            "select": {
+              "rank": 0
+            }
+          }
+        }
+      },
+      {
+        "id": "m0cl",
+        "name": "M0 first, then control/label pairs",
+        "equal_counts": [
+          "control",
+          "label"
+        ],
+        "roles": {
+          "control": {
+            "select": {
+              "rank": {
+                "start": 1,
+                "step": 2
+              }
+            },
+            "combine": "mean"
+          },
+          "label": {
+            "select": {
+              "rank": {
+                "start": 2,
+                "step": 2
+              }
+            },
+            "combine": "mean"
+          },
+          "m0": {
+            "select": {
+              "rank": 0
+            }
+          }
+        }
+      },
+      {
+        "id": "lc",
+        "name": "Label/control pairs, M0 in another scan",
+        "equal_counts": [
+          "control",
+          "label"
+        ],
+        "roles": {
+          "control": {
+            "select": {
+              "rank": {
+                "start": 1,
+                "step": 2
+              }
+            },
+            "combine": "mean"
+          },
+          "label": {
+            "select": {
+              "rank": {
+                "start": 0,
+                "step": 2
+              }
+            },
+            "combine": "mean"
+          }
+        }
+      },
+      {
+        "id": "cl",
+        "name": "Control/label pairs, M0 in another scan",
+        "equal_counts": [
+          "control",
+          "label"
+        ],
+        "roles": {
+          "control": {
+            "select": {
+              "rank": {
+                "start": 0,
+                "step": 2
+              }
+            },
+            "combine": "mean"
+          },
+          "label": {
+            "select": {
+              "rank": {
+                "start": 1,
+                "step": 2
+              }
+            },
+            "combine": "mean"
+          }
+        }
+      },
+      {
+        "id": "m0",
+        "name": "M0 only",
+        "roles": {
+          "m0": {
+            "combine": "mean"
+          }
+        }
+      }
+    ]
+  },
+  "options": {
+    "delay": {
+      "expose": {
+        "id": "delay",
+        "label": "Post-label delay",
+        "type": "double",
+        "default": 1800.0,
+        "minimum": 0.0,
+        "maximum": 10000.0,
+        "unit": "ms",
+        "information": "Time from the end of labelling to the readout."
+      }
+    },
+    "duration": {
+      "expose": {
+        "id": "duration",
+        "label": "Labelling duration",
+        "type": "double",
+        "default": 1800.0,
+        "minimum": 1.0,
+        "maximum": 10000.0,
+        "unit": "ms",
+        "information": "Length of the pCASL labelling pulse train."
+      }
+    },
+    "efficiency": {
+      "expose": {
+        "id": "efficiency",
+        "label": "Labelling efficiency",
+        "type": "choice",
+        "default": 0.85,
+        "values": [
+          {
+            "id": "0.6",
+            "name": "0.6"
+          },
+          {
+            "id": "0.65",
+            "name": "0.65"
+          },
+          {
+            "id": "0.68",
+            "name": "0.68"
+          },
+          {
+            "id": "0.7",
+            "name": "0.7"
+          },
+          {
+            "id": "0.72",
+            "name": "0.72"
+          },
+          {
+            "id": "0.75",
+            "name": "0.75"
+          },
+          {
+            "id": "0.77",
+            "name": "0.77"
+          },
+          {
+            "id": "0.8",
+            "name": "0.8"
+          },
+          {
+            "id": "0.82",
+            "name": "0.82"
+          },
+          {
+            "id": "0.85",
+            "name": "0.85"
+          },
+          {
+            "id": "0.88",
+            "name": "0.88"
+          },
+          {
+            "id": "0.9",
+            "name": "0.9"
+          },
+          {
+            "id": "0.95",
+            "name": "0.95"
+          },
+          {
+            "id": "1.0",
+            "name": "1.0"
+          }
+        ],
+        "information": "0.85 is the consensus value for pCASL without background suppression. Choose a lower value for background suppression."
+      }
+    },
+    "bloodT1": {
+      "expose": {
+        "id": "bloodt1",
+        "label": "Blood T1",
+        "type": "double",
+        "default": 1650.0,
+        "minimum": 1.0,
+        "maximum": 5000.0,
+        "unit": "ms",
+        "information": "1650 ms at 3 T, 1350 ms at 1.5 T."
+      }
+    },
+    "partition": {
+      "expose": {
+        "id": "partition",
+        "label": "Partition coefficient",
+        "type": "double",
+        "default": 0.9,
+        "minimum": 0.1,
+        "maximum": 2.0,
+        "information": "Blood-brain partition coefficient in mL/g."
+      }
+    },
+    "floor": {
+      "expose": {
+        "id": "floor",
+        "label": "Minimum M0 signal",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 100000.0,
+        "information": "Voxels with a lower M0 signal, in scanner units, are set to 0."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "cbf",
+      "product": "OR_CBF",
+      "series_suffix": "_CBF",
+      "delivery": "source-quantitative",
+      "unit": "ml/100g/min",
+      "valid_range": [
+        -100,
+        309.5
+      ],
+      "window": [
+        50,
+        100
+      ]
+    },
+    {
+      "role": "valid",
+      "product": "OR_CBF_VALID",
+      "series_suffix": "_CBF_valid",
+      "delivery": "source-label",
+      "display_max": 1,
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 600,
+    "workspace_root": "/tmp/share/asl-perfusion",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; CBF ASSUMES SINGLE-DELAY PCASL AND THE ENTERED TIMING"
+  },
+  "label": {
+    "name": "aslperfusion",
+    "information": "Research-only cerebral blood flow maps from single-delay pCASL images.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Wrong timing or a swapped label and control order gives wrong blood flow values.",
+    "special_operating_instructions": "Enter the post-label delay and labelling duration of the protocol, and choose what the scan contains. Without an M0 image in the scan, run the M0 scan of the same study as well.",
+    "additional_relevant_information": "Runs the Neurodesk webapps asl-perfusion command line on the CPU. Averages label and control images, then returns the original images, a CBF map with a DICOM rescale to ml/100g/min and the mask of valid voxels.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

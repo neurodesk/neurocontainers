@@ -1,0 +1,92 @@
+# LimbStack container and OpenRecon webapp adapter tests
+#
+# Uses two real 3T T1w slabs of a lower leg (Bolsterlee S04, Figshare
+# 10.6084/m9.figshare.14743452, CC BY 4.0).
+
+name: limbstack
+version: "0.2.20261223"
+default_timeout: 900
+
+test_data:
+  output_dir: test_output/limbstack
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/slab1.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/6f80d6d7790bc000afe0b6e59d165cd7d8b60730/examples-wave2/limbstack/bolsterlee-calf-s04/leg1_t1_vibe.nii.gz"
+    echo "f23489b65a7da35ee477b93cc422c9dc632750d2a66fc4a20606d5fdd2c7fcac  ${output_dir}/slab1.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/slab2.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/6f80d6d7790bc000afe0b6e59d165cd7d8b60730/examples-wave2/limbstack/bolsterlee-calf-s04/leg2_t1_vibe.nii.gz"
+    echo "52cb792d62b8fd523f620415af3598d2a3d622c8e4b61eb3e2b4bda629d25b47  ${output_dir}/slab2.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      limbstack self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import limbstack
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/limbstack/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='limbstack',
+          expected_operation='process',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'limbstack'
+      assert callable(limbstack.process)
+      print('limbstack OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "limbstack OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, two slabs of a lower leg
+    description: Send the second slab, then the first, and compare the joined volume with a direct run.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/check0"
+      cat > "${output_dir}/plan0.json" <<'JSON'
+      {
+        "scans": [
+          {
+            "parameters": {
+              "scaninput": "slab2"
+            },
+            "series": [
+              {
+                "nifti": "slab2.nii.gz"
+              }
+            ]
+          },
+          {
+            "parameters": {
+              "scaninput": "slab1"
+            },
+            "series": [
+              {
+                "nifti": "slab1.nii.gz"
+              }
+            ]
+          }
+        ],
+        "inputs": {
+          "slab1": {
+            "nifti": "slab1.nii.gz"
+          },
+          "slab2": {
+            "nifti": "slab2.nii.gz"
+          }
+        }
+      }
+      JSON
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_scans_check.py \
+        "${output_dir}/plan0.json" --work "${output_dir}/check0"
+    expected_output_contains: "limbstack study replay matches the command line: 2"

@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "app": "lst-ai",
+  "operation": "segment",
+  "config_id": "lstai",
+  "software_name": "LSTAI",
+  "install_dir": "/opt/lst-ai",
+  "input": {
+    "stream": "multi-role",
+    "role": "flair",
+    "required_roles": [
+      "flair",
+      "t1"
+    ],
+    "geometry": "independent",
+    "min_slices": 16,
+    "allow_explicit_3d": true,
+    "store": {
+      "hours": 24
+    },
+    "scans": [
+      {
+        "id": "flair",
+        "name": "FLAIR",
+        "roles": {
+          "flair": {}
+        }
+      },
+      {
+        "id": "t1",
+        "name": "T1-weighted without contrast agent",
+        "roles": {
+          "t1": {}
+        }
+      }
+    ]
+  },
+  "options": {
+    "mode": {
+      "expose": {
+        "id": "mode",
+        "label": "Model",
+        "type": "choice",
+        "default": "ensemble",
+        "values": [
+          {
+            "id": "ensemble",
+            "name": "Three models (more accurate)"
+          },
+          {
+            "id": "fast",
+            "name": "One model (faster)"
+          }
+        ],
+        "information": "The three-model ensemble is the published method."
+      }
+    },
+    "annotate": {
+      "expose": {
+        "id": "annotate",
+        "label": "Lesion regions",
+        "type": "choice",
+        "default": "atlas",
+        "values": [
+          {
+            "id": "atlas",
+            "name": "Four regions from an atlas"
+          },
+          {
+            "id": "none",
+            "name": "Off"
+          }
+        ],
+        "information": "Sorts the lesions into periventricular, juxtacortical, subcortical and infratentorial."
+      }
+    },
+    "threshold": {
+      "expose": {
+        "id": "threshold",
+        "label": "Lesion threshold",
+        "type": "double",
+        "default": 0.5,
+        "minimum": 0.1,
+        "maximum": 0.9,
+        "information": "Lower values find more lesions and more false ones."
+      }
+    },
+    "lesionThresholdMm3": {
+      "expose": {
+        "id": "minlesion",
+        "label": "Smallest lesion (mm3)",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 100.0,
+        "information": "Smaller lesions are removed."
+      }
+    },
+    "skullStripped": {
+      "fixed": false
+    }
+  },
+  "outputs": [
+    {
+      "role": "mask",
+      "product": "OR_MS_LESIONS",
+      "series_suffix": "_lesions",
+      "delivery": "source-label",
+      "display_max": 1
+    },
+    {
+      "role": "annotated",
+      "product": "OR_MS_REGIONS",
+      "series_suffix": "_lesion_regions",
+      "delivery": "source-label",
+      "display_max": 4,
+      "optional": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 2400,
+    "workspace_root": "/tmp/share/lst-ai",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; A SPECIALIST MUST REVIEW THE LESION MASK"
+  },
+  "label": {
+    "name": "lstai",
+    "information": "Research-only segmentation of multiple sclerosis lesions from FLAIR and T1-weighted brain scans.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Lesions can be missed and other bright areas can be marked. An empty mask does not rule out disease.",
+    "special_operating_instructions": "Run on the FLAIR and the T1-weighted head scan of one study, and say in each scan which one it is.",
+    "additional_relevant_information": "Runs the Neurodesk webapps lst-ai command line on the CPU. The scan that completes the pair returns its own images, then the lesion mask and the lesion regions on the FLAIR slices.",
+    "min_required_memory": 16384,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

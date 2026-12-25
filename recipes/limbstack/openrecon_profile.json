@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "app": "limbstack",
+  "operation": "process",
+  "config_id": "limbstack",
+  "software_name": "LimbStack",
+  "install_dir": "/opt/limbstack",
+  "input": {
+    "stream": "multi-role",
+    "role": "slab1",
+    "required_roles": [
+      "slab1"
+    ],
+    "optional_roles": [
+      "slab2",
+      "slab3"
+    ],
+    "geometry": "independent",
+    "min_slices": 4,
+    "allow_explicit_3d": true,
+    "store": {
+      "hours": 24
+    },
+    "scans": [
+      {
+        "id": "slab1",
+        "name": "First slab",
+        "roles": {
+          "slab1": {}
+        }
+      },
+      {
+        "id": "slab2",
+        "name": "Second slab",
+        "roles": {
+          "slab2": {}
+        }
+      },
+      {
+        "id": "slab3",
+        "name": "Third slab",
+        "roles": {
+          "slab3": {}
+        }
+      }
+    ]
+  },
+  "options": {
+    "bodyPart": {
+      "expose": {
+        "id": "bodypart",
+        "label": "Body part",
+        "type": "choice",
+        "default": "leg",
+        "values": [
+          {
+            "id": "leg",
+            "name": "Leg"
+          },
+          {
+            "id": "arm",
+            "name": "Arm"
+          }
+        ],
+        "information": "Part of the body in the images."
+      }
+    },
+    "blendMode": {
+      "expose": {
+        "id": "blend",
+        "label": "Overlap",
+        "type": "choice",
+        "default": "linear",
+        "values": [
+          {
+            "id": "linear",
+            "name": "Blend both slabs"
+          },
+          {
+            "id": "upper",
+            "name": "Use the upper slab"
+          },
+          {
+            "id": "lower",
+            "name": "Use the lower slab"
+          }
+        ],
+        "information": "What to show where two slabs overlap."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "fse-stitched",
+      "product": "OR_LIMB",
+      "series_suffix": "_stitched",
+      "delivery": "grid-image",
+      "require_nonzero_voxels": true
+    },
+    {
+      "role": "body-mask",
+      "product": "OR_LIMB_MASK",
+      "series_suffix": "_limb_mask",
+      "delivery": "grid-label",
+      "display_max": 1,
+      "optional": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 900,
+    "workspace_root": "/tmp/share/limbstack",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; CHECK THE SEAMS BETWEEN THE SLABS"
+  },
+  "label": {
+    "name": "limbstack",
+    "information": "Research-only stitching of up to three axial slabs of an arm or leg.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Movement between the slabs shows as a step at the seam.",
+    "special_operating_instructions": "Run on each axial slab of one limb with the same protocol, and say in each scan which slab it is.",
+    "additional_relevant_information": "Runs the Neurodesk webapps limbstack command line on the CPU. Returns the original images, then all slabs received so far as one series, and a mask of the limb.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

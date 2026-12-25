@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "app": "greedy",
+  "operation": "register",
+  "config_id": "greedy",
+  "software_name": "Greedy",
+  "install_dir": "/opt/greedy",
+  "input": {
+    "stream": "multi-role",
+    "role": "fixed",
+    "required_roles": [
+      "fixed",
+      "moving"
+    ],
+    "geometry": "independent",
+    "min_slices": 4,
+    "allow_explicit_3d": true,
+    "store": {
+      "hours": 24
+    },
+    "scans": [
+      {
+        "id": "fixed",
+        "name": "Reference (defines the slices)",
+        "roles": {
+          "fixed": {}
+        }
+      },
+      {
+        "id": "moving",
+        "name": "Scan to align",
+        "roles": {
+          "moving": {}
+        }
+      }
+    ]
+  },
+  "options": {
+    "method": {
+      "expose": {
+        "id": "method",
+        "label": "Registration",
+        "type": "choice",
+        "default": "affine",
+        "values": [
+          {
+            "id": "affine",
+            "name": "Affine"
+          },
+          {
+            "id": "deformable",
+            "name": "Affine and deformable"
+          }
+        ],
+        "information": "Affine suits two scans of the same person."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "registered",
+      "product": "OR_GREEDY",
+      "series_suffix": "_greedy",
+      "delivery": "source-image",
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 1200,
+    "workspace_root": "/tmp/share/greedy",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; CHECK THE ALIGNMENT AGAINST THE REFERENCE"
+  },
+  "label": {
+    "name": "greedy",
+    "information": "Research-only registration of one scan onto the slices of another scan with Greedy.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Both scans need the same contrast. Check the alignment on both images. A deformable registration changes the shape of structures.",
+    "special_operating_instructions": "Run on two 3D or multi-slice scans of one study with the same contrast, and say in each scan whether it is the reference or the scan to align.",
+    "additional_relevant_information": "Runs the Neurodesk webapps greedy command line on the CPU. The scan that completes the pair returns its own images and then the aligned images on the slices of the reference.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

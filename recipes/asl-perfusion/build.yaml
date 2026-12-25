@@ -1,0 +1,164 @@
+name: asl-perfusion
+version: "0.1.20261213"
+
+copyright:
+  - license: MIT
+    url: https://github.com/neurodesk/webapps/blob/asl-perfusion-v{{ context.asl_perfusion_version }}/packages/asl-perfusion/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  asl_perfusion_version: "0.1.20261213"
+  asl_perfusion_descriptor_sha256: "5172c7961461379fc246c7906a3cda2ad597674ed17841f9bea0cc973fd0bb88"
+
+auto_update:
+  container_version: asl-perfusion
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: asl-perfusion
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: asl-perfusion-{version}-linux-x64.tar.gz
+    version_regex: 'asl-perfusion-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: asl_perfusion_archive
+      variables:
+        asl_perfusion_version: version
+        asl_perfusion_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.asl_perfusion_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.asl_perfusion_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/asl-perfusion
+        - tar -xzf {{ get_file("asl_perfusion_archive") }} -C /opt/asl-perfusion --strip-components=1
+        - ln -s /opt/asl-perfusion/asl-perfusion /usr/local/bin/asl-perfusion
+        - asl-perfusion self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/asl-perfusion/scanner.json'), expected_sha256='{{ context.asl_perfusion_descriptor_sha256 }}', expected_app='asl-perfusion', expected_operation='analyze')"
+
+    - run:
+        - install -m 0755 {{ get_file("aslperfusion.py") }} /opt/code/python-ismrmrd-server/aslperfusion.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/asl-perfusion
+        - chmod 1777 /tmp/share /tmp/share/asl-perfusion
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - asl-perfusion
+
+domains:
+  - neuroimaging
+
+categories:
+  - arterial spin labelling
+  - quantitative imaging
+
+files:
+  - name: asl_perfusion_archive
+    url: https://github.com/neurodesk/webapps/releases/download/asl-perfusion-v{{ context.asl_perfusion_version }}/asl-perfusion-{{ context.asl_perfusion_version }}-linux-x64.tar.gz
+    sha256: d4210cb53942cc792ca4b6647d56e8868bd4bd57ae3b5b3bfbc9641cd7c03914
+  - name: aslperfusion.py
+    filename: aslperfusion.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## asl-perfusion/{{ context.version }} ##
+
+  Cerebral blood flow maps from single-delay pCASL MRI with the consensus model
+  (Alsop et al., 2015), packaged from the Neurodesk web app's portable command-line
+  release for standalone NeuroDesk CLI use and inline Siemens OpenRecon execution via
+  `macros/openrecon_webapp`.
+
+  Example (CLI):
+  ```bash
+  asl-perfusion control.nii.gz label.nii.gz m0.nii.gz output_dir --delay 1800 --duration 1800
+  ```
+
+  See `recipes/asl-perfusion/OpenReconREADME.md` for Siemens OpenRecon parameters and
+  output contracts.
+
+  Citation:
+
+  Alsop DC, Detre JA, Golay X, et al. Recommended implementation of arterial
+  spin-labeled perfusion MRI for clinical applications. Magn Reson Med 73, 102-116
+  (2015). https://doi.org/10.1002/mrm.25197
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxwYXRoIGQ9Ik0xMiA0YzMuNiA0LjQgNS41IDcuMyA1LjUgMTBhNS41IDUuNSAwIDAgMS0xMSAwYzAtMi43IDEuOS01LjYgNS41LTEwWiIgZmlsbD0iI2Y0M2Y1ZSIvPjxwYXRoIGQ9Ik04LjUgMTQuNWgybDEtMi41IDEuNSA0IDEtMS41aDEuNSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIi8+PC9zdmc+

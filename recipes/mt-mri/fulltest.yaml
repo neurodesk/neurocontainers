@@ -1,0 +1,193 @@
+# MT-MRI container and OpenRecon webapp adapter tests
+#
+# Uses the real 3T whole-brain scans of the qMRLab MTsat demo (qMRI-BIDS, OSF k4bs5,
+# CC BY 4.0).
+
+name: mt-mri
+version: "0.2.20261225"
+default_timeout: 900
+
+test_data:
+  output_dir: test_output/mt-mri
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/mtw.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/225e3e6529b6a62a8e5b5e9f596277a1a4705934/mt-mri/examples/mtsat_mtw.nii.gz"
+    echo "9979acecfed936d8fb6d8a4ab896bf57ecc591b5618a99e9ae0be9d616968a93  ${output_dir}/mtw.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/pdw.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/225e3e6529b6a62a8e5b5e9f596277a1a4705934/mt-mri/examples/mtsat_pdw.nii.gz"
+    echo "b198f6f4d81e5a6599118e30ac2200f6297516f53d69157cfd09898c1164c3a2  ${output_dir}/pdw.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t1w.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/225e3e6529b6a62a8e5b5e9f596277a1a4705934/mt-mri/examples/mtsat_t1w.nii.gz"
+    echo "6f7203c520da4b1afb332e9db55f7c1d4dbdf4d38742a0941bb839e66b4f11fe  ${output_dir}/t1w.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      mt-mri self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import mtmri
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/mt-mri/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='mt-mri',
+          expected_operation='analyze',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'mtmri'
+      assert callable(mtmri.process)
+      print('mt-mri OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "mt-mri OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, MTsat from three scans
+    description: Send the three scans one after the other and compare the maps with a direct run.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/check0"
+      cat > "${output_dir}/plan0.json" <<'JSON'
+      {
+        "scans": [
+          {
+            "parameters": {
+              "scaninput": "t1w",
+              "mode": "mtsat"
+            },
+            "header": {
+              "TR": [18],
+              "flipAngle_deg": [20]
+            },
+            "series": [
+              {
+                "nifti": "t1w.nii.gz"
+              }
+            ]
+          },
+          {
+            "parameters": {
+              "scaninput": "mtw",
+              "mode": "mtsat"
+            },
+            "header": {
+              "TR": [28],
+              "flipAngle_deg": [6]
+            },
+            "series": [
+              {
+                "nifti": "mtw.nii.gz"
+              }
+            ]
+          },
+          {
+            "parameters": {
+              "scaninput": "pdw",
+              "mode": "mtsat"
+            },
+            "header": {
+              "TR": [28],
+              "flipAngle_deg": [6]
+            },
+            "series": [
+              {
+                "nifti": "pdw.nii.gz"
+              }
+            ]
+          }
+        ],
+        "inputs": {
+          "mtw": {
+            "nifti": "mtw.nii.gz"
+          },
+          "pdw": {
+            "nifti": "pdw.nii.gz"
+          },
+          "t1w": {
+            "nifti": "t1w.nii.gz"
+          }
+        },
+        "options": {
+          "mtFlipDeg": 6,
+          "mtTrMs": 28,
+          "pdFlipDeg": 6,
+          "pdTrMs": 28,
+          "t1FlipDeg": 20,
+          "t1TrMs": 18
+        },
+        "expect": {
+          "mtsat": [2.6, 0.1],
+          "t1_s": [1.082, 0.03]
+        }
+      }
+      JSON
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_scans_check.py \
+        "${output_dir}/plan0.json" --work "${output_dir}/check0"
+    expected_output_contains: "mt-mri study replay matches the command line: 5"
+
+  - name: OpenRecon round trip, MTR from two scans
+    description: Send two scans in MTR mode and compare the map with a direct run.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/check1"
+      cat > "${output_dir}/plan1.json" <<'JSON'
+      {
+        "scans": [
+          {
+            "parameters": {
+              "scaninput": "pdw",
+              "mode": "mtr"
+            },
+            "header": {
+              "TR": [28],
+              "flipAngle_deg": [6]
+            },
+            "series": [
+              {
+                "nifti": "pdw.nii.gz"
+              }
+            ]
+          },
+          {
+            "parameters": {
+              "scaninput": "mtw",
+              "mode": "mtr"
+            },
+            "header": {
+              "TR": [28],
+              "flipAngle_deg": [6]
+            },
+            "series": [
+              {
+                "nifti": "mtw.nii.gz"
+              }
+            ]
+          }
+        ],
+        "inputs": {
+          "mtw": {
+            "nifti": "mtw.nii.gz"
+          },
+          "pdw": {
+            "nifti": "pdw.nii.gz"
+          }
+        },
+        "options": {
+          "mtFlipDeg": 6,
+          "mtTrMs": 28,
+          "pdFlipDeg": 6,
+          "pdTrMs": 28
+        }
+      }
+      JSON
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_scans_check.py \
+        "${output_dir}/plan1.json" --work "${output_dir}/check1"
+    expected_output_contains: "mt-mri study replay matches the command line: 2"

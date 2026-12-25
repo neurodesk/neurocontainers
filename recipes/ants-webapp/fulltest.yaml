@@ -1,0 +1,99 @@
+# ANTs SyN container and OpenRecon webapp adapter tests
+#
+# Aligns two real T1w scans of the same person from different sessions (OpenNeuro
+# ds000114 sub-01). Their positions differ by about 40 mm.
+
+name: ants-webapp
+version: "0.7.20261219"
+default_timeout: 3600
+
+test_data:
+  output_dir: test_output/ants-webapp
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/test.nii.gz" "https://s3.amazonaws.com/openneuro.org/ds000114/sub-01/ses-test/anat/sub-01_ses-test_T1w.nii.gz?versionId=mrf6fwt5fTAbROGNZn42vj.FPYjyvyvX"
+    echo "2bbe4430223d9b9ce47d4dab3ff398a69fefbb481cbf3bd136e07f363a73919c  ${output_dir}/test.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/retest.nii.gz" "https://s3.amazonaws.com/openneuro.org/ds000114/sub-01/ses-retest/anat/sub-01_ses-retest_T1w.nii.gz?versionId=_YkpqKhOFKnwZbRNr.9iGepRv6Xjc.gH"
+    echo "a5b40552904c25710c368f03b9741799cfdd78cdc9ecb4681557a6b471dec2fe  ${output_dir}/retest.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      ants self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import ants
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/ants/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='ants',
+          expected_operation='register',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'ants'
+      assert callable(ants.process)
+      print('ants OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "ants OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, repeated T1w scan
+    description: Send the second session, then the first, and compare the result with a direct run.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/check0"
+      cat > "${output_dir}/plan0.json" <<'JSON'
+      {
+        "scans": [
+          {
+            "parameters": {
+              "scaninput": "moving"
+            },
+            "series": [
+              {
+                "nifti": "retest.nii.gz"
+              }
+            ]
+          },
+          {
+            "parameters": {
+              "scaninput": "fixed"
+            },
+            "series": [
+              {
+                "nifti": "test.nii.gz"
+              }
+            ]
+          }
+        ],
+        "inputs": {
+          "fixed": {
+            "nifti": "test.nii.gz"
+          },
+          "moving": {
+            "nifti": "retest.nii.gz"
+          }
+        },
+        "aligned": {
+          "registered": {
+            "reference": "fixed",
+            "moving": "moving",
+            "correlation": 0.9
+          }
+        }
+      }
+      JSON
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_scans_check.py \
+        "${output_dir}/plan0.json" --work "${output_dir}/check0"
+    expected_output_contains: "ants study replay matches the command line: 1"
