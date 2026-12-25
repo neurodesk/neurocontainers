@@ -151,7 +151,7 @@ variables:
   upstream_version: "0.6.16"
   niftyreg_version: "1.5.77"
   antspyx_version: "0.6.3"
-  arm_torch_version: "2.16.0"
+  arm_torch_version: "2.13.0"
   base_image:
     try:
       - value: ubuntu:22.04
@@ -211,6 +211,8 @@ auto_update:
       dependency: true
       method: pypi
       package: torch
+      version_regex: '^(?P<version>2\.13\.\d+)$'
+      reason: "Must stay on PyTorch 2.13.x to remain aligned with cblas-torch (release/2.13) and the pinned 2.13.0 CBLAS provider wheel."
       target:
         variable: arm_torch_version
         fulltest_variable: arm_torch_version
@@ -814,7 +816,7 @@ build:
       run:
         - >-
           ( /opt/miniconda-py311_24.9.2-0/envs/brainles/bin/python -m pip install --no-cache-dir "torch=={{ context.arm_torch_version }}" --index-url https://download.pytorch.org/whl/cpu &&
-          /opt/miniconda-py311_24.9.2-0/envs/brainles/bin/python -m pip install --no-cache-dir --no-binary=antspyx "antspyx=={{ context.antspyx_version }}" &&
+          CMAKE_BUILD_PARALLEL_LEVEL=4 MAX_JOBS=4 j=4 /opt/miniconda-py311_24.9.2-0/envs/brainles/bin/python -m pip install -v --no-cache-dir --no-binary=antspyx "antspyx=={{ context.antspyx_version }}" &&
           ln -sf /usr/lib/aarch64-linux-gnu/libstdc++.so.6 /opt/miniconda-py311_24.9.2-0/envs/brainles/lib/libstdc++.so.6 )
         - >-
           ( /opt/miniconda-py311_24.9.2-0/envs/brainles/bin/python -m pip install --no-cache-dir brainles-preprocessing=={{ context.upstream_version }} &&
