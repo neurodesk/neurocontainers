@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "dsc-mri 0.2.20261225": {
+      "version": "20261225",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "quantitative imaging",
+    "functional imaging"
+  ]
+}

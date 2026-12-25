@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "cartilage-t1rho 0.2.20261225": {
+      "version": "20261225",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "quantitative imaging",
+    "body"
+  ]
+}

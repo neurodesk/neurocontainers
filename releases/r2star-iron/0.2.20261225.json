@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "r2star-iron 0.2.20261225": {
+      "version": "20261225",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "quantitative imaging",
+    "body"
+  ]
+}
