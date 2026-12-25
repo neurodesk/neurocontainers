@@ -26,6 +26,7 @@ from workflows.check_recipes import check_recipes
 from workflows.openrecon_webapp import (
     audit_scanner_catalog,
     check_recipe_profiles,
+    classify_descriptor_for_openrecon,
     render_openrecon_label,
     verify_descriptor_source,
     verify_signed_scanner_catalog,
@@ -1081,10 +1082,11 @@ def test_process_profile_supports_output_file_descriptors(tmp_path: Path, monkey
     desc["invocation"]["optionArgs"] = {}
 
     cli_code = """
-import json, sys
+import json, os, sys
 from pathlib import Path
 import nibabel as nib
 
+assert os.environ["SLURM_CPUS_PER_TASK"] == "3"
 inp = Path(sys.argv[1])
 out_file = Path(sys.argv[4])
 report = Path(sys.argv[sys.argv.index("--report") + 1])
@@ -1108,6 +1110,7 @@ report.write_text(json.dumps({
     base["config_id"] = "niimath"
     base["software_name"] = "NiiMath"
     base["options"] = {}
+    base["runtime"]["threads"] = 3
     profile_path = _write_test_profile(tmp_path, install_dir, base_profile=base)
 
     vol = np.full((8, 6, 3), 120, dtype=np.int16)
@@ -1416,3 +1419,425 @@ def test_profile_parameter_cap_is_enforced():
     }
     with pytest.raises(ValueError, match="maximum is 14"):
         render_openrecon_label(profile)
+
+
+# ---------------------------------------------------------------------------
+# Resampled nifti-grid and QC-report deliveries (grid_qc.py)
+# ---------------------------------------------------------------------------
+
+_GRID_CLI = """
+import json, sys
+from pathlib import Path
+import nibabel as nib
+import numpy as np
+
+src = nib.load(sys.argv[1])
+out_dir = Path(sys.argv[2])
+report = Path(sys.argv[sys.argv.index("--report") + 1])
+spacing = np.linalg.norm(src.affine[:3, :3], axis=0)
+low = src.affine @ np.array([-0.5, -0.5, -0.5, 1.0])
+shape = np.maximum(2, np.rint(np.array(src.shape) * spacing)).astype(int)
+affine = np.eye(4)
+affine[:3, :3] = src.affine[:3, :3] / spacing
+affine[:3, 3] = low[:3] + affine[:3, :3] @ np.array([0.5, 0.5, 0.5])
+data = np.random.default_rng(7).random(shape) * 128.0
+np.save(Path(sys.argv[0]).with_name("expected.npy"), data.astype(np.float32))
+nib.save(nib.Nifti1Image(data.astype(np.float32), affine), out_dir / "synth.nii.gz")
+labels = (data > 100).astype(np.uint8) * 3
+nib.save(nib.Nifti1Image(labels, affine), out_dir / "labels.nii.gz")
+(out_dir / "qc.json").write_text(json.dumps({
+    "volume_ml": 12.5, "source": sys.argv[1], "lesions": [{"id": 1, "ml": 0.25}],
+}), encoding="utf-8")
+report.write_text(json.dumps({
+    "schemaVersion": 1, "app": "degibbs", "operation": "degibbs",
+    "artifacts": [
+        {"role": "image", "path": str(out_dir / "synth.nii.gz")},
+        {"role": "labels", "path": str(out_dir / "labels.nii.gz")},
+        {"role": "qc", "path": str(out_dir / "qc.json")},
+    ],
+}), encoding="utf-8")
+"""
+
+
+def _grid_descriptor(space: str = "subject-1mm") -> dict:
+    desc = _degibbs_descriptor()
+    image = desc["outputs"][0]
+    image.update(gridMode="nifti-grid", gridCheck="none", space=space)
+    labels = {**image, "role": "labels", "encoding": "label-map"}
+    qc = {
+        **image,
+        "role": "qc",
+        "encoding": "qc-report",
+        "mediaType": "application/json",
+        "gridMode": "none",
+        "seriesDescription": "Example QC",
+    }
+    desc["outputs"] = [image, labels, qc]
+    desc["invocation"]["capabilities"] += ["output.nifti-grid", "output.qc-report"]
+    return desc
+
+
+def _grid_profile() -> dict:
+    profile = _degibbs_profile()
+    profile["outputs"] = [
+        {"role": role, "product": product, "series_suffix": suffix, "delivery": kind}
+        for role, product, suffix, kind in (
+            ("image", "OR_SYNTH", "_synth", "grid-image"),
+            ("labels", "OR_LABELS", "_labels", "grid-label"),
+            ("qc", "OR_QC", "_qc", "secondary-capture"),
+        )
+    ]
+    return profile
+
+
+def _mrd_series_on_grid(
+    images: list[FakeImage], affine: np.ndarray, shape: tuple[int, ...]
+) -> np.ndarray:
+    """Place returned voxels on a NIfTI grid, using only the MRD header geometry."""
+    volume = np.full(shape, np.nan)
+    to_voxel = np.linalg.inv(affine)
+    for image in images:
+        head = image.getHead()
+        pixels = np.asarray(image.data)
+        pixels = pixels.reshape(pixels.shape[-3:])
+        matrix = np.asarray(head.matrix_size, dtype=float)
+        assert tuple(matrix[::-1]) == pixels.shape
+        step = np.asarray(head.field_of_view, dtype=float) / matrix
+        offsets = np.indices(pixels.shape)[::-1].reshape(3, -1).T - (matrix - 1) / 2
+        basis = np.stack([head.read_dir, head.phase_dir, head.slice_dir])
+        lps = np.asarray(head.position, dtype=float) + (offsets * step) @ basis
+        index = lps @ LPS @ to_voxel[:3, :3].T + to_voxel[:3, 3]
+        nearest = np.rint(index).astype(int)
+        assert np.allclose(index, nearest, atol=0.02)
+        assert np.all(np.isnan(volume[tuple(nearest.T)]))
+        volume[tuple(nearest.T)] = pixels.ravel()
+    assert not np.any(np.isnan(volume))
+    return volume
+
+
+@pytest.mark.parametrize("explicit_3d", [False, True])
+@pytest.mark.parametrize("left_handed", [False, True])
+def test_grid_and_qc_outputs_round_trip_through_process_profile(
+    tmp_path: Path, monkeypatch, explicit_3d: bool, left_handed: bool
+):
+    pytest.importorskip("PIL")
+    install_dir = tmp_path / "opt_grid"
+    _, digest = _install_fake_cli(install_dir, _grid_descriptor(), _GRID_CLI)
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+    _patch_validate_for_tmp(monkeypatch)
+    profile_path = _write_test_profile(
+        tmp_path, install_dir, base_profile=_grid_profile()
+    )
+    affine = _oblique_affine(left_handed)
+    vol = np.full((9, 8, 5), 100, dtype=np.int16)
+    items = (
+        [_pack_explicit_3d_mrd(vol, affine)]
+        if explicit_3d
+        else _slice_volume_to_mrd(vol, affine)
+    )
+    conn = RecordingConnection(items)
+    webapp.process_profile(
+        conn, {"parameters": {}}, None, profile_path, mrd_mod=FAKE_MRD
+    )
+    assert conn.closed
+    assert not any(level == "ERROR" for level, _ in conn.logs), conn.logs
+
+    by_series: dict[int, list[FakeImage]] = {}
+    for batch in conn.batches:
+        for image in batch:
+            by_series.setdefault(image.image_series_index, []).append(image)
+    assert list(by_series) == sorted(by_series)
+    original, synth, labels, report = by_series.values()
+    assert np.array_equal(np.asarray(original[0].data).ravel()[:3], [100, 100, 100])
+
+    metas = [
+        FakeMeta.deserialize(series[0].attribute_string)
+        for series in (original, synth, labels, report)
+    ]
+    assert len({meta["SeriesInstanceUID"] for meta in metas}) == 4
+    image_uids = [
+        FakeMeta.deserialize(image.attribute_string)["OpenReconImageUID"]
+        for image in (*synth, *labels, *report)
+    ]
+    assert len(set(image_uids)) == len(image_uids)
+
+    # Voxel for voxel: header geometry must put every value at its NIfTI position.
+    expected = np.load(install_dir / "expected.npy").astype(float)
+    spacing = np.linalg.norm(affine[:3, :3], axis=0)
+    out_affine = np.eye(4)
+    out_affine[:3, :3] = affine[:3, :3] / spacing
+    out_affine[:3, 3] = (affine @ [-0.5, -0.5, -0.5, 1.0])[:3] + out_affine[:3, :3] @ [
+        0.5,
+        0.5,
+        0.5,
+    ]
+    returned = _mrd_series_on_grid(synth, out_affine, expected.shape)
+    scale = float(metas[1]["OpenReconStoredScale"])
+    assert np.allclose(returned / scale, expected, atol=0.51 / scale)
+    returned_labels = _mrd_series_on_grid(labels, out_affine, expected.shape)
+    assert np.array_equal(returned_labels, np.where(expected > 100, 3, 0))
+
+    assert len(synth) == (1 if explicit_3d else synth[-1].getHead().image_index)
+    for position, image in enumerate(synth):
+        head = image.getHead()
+        assert (head.slice, head.image_index) == (position, position + 1)
+        basis = np.stack([head.read_dir, head.phase_dir, head.slice_dir])
+        assert np.linalg.det(basis) == pytest.approx(1.0, abs=1e-4)
+    for meta in metas[1:3]:
+        assert meta["Keep_image_geometry"] == 1
+        assert "RescaleSlope" not in meta
+        assert np.allclose(
+            [float(v) for v in meta["ImageRowDir"]], synth[0].getHead().read_dir
+        )
+    assert metas[1]["ImageType"].endswith("OR_SYNTH")
+
+    # The report is one volume of legible pages with neutral geometry.
+    assert len(report) == 1
+    pages = np.asarray(report[0].data)
+    assert pages.dtype == np.uint16 and pages.shape[-2:] == (1024, 1024)
+    assert 0 < np.count_nonzero(pages > 2000) < pages.size / 4
+    assert metas[3]["Keep_image_geometry"] == 0
+    assert metas[3]["ImageType"].endswith("OR_QC")
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [("details", "Volume ml: 12.5"), ("envelope", "Grade: mild")],
+)
+def test_qc_report_source_covers_clis_without_a_qc_artifact(
+    tmp_path: Path, monkeypatch, source: str, expected: str
+):
+    code = _GRID_CLI.replace('"role": "qc"', '"role": "details"').replace(
+        '"artifacts": [', '"metrics": {"grade": "mild"}, "artifacts": ['
+    )
+    install_dir = tmp_path / "opt_grid"
+    _, digest = _install_fake_cli(install_dir, _grid_descriptor(), code)
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+    _patch_validate_for_tmp(monkeypatch)
+    rendered: list[list[str]] = []
+    pytest.importorskip("PIL")
+    original = webapp.grid_qc.render_report_pages
+
+    def record(title, lines, warning):
+        rendered.append(lines)
+        return original(title, lines, warning)
+
+    monkeypatch.setattr(webapp.grid_qc, "render_report_pages", record)
+
+    def run(**changes):
+        profile = _grid_profile()
+        profile["outputs"][2].update(changes)
+        path = _write_test_profile(tmp_path, install_dir, base_profile=profile)
+        volume = np.full((9, 8, 5), 100, dtype=np.int16)
+        conn = RecordingConnection(_slice_volume_to_mrd(volume, _oblique_affine()))
+        webapp.process_profile(conn, {}, None, path, mrd_mod=FAKE_MRD)
+        return [message for level, message in conn.logs if level == "ERROR"]
+
+    assert run(report_source=source) == []
+    assert expected in [line.strip() for line in rendered[0]]
+    assert "found 0" in run()[0]
+
+
+@pytest.mark.parametrize(
+    ("affine", "axes"),
+    [
+        (np.diag([1.0, 1.0, 1.0, 1.0]), "LPS"),
+        (np.diag([1.0, 1.0, 5.0, 1.0]), "LPS"),
+        (np.diag([1.0, 4.0, 1.0, 1.0]), "LIP"),
+        (np.diag([3.0, 1.0, 1.0, 1.0]), "PIR"),
+    ],
+)
+def test_conventional_grid_slices_along_the_coarsest_axis(affine, axes):
+    nib = pytest.importorskip("nibabel")
+    data = np.arange(4 * 5 * 6).reshape(4, 5, 6)
+    out, out_affine = webapp.grid_qc.conventional_grid(data, affine)
+    assert "".join(nib.aff2axcodes(out_affine)) == axes
+    for index in np.ndindex(data.shape):
+        moved = np.linalg.solve(out_affine, affine @ [*index, 1.0])[:3]
+        assert out[tuple(np.rint(moved).astype(int))] == data[index]
+
+
+def test_grid_delivery_rejects_sheared_misplaced_and_empty_outputs():
+    affine = _oblique_affine()
+    prepared = webapp.mrd_images_to_volume(
+        _slice_volume_to_mrd(np.full((8, 6, 4), 9, dtype=np.int16), affine),
+        mrd_mod=FAKE_MRD,
+    )
+    processing = webapp.openrecon_metadata.processing_metadata(
+        "Test", str(_MACRO_PATH), {}
+    )
+
+    def build(data, grid, **overrides):
+        options = {
+            "delivery": "grid-image",
+            "suffix": "_x",
+            "product": "OR_X",
+            "space": "native",
+            "min_in_bounds_percent": 50,
+            "comment": "RESEARCH ONLY",
+            "require_nonzero_voxels": True,
+            "allow_empty_mask": False,
+            "display_max_override": None,
+            "series_index": 5,
+            "software_tag": "Test",
+            "processing": processing,
+            "mrd_mod": FAKE_MRD,
+        }
+        return webapp.grid_qc.build_grid_series(
+            webapp, data, grid, prepared, **{**options, **overrides}
+        )
+
+    data = np.full((8, 6, 4), 2000.0)
+    sheared = affine.copy()
+    sheared[:3, 0] += 0.2 * sheared[:3, 1]
+    with pytest.raises(ValueError, match="sheared"):
+        build(data, sheared)
+    moved = affine.copy()
+    moved[:3, 3] += 500.0
+    with pytest.raises(ValueError, match="inside the source"):
+        build(data, moved)
+    with pytest.raises(ValueError, match="empty"):
+        build(np.zeros((8, 6, 4)), affine)
+    with pytest.raises(ValueError, match="NaN"):
+        build(np.full((8, 6, 4), np.nan), affine)
+
+    # Template-space outputs do not overlap the patient and must say so.
+    meta = FakeMeta.deserialize(
+        build(data, moved, space="MNI152-1mm")[0].attribute_string
+    )
+    assert "NOT PATIENT COORDINATES" in meta["ImageComments"]
+    # Integer-scaled intensities are delivered unchanged.
+    assert meta["OpenReconStoredScale"] == "1"
+    empty = build(
+        np.zeros((8, 6, 4)), affine, delivery="grid-label", allow_empty_mask=True
+    )
+    assert not np.any(empty[0].data)
+
+
+def test_qc_report_text_is_complete_and_hides_scratch_paths():
+    grid_qc = webapp.grid_qc
+    payload = {
+        "input": "/tmp/share/app-x1/input/input.nii.gz",
+        "ok": True,
+        "ratio": 0.123456,
+        "missing": None,
+        "empty": [],
+        "region_ml": {"left_hippocampus": 3.5, "internal": {"sha": "abc"}},
+        "lesions": [{"id": 1, "names": ["a", "b"]}, {"id": 2}],
+    }
+    lines = grid_qc.report_lines(payload, exclude=frozenset({"region_ml.internal"}))
+    assert lines == [
+        "Input: input.nii.gz",
+        "Ok: yes",
+        "Ratio: 0.1235",
+        "Missing: not available",
+        "Region ml",
+        "  Left hippocampus: 3.5",
+        "Lesions 1/2",
+        "  Id: 1",
+        "  Names: a, b",
+        "Lesions 2/2",
+        "  Id: 2",
+    ]
+    assert grid_qc.report_lines(
+        payload, include=["lesions.id", "region_ml.left_hippocampus"]
+    ) == ["Region ml", "  Left hippocampus: 3.5", "Lesions", "  Id", "  1", "  2"]
+    volumes = {"volumes": [{"region": "CSF", "ml": 1.5}, {"region": "Thalamus"}]}
+    assert grid_qc.report_lines(volumes) == [
+        "Volumes",
+        "  Region    Ml",
+        "  CSF       1.5",
+        "  Thalamus",
+    ]
+    assert grid_qc.report_lines(volumes, columns=12)[0] == "Volumes 1/2"
+    assert [
+        grid_qc._label(key)
+        for key in ("totalVolumeMl", "aria_h_sites", "maxDiameter3dMm", "leftWMVolume")
+    ] == ["Total volume ml", "Aria h sites", "Max diameter3d mm", "Left WM volume"]
+    wrapped = grid_qc._wrap("  Key: " + "word " * 40, 50)
+    assert max(map(len, wrapped)) <= 50
+    assert " ".join(" ".join(wrapped).split()) == "Key: " + "word " * 39 + "word"
+    assert grid_qc._wrap("x" * 120, 50)[0] == "x" * 50
+
+
+def test_qc_report_pages_are_split_and_capped():
+    pytest.importorskip("PIL")
+    grid_qc = webapp.grid_qc
+    pages = grid_qc.render_report_pages("Title", [f"line {i}" for i in range(80)], "W")
+    assert pages.shape[0] == 3
+    many = grid_qc.render_report_pages("Title", ["line"] * 5000, "W")
+    assert many.shape[0] == grid_qc.QC_MAX_PAGES
+
+
+def test_profile_rejects_grid_and_qc_deliveries_that_contradict_the_descriptor():
+    def check(role, **changes):
+        profile = _grid_profile()
+        next(o for o in profile["outputs"] if o["role"] == role).update(changes)
+        webapp.validate_profile(profile, _grid_descriptor())
+
+    check("image")
+    for role, changes, message in (
+        ("image", {"delivery": "source-image"}, "same-grid delivery"),
+        ("image", {"delivery": "grid-label"}, "label-map encoding"),
+        ("labels", {"delivery": "grid-image"}, "intensity-image encoding"),
+        ("labels", {"delivery": "secondary-capture"}, "qc-report encoding"),
+        ("qc", {"exclude_fields": "all"}, "exclude_fields"),
+        ("qc", {"report_source": ""}, "report_source"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            check(role, **changes)
+    same_grid = _degibbs_profile()
+    same_grid["outputs"][0]["delivery"] = "grid-image"
+    with pytest.raises(ValueError, match="gridMode='source-slices'"):
+        webapp.validate_profile(same_grid, _degibbs_descriptor())
+
+
+def test_audit_accepts_grid_and_qc_apps():
+    def classify(desc):
+        archive = {"descriptor": desc, "version": desc["version"]}
+        return classify_descriptor_for_openrecon("example", archive)
+
+    report = classify(_grid_descriptor())
+    assert (report["tier"], report["eligible_for_onboarding"]) == ("tier_b", False)
+    desc = _grid_descriptor()
+    desc["outputs"][2]["required"] = False
+    report = classify(desc)
+    assert (report["tier"], report["eligible_for_onboarding"]) == ("tier_a", True)
+    assert "resampled nifti-grid" in report["reasons"][0]
+
+
+@pytest.mark.parametrize("timeout, valid", [(1, True), (3600, True), (3601, False)])
+def test_profile_timeout_covers_the_longest_scanner_cli(timeout: int, valid: bool):
+    profile = _degibbs_profile()
+    profile["runtime"]["timeout_seconds"] = timeout
+    if valid:
+        webapp.validate_profile(profile)
+    else:
+        with pytest.raises(ValueError, match="1..3600"):
+            webapp.validate_profile(profile)
+
+
+def test_numeric_choice_option_has_string_label_default() -> None:
+    profile = _degibbs_profile()
+    profile["options"] = {
+        "folds": {
+            "expose": {
+                "id": "folds",
+                "label": "Folds",
+                "type": "choice",
+                "default": 1,
+                "values": [{"id": 1, "name": "1 fold"}, {"id": 3, "name": "3 folds"}],
+            }
+        }
+    }
+    label = render_openrecon_label(profile)
+    param = next(p for p in label["parameters"] if p["id"] == "folds")
+    assert param["default"] == "1"
+    assert [value["id"] for value in param["values"]] == ["1", "3"]
+
+    descriptor = {
+        "options": [{"name": "folds", "type": "integer", "enum": [1, 3], "default": 1}]
+    }
+    config = {"parameters": {"folds": "3"}}
+    _, options = webapp.resolve_runtime_options(profile, descriptor, config)
+    assert options == {"folds": 3}

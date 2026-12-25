@@ -56,10 +56,14 @@ webapp_rt = _load_webapp_runtime()
 # Apps excluded from automated single-volume clinical MR OpenRecon conversion
 # even when their scanner.json declares one 3D NIfTI input.
 EXCLUDED_APPS: dict[str, str] = {
+    "aurora": "requires skull-stripped input on the 240x240x155 SRI24 atlas grid",
     "brainchomp": "preclinical rodent MRI workflow",
     "calmar": "requires human-in-the-loop review",
     "deface": "pixel defacing inline does not de-identify scanner DICOM PHI",
+    "gliomoda": "requires skull-stripped input on the 240x240x155 SRI24 atlas grid",
     "laynii": "requires an externally prepared cortical rim segmentation input",
+    "openads": "requires a b0 or ADC volume with the DWI, although scanner.json marks "
+    "only the DWI as required",
     "vesselcharter": "requires an externally prepared vessel segmentation mask input",
     "seedseg": "interactive / large seed-based workflow requiring specialized commissioning",
 }
@@ -209,7 +213,7 @@ def classify_descriptor_for_openrecon(
                 "input.json-sidecar",
             }
             if is_dwi
-            else {"input.3d-nifti"}
+            else {"input.3d-nifti", "output.nifti-grid", "output.qc-report"}
         )
         extra_caps = [cap for cap in caps if cap not in supported_caps]
         if extra_caps:
@@ -217,12 +221,17 @@ def classify_descriptor_for_openrecon(
         encodings = {"intensity-image", "label-map", "quantitative-map"}
         if is_dwi:
             encodings.add(webapp_rt.dwi.ENCODING)
+        resampled = False
         for out in required_outputs:
             if out["encoding"] not in encodings:
                 cond_reasons.append(
                     f"output {out['role']!r} uses encoding {out['encoding']!r}"
                 )
-            if out["gridMode"] != "source-slices" or out["gridCheck"] != "exact-input":
+            if out["gridMode"] == "nifti-grid" and not is_dwi:
+                resampled = True
+            elif (
+                out["gridMode"] != "source-slices" or out["gridCheck"] != "exact-input"
+            ):
                 cond_reasons.append(
                     f"output {out['role']!r} uses gridMode={out['gridMode']!r}, "
                     f"gridCheck={out['gridCheck']!r}"
@@ -234,8 +243,12 @@ def classify_descriptor_for_openrecon(
             tier = "tier_a"
             eligible_for_onboarding = True
             reasons.append(
-                f"single required {'4D diffusion' if is_dwi else '3D NIfTI'} input "
-                "with exact-input source-slice outputs"
+                f"single required {'4D diffusion' if is_dwi else '3D NIfTI'} input with "
+                + (
+                    "resampled nifti-grid outputs"
+                    if resampled
+                    else "exact-input source-slice outputs"
+                )
             )
 
     if app_id in onboarded:
@@ -359,6 +372,8 @@ def render_openrecon_label(profile: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(
                     f"Choice option {opt_name!r} requires non-empty values"
                 )
+            # Choice ids are strings, also when the CLI option is numeric.
+            param["default"] = str(exp["default"])
             param["values"] = [
                 {"id": str(v["id"]), "name": {"en": str(v["name"])}} for v in values
             ]
