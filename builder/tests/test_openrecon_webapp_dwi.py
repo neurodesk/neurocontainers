@@ -413,6 +413,26 @@ def test_output_bvecs_follow_the_cli_table_and_reject_a_wrong_frame(tmp_path: Pa
         dwi.read_output_bvecs(series, None, bval)
 
 
+@pytest.mark.parametrize(
+    ("scale", "offset", "stored"),
+    [(1, 0, np.uint16), (1, -2000, np.int16), (100, 0, np.float32), (0.5, 0, np.float32)],
+)
+def test_cli_input_keeps_16_bit_integers(tmp_path: Path, scale, offset, stored):
+    # hmc overwrites floating-point volumes with a 0-255 map, but not integers.
+    nib = pytest.importorskip("nibabel")
+    images = _dwi_images(_oblique_affine())
+    for image in images:
+        image.data = image.data.astype(np.float32) * scale + offset
+    series = _assemble(images)
+    path = dwi.write_inputs(
+        series, tmp_path, {"inputs": [{"role": "image"}]}, "image", nib
+    )["image"]
+    written = nib.load(path)
+    assert written.get_data_dtype() == stored
+    expected = np.stack([v.volume_xyz for v in series.volumes], axis=3)
+    assert np.array_equal(np.asarray(written.dataobj), expected)
+
+
 # ---------------------------------------------------------------------------
 # process_profile
 # ---------------------------------------------------------------------------
