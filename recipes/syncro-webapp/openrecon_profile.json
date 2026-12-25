@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "app": "syncro",
+  "operation": "normalize",
+  "config_id": "syncrowebapp",
+  "software_name": "SYNcro",
+  "install_dir": "/opt/syncro",
+  "input": {
+    "role": "primary",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {},
+  "outputs": [
+    {
+      "role": "normalized-primary",
+      "product": "OR_SYNCRO_MNI",
+      "series_suffix": "_mni",
+      "delivery": "grid-image"
+    },
+    {
+      "role": "normalized-brain",
+      "product": "OR_SYNCRO_BRAIN",
+      "series_suffix": "_mni_brain",
+      "delivery": "grid-image"
+    },
+    {
+      "role": "synthetic-brain",
+      "product": "OR_SYNCRO_SYNTH",
+      "series_suffix": "_mni_synth_t1",
+      "delivery": "grid-image"
+    },
+    {
+      "role": "qc-report",
+      "product": "OR_SYNCRO_QC",
+      "series_suffix": "_syncro_report",
+      "delivery": "secondary-capture",
+      "report_source": "envelope",
+      "include_fields": [
+        "summary.output_space.dims",
+        "summary.brain_extractor",
+        "summary.normalization",
+        "summary.total_seconds"
+      ]
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 2400,
+    "workspace_root": "/tmp/share/syncro",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; REVIEW THE NORMALIZATION BEFORE USE"
+  },
+  "label": {
+    "name": "syncrowebapp",
+    "information": "Research-only spatial normalization of a brain MRI to MNI152 1 mm space (SynthSR, MindGrab and Greedy registration).",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Normalized images are in template space, not patient coordinates. Never use them for positioning, planning or measurement.",
+    "special_operating_instructions": "OpenRecon SYNcro spatial normalization on a single reconstructed magnitude 3D/2D-stack brain MRI series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable SYNcro CLI on CPU and returns optional restamped originals followed by the normalized scan, the normalized brain, a synthetic T1w brain in MNI152 space, and a summary report.",
+    "min_required_memory": 20480,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}
