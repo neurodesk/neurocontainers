@@ -1850,6 +1850,81 @@ def test_numeric_choice_option_has_string_label_default() -> None:
     assert options == {"folds": 3}
 
 
+def test_value_the_scanner_does_not_offer_is_refused() -> None:
+    values = [{"id": 1, "name": "1 fold"}, {"id": 3, "name": "3 folds"}]
+    profile = _degibbs_profile()
+    profile["options"] = {
+        "folds": {"expose": {"id": "folds", "default": 1, "values": values}}
+    }
+    descriptor = {
+        "options": [
+            {"name": "folds", "type": "integer", "enum": [1, 3, 5], "default": 1}
+        ]
+    }
+    for value, folds in (("1", 1), (3, 3)):
+        config = {"parameters": {"folds": value}}
+        _, options = webapp.resolve_runtime_options(profile, descriptor, config)
+        assert options == {"folds": folds}
+    with pytest.raises(ValueError, match=r"'folds' must be one of \[1, 3\], got 5"):
+        webapp.resolve_runtime_options(
+            profile, descriptor, {"parameters": {"folds": "5"}}
+        )
+    # A decimal option may list whole numbers or text.
+    descriptor["options"][0] = {"name": "folds", "type": "number", "default": 1}
+    profile["options"]["folds"]["expose"]["values"][1]["id"] = "2.5"
+    for value, folds in (("1", 1.0), ("2.50", 2.5)):
+        config = {"parameters": {"folds": value}}
+        _, options = webapp.resolve_runtime_options(profile, descriptor, config)
+        assert options == {"folds": folds}
+
+
+def test_output_check_of_an_adapter_withholds_the_derived_series(
+    tmp_path: Path, monkeypatch
+):
+    install_dir = tmp_path / "opt_degibbs"
+    cli_code = """
+import json, shutil, sys
+from pathlib import Path
+
+out_path = Path(sys.argv[2]) / "copy.nii.gz"
+shutil.copy(sys.argv[1], out_path)
+Path(sys.argv[sys.argv.index("--report") + 1]).write_text(json.dumps({
+    "schemaVersion": 1, "app": "degibbs", "operation": "degibbs",
+    "artifacts": [{"role": "image", "path": str(out_path)}],
+}), encoding="utf-8")
+"""
+    _, digest = _install_fake_cli(install_dir, _degibbs_descriptor(), cli_code)
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+    _patch_validate_for_tmp(monkeypatch)
+    profile_path = _write_test_profile(tmp_path, install_dir)
+
+    def check(inputs, artifacts, options, run_dir):
+        assert options == {"sliceAxes": "0,1"}
+        assert Path(inputs["image"]).is_relative_to(run_dir)
+        before, after = (
+            np.asarray(webapp.nib.load(str(files["image"])).dataobj)
+            for files in (inputs, artifacts)
+        )
+        if np.array_equal(before, after):
+            raise ValueError("the scan was not changed")
+
+    for check_output, batches in ((None, 2), (check, 1)):
+        conn = RecordingConnection(
+            _slice_volume_to_mrd(
+                np.full((10, 8, 4), 20, dtype=np.uint16), _oblique_affine()
+            )
+        )
+        webapp.process_profile(
+            conn, {}, None, profile_path, check_output=check_output, mrd_mod=FAKE_MRD
+        )
+        assert conn.closed and len(conn.batches) == batches
+        errors = [text for level, text in conn.logs if level == "ERROR"]
+        assert ["the scan was not changed" in text for text in errors] == (
+            [True] if check_output else []
+        )
+    assert not list((tmp_path / "work").glob("*"))
+
+
 def _required_venc_profile() -> tuple[dict, dict]:
     descriptor = _degibbs_descriptor()
     descriptor["options"].append(
