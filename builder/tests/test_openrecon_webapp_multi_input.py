@@ -1,0 +1,551 @@
+"""Tests for webapp CLIs that need several MRD volumes as named inputs."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from builder.tests.test_openrecon_webapp import (
+    FakeImage,
+    FakeMeta,
+    RecordingConnection,
+    _degibbs_descriptor,
+    _degibbs_profile,
+    _install_fake_cli,
+    _oblique_affine,
+    _slice_volume_to_mrd,
+    webapp,
+)
+from workflows.openrecon_webapp import render_openrecon_label, validate_rendered_label
+
+multi_input = webapp.multi_input
+PHASE = 2
+
+
+class StoredImage(FakeImage):
+    """FakeImage with the serialisation methods of ismrmrd.Image."""
+
+    def serialize_into(self, write) -> None:
+        head = {
+            key: value.tolist() if isinstance(value, np.ndarray) else value
+            for key, value in self.getHead().__dict__.items()
+        }
+        body = json.dumps(
+            [head, self.attribute_string, self.data.dtype.str, self.data.shape]
+        ).encode()
+        write(len(body).to_bytes(8, "little"))
+        write(body)
+        write(self.data.tobytes())
+
+    @classmethod
+    def deserialize_from(cls, read) -> "StoredImage":
+        head, text, dtype, shape = json.loads(read(int.from_bytes(read(8), "little")))
+        size = int(np.prod(shape)) * np.dtype(dtype).itemsize
+        image = cls(np.frombuffer(read(size), dtype=dtype).reshape(shape))
+        stored = image.getHead()
+        for key, value in head.items():
+            setattr(stored, key, np.array(value) if isinstance(value, list) else value)
+        image.setHead(stored)
+        image.attribute_string = text
+        return image
+
+
+MRD = SimpleNamespace(Image=StoredImage, Meta=FakeMeta, IMTYPE_MAGNITUDE=1)
+
+# Writes role means and shapes, and one output on the grid of the reference role.
+CLI = """
+import json, sys
+from pathlib import Path
+import nibabel as nib
+import numpy as np
+args = sys.argv[1:]
+out_dir, report = Path(args[0]), Path(args[args.index("--report") + 1])
+images = {}
+for name, path in zip(args, args[1:]):
+    if name.startswith("--in-"):
+        images[name[5:]] = nib.load(path)
+grid = images[args[args.index("--grid") + 1]]
+data = {k: np.asarray(v.dataobj, dtype=float) for k, v in images.items()}
+first = np.full(grid.shape[:3], data[args[args.index("--fill") + 1]].mean())
+nib.save(nib.Nifti1Image(first, grid.affine), str(out_dir / "out.nii.gz"))
+report.write_text(json.dumps({
+    "schemaVersion": 1, "app": "degibbs", "operation": "degibbs",
+    "artifacts": [{"role": "image", "path": str(out_dir / "out.nii.gz")}],
+    "metrics": {
+        "summary": "Left 231 ml/min \\u00b7 right 211 ml/min",
+        "roles": {k: [list(v.shape), v.mean(), v.reshape(-1, v.shape[-1])[0].tolist()]
+                  for k, v in data.items()},
+        "args": args,
+    },
+}))
+"""
+
+
+def _volume(value: int, shape=(6, 5, 3)) -> np.ndarray:
+    volume = np.full(shape, value, dtype=np.uint16)
+    volume[0, 0, 0] += 1
+    return volume
+
+
+def _images(volume, *, image_type=1, affine=None, **header) -> list[StoredImage]:
+    """MRD slices of one volume, with counters and image type set in the header."""
+    keywords = {
+        key: header.pop(key)
+        for key in ("series_index", "measurement_uid", "description")
+        if key in header
+    }
+    study = header.pop("study", "1.2.840.1")
+    keywords["series_uid"] = f"1.2.3.{keywords.get('series_index', 3)}"
+    images = []
+    for source in _slice_volume_to_mrd(
+        volume, _oblique_affine() if affine is None else affine, **keywords
+    ):
+        image = StoredImage(source.data)
+        head = source.getHead()
+        head.image_type = image_type
+        for name, value in header.items():
+            setattr(head, name, value)
+        image.setHead(head)
+        meta = FakeMeta.deserialize(source.attribute_string)
+        if study:
+            meta["StudyInstanceUID"] = study
+        image.attribute_string = meta.serialize()
+        images.append(image)
+    return images
+
+
+def _profile(roles: list[str], scans: list[dict], **input_cfg) -> dict:
+    profile = _degibbs_profile()
+    profile["options"] = {}
+    profile["input"] = {
+        "stream": "multi-role",
+        "role": roles[0],
+        "required_roles": roles,
+        "geometry": "same-grid",
+        "min_slices": 2,
+        "scans": scans,
+        **input_cfg,
+    }
+    return profile
+
+
+def _descriptor(roles: list[str], options: tuple[dict, ...] = ()) -> dict:
+    descriptor = _degibbs_descriptor()
+    template = descriptor["inputs"][0]
+    descriptor["inputs"] = [{**template, "role": role} for role in roles]
+    descriptor["options"] = list(options)
+    args = ["{output_dir}", "--report", "{report}", "--grid", roles[0]]
+    args += ["--fill", roles[-1]]
+    for role in roles:
+        args += [f"--in-{role}", f"{{input:{role}}}"]
+    descriptor["invocation"].update(
+        args=args,
+        optionalArgs={},
+        optionArgs={
+            o["name"]: [f"--{o['name']}", f"{{opt:{o['name']}}}"] for o in options
+        },
+    )
+    return descriptor
+
+
+@pytest.fixture
+def run(tmp_path: Path, monkeypatch):
+    """Run one scan through process_profile, like one scanner transaction."""
+    validate = webapp.validate_profile
+
+    def validate_tmp(profile, descriptor=None):
+        patched = copy.deepcopy(profile)
+        patched["install_dir"] = "/opt/degibbs"
+        patched["runtime"]["workspace_root"] = "/tmp/share/degibbs"
+        if patched["input"].get("store"):
+            patched["input"]["store"]["root"] = "/tmp/share/store"
+        return validate(patched, descriptor)
+
+    monkeypatch.setattr(webapp, "validate_profile", validate_tmp)
+
+    def _run(profile, descriptor, images, *, metadata=None, **parameters):
+        profile = copy.deepcopy(profile)
+        _, digest = _install_fake_cli(tmp_path / "app", descriptor, CLI)
+        monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+        profile["install_dir"] = str(tmp_path / "app")
+        profile["runtime"]["workspace_root"] = str(tmp_path / "work")
+        if profile["input"].get("store"):
+            profile["input"]["store"]["root"] = str(tmp_path / "store")
+        path = tmp_path / "openrecon_profile.json"
+        path.write_text(json.dumps(profile), encoding="utf-8")
+        connection = RecordingConnection(images)
+        webapp.process_profile(
+            connection, {"parameters": parameters}, metadata, path, mrd_mod=MRD
+        )
+        assert connection.closed
+        assert not list((tmp_path / "work").glob("*"))
+        return connection
+
+    return _run
+
+
+def _errors(connection) -> str:
+    return "\n".join(text for level, text in connection.logs if level == "ERROR")
+
+
+def _metrics(connection) -> dict:
+    meta = FakeMeta.deserialize(connection.batches[-1][0].attribute_string)
+    return json.loads(meta["OpenReconParameters"])["cli_metrics"]
+
+
+CINE = [
+    {
+        "id": "cine",
+        "name": "Phase and magnitude cine",
+        "roles": {
+            "phase": {"select": {"image_type": "phase"}, "frames": "phase"},
+            "magnitude": {"select": {"image_type": "magnitude"}, "frames": "phase"},
+        },
+    }
+]
+
+
+def _cine(kind: int, base: int, series: int) -> list[StoredImage]:
+    return [
+        image
+        for frame in range(4)
+        for image in _images(
+            _volume(base + 10 * frame, (6, 5, 1)),
+            image_type=kind,
+            series_index=series,
+            phase=frame,
+        )
+    ]
+
+
+def test_single_slice_cine_reaches_the_cli_as_4d_in_frame_order(run):
+    roles = ["phase", "magnitude"]
+    images = _cine(PHASE, 1000, 4) + _cine(1, 200, 3)
+    np.random.default_rng(1).shuffle(images)
+    connection = run(_profile(roles, CINE, min_slices=1), _descriptor(roles), images)
+
+    assert _errors(connection) == ""
+    magnitude, phase, derived = connection.batches
+    # Originals come first, one series per image type, and phase stays phase.
+    assert [{im.image_type for im in batch} for batch in connection.batches] == [
+        {1},
+        {PHASE},
+        {1},
+    ]
+    assert len(magnitude) == len(phase) == 4 and len(derived) == 1
+    assert len({b[0].image_series_index for b in connection.batches}) == 3
+    metrics = _metrics(connection)["roles"]
+    assert metrics["phase"][0] == metrics["magnitude"][0] == [6, 5, 1, 4]
+    assert metrics["phase"][2] == [1001, 1011, 1021, 1031]
+    assert metrics["magnitude"][2] == [201, 211, 221, 231]
+    # The slice keeps its position and thickness.
+    source = _images(_volume(0, (6, 5, 1)))[0].getHead()
+    np.testing.assert_allclose(derived[0].getHead().position, source.position)
+    comment = FakeMeta.deserialize(derived[0].attribute_string)["ImageComments"]
+    assert "Left 231 ml/min; right 211 ml/min" in comment and comment.isascii()
+
+
+def test_two_magnitude_series_are_ambiguous_but_originals_are_returned(run):
+    roles = ["phase", "magnitude"]
+    images = _cine(PHASE, 1000, 4) + _cine(1, 200, 3) + _cine(1, 300, 5)
+    connection = run(_profile(roles, CINE, min_slices=1), _descriptor(roles), images)
+
+    assert "more than one volume for the same phase" in _errors(connection)
+    assert sum(len(batch) for batch in connection.batches) == len(images)
+
+
+ASL = [
+    {
+        "id": "m0lc",
+        "name": "M0, then label and control pairs",
+        "equal_counts": ["control", "label"],
+        "roles": {
+            "control": {"select": {"rank": {"start": 2, "step": 2}}, "combine": "mean"},
+            "label": {"select": {"rank": {"start": 1, "step": 2}}, "combine": "mean"},
+            "m0": {"select": {"rank": 0}},
+        },
+    },
+    {
+        "id": "lc",
+        "name": "Label and control pairs, M0 in another scan",
+        "equal_counts": ["control", "label"],
+        "roles": {
+            "control": {"select": {"rank": {"start": 1, "step": 2}}, "combine": "mean"},
+            "label": {"select": {"rank": {"step": 2}}, "combine": "mean"},
+        },
+    },
+    {"id": "m0", "name": "M0 only", "roles": {"m0": {"combine": "mean"}}},
+]
+
+
+def _series(values: list[int], **header) -> list[StoredImage]:
+    return [
+        image
+        for index, value in enumerate(values)
+        for image in _images(_volume(value), repetition=index, **header)
+    ]
+
+
+def test_asl_repetitions_are_split_and_averaged(run):
+    roles = ["control", "label", "m0"]
+    profile = _profile(roles, ASL, store={"hours": 24})
+    values = [900, 100, 110, 104, 116]
+    connection = run(profile, _descriptor(roles), _series(values), scaninput="m0lc")
+    assert _errors(connection) == ""
+    means = {
+        role: item[1] - 1 / 90 for role, item in _metrics(connection)["roles"].items()
+    }
+    assert means == pytest.approx({"control": 113, "label": 102, "m0": 900})
+
+    # An unpaired volume means the scan is not what the operator said it was.
+    broken = run(profile, _descriptor(roles), _series(values[:-1]), scaninput="m0lc")
+    assert "expected equal numbers of volumes" in _errors(broken)
+
+
+def test_scans_of_one_study_are_paired_and_other_studies_are_not(run, tmp_path):
+    roles = ["control", "label", "m0"]
+    profile = _profile(roles, ASL, store={"hours": 24})
+    descriptor = _descriptor(roles)
+    pairs = _series([100, 110], measurement_uid=7, series_index=2)
+    first = run(profile, descriptor, pairs, scaninput="lc", sendoriginal=False)
+    # Nothing to compute yet: the scan is returned even with originals turned off.
+    assert _errors(first) == "" and len(first.batches) == 1
+    assert "Waiting for m0" in first.logs[-1][1]
+
+    other = run(profile, descriptor, _series([900], study="9.9.9"), scaninput="m0")
+    assert "Waiting for control, label" in other.logs[-1][1]
+
+    calibration = _series([800], measurement_uid=8, series_index=5)
+    last = run(profile, descriptor, calibration, scaninput="m0")
+    assert _errors(last) == ""
+    means = _metrics(last)["roles"]
+    assert means["m0"][1] == pytest.approx(800 + 1 / 90)
+    assert means["control"][1] == pytest.approx(110 + 1 / 90)
+    # The result leaves with the running scan, after its images.
+    original, derived = last.batches
+    assert {im.getHead().measurement_uid for im in original + derived} == {8}
+    assert derived[0].image_series_index > original[0].image_series_index
+    assert not any(
+        study in path.as_posix()
+        for study in ("1.2.840.1", "9.9.9")
+        for path in (tmp_path / "store").rglob("*")
+    )
+
+
+def test_store_is_private_and_forgets_old_scans(run, tmp_path):
+    roles = ["control", "label", "m0"]
+    profile = _profile(roles, ASL, store={"hours": 1})
+    descriptor = _descriptor(roles)
+    run(profile, descriptor, _series([900]), scaninput="m0")
+    (stored,) = (tmp_path / "store").glob("*/*.scan")
+    assert stored.parent.stat().st_mode & 0o777 == 0o700
+    assert stored.stat().st_mode & 0o777 == 0o600
+
+    old = time.time() - 3700
+    os.utime(stored, (old, old))
+    late = run(profile, descriptor, _series([100, 110]), scaninput="lc")
+    assert "Waiting for m0" in late.logs[-1][1]
+    assert not stored.exists()
+
+
+def test_scan_without_study_uid_is_not_stored(run, tmp_path):
+    roles = ["control", "label", "m0"]
+    profile = _profile(roles, ASL, store={"hours": 24})
+    connection = run(
+        profile, _descriptor(roles), _series([900], study=""), scaninput="m0"
+    )
+    assert "no StudyInstanceUID" in _errors(connection)
+    assert len(connection.batches) == 1
+    assert not list((tmp_path / "store").rglob("*.scan"))
+
+
+PAIR = [
+    {"id": "fixed", "name": "Fixed image", "roles": {"fixed": {}}},
+    {"id": "moving", "name": "Moving image", "roles": {"moving": {}}},
+]
+
+
+@pytest.mark.parametrize("order", [("fixed", "moving"), ("moving", "fixed")])
+def test_output_uses_the_reference_grid_whichever_scan_is_last(run, order):
+    roles = ["fixed", "moving"]
+    profile = _profile(roles, PAIR, geometry="independent", store={"hours": 24})
+    shifted = _oblique_affine()
+    shifted[:3, 3] += 12.0
+    scans = {
+        "fixed": _images(_volume(100), description="t1"),
+        "moving": _images(_volume(300, (8, 7, 4)), affine=shifted, description="t2"),
+    }
+    for role in order:
+        last = run(profile, _descriptor(roles), scans[role], scaninput=role)
+        assert _errors(last) == ""
+    derived = last.batches[-1]
+    assert len(derived) == 3
+    for image, source in zip(derived, scans["fixed"]):
+        assert image.data.shape[-2:] == (5, 6)
+        np.testing.assert_allclose(
+            image.getHead().position, source.getHead().position, atol=1e-4
+        )
+    comment = FakeMeta.deserialize(derived[0].attribute_string)["ImageComments"]
+    assert "fixed=t1, moving=t2" in comment
+
+
+def test_same_grid_apps_reject_a_moved_volume(run):
+    roles = ["fixed", "moving"]
+    profile = _profile(roles, PAIR, store={"hours": 24})
+    moved = _oblique_affine()
+    moved[:3, 3] += 0.5
+    run(profile, _descriptor(roles), _images(_volume(1)), scaninput="fixed")
+    connection = run(
+        profile,
+        _descriptor(roles),
+        _images(_volume(2), affine=moved),
+        scaninput="moving",
+    )
+    assert "not on the same voxel grid" in _errors(connection)
+
+
+def _number(name: str, default) -> dict:
+    return {"name": name, "type": "number", "default": default, "minimum": 0}
+
+
+def test_options_come_from_each_scan_header_and_required_roles_follow_the_mode(run):
+    roles = ["pdw", "mtw", "t1w"]
+    scans = [{"id": r, "name": r, "roles": {r: {}}} for r in roles]
+    mode = {
+        "name": "mode",
+        "type": "string",
+        "default": "mtsat",
+        "enum": ["mtsat", "mtr"],
+    }
+    descriptor = _descriptor(roles, (mode, _number("pdFlip", 0), _number("t1Tr", 0)))
+    descriptor["inputs"][2]["required"] = False
+    descriptor["invocation"]["args"] = descriptor["invocation"]["args"][:-2]
+    descriptor["invocation"]["args"][6] = "mtw"
+    descriptor["invocation"]["optionalArgs"] = {"t1w": ["--in-t1w", "{input:t1w}"]}
+    profile = _profile(
+        roles,
+        scans,
+        store={"hours": 24},
+        header_options={
+            "pdFlip": {"role": "pdw", "parameter": "flipAngle_deg"},
+            "t1Tr": {"role": "t1w", "parameter": "TR"},
+        },
+        required_roles={
+            "option": "mode",
+            "values": {"mtsat": roles, "mtr": ["pdw", "mtw"]},
+        },
+    )
+    profile["options"] = {
+        "mode": {
+            "expose": {
+                "id": "mode",
+                "label": "Mode",
+                "type": "choice",
+                "default": "mtsat",
+                "values": [{"id": "mtsat", "name": "a"}, {"id": "mtr", "name": "b"}],
+            }
+        }
+    }
+
+    def header(tr, flip):
+        parameters = SimpleNamespace(TR=[tr], flipAngle_deg=[flip])
+        return SimpleNamespace(sequenceParameters=parameters)
+
+    def scan(role, value, tr, flip, **kw):
+        return run(
+            profile,
+            descriptor,
+            _images(_volume(value)),
+            metadata=header(tr, flip),
+            scaninput=role,
+            **kw,
+        )
+
+    scan("pdw", 300, 28.0, 6.0)
+    ratio = scan("mtw", 200, 28.0, 6.0, mode="mtr")
+    assert set(_metrics(ratio)["roles"]) == {"pdw", "mtw"}
+    full = scan("t1w", 500, 18.0, 20.0)
+    args = _metrics(full)["args"]
+    assert set(_metrics(full)["roles"]) == set(roles)
+    assert args[args.index("--pdFlip") + 1] == "6.0"
+    assert args[args.index("--t1Tr") + 1] == "18.0"
+
+
+def test_empty_default_of_a_numeric_option_means_unset():
+    descriptor = _descriptor(["image"], (_number("venc", ""),))
+    command = {"inputs": {"image": "a"}, "output_dir": "o", "report_path": "r"}
+    assert "--venc" not in webapp.expand_scanner_command(descriptor, **command)
+    argv = webapp.expand_scanner_command(descriptor, **command, options={"venc": 80})
+    assert argv[-2:] == ["--venc", "80"]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"scans": PAIR[:1]}, "disagree on"),
+        ({"store": None}, "input.store is required"),
+        ({"store": {"hours": 48}}, "input.store.hours"),
+        ({"store": {"hours": 1, "root": "/home/x"}}, "must sit under /tmp/"),
+        ({"role": "other"}, "sets the output grid"),
+        ({"geometry": "any"}, "input.geometry"),
+        ({"min_slices": 0}, "min_slices"),
+        (
+            {
+                "scans": [
+                    *PAIR[:1],
+                    {**PAIR[1], "roles": {"moving": {"select": {"x": 1}}}},
+                ]
+            },
+            "select accepts",
+        ),
+    ],
+)
+def test_invalid_multi_role_profiles_are_rejected(change, message):
+    base = {"geometry": "independent", "store": {"hours": 24}}
+    webapp.validate_profile(_profile(["fixed", "moving"], PAIR, **base))
+    with pytest.raises(ValueError, match=message):
+        webapp.validate_profile(
+            _profile(["fixed", "moving"], **{"scans": PAIR, **base, **change})
+        )
+
+
+def test_descriptor_input_that_the_profile_leaves_out_is_rejected():
+    profile = _profile(["phase", "magnitude"], CINE, min_slices=1)
+    descriptor = _descriptor(["phase", "magnitude", "mask"])
+    with pytest.raises(ValueError, match="mask"):
+        webapp.validate_profile(profile, descriptor)
+
+
+def test_label_asks_what_the_scan_contains_only_when_there_is_a_choice():
+    pair = _profile(
+        ["fixed", "moving"], PAIR, geometry="independent", store={"hours": 24}
+    )
+    label = render_openrecon_label(pair)
+    assert validate_rendered_label(label) == []
+    (parameter,) = [p for p in label["parameters"] if p["id"] == "scaninput"]
+    assert [v["id"] for v in parameter["values"]] == ["fixed", "moving"]
+    cine = render_openrecon_label(_profile(["phase", "magnitude"], CINE, min_slices=1))
+    assert "scaninput" not in [p["id"] for p in cine["parameters"]]
+
+
+def test_store_round_trip_with_real_ismrmrd_images(tmp_path: Path):
+    ismrmrd = pytest.importorskip("ismrmrd")
+    image = ismrmrd.Image.from_array(
+        np.arange(30, dtype=np.uint16).reshape(1, 1, 5, 6), transpose=False
+    )
+    image.attribute_string = "<ismrmrdMeta/>"
+    store = multi_input._StudyStore(
+        {"store": {"hours": 1, "root": str(tmp_path / "store")}}, "app", "1.2"
+    )
+    store.save("fixed", ["fixed"], [image, image], {"header": {"TR": 5.0}})
+    ((head, loaded),) = store.load(["fixed"], ismrmrd)
+    assert head["header"] == {"TR": 5.0} and len(loaded) == 2
+    np.testing.assert_array_equal(loaded[1].data, image.data)
+    assert loaded[1].attribute_string == image.attribute_string

@@ -57,15 +57,17 @@ webapp_rt = _load_webapp_runtime()
 # even when their scanner.json declares one 3D NIfTI input.
 EXCLUDED_APPS: dict[str, str] = {
     "aurora": "requires skull-stripped input on the 240x240x155 SRI24 atlas grid",
-    "brainchomp": "preclinical rodent MRI workflow",
-    "calmar": "requires human-in-the-loop review",
-    "deface": "pixel defacing inline does not de-identify scanner DICOM PHI",
+    "cardiac-cine": "requires a 4D left-ventricle and myocardium segmentation of the "
+    "cine as input, which no bundled model provides",
+    "deface": "covered by the OpenRecon recipe defacing; removing the face does not "
+    "de-identify the DICOM header",
     "gliomoda": "requires skull-stripped input on the 240x240x155 SRI24 atlas grid",
     "laynii": "requires an externally prepared cortical rim segmentation input",
     "openads": "requires a b0 or ADC volume with the DWI, although scanner.json marks "
     "only the DWI as required",
     "vesselcharter": "requires an externally prepared vessel segmentation mask input",
-    "seedseg": "interactive / large seed-based workflow requiring specialized commissioning",
+    "seedseg": "covered by the OpenRecon recipe prostatefiducialseg, which runs the same "
+    "SeedSeg model",
 }
 
 # Existing bespoke OpenRecon recipes that must not be blindly overwritten.
@@ -347,6 +349,8 @@ def render_openrecon_label(profile: dict[str, Any]) -> dict[str, Any]:
             },
         },
     ]
+
+    parameters.extend(webapp_rt.multi_input.label_parameters(profile["input"]))
 
     for opt_name, spec in (profile.get("options") or {}).items():
         if "expose" not in spec:
