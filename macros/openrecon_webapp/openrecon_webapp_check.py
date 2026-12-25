@@ -400,6 +400,13 @@ def main() -> None:
         Path(profile["install_dir"]) / "scanner.json",
         expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
     )
+    may_differ = {}
+    for entry in args.may_differ:
+        role, _, part = entry.partition("=")
+        may_differ[role] = float(part)
+        known = role in {out["role"] for out in profile["outputs"]}
+        if not known or not 0.0 <= may_differ[role] < 1.0:
+            parser.error(f"--may-differ needs an output and a fraction, got {entry!r}")
     source = nib.load(args.nifti)
     sent = {"magnitude": scanner_pixels(source)}
     if args.phase:
@@ -431,10 +438,6 @@ def main() -> None:
             raise AssertionError(
                 f"Received {len(derived)} derived series for {len(outputs)} outputs"
             )
-        may_differ = {
-            role: float(part)
-            for role, _, part in (entry.partition("=") for entry in args.may_differ)
-        }
         results = {}
         for out, returned in zip(outputs, derived):
             expected = np.asarray(nib.load(artifacts[out["role"]]).dataobj, dtype=float)

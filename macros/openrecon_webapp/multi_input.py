@@ -310,8 +310,13 @@ def validate_descriptor(profile: dict[str, Any], descriptor: dict[str, Any]) -> 
     pair = input_cfg.get("opposite_phase_encoding")
     if pair is not None:
         spec = (profile.get("options") or {}).get(pair["option"], {})
-        axes = [v["id"] for v in spec.get("expose", {}).get("values", [])]
-        axes = [spec["fixed"]] if "fixed" in spec else axes
+        exposed = spec.get("expose", {})
+        axes = [v["id"] for v in exposed.get("values", [])]
+        axes += [
+            part[key]
+            for part, key in ((exposed, "default"), (spec, "fixed"))
+            if key in part
+        ]
         if not axes or any(str(axis)[:1] not in ("i", "j") for axis in axes):
             raise ValueError(
                 f"input.opposite_phase_encoding.option {pair['option']!r} must be a "
@@ -471,6 +476,11 @@ class RoleInput:
     header: dict[str, float] = field(default_factory=dict)
     frame_of_reference: str = ""
 
+    @property
+    def images(self) -> list[Any]:
+        """The MRD images of all volumes that the input is made from."""
+        return [image for volume in self.prepared for image in volume.sources]
+
 
 def _select_groups(
     spec: dict[str, Any], groups: list[tuple[dict[str, int], list[Any]]]
@@ -608,7 +618,7 @@ def _phase_encoding(
     """The phase encoding of one input, and which values some of its slices lack."""
     steps = item.reference.volume_xyz.shape["ij".index(axis)]
     found: dict[str, list[Any]] = {"axis": [], "direction": [], "readout time": []}
-    for image in item.reference.sources:
+    for image in item.images:
         frame = dwi._Frame(image, engine, mrd_mod)
         values = (*dwi.phase_encoding(frame), dwi.readout_time(frame, steps))
         for known, value in zip(found.values(), values):
@@ -625,8 +635,8 @@ def _phase_encoding(
                 f"The slices of input {role!r} disagree on their phase-encoding {name}"
             )
     values = {name: known[0] if known else None for name, known in found.items()}
-    slices = len(item.reference.sources)
-    return values, {name for name, known in found.items() if len(known) < slices}
+    images = len(item.images)
+    return values, {name for name, known in found.items() if len(known) < images}
 
 
 def check_opposite_phase_encoding(
@@ -681,9 +691,9 @@ def check_opposite_phase_encoding(
 def _check_same_calibration(items: list[RoleInput], engine: Any, mrd_mod: Any) -> None:
     """Reject inputs whose stored values differ in meaning; no scaling means slope 1."""
     scales, units = [], set()
-    for item in items:
+    for volume in (volume for item in items for volume in item.prepared):
         slope, intercept, unit = engine._calibration_signature(
-            item.reference.sources[0], mrd_mod
+            volume.sources[0], mrd_mod
         )
         scales.append([1.0 if slope is None else slope, intercept or 0.0])
         units.add(unit)
@@ -752,7 +762,8 @@ class _StudyStore:
         if self.root.is_symlink() or not self.root.is_dir():
             return
         oldest = time.time() - self.max_age
-        for path in self.root.glob("*/*.scan*"):
+        studies = [path for path in self.root.iterdir() if not path.is_symlink()]
+        for path in (scan for study in studies for scan in study.glob("*.scan*")):
             try:
                 if path.lstat().st_mtime < oldest:
                     path.unlink()

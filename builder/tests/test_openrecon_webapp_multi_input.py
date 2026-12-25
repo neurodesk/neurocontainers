@@ -919,9 +919,26 @@ def test_a_linked_store_is_neither_read_nor_emptied(run, tmp_path, linked):
     victim = tmp_path / "victim"
     directory.rename(victim)
     directory.symlink_to(victim, target_is_directory=True)
+    old = victim / "old.scan"
+    old.write_bytes(b"{}")
+    os.utime(old, (0, 0))
     last = run(profile, descriptor, _epi([300], **PA), scaninput="second")
     assert "must not be a symlink" in _errors(last)
-    assert len(list(victim.rglob("*.scan"))) == 1
+    assert old.exists() and len(list(victim.rglob("*.scan"))) == 2
+
+
+def test_every_averaged_volume_counts_for_the_pair(run):
+    profile, descriptor = _opposite_pair()
+    profile["input"]["scans"][0]["roles"]["first"]["combine"] = "mean"
+    for change, message in (
+        (PA, "slices of input 'first' disagree on their phase-encoding direction"),
+        ({**AP, "RescaleSlope": "3.0"}, "different intensity scales"),
+    ):
+        images = _epi([100, 110], **AP)
+        images[3:] = _epi([100, 110], **change)[3:]
+        run(profile, descriptor, images, scaninput="first")
+        last = run(profile, descriptor, _epi([300], **PA), scaninput="second")
+        assert message in _errors(last)
 
 
 def test_a_refused_scan_is_not_used_for_the_next_pair(run, tmp_path):
@@ -1043,6 +1060,10 @@ def test_invalid_opposite_pair_profiles_are_rejected():
     rejected(
         "values all start with i or j",
         lambda p: p["options"].update(peDir=_choice("pedir", ["j", "auto"])),
+    )
+    rejected(
+        "values all start with i or j|default",
+        lambda p: p["options"]["peDir"]["expose"].update(default="auto"),
     )
     rejected(
         "input_role must be",
