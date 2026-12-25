@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "app": "sdc",
+  "operation": "pyhysco",
+  "config_id": "sdc",
+  "software_name": "EPIDistortionCorrection",
+  "install_dir": "/opt/sdc",
+  "input": {
+    "stream": "multi-role",
+    "role": "image1",
+    "required_roles": [
+      "image1",
+      "image2"
+    ],
+    "geometry": "same-grid",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "store": {
+      "hours": 24
+    },
+    "scans": [
+      {
+        "id": "image1",
+        "name": "First phase-encoding direction, e.g. A>>P",
+        "roles": {
+          "image1": {
+            "combine": "first"
+          }
+        }
+      },
+      {
+        "id": "image2",
+        "name": "Opposite direction, e.g. P>>A",
+        "roles": {
+          "image2": {
+            "combine": "first"
+          }
+        }
+      }
+    ]
+  },
+  "options": {
+    "peDir": {
+      "expose": {
+        "id": "pedir",
+        "label": "Phase-encoding axis",
+        "type": "choice",
+        "default": "j",
+        "values": [
+          {
+            "id": "j",
+            "name": "A-P or P-A (image columns)"
+          },
+          {
+            "id": "i",
+            "name": "L-R or R-L (image rows)"
+          }
+        ],
+        "information": "Axis of the phase encoding in the images. It is the same for both scans."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "corrected1",
+      "product": "OR_SDC_1",
+      "series_suffix": "_sdc1",
+      "delivery": "source-image",
+      "require_nonzero_voxels": true
+    },
+    {
+      "role": "corrected2",
+      "product": "OR_SDC_2",
+      "series_suffix": "_sdc2",
+      "delivery": "source-image",
+      "require_nonzero_voxels": true
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 900,
+    "workspace_root": "/tmp/share/sdc",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; CHECK THE CORRECTED IMAGES AGAINST AN ANATOMICAL SCAN"
+  },
+  "label": {
+    "name": "sdc",
+    "information": "Research-only distortion correction of EPI from two scans with opposite phase encoding.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Signal that is lost in the EPI scan cannot be recovered. Compare the result with an anatomical scan.",
+    "special_operating_instructions": "Run on two EPI scans of one study with the same slices and opposite phase encoding, and say in each scan which one it is.",
+    "additional_relevant_information": "Runs the Neurodesk webapps sdc command line (PyHySCO) on the CPU. Uses the first volume of each scan. The scan that completes the pair returns its own images and then both corrected volumes.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}
