@@ -205,19 +205,19 @@ def classify_descriptor_for_openrecon(
     else:
         cond_reasons: list[str] = []
         is_dwi = webapp_rt.dwi.CAPABILITY in caps
-        supported_caps = (
-            {
-                webapp_rt.dwi.CAPABILITY,
-                "input.bval",
-                "input.bvec",
-                "input.json-sidecar",
-            }
+        supported_caps = {"input.json-sidecar"} | (
+            {webapp_rt.dwi.CAPABILITY, "input.bval", "input.bvec"}
             if is_dwi
             else {"input.3d-nifti", "output.nifti-grid", "output.qc-report"}
         )
         extra_caps = [cap for cap in caps if cap not in supported_caps]
         if extra_caps:
             cond_reasons.append(f"extra capabilities: {', '.join(extra_caps)}")
+        if "input.json-sidecar" in caps and not is_dwi:
+            notes.append(
+                "reads acquisition parameters from a JSON sidecar; a 4D input needs "
+                "input.stream 'multi-frame' with derived options"
+            )
         encodings = {"intensity-image", "label-map", "quantitative-map"}
         if is_dwi:
             encodings.add(webapp_rt.dwi.ENCODING)
