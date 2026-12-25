@@ -1,0 +1,56 @@
+name: t2-mapping
+version: "0.1.20261213"
+default_timeout: 1200
+
+test_data:
+  output_dir: test_output/t2-mapping
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/renal-spin-echoes.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/7f5d05060a629820cb44d2e2176649e1a18a5ae5/analysis/real-v1/renal-spin-echoes.nii.gz
+    echo "fa794a30574cac9794fc09a68a79c0341544c3f4144f2f3238d03cac9f4811f6  ${output_dir}/renal-spin-echoes.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      t2-mapping self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import t2mapping
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/t2-mapping/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='t2-mapping',
+          expected_operation='analyze',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 't2mapping'
+      assert callable(t2mapping.process)
+      print('t2-mapping OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "t2-mapping OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, renal multi-echo spin echo
+    description: Send the images through the MRD server and compare the returned maps, geometry and originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check0"
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/renal-spin-echoes.nii.gz" \
+        --work "${output_dir}/check0" \
+        --echo-times 12.9,25.8,38.7,51.6,64.5,77.4,90.3,103.2,116.1,129 \
+        --scanner floor=20 \
+        --scanner minr2=0.9 \
+        --cli times=12.9,25.8,38.7,51.6,64.5,77.4,90.3,103.2,116.1,129 \
+        --expect t2=81.5:1
+    expected_output_contains: "t2-mapping replay matches the command line: 2 maps"

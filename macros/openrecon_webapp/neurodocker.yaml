@@ -15,6 +15,9 @@ directives:
       name: grid_qc.py
       filename: grid_qc.py
   - file:
+      name: multi_input.py
+      filename: multi_input.py
+  - file:
       name: qmr.py
       filename: qmr.py
 
@@ -25,6 +28,7 @@ directives:
 
   - run:
       - install -m 0755 {{ get_file("openrecon_webapp.py") }} /opt/code/python-ismrmrd-server/openrecon_webapp.py
+      - install -m 0644 {{ get_file("multi_input.py") }} /opt/code/python-ismrmrd-server/multi_input.py
       - install -m 0644 {{ get_file("qmr.py") }} /opt/code/python-ismrmrd-server/qmr.py
       - install -m 0644 {{ get_file("dwi.py") }} /opt/code/python-ismrmrd-server/dwi.py
       - install -m 0644 {{ get_file("grid_qc.py") }} /opt/code/python-ismrmrd-server/grid_qc.py

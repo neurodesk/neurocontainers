@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "app": "t2-mapping",
+  "operation": "analyze",
+  "config_id": "t2mapping",
+  "software_name": "T2Mapping",
+  "install_dir": "/opt/t2-mapping",
+  "input": {
+    "role": "echoes",
+    "stream": "multi-frame",
+    "min_slices": 1,
+    "allow_explicit_3d": true,
+    "frames": {
+      "min": 3,
+      "axes": [
+        "contrast",
+        "set",
+        "series"
+      ],
+      "order_by": "echo_time"
+    }
+  },
+  "options": {
+    "times": {
+      "derive": "echo_times_ms",
+      "expose": {
+        "id": "echotimes",
+        "label": "Echo times (ms)",
+        "type": "string",
+        "default": "auto",
+        "information": "Comma-separated, one per echo in acquisition order. 'auto' reads it from the images or the protocol."
+      }
+    },
+    "floor": {
+      "expose": {
+        "id": "floor",
+        "label": "Signal floor",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 100000.0,
+        "information": "Echoes with a signal at or below this value are not fitted."
+      }
+    },
+    "minR2": {
+      "expose": {
+        "id": "minr2",
+        "label": "Minimum fit R2",
+        "type": "double",
+        "default": 0.0,
+        "minimum": 0.0,
+        "maximum": 1.0,
+        "information": "Voxels with a poorer fit are set to 0."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "t2",
+      "product": "OR_T2",
+      "series_suffix": "_T2",
+      "delivery": "source-quantitative",
+      "unit": "ms",
+      "valid_range": [
+        0,
+        1023.75
+      ],
+      "window": [
+        60,
+        120
+      ]
+    },
+    {
+      "role": "fit",
+      "product": "OR_T2_FITR2",
+      "series_suffix": "_T2_fitR2",
+      "delivery": "source-quantitative",
+      "unit": "1",
+      "valid_range": [
+        0,
+        1.02375
+      ],
+      "window": [
+        0.5,
+        1.0
+      ]
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 600,
+    "workspace_root": "/tmp/share/t2-mapping",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; MONO-EXPONENTIAL T2 INCLUDES STIMULATED-ECHO BIAS"
+  },
+  "label": {
+    "name": "t2mapping",
+    "information": "Research-only T2 maps from multi-echo spin-echo images.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the maps against the original images before use.",
+    "special_operating_instructions": "Send one multi-echo spin-echo series with at least 3 echoes.",
+    "additional_relevant_information": "Runs the Neurodesk webapps t2-mapping command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units.",
+    "min_required_memory": 4096,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

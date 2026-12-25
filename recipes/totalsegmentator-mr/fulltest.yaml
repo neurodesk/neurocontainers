@@ -1,0 +1,163 @@
+# TotalSegmentator MR container and OpenRecon webapp adapter tests
+#
+# Uses the abdominal MRI from TotalSegmentator's own reference suite (3 mm,
+# Apache-2.0), mirrored and pinned by neurodesk/webapps.
+
+name: totalsegmentator-mr
+version: "0.2.20261219"
+default_timeout: 1200
+
+test_data:
+  output_dir: test_output/totalsegmentator-mr
+  mri: test_output/totalsegmentator-mr/example_mr_sm.nii.gz
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${mri}" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/6173981d93715333a83cd270165e7636b031276d/totalsegmentator/examples/example_mr_sm.nii.gz
+    echo "209b46efaff595dd54a9332872e17a722b62654bbb68dbd89acd5090701bbd4f  ${mri}" | sha256sum -c -
+
+tests:
+  - name: TotalSegmentator CLI self-check and verified scanner.json
+    description: Verify the bundled runtime and models, the pinned scanner.json, the profile and the scanner label.
+    command: |
+      set -e
+      totalsegmentator self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import totalsegmentatormr
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      assert os.environ['OPENRECON_CONTAINER_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      expected_sha = openrecon_webapp.resolve_expected_descriptor_sha256(profile)
+      desc = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/totalsegmentator/scanner.json'),
+          expected_sha256=expected_sha,
+          expected_app='totalsegmentator',
+          expected_operation='segment',
+      )
+      openrecon_webapp.validate_profile(profile, desc)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'totalsegmentatormr'
+      assert callable(totalsegmentatormr.process)
+      print('totalsegmentator-mr OpenRecon assets verified:', desc['version'])
+      "
+    expected_output_contains:
+      - "totalsegmentator-mr OpenRecon assets verified: ${version}"
+
+  - name: Direct CLI and OpenRecon MRD round-trip match
+    description: Segment a real abdominal MRI directly and through the OpenRecon adapter, and compare labels, geometry, metadata and delivery order.
+    command: |
+      set -e
+      rm -rf "${output_dir}/cli" "${output_dir}/cli_report.json"
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 -c "
+      import subprocess
+      from pathlib import Path
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+      import totalsegmentatormr
+      import openrecon_webapp
+
+      src = nib.load('${mri}')
+      data3d = np.asarray(src.dataobj).astype(np.int16)
+
+      out_dir = Path('${output_dir}/cli')
+      out_dir.mkdir(parents=True, exist_ok=True)
+      report_path = Path('${output_dir}/cli_report.json')
+      subprocess.run(
+          ['totalsegmentator', '${mri}', str(out_dir), '--offline', '--task', 'total_mr', '--resolution', 'fast', '--report', str(report_path)],
+          check=True,
+      )
+      artifacts, _ = openrecon_webapp.resolve_report_artifacts(
+          report_path, out_dir,
+          expected_app='totalsegmentator', expected_operation='segment', requested_roles=['segmentation'],
+      )
+      cli_out = np.asarray(nib.load(str(artifacts['segmentation'])).dataobj, dtype=np.float64)
+
+      lps = np.diag([-1.0, -1.0, 1.0])
+      mat = lps @ src.affine[:3, :3]
+      spacing = np.linalg.norm(mat, axis=0)
+      dirs = mat / spacing
+      nx, ny, nz = data3d.shape
+      mrd_inputs = []
+      for k in range(nz):
+          plane = np.ascontiguousarray(data3d[:, :, k].T)
+          im = ismrmrd.Image.from_array(plane[np.newaxis, np.newaxis], transpose=False)
+          h = im.getHead()
+          center = lps @ src.affine[:3, 3] + mat @ np.array([(nx - 1) / 2, (ny - 1) / 2, k])
+          h.matrix_size[:] = (nx, ny, 1)
+          h.field_of_view[:] = (nx * spacing[0], ny * spacing[1], spacing[2])
+          h.position[:] = center
+          h.read_dir[:] = dirs[:, 0]
+          h.phase_dir[:] = dirs[:, 1]
+          h.slice_dir[:] = dirs[:, 2]
+          h.image_type = ismrmrd.IMTYPE_MAGNITUDE
+          h.image_series_index = 2
+          h.image_index = k + 1
+          h.slice = k
+          im.setHead(h)
+          meta = ismrmrd.Meta()
+          meta['SeriesDescription'] = 'abdomen'
+          meta['SeriesInstanceUID'] = '1.2.9.1'
+          meta['SOPInstanceUID'] = f'1.2.9.1.{k}'
+          meta['ImageType'] = 'ORIGINAL\\\\PRIMARY\\\\M\\\\ND'
+          im.attribute_string = meta.serialize()
+          mrd_inputs.append(im)
+
+      class Conn:
+          def __init__(self, items):
+              self._items = list(items) + [None]
+              self.batches = []
+              self.logs = []
+              self.closed = False
+          def __iter__(self):
+              return iter(self._items)
+          def send_image(self, batch):
+              self.batches.append(list(batch))
+          def send_logging(self, level, msg):
+              self.logs.append((level, msg))
+          def send_close(self):
+              self.closed = True
+
+      conn = Conn(mrd_inputs)
+      totalsegmentatormr.process(conn, {'parameters': {'sendoriginal': True}}, None)
+      assert conn.closed
+      assert not any(lvl == 'ERROR' for lvl, _ in conn.logs), conn.logs
+      # Verify originals arrive BEFORE derived images in delivery order
+      order = []
+      by_series = {}
+      for batch in conn.batches:
+          for im in batch:
+              sid = int(im.image_series_index)
+              if sid not in by_series:
+                  order.append(sid)
+              by_series.setdefault(sid, []).append(im)
+      assert len(order) == 2 and order[0] < order[1], order
+      orig_s, derived_s = by_series[order[0]], by_series[order[1]]
+      assert len(orig_s) == len(derived_s) == nz
+
+      for src_im, der_im in zip(mrd_inputs, derived_s):
+          sh, dh = src_im.getHead(), der_im.getHead()
+          assert np.allclose(dh.position, sh.position, atol=1e-4)
+          assert np.allclose(dh.read_dir, sh.read_dir, atol=1e-4)
+          assert np.allclose(dh.phase_dir, sh.phase_dir, atol=1e-4)
+          assert np.allclose(dh.slice_dir, sh.slice_dir, atol=1e-4)
+          assert np.allclose(dh.field_of_view, sh.field_of_view, atol=1e-4)
+
+      dmeta = ismrmrd.Meta.deserialize(derived_s[0].attribute_string)
+      assert dmeta['ImageType'] == 'DERIVED\\\\PRIMARY\\\\M\\\\OR_TOTALSEG_MR'
+      mrd_vol = np.stack([np.asarray(im.data)[0, 0].T for im in derived_s], axis=2)
+      assert mrd_vol.dtype == np.int16
+      assert np.array_equal(mrd_vol, np.rint(cli_out)), 'labels differ'
+      labels = set(np.unique(mrd_vol).tolist()) - {0}
+      # Spleen, kidneys, liver, vertebrae and aorta are in this field of view.
+      assert {1, 2, 3, 5, 19, 23} <= labels and max(labels) <= 50, sorted(labels)
+      print('totalsegmentator-mr MRD round-trip exact parity ok:', mrd_vol.shape, len(labels), 'structures')
+      "
+    expected_output_contains: "totalsegmentator-mr MRD round-trip exact parity ok:"
