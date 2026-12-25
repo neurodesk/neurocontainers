@@ -1,0 +1,167 @@
+name: totalsegmentator-mr
+version: "0.2.20261219"
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/totalsegmentator-v{{ context.totalsegmentator_version }}/packages/totalsegmentator/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  totalsegmentator_version: "0.2.20261219"
+  totalsegmentator_descriptor_sha256: "cb5afc397210ffc2557ac0936b90c919b30f1fbe8ed3b63e074361b872bcd19a"
+
+auto_update:
+  container_version: totalsegmentator
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: totalsegmentator
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: totalsegmentator-{version}-linux-x64.tar.gz
+    version_regex: 'totalsegmentator-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: totalsegmentator_archive
+      variables:
+        totalsegmentator_version: version
+        totalsegmentator_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.totalsegmentator_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.totalsegmentator_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/totalsegmentator
+        - tar -xzf {{ get_file("totalsegmentator_archive") }} -C /opt/totalsegmentator --strip-components=1
+        - ln -s /opt/totalsegmentator/totalsegmentator /usr/local/bin/totalsegmentator
+        - totalsegmentator self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/totalsegmentator/scanner.json'), expected_sha256='{{ context.totalsegmentator_descriptor_sha256 }}', expected_app='totalsegmentator', expected_operation='segment')"
+
+    - run:
+        - install -m 0755 {{ get_file("totalsegmentatormr.py") }} /opt/code/python-ismrmrd-server/totalsegmentatormr.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/totalsegmentator-mr
+        - chmod 1777 /tmp/share /tmp/share/totalsegmentator-mr
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - totalsegmentator
+
+domains:
+  - neuroimaging
+
+categories:
+  - body
+  - image segmentation
+
+files:
+  - name: totalsegmentator_archive
+    url: https://github.com/neurodesk/webapps/releases/download/totalsegmentator-v{{ context.totalsegmentator_version }}/totalsegmentator-{{ context.totalsegmentator_version }}-linux-x64.tar.gz
+    sha256: ba757bb46a10c868c4a30e7d6931ce1860010ba2bf88ef7f45b2e9125c473f6c
+  - name: totalsegmentatormr.py
+    filename: totalsegmentatormr.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## totalsegmentator-mr/{{ context.version }} ##
+
+  TotalSegmentator for MR images: segments 50 organs, vertebrae, bones, vessels
+  and muscles on the CPU. This is the portable neurodesk/webapps command line,
+  with all model weights included, so it needs no network and no GPU. The
+  container is also a Siemens OpenRecon image-to-image application.
+
+  For the original Python TotalSegmentator, with GPU support and all tasks, use
+  the `totalsegmentator` container.
+
+  Example (CLI):
+  ```bash
+  totalsegmentator mri.nii.gz output_dir --offline --task total_mr --resolution fast
+  ```
+
+  See `recipes/totalsegmentator-mr/OpenReconREADME.md` for the OpenRecon
+  parameters and outputs.
+
+  Citation:
+  ```
+  D'Antonoli TA, Berger LK, Indrakanti AK, et al. TotalSegmentator MRI: Robust Sequence-Independent Segmentation of Multiple Anatomic Structures in MRI. Radiology. 2025;314(2):e241613.
+  Wasserthal J, Breit HC, Meyer MT, et al. TotalSegmentator: Robust Segmentation of 104 Anatomic Structures in CT Images. Radiology: Artificial Intelligence. 2023;5(5):e230024.
+  ```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxwYXRoIGQ9Ik03IDNoMTBsMSA4LTIgMTBIOEw2IDExeiIgZmlsbD0iIzQ3NTU2OSIvPjxwYXRoIGQ9Ik04IDhjMi0xIDUtMSA2IDBzLTIgNC00IDQtMy0zLTItNHoiIGZpbGw9IiNlZjQ0NDQiLz48Y2lyY2xlIGN4PSI5IiBjeT0iMTUiIHI9IjEuNiIgZmlsbD0iIzM4YmRmOCIvPjxjaXJjbGUgY3g9IjE1IiBjeT0iMTUiIHI9IjEuNiIgZmlsbD0iIzM4YmRmOCIvPjxyZWN0IHg9IjExLjIiIHk9IjExIiB3aWR0aD0iMS42IiBoZWlnaHQ9IjkiIGZpbGw9IiNmYWNjMTUiLz48L3N2Zz4=
