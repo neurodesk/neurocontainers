@@ -1,0 +1,190 @@
+# EPI Distortion Correction container and OpenRecon webapp adapter tests
+#
+# Uses real 3T EPI with opposite phase encoding (OpenNeuro ds005134 sub-01, CC0,
+# slices 28 to 37). The first scan has 13 volumes and the second has 8.
+
+name: sdc
+version: "0.9.20261225"
+default_timeout: 900
+
+test_data:
+  output_dir: test_output/sdc
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/ap.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/0fb07794f511b12bfeb891c361abc33e575a23f6/sdc/examples/ds005134-sub-01-slab/sub-01_dir-AP_dwi.nii.gz"
+    echo "b1ed9b214f5d20d010d1a50a040084a2248889b9456e16e7996ee5ffbc78f26a  ${output_dir}/ap.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/pa.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/0fb07794f511b12bfeb891c361abc33e575a23f6/sdc/examples/ds005134-sub-01-slab/sub-01_dir-PA_epi.nii.gz"
+    echo "423bdeae51ee987c0f3df9756bc404fa5d4d1da4a9cd97009bceeceb389a83e3  ${output_dir}/pa.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      sdc self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import sdc
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/sdc/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='sdc',
+          expected_operation='pyhysco',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'sdc'
+      assert callable(sdc.process)
+      print('sdc OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "sdc OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, opposite phase encoding
+    description: Correct a real A-P and P-A pair. The first A-P volume is labelled b=1000, so the second has to be used. Both corrected volumes must match a direct run, look alike and keep the intensity scale of the scans.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/check0"
+      cat > "${output_dir}/plan0.json" <<'JSON'
+      {
+        "scans": [
+          {
+            "parameters": {
+              "scaninput": "image1"
+            },
+            "series": [
+              {
+                "nifti": "ap.nii.gz",
+                "meta": {
+                  "InPlanePhaseEncodingDirection": "COL",
+                  "TotalReadoutTime": 0.05,
+                  "PhaseEncodingDirectionPositive": 1,
+                  "DiffusionBValue": [
+                    1000,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "parameters": {
+              "scaninput": "image2"
+            },
+            "series": [
+              {
+                "nifti": "pa.nii.gz",
+                "meta": {
+                  "InPlanePhaseEncodingDirection": "COL",
+                  "TotalReadoutTime": 0.05,
+                  "PhaseEncodingDirectionPositive": 0
+                }
+              }
+            ]
+          }
+        ],
+        "inputs": {
+          "image1": {
+            "nifti": "ap.nii.gz",
+            "frames": [
+              1,
+              2
+            ]
+          },
+          "image2": {
+            "nifti": "pa.nii.gz",
+            "frames": [
+              0,
+              1
+            ]
+          }
+        },
+        "agreement": {
+          "inputs": [
+            "image1",
+            "image2"
+          ],
+          "outputs": [
+            "corrected1",
+            "corrected2"
+          ],
+          "correlation": 0.97
+        }
+      }
+      JSON
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_scans_check.py \
+        "${output_dir}/plan0.json" --work "${output_dir}/check0"
+    expected_output_contains: "sdc study replay matches the command line: 2"
+
+  - name: Two scans with the same phase encoding are refused
+    description: Send two volumes of the A-P scan as if they were an opposite pair. The scan returns its images and an error.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/check1"
+      cat > "${output_dir}/plan1.json" <<'JSON'
+      {
+        "scans": [
+          {
+            "parameters": {
+              "scaninput": "image1"
+            },
+            "series": [
+              {
+                "nifti": "ap.nii.gz",
+                "frames": [
+                  0,
+                  1
+                ],
+                "meta": {
+                  "InPlanePhaseEncodingDirection": "COL",
+                  "TotalReadoutTime": 0.05,
+                  "PhaseEncodingDirectionPositive": 1
+                }
+              }
+            ]
+          },
+          {
+            "parameters": {
+              "scaninput": "image2"
+            },
+            "series": [
+              {
+                "nifti": "ap.nii.gz",
+                "frames": [
+                  1,
+                  2
+                ],
+                "meta": {
+                  "InPlanePhaseEncodingDirection": "COL",
+                  "TotalReadoutTime": 0.05,
+                  "PhaseEncodingDirectionPositive": 1
+                }
+              }
+            ]
+          }
+        ],
+        "error": "have the same phase-encoding direction"
+      }
+      JSON
+      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_scans_check.py \
+        "${output_dir}/plan1.json" --work "${output_dir}/check1"
+    expected_output_contains: "sdc refused the scans: have the same phase-encoding direction"
