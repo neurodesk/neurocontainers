@@ -19,8 +19,8 @@
       "gtin": "00860000171212",
       "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
       "safety_advices": "Research use only. Signal that is lost in the EPI scan cannot be recovered. Compare the result with an anatomical scan.",
-      "special_operating_instructions": "Run on two EPI scans of one study with the same slices and opposite phase encoding, and say in each scan which one it is.",
-      "additional_relevant_information": "Runs the Neurodesk webapps sdc command line (PyHySCO) on the CPU. Uses the first volume of each scan. The scan that completes the pair returns its own images and then both corrected volumes."
+      "special_operating_instructions": "Run on two EPI scans of one study with the same slices and readout but opposite phase encoding, and say in each scan which one it is.",
+      "additional_relevant_information": "Runs the Neurodesk webapps sdc command line (PyHySCO) on the CPU. Uses the first b=0 volume of each scan. The scan that completes the pair returns its own images and then both corrected volumes."
     }
   },
   "reconstruction": {
@@ -103,19 +103,19 @@
       "type": "choice",
       "default": "j",
       "information": {
-        "en": "Axis of the phase encoding in the images. It is the same for both scans."
+        "en": "Image axis of the phase encoding. Set the same value in both scans. The pair is refused if its images say otherwise."
       },
       "values": [
         {
           "id": "j",
           "name": {
-            "en": "A-P or P-A (image columns)"
+            "en": "Columns (axial A-P, sagittal/coronal H-F)"
           }
         },
         {
           "id": "i",
           "name": {
-            "en": "L-R or R-L (image rows)"
+            "en": "Rows (axial/coronal L-R, sagittal A-P)"
           }
         }
       ]

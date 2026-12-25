@@ -13,6 +13,12 @@ copyright:
   - license: other-open
     name: MNI152NLin2009cAsym template permission notice
     url: https://huggingface.co/datasets/neurodeskorg/webapps/blob/4c6c9e8efd8a1f4d110501f6fe30a10029bec570/sdc/prior/LICENSE-MNI152NLin2009cAsym
+  - license: MPL-2.0
+    url: https://github.com/neurodesk/webapps/blob/sdc-v{{ context.sdc_version }}/packages/n4/NOTICE
+  - license: MIT
+    url: https://github.com/neuroneural/brainchop-core/blob/main/LICENSE
+  - license: BSD-2-Clause
+    url: https://github.com/rordenlab/niimath/blob/master/LICENSE
 
 architectures:
   - x86_64
