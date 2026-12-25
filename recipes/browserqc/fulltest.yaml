@@ -1,0 +1,107 @@
+name: browserqc
+version: "1.8.20261225"
+default_timeout: 7200
+
+test_data:
+  output_dir: test_output/browserqc
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/sub-000103_acq-standard_T1w.nii.gz" https://huggingface.co/datasets/neurodeskorg/webapps/resolve/9afd0f8eabb2e0348c413530fbff42f7bf7a5134/brainqcnet/examples/sub-000103_acq-standard_T1w.nii.gz
+    echo "5cbe235acfdccd9b6f406a6f5a6f5bd61483ead7789c8d7ec6167dc64cb3c7bc  ${output_dir}/sub-000103_acq-standard_T1w.nii.gz" | sha256sum -c -
+
+tests:
+  - name: Command line and OpenRecon assets
+    description: Verify the bundled command line, its scanner.json digest, the profile and the label.
+    command: |
+      set -e
+      browserqc self-check
+      cd /opt/code/python-ismrmrd-server && python3 -c "
+      import json
+      import os
+      from pathlib import Path
+      import openrecon_webapp
+      import browserqc
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/browserqc/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='browserqc',
+          expected_operation='quality-control',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'browserqc'
+      assert callable(browserqc.process)
+      print('browserqc OpenRecon assets verified:', descriptor['version'])
+      "
+    expected_output_contains: "browserqc OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon round trip, still T1-weighted brain
+    description: Send a real scan through the MRD server. Compare the mask, the labels, the report and the originals with a direct run of the command line.
+    command: |
+      set -e
+      rm -rf "${output_dir}/check"
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - \
+        "${output_dir}/sub-000103_acq-standard_T1w.nii.gz" "${output_dir}/check" <<'PY'
+      import argparse
+      import json
+      import sys
+      from pathlib import Path
+
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+      import openrecon_webapp
+      import openrecon_webapp_check as check
+
+      work = Path(sys.argv[2]).resolve()
+      work.mkdir(parents=True)
+      profile = json.loads((check.SERVER_DIR / 'openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/browserqc/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+      )
+      source = nib.load(sys.argv[1])
+      sent = {'magnitude': check.scanner_pixels(source)}
+      header = argparse.Namespace(
+          tr=[2300], echo_times=[3], inversion_times=[900], flip_angles=[9],
+          frames='contrast', frame_times=None, field=2.894,
+      )
+      images = check.write_mrd(work / 'input.h5', sent, source.affine, header)[0]
+      config = {'parameters': {'config': 'browserqc'}}
+      series = check.read_series(check.replay(work, work / 'input.h5', config, 'browserqc'))
+      print((work / 'server.log').read_text()[-1500:])
+      assert len(series) == 4, len(series)
+      originals, mask, labels, report = series
+      assert all(np.array_equal(a.data, b.data) for a, b in zip(originals, images, strict=True))
+
+      _, options = openrecon_webapp.resolve_runtime_options(profile, descriptor, config)
+      # The report is JSON, and the shared check compares images only.
+      maps = {**profile, 'outputs': [out for out in profile['outputs'] if out['role'] != 'qc']}
+      # The segmentation changes at a few edge voxels when the slice positions are
+      # rounded to MRD precision, so the direct run gets the rounded geometry too.
+      volume = openrecon_webapp.mrd_images_to_volume(images)
+      assert np.array_equal(volume.volume_xyz, sent['magnitude'][..., 0])
+      np.testing.assert_allclose(volume.affine, source.affine, atol=1e-3)
+      files = check.run_cli(work, maps, descriptor, {'image': sent['magnitude']}, volume.affine, options)
+      outputs = {out['role']: out for out in profile['outputs']}
+      voxels = {}
+      for role, returned in (('mask', mask), ('labels', labels)):
+          expected = np.asarray(nib.load(files[role]).dataobj, dtype=float)
+          voxels[role] = check.check_series(returned, images, expected, outputs[role])['voxels']
+      # The brain of this adult is 1.58 litres and the voxels are 1 mm.
+      assert 1.5e6 < voxels['mask'] < 1.7e6, voxels
+      pages = [np.asarray(image.data) for image in report]
+      assert all(page.shape[-2:] == (1024, 1024) and page.any() for page in pages)
+      metrics = json.loads((work / 'direct/output/qc.json').read_text())
+      assert 7 < metrics['snr_total'] < 9 and 0.45 < metrics['cjv'] < 0.65, metrics
+      uids = {str(ismrmrd.Meta.deserialize(s[0].attribute_string)['SeriesInstanceUID']) for s in series}
+      assert len(uids) == 4 and not any(uid.startswith(check.SERIES_UID) for uid in uids)
+      print('browserqc replay matches the command line:', voxels)
+      PY
+    expected_output_contains: "browserqc replay matches the command line"

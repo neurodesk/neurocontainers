@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "app": "browserqc",
+  "operation": "quality-control",
+  "config_id": "browserqc",
+  "software_name": "BrowserQC",
+  "install_dir": "/opt/browserqc",
+  "input": {
+    "role": "image",
+    "stream": "single-magnitude-volume",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "reject_multiple_groups": true
+  },
+  "options": {
+    "model": {
+      "expose": {
+        "id": "model",
+        "label": "Segmentation model",
+        "type": "choice",
+        "default": "16chan18cls",
+        "values": [
+          {
+            "id": "16chan18cls",
+            "name": "18 classes (fastest)"
+          },
+          {
+            "id": "mindmap-pve",
+            "name": "Tissue fractions"
+          },
+          {
+            "id": "mindmap",
+            "name": "MindMap labels"
+          },
+          {
+            "id": "mindsnap",
+            "name": "MindSnap labels"
+          }
+        ],
+        "information": "The metrics use its tissue classes."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "role": "mask",
+      "product": "OR_BQC_MASK",
+      "series_suffix": "_qc_brainmask",
+      "delivery": "source-label"
+    },
+    {
+      "role": "labels",
+      "product": "OR_BQC_LABELS",
+      "series_suffix": "_qc_labels",
+      "delivery": "source-label",
+      "optional": true
+    },
+    {
+      "role": "csf",
+      "product": "OR_BQC_CSF",
+      "series_suffix": "_qc_csf_fraction",
+      "delivery": "source-quantitative",
+      "valid_range": [
+        0,
+        1
+      ],
+      "optional": true
+    },
+    {
+      "role": "gm",
+      "product": "OR_BQC_GM",
+      "series_suffix": "_qc_gm_fraction",
+      "delivery": "source-quantitative",
+      "valid_range": [
+        0,
+        1
+      ],
+      "optional": true
+    },
+    {
+      "role": "wm",
+      "product": "OR_BQC_WM",
+      "series_suffix": "_qc_wm_fraction",
+      "delivery": "source-quantitative",
+      "valid_range": [
+        0,
+        1
+      ],
+      "optional": true
+    },
+    {
+      "role": "qc",
+      "product": "OR_BQC_REPORT",
+      "series_suffix": "_qc_report",
+      "delivery": "secondary-capture",
+      "include_fields": [
+        "cjv",
+        "cnr",
+        "snr_total",
+        "snr_csf",
+        "snr_gm",
+        "snr_wm",
+        "snrd_total",
+        "efc_brain",
+        "wm2max",
+        "qi_1",
+        "icvs_csf",
+        "icvs_gm",
+        "icvs_wm",
+        "vol_csf_mm3",
+        "vol_gm_mm3",
+        "vol_wm_mm3",
+        "spacing_x",
+        "spacing_y",
+        "spacing_z",
+        "provenance.software",
+        "provenance.segmentation",
+        "provenance.air_template"
+      ]
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 3600,
+    "workspace_root": "/tmp/share/browserqc",
+    "threads": 4,
+    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; METRICS HAVE NO NORMATIVE RANGES"
+  },
+  "label": {
+    "name": "browserqc",
+    "information": "Research-only image quality metrics, a brain mask and a tissue segmentation of a T1-weighted brain scan.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/25",
+    "safety_advices": "Research use only. Check the maps against the original images before use.",
+    "special_operating_instructions": "Send one 3D T1-weighted brain series.",
+    "additional_relevant_information": "Runs the Neurodesk webapps browserqc command line on the CPU. Returns the original images first, then the maps with a DICOM rescale to physical units.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}

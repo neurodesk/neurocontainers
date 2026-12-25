@@ -1,0 +1,172 @@
+name: browserqc
+version: "1.8.20261225"
+
+copyright:
+  - license: BSD-2-Clause
+    url: https://github.com/neurodesk/webapps/blob/browserqc-v{{ context.browserqc_version }}/packages/browserqc/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  browserqc_version: "1.8.20261225"
+  browserqc_descriptor_sha256: "ca01c4634fd2bf0360e252dc6761d0403571c21ac8c809bc45d8042145e017db"
+
+auto_update:
+  container_version: browserqc
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: browserqc
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: browserqc-{version}-linux-x64.tar.gz
+    version_regex: 'browserqc-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: browserqc_archive
+      variables:
+        browserqc_version: version
+        browserqc_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.browserqc_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.browserqc_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/browserqc
+        - tar -xzf {{ get_file("browserqc_archive") }} -C /opt/browserqc --strip-components=1
+        - ln -s /opt/browserqc/browserqc /usr/local/bin/browserqc
+        - browserqc self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/browserqc/scanner.json'), expected_sha256='{{ context.browserqc_descriptor_sha256 }}', expected_app='browserqc', expected_operation='quality-control')"
+
+    - run:
+        - install -m 0755 {{ get_file("browserqc.py") }} /opt/code/python-ismrmrd-server/browserqc.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/browserqc
+        - chmod 1777 /tmp/share /tmp/share/browserqc
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - browserqc
+
+domains:
+  - neuroimaging
+
+categories:
+  - quality control
+  - image segmentation
+
+files:
+  - name: browserqc_archive
+    url: https://github.com/neurodesk/webapps/releases/download/browserqc-v{{ context.browserqc_version }}/browserqc-{{ context.browserqc_version }}-linux-x64.tar.gz
+    sha256: 4aceb61e4c6fe78b9e8014140b164776f21de0476b631af3f8215b99c9099ce3
+  - name: browserqc.py
+    filename: browserqc.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## browserqc/{{ context.version }} ##
+
+  Computes image quality metrics, a brain mask and a tissue segmentation of a
+  T1-weighted brain scan. This is the command line of the Neurodesk web app,
+  which also runs as a Siemens OpenRecon reconstruction. For research use
+  only.
+
+  List the options and their defaults:
+  ```bash
+  browserqc --help
+  ```
+
+  The OpenRecon parameters and output series are described in
+  recipes/browserqc/OpenReconREADME.md.
+
+  Citation:
+  ```{% raw %}
+  @article{Esteban2017,
+    author  = {Esteban, Oscar and Birman, Daniel and Schaer, Marie and Koyejo, Oluwasanmi O. and Poldrack, Russell A. and Gorgolewski, Krzysztof J.},
+    title   = {MRIQC: Advancing the automatic prediction of image quality in MRI from unseen sites},
+    journal = {PLoS ONE},
+    volume  = {12},
+    number  = {9},
+    pages   = {e0184661},
+    year    = {2017},
+    doi     = {10.1371/journal.pone.0184661}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJnIiB4MT0iMCIgeTE9IjEiIHgyPSIxIiB5Mj0iMCI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMDY1ZjQ2Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjYTdmM2QwIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwZjE3MmEiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjMyIiByPSIyNiIgZmlsbD0idXJsKCNnKSIvPjx0ZXh0IHg9IjMyIiB5PSIzOSIgZm9udC1mYW1pbHk9IkFyaWFsLHNhbnMtc2VyaWYiIGZvbnQtd2VpZ2h0PSI3MDAiIGZvbnQtc2l6ZT0iMjAiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPlFDPC90ZXh0Pjwvc3ZnPg==
