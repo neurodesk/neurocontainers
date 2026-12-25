@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "brkraw 0.6.2": {
+      "version": "20261225",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "preclinical imaging",
+    "data organisation"
+  ]
+}
