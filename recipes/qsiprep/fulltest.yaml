@@ -31,6 +31,12 @@ test_data:
   bold: ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
   output_dir: test_output
 
+env_setup: |
+  # Apptainer inherits host CI Python env vars (PYTHONSAFEPATH=1, PYTHONPATH).
+  # PYTHONSAFEPATH=1 breaks MRtrix3 Python scripts (e.g. 5ttgen) which import
+  # the sibling mrtrix3.py shim from their script directory.
+  unset PYTHONSAFEPATH PYTHONPATH
+
 setup:
   script: |
     #!/usr/bin/env bash
