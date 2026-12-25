@@ -745,48 +745,50 @@ class _StudyStore:
         self.study_dir = self.root / digest[:32]
         self.loaded: list[tuple[Path, tuple[int, int]]] = []
 
-    def _check_private(self) -> None:
-        """Refuse directories that other users could replace or have planted.
+    @staticmethod
+    def _check_private(path: Path) -> None:
+        """Refuse a directory that other users could replace or have planted.
 
         Everybody can write to the parent of the store. Inside a directory that only
         this user can change, a path stays what it was when it was checked.
         """
-        for path in (self.root, self.study_dir):
-            try:
-                found = path.lstat()
-            except FileNotFoundError:
-                return
-            if stat.S_ISLNK(found.st_mode):
-                raise RuntimeError(f"Scan store must not be a symlink: {path}")
-            if found.st_uid != os.geteuid() or found.st_mode & 0o022:
-                raise RuntimeError(f"Scan store can be changed by other users: {path}")
+        found = path.lstat()
+        if stat.S_ISLNK(found.st_mode):
+            raise RuntimeError(f"Scan store must not be a symlink: {path}")
+        if found.st_uid != os.geteuid() or found.st_mode & 0o022:
+            raise RuntimeError(f"Scan store can be changed by other users: {path}")
 
-    def _prepare(self) -> None:
-        for path in (self.root, self.study_dir):
-            self._check_private()
+    def _own(self, *paths: Path) -> None:
+        """Create directories, outermost first, and make sure that they are private.
+
+        Creating before checking leaves no moment in which a missing directory passes.
+        """
+        for path in paths:
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._check_private(path)
             os.chmod(path, 0o700)
 
     def purge(self) -> None:
         """Delete scans older than the limit, whichever study they belong to."""
-        self._check_private()
-        if not self.root.is_dir():
-            return
+        self._own(self.root)
         oldest = time.time() - self.max_age
-        studies = [path for path in self.root.iterdir() if not path.is_symlink()]
-        for path in (scan for study in studies for scan in study.glob("*.scan*")):
+        for study in self.root.iterdir():
             try:
-                if path.lstat().st_mtime < oldest:
+                self._check_private(study)
+                scans = list(study.glob("*.scan*"))
+                old = [path for path in scans if path.lstat().st_mtime < oldest]
+                for path in old:
                     path.unlink()
-                    path.parent.rmdir()
-            except OSError:
-                continue  # Gone already, or the study still has other scans.
+                if old and len(old) == len(scans):
+                    study.rmdir()
+            except (OSError, RuntimeError):
+                continue  # Gone already, still in use, or not a directory of ours.
 
     def save(
         self, scan_id: str, roles: list[str], images: list[Any], info: dict[str, Any]
     ) -> None:
         """Write one scan, replacing earlier scans that hold any of its roles."""
-        self._prepare()
+        self._own(self.root, self.study_dir)
         fd, temporary = tempfile.mkstemp(
             prefix=f"{scan_id}.scan.", dir=str(self.study_dir)
         )
@@ -815,7 +817,7 @@ class _StudyStore:
 
     def forget_loaded(self) -> None:
         """Delete the scans that were loaded, but none that replaced them since."""
-        self._check_private()
+        self._own(self.root, self.study_dir)
         for path, generation in self.loaded:
             try:
                 if self._generation(path.lstat()) == generation:
@@ -824,7 +826,7 @@ class _StudyStore:
                 continue
 
     def _entries(self) -> list[tuple[Path, dict[str, Any]]]:
-        self._check_private()
+        self._own(self.root, self.study_dir)
         entries = []
         oldest = time.time() - self.max_age
         for path in sorted(self.study_dir.glob("*.scan")):

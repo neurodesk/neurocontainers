@@ -940,6 +940,15 @@ def test_a_store_that_others_can_change_is_refused(run, tmp_path):
         path.chmod(0o700)
 
 
+def test_a_store_planted_before_the_first_scan_is_refused(run, tmp_path):
+    profile, descriptor = _opposite_pair()
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store").chmod(0o777)
+    last = run(profile, descriptor, _epi([100], **AP), scaninput="first")
+    assert "can be changed by other users" in _errors(last)
+    assert not list((tmp_path / "store").iterdir())
+
+
 def test_every_averaged_volume_counts_for_the_pair(run):
     profile, descriptor = _opposite_pair()
     profile["input"]["scans"][0]["roles"]["first"]["combine"] = "mean"
