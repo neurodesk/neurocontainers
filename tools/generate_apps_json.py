@@ -234,7 +234,12 @@ CITATION_STOP = re.compile(
     re.IGNORECASE,
 )
 FENCE = re.compile(r"^(\\*`){3}")
-README_TITLE = re.compile(r"^##\s+(.+##|[\w.+-]+/\S+)\s*$")
+README_TITLE = re.compile(r"^##\s+(\S.*##|[\w.+-]+/v?\d\S*)$")
+# A paragraph break, or the end of a sentence with any closing quotes or markup.
+SENTENCE_BREAK = re.compile(
+    r"\n\s*\n|(?<!\be\.g\.)(?<!\bi\.e\.)(?<=[.!?])[*_`\"')\]\u2019\u201d]*\s+",
+    re.IGNORECASE,
+)
 DESCRIPTION_STOP = re.compile(
     r"^(#{2,6}\s|```|Example|---+$|More documentation|To setup|To run|License|"
     r"Licensing|Usage)",
@@ -292,12 +297,11 @@ def drop_lead_in(description: str) -> str:
 
     It introduces a list or code block that the description leaves out.
     """
-    if not description.rstrip().endswith(":"):
+    text = description.strip()
+    if not text.endswith(":"):
         return description
-    *body, last = re.split(r"\n\s*\n", description.strip())
-    sentences = re.split(r"(?<=[.!?])\s+", last)[:-1]
-    kept = "\n\n".join([*body, " ".join(sentences)]).strip()
-    return kept or description
+    breaks = list(SENTENCE_BREAK.finditer(text))
+    return text[: breaks[-1].end()].rstrip() if breaks else description
 
 
 def parse_readme_description(readme_text: str) -> str | None:
