@@ -1,66 +1,91 @@
 name: brainnetviewer
-version: "1.7.20191031"
+version: "2.0.0"
 
 copyright:
-  - license: GPL-3.0-only
-    url: https://www.nitrc.org/projects/bnv/
+  - license: GPL-3.0-or-later
+    url: https://github.com/mingruixia/BrainNet-Viewer/blob/v2.0.0/LICENSE
 
 architectures:
   - x86_64
 
+variables:
+  upstream_version: "2.0.0"
+
 auto_update:
-  container_version: {"variable": "upstream_version"}
+  container_version: standalone
   method: sources
   sources:
-  - id: standalone
-    method: artifact_listing
-    url: https://www.nitrc.org/frs/?group_id=504
-    version_regex: BrainNetViewer(?P<version>\d{8})_sd_Linux_x64_compiled(?P<runtime>\d{4}[ab])\.zip$
-    download_base: https://www.nitrc.org/frs/
-    target:
-      file: brainnetviewer_zip
-      variables:
-        artifact_date: version
-        matlab_version: runtime
+    - id: standalone
+      method: github_release_asset
+      repo: mingruixia/BrainNet-Viewer
+      asset: brainnet_viewer-{version}-py3-none-any.whl
+      target:
+        file: brainnetviewer_whl
+        variables:
+          upstream_version: version
+
 build:
   kind: neurodocker
-  base-image: ubuntu:22.04
+  base-image: ubuntu:24.04
   pkg-manager: apt
 
   directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        PYTHONNOUSERSITE: "1"
+
     - install:
-      - openjdk-17-jdk
-      - bash
-      - ca-certificates
-      - file
-      - unzip
-      - libxext6
-      - libxt6
-      - libxmu6
-      - libxrender1
-      - libxcomposite1
-      - libxrandr2
-      - libxss1
-      - libasound2
-    - template:
-        name: matlabmcr
-        version: "{{ context.matlab_version }}"
-        install_path: "/opt/matlab"
+        - ca-certificates
+        - fonts-dejavu-core
+        - libdbus-1-3
+        - libegl1
+        - libfontconfig1
+        - libgl1
+        - libgl1-mesa-dri
+        - libglib2.0-0
+        - libopengl0
+        - libxcb-cursor0
+        - libxcb-icccm4
+        - libxcb-image0
+        - libxcb-keysyms1
+        - libxcb-randr0
+        - libxcb-render-util0
+        - libxcb-shape0
+        - libxcb-xinerama0
+        - libxcb-xkb1
+        - libxi6
+        - libxkbcommon-x11-0
+        - libxrender1
+        - libxt6
+        - python3
+        - python3-pip
+        - python3-venv
+
     - run:
-      - ln -s /opt/matlab/{{ context.matlab_runtime_subdir }} /opt/matlab-runtime
-    - run:
-      - unzip -q {{ get_file("brainnetviewer_zip") }} -d /
-    - run:
-      - printf '#!/bin/bash\nls -la' > /usr/bin/ll
-      - chmod +x /usr/bin/ll
-      - mkdir -p /neurodesktop-storage /neurodesktop-home /neurodesktop-share /neurodesktop-trash
+        - python3 -m venv /opt/brainnetviewer
+        - cp {{ get_file("brainnetviewer_whl") }} /tmp/brainnet_viewer-{{ context.upstream_version }}-py3-none-any.whl
+        - /opt/brainnetviewer/bin/pip install --no-cache-dir --upgrade pip
+        - /opt/brainnetviewer/bin/pip install --no-cache-dir "brainnet-viewer[desktop] @ file:///tmp/brainnet_viewer-{{ context.upstream_version }}-py3-none-any.whl"
+        - /opt/brainnetviewer/bin/pip check
+        - rm -f /tmp/brainnet_viewer-{{ context.upstream_version }}-py3-none-any.whl
+
     - copy: brainnetviewer /usr/bin/brainnetviewer
     - run:
-      - chmod +x /usr/bin/brainnetviewer
-    - entrypoint: /usr/bin/brainnetviewer
+        - chmod +x /usr/bin/brainnetviewer
+
+    - environment:
+        PATH: /opt/brainnetviewer/bin:$PATH
+        QT_QPA_PLATFORM: xcb
+
 deploy:
   bins:
     - brainnetviewer
+    - brainnet-viewer
+    - brainnet-render
+
+gui_apps:
+  - name: "BrainNetViewer"
+    exec: "brainnetviewer"
 
 domains:
   - neuroimaging
@@ -68,17 +93,23 @@ categories:
   - functional imaging
   - visualization
 
-icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=
+icon: data:image/png;base64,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
 
 readme: |-
   ----------------------------------
   ## brainnetviewer/{{ context.version }} ##
 
-  BrainNet Viewer is a brain network visualization tool for visualizing structural and functional connectivity patterns.
+  BrainNet Viewer is a brain network visualization tool for visualizing brain
+  surfaces, networks, volumetric maps, and atlas ROIs.
 
-  Homepage: https://www.nitrc.org/projects/bnv/
-  Example: `brainnetviewer`
-  License: GNU General Public License Version 3 (GPL-3.0)
+  This container ships the official BrainNet Viewer {{ context.upstream_version }}
+  Python Desktop edition (independent of MATLAB), including both the interactive
+  Qt desktop viewer (`brainnetviewer` / `brainnet-viewer`) and the headless
+  scene renderer (`brainnet-render`).
+
+  Homepage: https://github.com/mingruixia/BrainNet-Viewer
+  Example: `brainnetviewer` or `brainnet-render --scene scene.json --output out.png`
+  License: GNU General Public License Version 3 or later (GPL-3.0-or-later)
 
   Citation: Xia M, Wang J, He Y (2013). BrainNet Viewer: A Network Visualization Tool
   for Human Brain Connectomics. PLoS ONE 8(7): e68910.
@@ -87,13 +118,6 @@ readme: |-
   ----------------------------------
 
 files:
-  - name: brainnetviewer_zip
-    url: https://www.nitrc.org/frs/download.php/11585/BrainNetViewer20191031_sd_Linux_x64_compiled2018a.zip
-    sha256: 3cd6a0c92a8ec69a014c7aadf36cea7f7131ddc591742e57243318300f8644aa
-variables:
-  upstream_version: 1.7.20191031
-  matlab_version: 2018a
-  matlab_runtime_subdir: '{{ {''2018a'': ''v94'', ''2019b'': ''v97'', ''2020a'': ''v98'', ''2020b'': ''v99'', ''2021a'': ''v910'',
-    ''2021b'': ''v911'', ''2022a'': ''v912'', ''2022b'': ''v913'', ''2023a'': ''v914''}.get(context.matlab_version, ''R'' +
-    context.matlab_version) }}'
-  artifact_date: '20191031'
+  - name: brainnetviewer_whl
+    url: https://github.com/mingruixia/BrainNet-Viewer/releases/download/v2.0.0/brainnet_viewer-2.0.0-py3-none-any.whl
+    sha256: 03ed9a62dadf54be2c9bbe9be4104bc5c2bb5f0a0ef88d8fd1007d8b5e156c41
