@@ -7,14 +7,13 @@ copyright:
   - license: Apache-2.0
     url: https://github.com/BrainLesion/GlioMODA/blob/main/LICENSE
   - license: Apache-2.0
-    url: https://github.com/pyushkevich/greedy/blob/master/LICENSE.txt
+    url: https://github.com/pyushkevich/greedy/blob/master/LICENSE
   - license: CC-BY-4.0
     url: https://zenodo.org/records/15625233
   - license: CC-BY-SA-3.0
-    url: https://github.com/CBICA/CaPTk/blob/cce88180d3159546a057b32ca9b4172d3ee2624d/LICENSE
-  - license: other-open
-    name: FreeSurfer Software License Agreement
-    url: https://surfer.nmr.mgh.harvard.edu/fswiki/FreeSurferSoftwareLicense
+    url: https://github.com/CBICA/CaPTk/blob/cce88180d3159546a057b32ca9b4172d3ee2624d/data/sri24/LICENSE
+  - license: MIT
+    url: https://surfer.nmr.mgh.harvard.edu/docs/synthstrip/
   - license: MIT
     url: https://github.com/astewartau/QSM.rs/blob/main/LICENSE
   - license: MIT
@@ -119,6 +118,7 @@ build:
 
     - run:
         - install -m 0755 {{ get_file("gliomodawebapp.py") }} /opt/code/python-ismrmrd-server/gliomodawebapp.py
+        - install -m 0644 {{ get_file("scan_metadata.py") }} /opt/code/python-ismrmrd-server/scan_metadata.py
         - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
         - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
         - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
@@ -145,6 +145,8 @@ files:
     sha256: "eff70f1decec267a96a4363dfb99c5bb26233bc00c67f8712414f7ee32356a94"
   - name: gliomodawebapp.py
     filename: gliomodawebapp.py
+  - name: scan_metadata.py
+    filename: scan_metadata.py
   - name: openrecon_profile.json
     filename: openrecon_profile.json
   - name: OpenReconLabel.json

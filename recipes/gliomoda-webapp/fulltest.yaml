@@ -222,7 +222,7 @@ tests:
           ],
           start=1,
       ):
-          _, _, imgs = make_scan(data_dir / fname, study_uid=study4, series_index=idx, desc=desc)
+          wait_src, wait_vox, imgs = make_scan(data_dir / fname, study_uid=study4, series_index=idx, desc=desc)
           c = Connection(imgs)
           gliomodawebapp.process(
               c,
@@ -230,11 +230,13 @@ tests:
               None,
           )
           assert c.closed and not any(level == 'ERROR' for level, _ in c.logs), c.logs
-          assert len(split_series(c.images)) == 1, f'{role} should return originals only'
+          wait_groups = split_series(c.images)
+          assert len(wait_groups) == 1, f'{role} should return originals only'
+          assert np.array_equal(on_grid(wait_groups[0], wait_src.affine, wait_vox.shape), wait_vox), f'{role} waiting originals altered'
           assert any(expect_missing in msg for _, msg in c.logs), c.logs
       print('4-sequence waiting stages ok')
 
-      _, _, t2w_imgs = make_scan(data_dir / 't2w.nii.gz', study_uid=study4, series_index=4, desc='T2_SPACE')
+      t2w_src, t2w_vox, t2w_imgs = make_scan(data_dir / 't2w.nii.gz', study_uid=study4, series_index=4, desc='T2_SPACE')
       c4 = Connection(t2w_imgs)
       gliomodawebapp.process(
           c4,
@@ -249,6 +251,7 @@ tests:
       assert qc4['channels'] == ['t1c', 't2f', 't1n', 't2w']
       groups4 = split_series(c4.images)
       assert len(groups4) == 1 + len(profile['outputs'])
+      assert np.array_equal(on_grid(groups4[0], t2w_src.affine, t2w_vox.shape), t2w_vox), '4-sequence T2 originals altered'
       vols4 = {}
       for out, imgs in zip(profile['outputs'], groups4[1:]):
           meta = ismrmrd.Meta.deserialize(imgs[0].attribute_string)

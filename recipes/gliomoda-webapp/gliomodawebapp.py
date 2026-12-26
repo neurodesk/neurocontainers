@@ -2,39 +2,52 @@
 """OpenRecon image adapter entrypoint for GlioMODA (neurodesk/webapps CLI).
 
 Enforces explicit per-study scan-set selection, unselected ``scaninput``
-rejection, header contrast contradiction checks, patient identity consistency
-under one StudyInstanceUID, and detailed per-scan provenance (series
-description, series number / acquisition time, replacement notices, and
-metadata-ambiguity warnings) in the rendered QC report — without modifying
-the shared ``macros/openrecon_webapp`` runtime.
+rejection, shared header contrast validation, fail-closed study-store
+reconciliation under a per-study ``fcntl.flock`` lock, per-role expiry,
+keyed-hash (HMAC-SHA256) patient isolation with zero plaintext PII on disk or
+in logs, compact unique acquisition references, and guaranteed single delivery
+of original images on every refusal or failure — without modifying the shared
+``macros/openrecon_webapp`` runtime.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib.util
 import json
 import os
-import re
+import sys
 import tempfile
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import openrecon_webapp
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Linux OpenRecon containers always have fcntl
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import scan_metadata
+except ImportError:
+    _sm_path = Path(__file__).resolve().with_name("scan_metadata.py")
+    _sm_spec = importlib.util.spec_from_file_location("scan_metadata", _sm_path)
+    assert _sm_spec is not None and _sm_spec.loader is not None
+    scan_metadata = importlib.util.module_from_spec(_sm_spec)
+    sys.modules["scan_metadata"] = scan_metadata
+    _sm_spec.loader.exec_module(scan_metadata)
+
 PROFILE_PATH = Path(__file__).resolve().with_name("openrecon_profile.json")
+LOCK_TIMEOUT_SECONDS = 15.0
 
 _CTX = threading.local()
 
-_ALL_ROLES: tuple[str, ...] = ("t1c", "t2f", "t1n", "t2w")
-_ROLE_LABELS: dict[str, str] = {
-    "t1c": "T1c",
-    "t2f": "FLAIR",
-    "t1n": "T1",
-    "t2w": "T2",
-}
+_ROLE_LABELS = scan_metadata.ROLE_LABELS
 _SET_LABELS: dict[str, str] = {
     "t1c": "T1c only",
     "t1c-t2f": "T1c + FLAIR",
@@ -52,37 +65,6 @@ SUPPORTED_SETS: dict[str, tuple[str, ...]] = {
     "t1c-t2f-t1n-t2w": ("t1c", "t2f", "t1n", "t2w"),
 }
 
-_FLAIR_RE = re.compile(
-    r"(?:^|[^a-z0-9])(flair|dark[-_ ]?fluid|da[-_ ]?fl|tirm|fluid[-_ ]?attenuat)(?:[^a-z0-9]|$)",
-    re.IGNORECASE,
-)
-_T1_RE = re.compile(
-    r"(?:^|[^a-z0-9])(t1(?:w|c|ce|gd|n)?|mprage|mp2rage|bravo|fspgr|spgr|tfe|vibe|flash)(?:[^a-z0-9]|$)",
-    re.IGNORECASE,
-)
-_T2_RE = re.compile(
-    r"(?:^|[^a-z0-9])(t2(?:w|star|\*|[-_ ]?(?:tse|fse|space|blade|haste|fl2d))?)(?:[^a-z0-9]|$)",
-    re.IGNORECASE,
-)
-_OTHER_NON_STRUCT_RE = re.compile(
-    r"(?:^|[^a-z0-9])(swi|dwi|ep2d[-_ ]?diff|diff|adc|tof|localizer|scout|aahead[-_ ]?scout)(?:[^a-z0-9]|$)",
-    re.IGNORECASE,
-)
-_POST_CONTRAST_RE = re.compile(
-    r"(?:(?:^|[^a-z0-9])(t1c|t1ce|t1gd|t1[-_ ]?ce|t1[-_ ]?gd|post|ce|gd|gad|gado\w*"
-    r"|dotarem|magnevist|prohance|clariscan|clariview|elucirem|enhanc\w*"
-    r"|km|mkm|m[-_ ]?km|mit[-_ ]?km|nach[-_ ]?km|n[-_ ]?km)(?:[^a-z0-9]|$))"
-    r"|(?:\+[-_ ]?(?:c|km|gd|gad)(?:[^a-z0-9]|$))"
-    r"|(?:(?<!non[-_ ])(?<!no[-_ ])(?<!without[-_ ])(?<!ohne[-_ ])(?:contrast|kontrast))",
-    re.IGNORECASE,
-)
-_PRE_CONTRAST_RE = re.compile(
-    r"(?:^|[^a-z0-9])(pre[-_ ]?(?:contrast|km|gd|gad|gado|ce)|non[-_ ]?contrast"
-    r"|no[-_ ]?contrast|without[-_ ]?contrast|ohne[-_ ]?(?:km|kontrast)"
-    r"|t1n|t1[-_ ]?pre|t1[-_ ]?nativ(?:e)?|nativ(?:e)?[-_ ]?t1|nativ(?:e)?|pre)(?:[^a-z0-9]|$)",
-    re.IGNORECASE,
-)
-
 
 @dataclass
 class _HeldScan(openrecon_webapp.multi_input.MultiInput):
@@ -95,329 +77,140 @@ class _HeldScan(openrecon_webapp.multi_input.MultiInput):
         return self.custom_message or super().waiting_message
 
 
-class _TrackingConnection:
-    """Proxy connection that tracks whether originals have already been sent."""
-
-    def __init__(self, inner: Any):
-        self._inner = inner
-        self.images_sent = 0
-
-    def __iter__(self):
-        return iter(self._inner)
-
-    def send_image(self, batch: Any) -> Any:
-        self.images_sent += len(batch)
-        return self._inner.send_image(batch)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
-
-
-def _meta_dict(image: Any, mrd_mod: Any) -> dict[str, Any]:
-    raw = getattr(image, "attribute_string", "")
-    if not raw:
-        return {}
-    try:
-        meta = mrd_mod.Meta.deserialize(raw)
-        return {k: meta[k] for k in meta.keys()}
-    except Exception:
-        return {}
-
-
-def _text(value: Any) -> str:
-    if isinstance(value, (list, tuple)):
-        value = value[0] if value else ""
-    return str(value or "").strip()
-
-
-def _first_float(*values: Any) -> float | None:
-    for raw in values:
-        if isinstance(raw, (list, tuple)):
-            raw = raw[0] if raw else None
-        if raw is None or raw == "":
-            continue
-        try:
-            num = float(raw)
-        except (TypeError, ValueError):
-            continue
-        if num == num and abs(num) != float("inf"):
-            return num
-    return None
-
-
-def _xml_attr(node: Any, *names: str) -> Any:
-    for name in names:
-        node = getattr(node, name, None)
-        if isinstance(node, (list, tuple)):
-            node = node[0] if node else None
-        if node is None:
-            return None
-    return node
-
-
-def _format_acq_time(raw: str) -> str:
-    text = raw.strip()
-    if len(text) >= 6 and text[:6].isdigit():
-        return f"{text[0:2]}:{text[2:4]}:{text[4:6]}"
-    return text
-
-
-def _extract_patient_identity(
-    images: list[Any], metadata: Any, mrd_mod: Any
-) -> dict[str, str]:
-    meta = _meta_dict(images[0], mrd_mod) if images else {}
-    fields = {
-        "patient_id": (
-            _text(_xml_attr(metadata, "subjectInformation", "patientID"))
-            or _text(meta.get("PatientID"))
-        ),
-        "patient_name": (
-            _text(_xml_attr(metadata, "subjectInformation", "patientName"))
-            or _text(meta.get("PatientName"))
-        ),
-        "patient_birthdate": (
-            _text(_xml_attr(metadata, "subjectInformation", "patientBirthdate"))
-            or _text(meta.get("PatientBirthDate"))
-        ),
-    }
-    return {k: v for k, v in fields.items() if v}
-
-
-def _norm_ident(value: str) -> str:
-    return re.sub(r"\s+", " ", value.strip()).lower()
-
-
-def _check_patient_identity(
-    stored: dict[str, str], incoming: dict[str, str], study_uid: str
-) -> None:
-    for key in ("patient_id", "patient_name", "patient_birthdate"):
-        a = stored.get(key)
-        b = incoming.get(key)
-        if a and b and _norm_ident(a) != _norm_ident(b):
-            raise ValueError(
-                f"Patient identity mismatch ({key}) under StudyInstanceUID "
-                f"{study_uid}: stored {a!r} vs incoming {b!r}; refusing to mix "
-                "scans from different patients."
-            )
-
-
-def _scan_provenance(
-    role: str, images: list[Any], metadata: Any, mrd_mod: Any
-) -> dict[str, str]:
-    meta = _meta_dict(images[0], mrd_mod) if images else {}
-    head = images[0].getHead() if images else None
-    desc = (
-        _text(meta.get("SeriesDescription"))
-        or _text(meta.get("SequenceDescription"))
-        or _text(meta.get("ProtocolName"))
-        or _text(_xml_attr(metadata, "measurementInformation", "protocolName"))
-        or role
-    )
-    series_num = _text(meta.get("SeriesNumber"))
-    if not series_num and head is not None and getattr(head, "image_series_index", None) is not None:
-        series_num = str(int(head.image_series_index))
-    acq_time = _format_acq_time(_text(meta.get("AcquisitionTime")))
-    series_uid = _text(meta.get("SeriesInstanceUID"))
-    details = []
-    if series_num:
-        details.append(f"#{series_num}")
-    if acq_time:
-        details.append(acq_time)
-    label = f"{desc} ({', '.join(details)})" if details else desc
-    return {
-        "role": role,
-        "series_description": desc,
-        "series_number": series_num,
-        "acquisition_time": acq_time,
-        "series_uid": series_uid,
-        "label": label,
-    }
-
-
 def validate_role_metadata(
     role: str, images: list[Any], metadata: Any, *, mrd_mod: Any = None
 ) -> list[str]:
     """Refuse clear role-vs-header contradictions; return warnings when ambiguous."""
     mrd = mrd_mod or openrecon_webapp.ismrmrd
-    prov = _scan_provenance(role, images, metadata, mrd)
-    label = prov["label"]
-    meta = _meta_dict(images[0], mrd) if images and mrd is not None else {}
-
-    names = [
-        _text(meta.get("SeriesDescription")),
-        _text(meta.get("SequenceDescription")),
-        _text(meta.get("ProtocolName")),
-        _text(_xml_attr(metadata, "measurementInformation", "protocolName")),
-    ]
-    combined = " ".join(n for n in names if n)
-    contrast_agent = _text(meta.get("ContrastBolusAgent"))
-
-    te = _first_float(
-        _xml_attr(metadata, "sequenceParameters", "TE"), meta.get("EchoTime")
+    _, warnings = scan_metadata.validate_role_metadata(
+        role, images, metadata, mrd_mod=mrd
     )
-    tr = _first_float(
-        _xml_attr(metadata, "sequenceParameters", "TR"), meta.get("RepetitionTime")
-    )
-    ti = _first_float(
-        _xml_attr(metadata, "sequenceParameters", "TI"), meta.get("InversionTime")
-    )
-
-    has_t1 = bool(_T1_RE.search(combined))
-    has_t2 = bool(_T2_RE.search(combined))
-    has_flair = bool(_FLAIR_RE.search(combined))
-    has_other = bool(_OTHER_NON_STRUCT_RE.search(combined))
-    has_pre = bool(_PRE_CONTRAST_RE.search(combined))
-    combined_without_pre = _PRE_CONTRAST_RE.sub(" ", combined)
-    has_post = bool(contrast_agent) or bool(_POST_CONTRAST_RE.search(combined_without_pre))
-    flair_timing = ti is not None and tr is not None and ti >= 1500.0 and tr >= 4000.0
-
-    if has_other and not (has_t1 or has_t2 or has_flair):
-        raise ValueError(
-            f"Scan selected as {_ROLE_LABELS[role]} ({role}), but header metadata "
-            f"indicates a non-structural/unsupported sequence ({label})."
-        )
-
-    warnings: list[str] = []
-    if role == "t1c":
-        if has_flair and not has_t1:
-            raise ValueError(
-                f"Scan selected as T1c (t1c), but header metadata indicates FLAIR ({label})."
-            )
-        if flair_timing:
-            raise ValueError(
-                f"Scan selected as T1c (t1c), but timing (TI={ti:g} ms, TR={tr:g} ms) "
-                f"indicates FLAIR ({label})."
-            )
-        if has_t2 and not has_t1:
-            raise ValueError(
-                f"Scan selected as T1c (t1c), but header metadata indicates T2w ({label})."
-            )
-        if te is not None and te >= 50.0:
-            raise ValueError(
-                f"Scan selected as T1c (t1c), but TE={te:g} ms indicates T2-weighted/long-TE "
-                f"contrast ({label})."
-            )
-        if has_pre and not has_post:
-            raise ValueError(
-                f"Scan selected as T1c (t1c), but header metadata indicates a "
-                f"pre-contrast/native scan ({label})."
-            )
-        if not has_post:
-            warnings.append(
-                f"Metadata could not confirm post-contrast T1w for role t1c ({label}); "
-                "verify this scan is contrast-enhanced T1w."
-            )
-    elif role == "t1n":
-        if has_flair and not has_t1:
-            raise ValueError(
-                f"Scan selected as pre-contrast T1 (t1n), but header metadata indicates FLAIR ({label})."
-            )
-        if flair_timing:
-            raise ValueError(
-                f"Scan selected as pre-contrast T1 (t1n), but timing (TI={ti:g} ms, TR={tr:g} ms) "
-                f"indicates FLAIR ({label})."
-            )
-        if has_t2 and not has_t1:
-            raise ValueError(
-                f"Scan selected as pre-contrast T1 (t1n), but header metadata indicates T2w ({label})."
-            )
-        if te is not None and te >= 50.0:
-            raise ValueError(
-                f"Scan selected as pre-contrast T1 (t1n), but TE={te:g} ms indicates "
-                f"T2-weighted/long-TE contrast ({label})."
-            )
-        if has_post and not has_pre:
-            raise ValueError(
-                f"Scan selected as pre-contrast T1 (t1n), but header metadata indicates "
-                f"post-contrast T1c ({label})."
-            )
-        if not has_t1 and not (te is not None and 0.0 < te < 30.0):
-            warnings.append(
-                f"Metadata could not confirm pre-contrast T1w for role t1n ({label}); "
-                "verify this scan is native T1w."
-            )
-    elif role == "t2f":
-        if has_t1 and not has_flair:
-            raise ValueError(
-                f"Scan selected as FLAIR (t2f), but header metadata indicates T1w ({label})."
-            )
-        if te is not None and 0.0 < te < 30.0 and not has_flair:
-            raise ValueError(
-                f"Scan selected as FLAIR (t2f), but TE={te:g} ms is too short for FLAIR ({label})."
-            )
-        if has_t2 and not has_flair and not flair_timing:
-            raise ValueError(
-                f"Scan selected as FLAIR (t2f), but header metadata indicates non-FLAIR T2w ({label})."
-            )
-        if not has_flair and not flair_timing:
-            warnings.append(
-                f"Metadata could not confirm T2-FLAIR for role t2f ({label}); "
-                "verify this scan is FLAIR."
-            )
-    elif role == "t2w":
-        if has_flair or flair_timing:
-            raise ValueError(
-                f"Scan selected as T2w (t2w), but header metadata/timing indicates FLAIR ({label})."
-            )
-        if has_t1 and not has_t2:
-            raise ValueError(
-                f"Scan selected as T2w (t2w), but header metadata indicates T1w ({label})."
-            )
-        if te is not None and 0.0 < te < 30.0 and not has_t2:
-            raise ValueError(
-                f"Scan selected as T2w (t2w), but TE={te:g} ms is too short for T2w ({label})."
-            )
-        if not has_t2 and not (te is not None and te >= 50.0):
-            warnings.append(
-                f"Metadata could not confirm T2w for role t2w ({label}); "
-                "verify this scan is T2-weighted."
-            )
     return warnings
 
 
 class _StudySidecar:
-    """Private per-study JSON sidecar tracking scan-set choice, patient ID, and scan provenance."""
+    """Private per-study JSON sidecar with per-role TTL, keyed PII hashes, and flock."""
+
+    SCHEMA_VERSION = 2
 
     def __init__(self, input_cfg: dict[str, Any], app: str, study_uid: str):
         cfg = input_cfg["store"]
         self.root = Path(cfg.get("root", openrecon_webapp.multi_input.DEFAULT_STORE_ROOT))
         self.max_age = float(cfg["hours"]) * 3600.0
-        digest = hashlib.sha256(f"{app}\n{study_uid}".encode()).hexdigest()
-        self.path = self.root / f"{digest[:32]}.gliomoda_state.json"
+        self.digest = hashlib.sha256(f"{app}\n{study_uid}".encode()).hexdigest()
+        self.path = self.root / f"{self.digest[:32]}.gliomoda_state.json"
+        self.lock_path = self.root / f"{self.digest[:32]}.gliomoda.lock"
 
-    def purge(self) -> None:
-        if self.root.is_symlink() or not self.root.is_dir():
-            return
-        oldest = time.time() - self.max_age
-        for item in self.root.glob("*.gliomoda_state.json"):
-            try:
-                if item.lstat().st_mtime < oldest:
-                    item.unlink()
-            except OSError:
-                continue
-
-    def load(self) -> dict[str, Any] | None:
-        self.purge()
-        if self.path.is_symlink() or not self.path.is_file():
-            return None
-        if self.path.lstat().st_mtime < time.time() - self.max_age:
-            self.path.unlink(missing_ok=True)
-            return None
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else None
-        except (OSError, json.JSONDecodeError):
-            return None
-
-    def save(self, data: dict[str, Any]) -> None:
+    def _prepare_root(self) -> None:
         if self.root.is_symlink():
             raise RuntimeError(f"Scan store must not be a symlink: {self.root}")
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(self.root, 0o700)
+
+    @contextlib.contextmanager
+    def locked(self, timeout: float | None = None) -> Iterator[None]:
+        self._prepare_root()
+        if self.lock_path.is_symlink():
+            raise RuntimeError(f"Study lock must not be a symlink: {self.lock_path}")
+        wait_limit = LOCK_TIMEOUT_SECONDS if timeout is None else float(timeout)
+        fd = os.open(str(self.lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+        os.chmod(self.lock_path, 0o600)
+        acquired = False
+        try:
+            if fcntl is not None:
+                deadline = time.monotonic() + max(0.0, wait_limit)
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        acquired = True
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(
+                                f"Could not acquire study lock within {wait_limit:g}s; "
+                                "another scan for this study is still being processed. "
+                                "Please retry this scan."
+                            ) from None
+                        time.sleep(0.02)
+            yield
+        finally:
+            if acquired and fcntl is not None:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            os.close(fd)
+
+    def purge(self, now: float | None = None) -> None:
+        if self.root.is_symlink() or not self.root.is_dir():
+            return
+        ts = time.time() if now is None else now
+        oldest = ts - self.max_age
+        for item in self.root.glob("*.gliomoda_state.json"):
+            try:
+                if item.is_symlink() or item.lstat().st_mtime < oldest:
+                    item.unlink(missing_ok=True)
+            except OSError:
+                continue
+
+    def load(self, now: float | None = None) -> tuple[dict[str, Any] | None, bool]:
+        """Return ``(state, was_corrupt)`` after enforcing per-role expiry."""
+        ts = time.time() if now is None else now
+        self.purge(now=ts)
+        if self.path.is_symlink():
+            self.path.unlink(missing_ok=True)
+            return None, True
+        if not self.path.is_file():
+            return None, False
+        if self.path.lstat().st_mtime < ts - self.max_age:
+            self.path.unlink(missing_ok=True)
+            return None, False
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            self.path.unlink(missing_ok=True)
+            return None, True
+        if (
+            not isinstance(data, dict)
+            or data.get("schema_version") != self.SCHEMA_VERSION
+            or not isinstance(data.get("roles"), dict)
+            or not isinstance(data.get("patient_hashes"), dict)
+        ):
+            self.path.unlink(missing_ok=True)
+            return None, True
+        # Expire individual role entries independently by their own saved_at timestamp.
+        oldest = ts - self.max_age
+        fresh_roles: dict[str, Any] = {}
+        for role, entry in data["roles"].items():
+            if not isinstance(entry, dict):
+                continue
+            try:
+                saved_at = float(entry.get("saved_at", 0.0))
+            except (TypeError, ValueError):
+                continue
+            if saved_at >= oldest and entry.get("acquisition_id"):
+                fresh_roles[role] = entry
+        if not fresh_roles:
+            self.path.unlink(missing_ok=True)
+            return None, False
+        data["roles"] = fresh_roles
+        # Rebuild active patient_hashes strictly from remaining unexpired roles.
+        active_hashes: dict[str, str] = {}
+        for entry in fresh_roles.values():
+            for field, digest in (entry.get("patient_hashes") or {}).items():
+                active_hashes[field] = str(digest)
+        data["patient_hashes"] = active_hashes
+        return data, False
+
+    def save(self, data: dict[str, Any]) -> None:
+        self._prepare_root()
+        if self.path.is_symlink():
+            raise RuntimeError(f"Study record must not be a symlink: {self.path}")
+        payload = {**data, "schema_version": self.SCHEMA_VERSION}
         fd, tmp = tempfile.mkstemp(prefix=".gliomoda_state.", dir=str(self.root))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(f"{json.dumps(data, indent=2)}\n")
+                handle.write(f"{json.dumps(payload, indent=2)}\n")
             os.chmod(tmp, 0o600)
             os.replace(tmp, self.path)
         except BaseException:
@@ -425,44 +218,101 @@ class _StudySidecar:
             raise
 
 
-def _ensure_originals_sent(
-    images: list[Any], profile: dict[str, Any], engine: Any, mrd_mod: Any
-) -> None:
-    """Guarantee original images are returned even when sendoriginal=false on refusal."""
-    conn = getattr(_CTX, "conn", None)
-    if conn is None or conn.images_sent > 0 or not images:
-        return
-    next_idx = max(int(getattr(im.getHead(), "image_series_index", 0)) for im in images) + 1
-    software_tag = profile["software_name"]
-    for view in openrecon_webapp.multi_input.original_views(images, engine, mrd_mod):
-        engine._send_images(
-            conn,
-            engine.build_original_series(
-                view, next_idx, software_tag=software_tag, mrd_mod=mrd_mod
-            ),
-            "original",
-        )
-        next_idx += 1
+def _reconcile_store_and_record(
+    store: Any,
+    state: dict[str, Any] | None,
+    key: bytes,
+    mrd_mod: Any,
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Fail-closed reconciliation between ``_StudyStore`` scan files and sidecar entries.
 
+    Any stored scan file without a matching, unexpired sidecar entry (by role,
+    acquisition_id, and keyed patient hash) is immediately unlinked and listed
+    in ``invalidated_roles`` so it can never be combined with another patient
+    or an inconsistent acquisition.
+    """
+    invalidated: list[str] = []
+    if not store.study_dir.is_dir() or store.study_dir.is_symlink():
+        # No scan files on disk -> any sidecar roles are orphaned; discard them.
+        if state and state.get("roles"):
+            invalidated.extend(sorted(state["roles"]))
+        return None, invalidated
 
-def _extract_report_error(argv: list[str]) -> str:
-    try:
-        idx = argv.index("--report")
-        report_path = Path(argv[idx + 1])
-    except (ValueError, IndexError):
-        return ""
-    if not report_path.is_file() or report_path.is_symlink():
-        return ""
-    try:
-        data = json.loads(report_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return ""
-    if not isinstance(data, dict):
-        return ""
-    err = data.get("error")
-    if isinstance(err, dict):
-        return str(err.get("message") or err.get("detail") or "").strip()
-    return str(err or "").strip()
+    verified_roles: dict[str, Any] = {}
+    state_roles = dict((state.get("roles") if state else {}) or {})
+
+    for path in sorted(store.study_dir.glob("*.scan")):
+        if path.is_symlink():
+            path.unlink(missing_ok=True)
+            continue
+        try:
+            with path.open("rb") as stream:
+                head = json.loads(stream.readline())
+                file_roles = list(head.get("roles") or [])
+                images = [
+                    mrd_mod.Image.deserialize_from(stream.read)
+                    for _ in range(int(head["images"]))
+                ]
+        except Exception:
+            path.unlink(missing_ok=True)
+            stem = path.stem
+            if stem in _ROLE_LABELS and stem not in invalidated:
+                invalidated.append(stem)
+            continue
+
+        if len(file_roles) != 1 or file_roles[0] not in _ROLE_LABELS:
+            path.unlink(missing_ok=True)
+            continue
+
+        role = file_roles[0]
+        entry = state_roles.get(role)
+        if entry is None:
+            path.unlink(missing_ok=True)
+            invalidated.append(role)
+            continue
+
+        try:
+            stored_acq_id, _ = scan_metadata.acquisition_identity(images, mrd_mod)
+            stored_hashes = scan_metadata.extract_patient_hashes(
+                images, None, key, mrd_mod
+            )
+            record_hashes = entry.get("patient_hashes") or {}
+            # Both acquisition_id AND keyed patient hashes must match the record.
+            if stored_acq_id != entry.get("acquisition_id"):
+                raise ValueError("acquisition_id mismatch")
+            scan_metadata.check_patient_hashes(record_hashes, stored_hashes)
+            # If the stored image carries patient identifiers that were missing from
+            # the record (or vice versa), do not silently assume they match.
+            if set(stored_hashes) != set(record_hashes):
+                # Allow XML-only fields recorded in record_hashes that images lack,
+                # but never allow an image-level identifier absent from record_hashes.
+                if not set(stored_hashes).issubset(set(record_hashes)):
+                    raise ValueError("unrecorded patient identifier on stored scan")
+        except Exception:
+            path.unlink(missing_ok=True)
+            invalidated.append(role)
+            continue
+
+        verified_roles[role] = entry
+
+    # Any sidecar role whose .scan file expired or disappeared from _StudyStore is dropped.
+    for role in sorted(state_roles):
+        if role not in verified_roles and role not in invalidated:
+            invalidated.append(role)
+
+    if not verified_roles:
+        return None, invalidated
+
+    active_hashes: dict[str, str] = {}
+    for entry in verified_roles.values():
+        for field, digest in (entry.get("patient_hashes") or {}).items():
+            active_hashes[field] = str(digest)
+    reconciled = {
+        "sequences": state["sequences"] if state else "",
+        "patient_hashes": active_hashes,
+        "roles": verified_roles,
+    }
+    return reconciled, invalidated
 
 
 def _install_gliomoda_hooks() -> None:
@@ -474,7 +324,7 @@ def _install_gliomoda_hooks() -> None:
                 try:
                     return run_cli(executable, argv, **kwargs)
                 except openrecon_webapp.WebappCliError as exc:
-                    report_err = _extract_report_error(list(argv))
+                    report_err = scan_metadata.extract_report_error(list(argv))
                     if report_err and report_err not in str(exc):
                         raise openrecon_webapp.WebappCliError(
                             f"{exc} — {report_err}", returncode=exc.returncode
@@ -500,7 +350,6 @@ def _install_gliomoda_hooks() -> None:
             ).strip()
 
             if scan_id == "unselected" or scan_id not in _ROLE_LABELS:
-                _ensure_originals_sent(images, profile, engine, mrd_mod)
                 raise ValueError(
                     "No scan type was selected in 'This scan contains' (scaninput). "
                     "Choose T1c (t1c), T2-FLAIR (t2f), T1 without contrast (t1n), or "
@@ -509,7 +358,6 @@ def _install_gliomoda_hooks() -> None:
 
             chosen_seq = str(options.get("sequences", "t1c")).strip()
             if chosen_seq not in SUPPORTED_SETS:
-                _ensure_originals_sent(images, profile, engine, mrd_mod)
                 raise ValueError(
                     f"Unsupported 'Scans to use' value {chosen_seq!r}; "
                     f"supported sets are {', '.join(SUPPORTED_SETS)}."
@@ -517,143 +365,186 @@ def _install_gliomoda_hooks() -> None:
             needed = list(SUPPORTED_SETS[chosen_seq])
 
             # 1. Contrast contradiction check (refuses clear mismatches; warns on ambiguity).
-            try:
-                role_warnings = validate_role_metadata(
-                    scan_id, images, metadata, mrd_mod=mrd_mod
-                )
-            except ValueError:
-                _ensure_originals_sent(images, profile, engine, mrd_mod)
-                raise
+            role_warnings = validate_role_metadata(
+                scan_id, images, metadata, mrd_mod=mrd_mod
+            )
 
-            # 2. Study sidecar checks: patient identity & conflicting scan-set choice.
+            # 2. Study UID is mandatory for multi-scan isolation; verify before locking.
             study_uid = openrecon_webapp.multi_input._uid(
                 images, metadata, "StudyInstanceUID", "studyInformation", engine, mrd_mod
             )
-            incoming_patient = _extract_patient_identity(images, metadata, mrd_mod)
-            incoming_prov = _scan_provenance(scan_id, images, metadata, mrd_mod)
-            incoming_prov["warnings"] = role_warnings
-
-            sidecar = _StudySidecar(input_cfg, profile["app"], study_uid) if study_uid else None
-            state = sidecar.load() if sidecar is not None else None
-
-            if state is not None:
-                try:
-                    _check_patient_identity(
-                        state.get("patient") or {}, incoming_patient, study_uid
-                    )
-                except ValueError:
-                    _ensure_originals_sent(images, profile, engine, mrd_mod)
-                    raise
-                prev_seq = state.get("sequences")
-                if prev_seq and prev_seq != chosen_seq:
-                    _ensure_originals_sent(images, profile, engine, mrd_mod)
-                    raise ValueError(
-                        f"Conflicting 'Scans to use' choice for this study: earlier "
-                        f"scan(s) selected '{prev_seq}' ({_SET_LABELS.get(prev_seq, prev_seq)}), "
-                        f"but this scan selected '{chosen_seq}' ({_SET_LABELS[chosen_seq]}). "
-                        "Use the same choice on every scan of a study; refusing to mix silently."
-                    )
-
-            # 3. Scan outside the chosen set: return unchanged, do NOT store, do NOT run CLI.
-            if scan_id not in needed:
-                msg = (
-                    f"Returned original images unchanged. {_ROLE_LABELS[scan_id]} ({scan_id}) "
-                    f"is outside the chosen scan set '{_SET_LABELS[chosen_seq]}' ({chosen_seq}) "
-                    "and was not stored or used."
-                )
-                return _HeldScan(
-                    waiting_for=["outside_chosen_set"],
-                    scan_name=_ROLE_LABELS[scan_id],
-                    custom_message=msg,
+            if not study_uid:
+                raise ValueError(
+                    "Missing StudyInstanceUID; cannot safely isolate multi-scan study."
                 )
 
-            # 4. Delegate to shared multi_input.assemble (validates volume & manages _StudyStore).
-            result = assemble(images, metadata, profile, config, options, **kwargs)
+            sidecar = _StudySidecar(input_cfg, profile["app"], study_uid)
+            store = openrecon_webapp.multi_input._StudyStore(
+                input_cfg, profile["app"], study_uid
+            )
 
-            # 5. Update study sidecar now that the incoming volume validated cleanly.
-            new_state: dict[str, Any] = {
-                "sequences": chosen_seq,
-                "patient": {**(state.get("patient") if state else {}), **incoming_patient},
-                "roles": dict((state.get("roles") if state else {}) or {}),
-            }
-            prev_entry = new_state["roles"].get(scan_id)
-            if prev_entry is not None:
-                incoming_prov["replaced_prior"] = prev_entry.get("label", scan_id)
-                incoming_prov["replaced_count"] = int(prev_entry.get("replaced_count", 0)) + 1
-            else:
-                incoming_prov["replaced_prior"] = ""
-                incoming_prov["replaced_count"] = 0
-            new_state["roles"][scan_id] = incoming_prov
-            if sidecar is not None:
+            # 3. Hold one exclusive per-study flock across read, check, reconcile, assemble, save.
+            with sidecar.locked():
+                key = scan_metadata.load_or_create_store_key(sidecar.root)
+                incoming_hashes = scan_metadata.extract_patient_hashes(
+                    images, metadata, key, mrd_mod
+                )
+                incoming_prov = scan_metadata.scan_provenance(
+                    scan_id, images, metadata, mrd_mod
+                )
+                incoming_prov["warnings"] = role_warnings
+
+                raw_state, was_corrupt = sidecar.load()
+                state, invalidated = _reconcile_store_and_record(
+                    store, raw_state, key, mrd_mod
+                )
+
+                # Check verified active study state for patient or scan-set conflicts.
+                if state is not None:
+                    scan_metadata.check_patient_hashes(
+                        state.get("patient_hashes") or {}, incoming_hashes
+                    )
+                    for entry in (state.get("roles") or {}).values():
+                        scan_metadata.check_patient_hashes(
+                            entry.get("patient_hashes") or {}, incoming_hashes
+                        )
+                    prev_seq = state.get("sequences")
+                    if prev_seq and prev_seq != chosen_seq:
+                        raise ValueError(
+                            f"Conflicting 'Scans to use' choice for this study: earlier "
+                            f"scan(s) selected '{prev_seq}' ({_SET_LABELS.get(prev_seq, prev_seq)}), "
+                            f"but this scan selected '{chosen_seq}' ({_SET_LABELS[chosen_seq]}). "
+                            "Use the same choice on every scan of a study; refusing to mix silently."
+                        )
+
+                # Out-of-set scan: return unchanged, do NOT store, do NOT run CLI.
+                if scan_id not in needed:
+                    msg = (
+                        f"Returned original images unchanged. {_ROLE_LABELS[scan_id]} ({scan_id}) "
+                        f"is outside the chosen scan set '{_SET_LABELS[chosen_seq]}' ({chosen_seq}) "
+                        "and was not stored or used."
+                    )
+                    return _HeldScan(
+                        waiting_for=["outside_chosen_set"],
+                        scan_name=_ROLE_LABELS[scan_id],
+                        custom_message=msg,
+                    )
+
+                # Delegate to shared multi_input.assemble (validates volume & saves incoming scan).
+                result = assemble(images, metadata, profile, config, options, **kwargs)
+
+                # Update verified per-study sidecar atomically while still holding the lock.
+                roles_state = dict((state.get("roles") if state else {}) or {})
+                prev_entry = roles_state.get(scan_id)
+                if prev_entry is not None:
+                    history = list(prev_entry.get("replaced_history") or [])
+                    history.append(str(prev_entry.get("label") or scan_id))
+                    incoming_prov["replaced_history"] = history
+                    incoming_prov["replaced_prior"] = str(
+                        prev_entry.get("label") or scan_id
+                    )
+                else:
+                    incoming_prov["replaced_history"] = []
+                    incoming_prov["replaced_prior"] = ""
+                incoming_prov["saved_at"] = time.time()
+                incoming_prov["patient_hashes"] = incoming_hashes
+                roles_state[scan_id] = incoming_prov
+
+                merged_hashes: dict[str, str] = {}
+                for entry in roles_state.values():
+                    for field, digest in (entry.get("patient_hashes") or {}).items():
+                        merged_hashes[field] = str(digest)
+                new_state: dict[str, Any] = {
+                    "sequences": chosen_seq,
+                    "patient_hashes": merged_hashes,
+                    "roles": roles_state,
+                }
                 sidecar.save(new_state)
 
-            if result.waiting_for:
-                missing_labels = ", ".join(
-                    f"{_ROLE_LABELS.get(r, r)} ({r})" for r in result.waiting_for
-                )
-                replaced_note = (
-                    f" Replaced earlier {incoming_prov['replaced_prior']}."
-                    if incoming_prov["replaced_prior"]
-                    else ""
-                )
-                msg = (
-                    f"Kept this scan ({incoming_prov['label']}) for scan set "
-                    f"'{_SET_LABELS[chosen_seq]}' ({chosen_seq}).{replaced_note} "
-                    f"Waiting for {missing_labels} from another scan of this study; "
-                    "no result yet."
-                )
-                return _HeldScan(
-                    waiting_for=result.waiting_for,
-                    scan_name=result.scan_name,
-                    custom_message=msg,
-                )
-
-            # 6. Defense in depth: guarantee exact chosen set and enrich provenance for report.
-            if frozenset(result.roles) != frozenset(needed):
-                raise ValueError(
-                    f"Assembled roles {sorted(result.roles)} do not match chosen "
-                    f"scan set {needed!r}."
-                )
-
-            scans_used: list[dict[str, str]] = []
-            report_warnings: list[str] = []
-            for role in needed:
-                entry = new_state["roles"].get(role)
-                if entry is None:
-                    entry = {
-                        "role": role,
-                        "series_description": result.roles[role].description,
-                        "series_number": "",
-                        "acquisition_time": "",
-                        "label": result.roles[role].description,
-                        "replaced_prior": "",
-                        "warnings": [],
-                    }
-                replaced_prior = entry.get("replaced_prior", "")
-                desc_tag = entry["label"]
-                if replaced_prior:
-                    desc_tag = f"{desc_tag} [replaced {replaced_prior}]"
-                    report_warnings.append(
-                        f"Stored scan for {_ROLE_LABELS[role]} ({role}) was replaced: "
-                        f"{entry['label']} replaced earlier {replaced_prior}."
+                if result.waiting_for:
+                    missing_labels = ", ".join(
+                        f"{_ROLE_LABELS.get(r, r)} ({r})" for r in result.waiting_for
                     )
-                result.roles[role].description = desc_tag
-                row: dict[str, str] = {
-                    "role": role,
-                    "series": entry["series_description"],
-                    "series_number": entry["series_number"] or "-",
-                    "acq_time": entry["acquisition_time"] or "-",
-                    "replaced": f"yes ({replaced_prior})" if replaced_prior else "no",
-                }
-                scans_used.append(row)
-                for w in entry.get("warnings") or []:
-                    if w not in report_warnings:
-                        report_warnings.append(w)
+                    notes: list[str] = []
+                    if incoming_prov["replaced_prior"]:
+                        notes.append(f"Replaced earlier {incoming_prov['replaced_prior']}.")
+                    discarded_needed = [r for r in result.waiting_for if r in invalidated]
+                    if discarded_needed or was_corrupt:
+                        names = ", ".join(
+                            f"{_ROLE_LABELS.get(r, r)} ({r})"
+                            for r in (discarded_needed or result.waiting_for)
+                        )
+                        notes.append(
+                            f"Earlier stored scan(s) for {names} could not be verified "
+                            "against the study record and were discarded; please resend them."
+                        )
+                    extra = (" " + " ".join(notes)) if notes else ""
+                    msg = (
+                        f"Kept this scan ({incoming_prov['label']}) for scan set "
+                        f"'{_SET_LABELS[chosen_seq]}' ({chosen_seq}).{extra} "
+                        f"Waiting for {missing_labels} from another scan of this study; "
+                        "no result yet."
+                    )
+                    return _HeldScan(
+                        waiting_for=result.waiting_for,
+                        scan_name=result.scan_name,
+                        custom_message=msg,
+                    )
 
-            _CTX.scans_used = scans_used
-            _CTX.chosen_seq = chosen_seq
-            _CTX.report_warnings = report_warnings
-            return result
+                # Fail-closed post-assemble verification: NEVER accept a role without provenance.
+                if frozenset(result.roles) != frozenset(needed):
+                    raise ValueError(
+                        f"Assembled roles {sorted(result.roles)} do not match chosen "
+                        f"scan set {needed!r}."
+                    )
+
+                scans_used: list[dict[str, str]] = []
+                report_warnings: list[str] = []
+                for role in needed:
+                    entry = new_state["roles"].get(role)
+                    if entry is None or not entry.get("acquisition_id"):
+                        raise ValueError(
+                            f"Stored scan for {_ROLE_LABELS[role]} ({role}) is missing "
+                            "verified study provenance; refusing to proceed. Please resend."
+                        )
+                    scan_metadata.check_patient_hashes(
+                        entry.get("patient_hashes") or {}, incoming_hashes
+                    )
+                    history = list(entry.get("replaced_history") or [])
+                    desc_tag = str(entry["label"])
+                    if history:
+                        if len(history) == 1:
+                            replaced_text = f"yes ({history[0]})"
+                            desc_tag = f"{desc_tag} [replaced {history[0]}]"
+                        else:
+                            joined = "; ".join(history)
+                            replaced_text = f"yes ({len(history)} prior: {joined})"
+                            desc_tag = f"{desc_tag} [replaced {len(history)} prior: {joined}]"
+                        report_warnings.append(
+                            f"Stored scan for {_ROLE_LABELS[role]} ({role}) was replaced: "
+                            f"{entry['label']} replaced earlier {'; '.join(history)}."
+                        )
+                    else:
+                        replaced_text = "no"
+                    result.roles[role].description = desc_tag
+                    scans_used.append(
+                        {
+                            "role": role,
+                            "series": str(entry["series_description"]),
+                            "series_number": str(entry["series_number"] or "-"),
+                            "acq_time": str(entry["acquisition_time"] or "-"),
+                            "acq_ref": str(entry["acq_ref"] or "-"),
+                            "replaced": replaced_text,
+                        }
+                    )
+                    for w in entry.get("warnings") or []:
+                        if w not in report_warnings:
+                            report_warnings.append(w)
+
+                _CTX.scans_used = scans_used
+                _CTX.chosen_seq = chosen_seq
+                _CTX.report_warnings = report_warnings
+                return result
 
         guarded_assemble._gliomoda_hooks_installed = True  # type: ignore[attr-defined]
         openrecon_webapp.multi_input.assemble = guarded_assemble
@@ -692,7 +583,12 @@ def _install_gliomoda_hooks() -> None:
 
 def process(connection, config, metadata):
     _install_gliomoda_hooks()
-    proxy = _TrackingConnection(connection)
+    proxy = scan_metadata.RecoveringConnection(
+        connection,
+        profile_path=PROFILE_PATH,
+        webapp_mod=openrecon_webapp,
+        mrd_getter=lambda: openrecon_webapp.ismrmrd,
+    )
     _CTX.active = True
     _CTX.conn = proxy
     _CTX.scans_used = []
