@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "app": "openads",
+  "operation": "analyze",
+  "config_id": "openadswebapp",
+  "software_name": "OpenADS",
+  "install_dir": "/opt/openads",
+  "input": {
+    "stream": "multi-role",
+    "role": "dwi",
+    "required_roles": [
+      "dwi"
+    ],
+    "optional_roles": [
+      "b0",
+      "adc"
+    ],
+    "geometry": "same-grid",
+    "min_slices": 2,
+    "allow_explicit_3d": true,
+    "store": {
+      "hours": 24,
+      "consume": true
+    },
+    "scans": [
+      {
+        "id": "auto",
+        "name": "Auto-detect from diffusion metadata (multi-b DWI, DWI+ADC, or separate series)",
+        "roles": {
+          "dwi": {},
+          "b0": {},
+          "adc": {}
+        }
+      },
+      {
+        "id": "dwi",
+        "name": "High-b DWI trace only (pair with b0 or ADC in same study)",
+        "roles": {
+          "dwi": {}
+        }
+      },
+      {
+        "id": "b0",
+        "name": "b=0 volume only (pair with high-b DWI in same study)",
+        "roles": {
+          "b0": {}
+        }
+      },
+      {
+        "id": "adc",
+        "name": "ADC map only (pair with high-b DWI in same study)",
+        "roles": {
+          "adc": {}
+        }
+      }
+    ]
+  },
+  "options": {
+    "threshold": {
+      "expose": {
+        "id": "threshold",
+        "label": "Lesion threshold",
+        "type": "double",
+        "default": 0.5,
+        "minimum": 0.1,
+        "maximum": 0.9,
+        "information": "Probability threshold for the DAGMNet acute stroke core mask (default 0.5)."
+      }
+    },
+    "runSyn": {
+      "expose": {
+        "id": "runsyn",
+        "label": "Nonlinear MNI152 SyN warp",
+        "type": "boolean",
+        "default": false,
+        "information": "Run ANTs SyN deformable registration after affine MNI152 alignment for atlas reporting. Slower; does not alter the native stroke core mask."
+      }
+    },
+    "runShap": {
+      "fixed": false
+    }
+  },
+  "outputs": [
+    {
+      "role": "stroke_native",
+      "product": "OR_OPENADS_CORE",
+      "series_suffix": "_openads_core",
+      "delivery": "source-label",
+      "display_max": 1,
+      "require_nonzero_voxels": false,
+      "allow_empty_mask": true
+    },
+    {
+      "role": "brain_mask",
+      "product": "OR_OPENADS_BRAIN",
+      "series_suffix": "_openads_brain",
+      "delivery": "source-label",
+      "display_max": 1,
+      "optional": true
+    },
+    {
+      "role": "qc-report",
+      "product": "OR_OPENADS_QC",
+      "series_suffix": "_openads_report",
+      "delivery": "secondary-capture",
+      "title": "OpenADS Acute Stroke Report",
+      "exclude_fields": [
+        "shap_atlases"
+      ]
+    }
+  ],
+  "runtime": {
+    "send_original_default": true,
+    "timeout_seconds": 2400,
+    "workspace_root": "/tmp/share/openads",
+    "threads": 4,
+    "research_warning": "Research use only, not for diagnosis. Non-commercial research use only (JHU license)."
+  },
+  "label": {
+    "name": "openadswebapp",
+    "information": "Research-only acute ischemic stroke core segmentation (DAGMNet) on diffusion MRI (DWI with b0 or ADC) with JHU-ICBM arterial territory and ASPECTS reporting (OpenADS). JHU Non-Profit Research Software License Agreement, non-commercial research use only.",
+    "vendor": "neurodesk",
+    "manufacture_date": "2026/12/27",
+    "safety_advices": "Research use only, not for diagnosis. Non-commercial academic and non-profit research use only under the JHU Non-Profit Research Software License Agreement. Check the brain mask and stroke core mask against the original DWI and ADC images. An empty mask does not exclude acute stroke, and small, brainstem, or skull-base lesions can be missed.",
+    "special_operating_instructions": "Send either a single Siemens diffusion scan containing high-b DWI with b0 or inline ADC, or separate same-grid high-b DWI and b0/ADC series from the same study (with StudyInstanceUID). Leave 'This scan contains' on 'auto' when diffusion metadata identifies roles, or select 'dwi', 'b0', or 'adc' explicitly for single-volume scans.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable OpenADS CLI offline on CPU with bundled SynthStrip, ANTs WASM, DAGMNet DWI, and JHU-ICBM atlas/RF models. Returns original images unchanged (including on waiting, refusal, or error), then native-grid stroke core mask, brain mask, and a report page. Stored single-role scans wait up to 24 hours in /tmp/share and are consumed once paired.",
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "can_use_gpu": false
+  }
+}
