@@ -28,5 +28,14 @@ tests:
 
   - name: afib1 openrecon script parses
     description: Verify the shipped OpenRecon server script is valid Python
-    command: python -m py_compile /opt/code/python-ismrmrd-server/afib1.py
+    command: |-
+      python -B - <<'PY'
+      import pathlib, py_compile, tempfile
+      with tempfile.TemporaryDirectory() as tmpdir:
+          py_compile.compile(
+              "/opt/code/python-ismrmrd-server/afib1.py",
+              cfile=str(pathlib.Path(tmpdir) / "afib1.pyc"),
+              doraise=True,
+          )
+      PY
     expected_exit_code: 0
