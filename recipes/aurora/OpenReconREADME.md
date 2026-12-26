@@ -39,9 +39,10 @@ python3 workflows/openrecon_webapp.py render-label recipes/aurora/openrecon_prof
 ## Output Contract
 
 1. **Restamped originals** (when `sendoriginal=true`): sent before the command runs.
-   In normal operation with `sendoriginal=true`, only the magnitude series is
-   returned (matching all other deployed single-input OpenRecon apps), whereas
-   on refusals or failures all received images are returned unchanged.
+   In normal operation and on CLI failure when `sendoriginal=true`, only the
+   magnitude series is returned (matching all other deployed single-input
+   OpenRecon apps); on handler refusals or failures when `sendoriginal=false`,
+   all received images are returned unchanged.
 2. **Metastasis segmentation** (`_aurora`): `DERIVED\PRIMARY\M\OR_AURORA_SEG` on the
    input T1c slices (`1` peritumoral oedema, `2` metastasis core). Zero lesions is a
    valid result and produces an empty all-zero mask rather than a failure.

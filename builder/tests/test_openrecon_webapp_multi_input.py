@@ -1407,13 +1407,31 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
     ("T1 SE -GD", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
     ("T1 SE -KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
     ("T1 SE KM negativ", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 negative contrast", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 minus KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("MIP post", {}, None, {"t1c": "warn", "t1n": "refuse"}),
-    ("t1_mprage_sag-KM_iso", {}, None, {"t1c": "accept", "t1n": "refuse"}),
-    ("T1-MPRAGE-post", {}, None, {"t1c": "accept", "t1n": "refuse"}),
-    ("t1_mprage_KM-tra", {}, None, {"t1c": "accept", "t1n": "refuse"}),
+    ("T1 negative contrast", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 minus KM", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("MIP post", {}, None, {"t1c": "warn", "t1n": "warn"}),
+    ("t1_mprage_sag-KM_iso", {}, None, {"t1c": "warn", "t1n": "warn"}),
+    ("T1-MPRAGE-post", {}, None, {"t1c": "warn", "t1n": "warn"}),
+    ("t1_mprage_KM-tra", {}, None, {"t1c": "warn", "t1n": "warn"}),
     ("MP-RAGE_+C", {}, None, {"t1c": "accept", "t1n": "refuse"}),
+    # --- Astra R5 cases (signed/parenthesized minus, neg, subtraction, fat-sat negation, pre-op) ---
+    ("T1 KM (-)", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 Gd (-)", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 contrast -", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_-KM", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 - Gd", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 GD neg", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 Gd no fat sat", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 KM ohne FS", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 post subtraction", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 post sub", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 +C non fs", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_MPRAGE_w/o_fs_+C", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_MPRAGE_w/o_fs+C", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_MPRAGE_FS_off_Gd", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_MPRAGE_pre-op", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 KM (\u2212)", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 Gd ?", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
     # --- Timing & ContrastBolusAgent edge cases ---
     ("scan_neutral", {}, SimpleNamespace(TI=2500.0, TR=9000.0), {"t1c": "warn", "t1n": "warn", "t2f": "warn", "t2w": "warn"}),
     ("scan_neutral", {}, SimpleNamespace(TI=2500.0, TR=9000.0, TE=85.0), {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"}),
@@ -1824,3 +1842,202 @@ def test_originals_exact_once_all_paths_derived_invalid_options_and_transport(tm
     monkeypatch.delenv("FAKE_CLI_FAIL_MSG", raising=False)
     assert c_gc.closed and "GlioMODA alignment failed: overlap 0.28" in _errors(c_gc)
     _assert_exact_originals_only(c_gc, multi_vol)
+
+
+def test_closed_vocabulary_property_over_generated_names(monkeypatch):
+    aurora = _load_recipe_handler("aurora", "aurora", monkeypatch)
+    glio = _load_recipe_handler("gliomoda-webapp", "gliomodawebapp", monkeypatch)
+
+    def classify(role: str, desc: str) -> str:
+        imgs = _meta_images(_volume(200), description=desc, extra_meta={"SeriesDescription": desc})
+        try:
+            w = glio.validate_role_metadata(role, imgs, None, mrd_mod=MRD)
+        except ValueError:
+            res = "refuse"
+        else:
+            res = "warn" if w else "accept"
+        if role == "t1c":
+            try:
+                _, aw = aurora.validate_t1c_metadata(imgs, None, mrd_mod=MRD)
+            except ValueError:
+                ares = "refuse"
+            else:
+                ares = "warn" if aw else "accept"
+            assert ares == res, f"aurora/gliomoda mismatch on {desc!r}: {ares} vs {res}"
+        return res
+
+    # 1. Valid T1c base + ANY negation sign or unknown token is NEVER silently accepted as t1c.
+    t1c_bases = ("T1 MPRAGE +C", "t1_mprage_sag_p2_iso_+C", "T1 Gd", "T1 KM", "3D_T1_BRAVO_POST", "t1_vibe_dixon_mit_KM")
+    neg_or_unknown = (
+        "-", "(-)", "[-]", "\u2212", "(\u2212)", " - ", "_-KM", "-GD", "KM-", "Gd-", "-post",
+        "neg", "no", "sub", "subtraction", "mip", "delayed", "reconstructed", "contraste",
+        "injecte", "xyz123", "?", "!", "~", "w/o",
+    )
+    for base in t1c_bases:
+        assert classify("t1c", base) == "accept", f"base {base!r} should silently accept"
+        for suffix in neg_or_unknown:
+            candidate = f"{base} {suffix}" if not suffix.startswith(("_", "-")) else f"{base}{suffix}"
+            got = classify("t1c", candidate)
+            assert got != "accept", f"contradictory/unknown name {candidate!r} was silently accepted as t1c"
+
+    # 2. Complete fat-suppression negation phrases never cause refusal on valid T1c names.
+    for base in ("T1 Gd", "T1 KM", "T1_MPRAGE_+C", "3D_T1_BRAVO_POST"):
+        for fs_phrase in ("no fat sat", "ohne FS", "non fs", "w/o fs", "without fatsat", "FS off"):
+            got = classify("t1c", f"{base} {fs_phrase}")
+            assert got == "accept", f"fat-sat phrase wrongly blocked {base} {fs_phrase}: {got}"
+
+    # 3. Names without any explicit refusal statement (other weighting / non-structural / unmistakable native) are NEVER refused.
+    neutral_tokens = ("series", "scan", "custom", "proto", "alpha", "beta", "delayed", "sub", "mip", "01", "v2", "recon", "xyz")
+    for i in range(len(neutral_tokens)):
+        name = "_".join(neutral_tokens[i : i + 3])
+        for role in ("t1c", "t1n", "t2f", "t2w"):
+            assert classify(role, name) != "refuse", f"neutral name {name!r} refused for {role}"
+        t1_name = f"T1_MPRAGE_{name}"
+        assert classify("t1c", t1_name) == "warn", f"unknown-token T1 name {t1_name!r} should warn for t1c"
+        assert classify("t1n", t1_name) == "warn", f"unknown-token T1 name {t1_name!r} should warn for t1n"
+
+
+def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(tmp_path: Path, monkeypatch):
+    pytest.importorskip("PIL")
+    handler, _ = _setup_recipe_env("gliomoda-webapp", "gliomodawebapp", _gliomoda_contract_descriptor(), tmp_path, monkeypatch)
+    qc_reports = _capture_qc_reports(monkeypatch)
+    ev_key = handler.scan_metadata.EVIDENCE_META_KEY
+
+    def xml_hdr(*, protocol: str = "", patient_id: str = "", patient_name: str = "", te=None, tr=None, ti=None):
+        return SimpleNamespace(
+            measurementInformation=SimpleNamespace(protocolName=protocol) if protocol else None,
+            subjectInformation=SimpleNamespace(
+                patientID=patient_id or None,
+                patientName=patient_name or None,
+                patientBirthdate=None,
+            ),
+            sequenceParameters=SimpleNamespace(TE=te, TR=tr, TI=ti),
+        )
+
+    def assert_clean_outputs(conn: RecordingConnection, forbidden_pii: tuple[str, ...] = ()) -> None:
+        for batch in conn.batches:
+            for im in batch:
+                raw = getattr(im, "attribute_string", "") or ""
+                assert ev_key not in raw, f"Private {ev_key} leaked into outgoing image metadata!"
+                for secret in forbidden_pii:
+                    assert secret not in raw, f"PII {secret!r} leaked into outgoing image metadata!"
+        for _, msg in conn.logs:
+            assert ev_key not in str(msg)
+            for secret in forbidden_pii:
+                assert secret not in str(msg), f"PII {secret!r} leaked into log message!"
+
+    # 1. Astra R5 F2a: stored FLAIR has XML PatientID="PAT-A" + image PatientName="Test";
+    #    incoming T1c has image PatientID="PAT-B" + same PatientName="Test" -> MUST REFUSE!
+    flair_a = _meta_images(_volume(240), study="1.2.840.xml.f2a", description="FLAIR_3D", extra_meta={"PatientName": "Test", "CustomTag": "keep-f"})
+    c_f2a_1 = RecordingConnection(flair_a)
+    handler.process(c_f2a_1, {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f", "sendoriginal": False}}, xml_hdr(patient_id="PAT-A"))
+    assert c_f2a_1.closed and _errors(c_f2a_1) == ""
+    _assert_exact_originals_only(c_f2a_1, _volume(240))
+    assert_clean_outputs(c_f2a_1, ("PAT-A",))
+    assert ev_key not in flair_a[0].attribute_string  # Caller's original images were not mutated!
+
+    for sendorig in (True, False):
+        t1c_b = _meta_images(_volume(210), study="1.2.840.xml.f2a", description="T1_POST_+C", extra_meta={"PatientID": "PAT-B", "PatientName": "Test", "CustomTag": "keep-t"})
+        c_f2a_2 = RecordingConnection(t1c_b)
+        handler.process(c_f2a_2, {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f", "sendoriginal": sendorig}}, None)
+        assert c_f2a_2.closed
+        err = _errors(c_f2a_2)
+        assert "Patient details differ across roles" in err and "t1c" in err and "t2f" in err
+        assert "PAT-A" not in err and "PAT-B" not in err and "Test" not in err
+        _assert_exact_originals_only(c_f2a_2, _volume(210))
+        assert_clean_outputs(c_f2a_2, ("PAT-A",))
+        assert FakeMeta.deserialize(c_f2a_2.batches[0][0].attribute_string)["CustomTag"] == "keep-t"
+
+    # 2. Astra R5 F2b: stored T1c has image SeriesDescription="T1 POST" + XML protocolName="T1 native";
+    #    incoming FLAIR completes the set -> conflict warning MUST survive into qc-report.json!
+    c_f2b_1 = RecordingConnection(_meta_images(_volume(200), study="1.2.840.xml.f2b", description="T1 POST", extra_meta={"PatientID": "P-F2B"}))
+    handler.process(c_f2b_1, {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}}, xml_hdr(protocol="T1 native"))
+    assert c_f2b_1.closed and _errors(c_f2b_1) == ""
+    c_f2b_2 = RecordingConnection(_meta_images(_volume(250), study="1.2.840.xml.f2b", description="3D_Cube_T2_FLAIR", extra_meta={"PatientID": "P-F2B"}))
+    handler.process(c_f2b_2, {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}}, None)
+    assert c_f2b_2.closed and _errors(c_f2b_2) == ""
+    assert any("could not confirm post-contrast T1w" in w for w in qc_reports[-1]["warnings"])
+    assert_clean_outputs(c_f2b_2)
+
+    # 3. Ordinary study with XML-ONLY metadata (empty SeriesDescription; protocolName & patientID ONLY in XML):
+    #    runs cleanly with ZERO false warnings and XML protocol names in scans_used!
+    for sendorig in (True, False):
+        study = f"1.2.840.xml.clean.{int(sendorig)}"
+        fl_imgs = _meta_images(_volume(230), study=study, description="", extra_meta={"SeriesDescription": "", "CustomTag": "xml-fl"})
+        c_xml_1 = RecordingConnection(fl_imgs)
+        handler.process(
+            c_xml_1,
+            {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f", "sendoriginal": sendorig}},
+            xml_hdr(protocol="t2_space_da-fl_sag_p2_iso", patient_id="XML-ONLY-SECRET"),
+        )
+        assert c_xml_1.closed and _errors(c_xml_1) == ""
+        assert_clean_outputs(c_xml_1, ("XML-ONLY-SECRET",))
+
+        t1_imgs = _meta_images(_volume(205), study=study, description="", extra_meta={"SeriesDescription": "", "CustomTag": "xml-t1"})
+        c_xml_2 = RecordingConnection(t1_imgs)
+        handler.process(
+            c_xml_2,
+            {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f", "sendoriginal": sendorig}},
+            xml_hdr(protocol="t1_mprage_sag_p2_iso_+C", patient_id="XML-ONLY-SECRET"),
+        )
+        assert c_xml_2.closed and _errors(c_xml_2) == ""
+        assert len(c_xml_2.batches) == (4 if sendorig else 3)
+        assert qc_reports[-1]["warnings"] == []
+        by_role = {r["role"]: r for r in qc_reports[-1]["scans_used"]}
+        assert by_role["t2f"]["series"] == "t2_space_da-fl_sag_p2_iso"
+        assert by_role["t1c"]["series"] == "t1_mprage_sag_p2_iso_+C"
+        assert "XML-ONLY-SECRET" not in json.dumps(qc_reports[-1])
+        assert_clean_outputs(c_xml_2, ("XML-ONLY-SECRET",))
+        if sendorig:
+            assert np.array_equal(_reconstruct_mrd_volume(c_xml_2.batches[0]), _volume(205))
+            assert FakeMeta.deserialize(c_xml_2.batches[0][0].attribute_string)["CustomTag"] == "xml-t1"
+
+    # 4. Replacement: resending stored FLAIR replaces its GliomodaEvidence atomically with the scan.
+    study_rep = "1.2.840.xml.replace"
+    c_r1 = RecordingConnection(_meta_images(_volume(220), study=study_rep, description="", extra_meta={"SeriesDescription": ""}))
+    handler.process(c_r1, {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}}, xml_hdr(protocol="t2_space_da-fl_sag_p2_iso", patient_id="OLD-PAT"))
+    c_r2 = RecordingConnection(_meta_images(_volume(410), study=study_rep, description="", extra_meta={"SeriesDescription": ""}))
+    handler.process(c_r2, {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}}, xml_hdr(protocol="3D_Cube_T2_FLAIR", patient_id="NEW-PAT"))
+    c_r3 = RecordingConnection(_meta_images(_volume(200), study=study_rep, description="", extra_meta={"SeriesDescription": ""}))
+    handler.process(c_r3, {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}}, xml_hdr(protocol="t1_mprage_sag_+C", patient_id="NEW-PAT"))
+    assert c_r3.closed and _errors(c_r3) == ""
+    assert qc_reports[-1]["warnings"] == []
+    assert {r["role"]: r["series"] for r in qc_reports[-1]["scans_used"]}["t2f"] == "3D_Cube_T2_FLAIR"
+    assert_clean_outputs(c_r3, ("OLD-PAT", "NEW-PAT"))
+
+    # 5. Expiry: aging stored .scan past store.hours removes its evidence together with the scan.
+    study_exp = "1.2.840.xml.expire"
+    c_e1 = RecordingConnection(_meta_images(_volume(225), study=study_exp, description="", extra_meta={"SeriesDescription": ""}))
+    handler.process(c_e1, {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}}, xml_hdr(protocol="3D_Cube_T2_FLAIR", patient_id="EXPIRED-PAT"))
+    expired_files = list((tmp_path / "store").glob("*/*.scan"))
+    old_ts = time.time() - (25 * 3600)
+    for sf in expired_files:
+        os.utime(sf, (old_ts, old_ts))
+    c_e2 = RecordingConnection(_meta_images(_volume(200), study=study_exp, description="t1_mprage_sag_+C"))
+    handler.process(c_e2, {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}}, xml_hdr(patient_id="FRESH-PAT"))
+    assert c_e2.closed and _errors(c_e2) == ""
+    assert "Waiting for t2f" in c_e2.logs[-1][1]
+    assert_clean_outputs(c_e2, ("EXPIRED-PAT", "FRESH-PAT"))
+
+    # 6. Real ismrmrd.Image + ismrmrd.Meta round-trip: clone, store, load, strip without mutating original.
+    ismrmrd = pytest.importorskip("ismrmrd")
+    arr = np.arange(30, dtype=np.uint16).reshape(1, 1, 5, 6)
+    real_img = ismrmrd.Image.from_array(arr, transpose=False)
+    m = ismrmrd.Meta()
+    m["SeriesDescription"] = "T1_POST_+C"
+    m["CustomKeep"] = "preserved"
+    real_img.attribute_string = m.serialize()
+    orig_attr = real_img.attribute_string
+    ev_json = handler.scan_metadata.build_evidence_json([real_img], xml_hdr(protocol="t1_mprage_+C", patient_id="REAL-PAT"), ismrmrd)
+    copies = handler.scan_metadata.attach_evidence_copies([real_img], ev_json, ismrmrd)
+    assert real_img.attribute_string == orig_attr and ev_key not in real_img.attribute_string
+    assert ev_key in copies[0].attribute_string
+    store = multi_input._StudyStore({"store": {"hours": 1, "root": str(tmp_path / "real_store")}}, "gliomoda", "1.2.3")
+    store.save("t1c", ["t1c"], copies, {})
+    ((_, loaded),) = store.load(["t1c"], ismrmrd)
+    assert handler.scan_metadata.extract_patient_ids(loaded, None, ismrmrd) == {"patient_id": "real-pat"}
+    stripped = handler.scan_metadata.strip_evidence_batch(loaded, ismrmrd)
+    assert ev_key not in stripped[0].attribute_string
+    restored_meta = ismrmrd.Meta.deserialize(stripped[0].attribute_string)
+    assert restored_meta["SeriesDescription"] == "T1_POST_+C" and restored_meta["CustomKeep"] == "preserved"
+    np.testing.assert_array_equal(stripped[0].data, arr)

@@ -58,13 +58,12 @@ def _install_hooks() -> None:
             role_patients: dict[str, dict[str, str]] = {}
             for role in state["needed"]:
                 imgs = list(result.roles[role].reference.sources)
-                role_meta = state["metadata"] if role == state["scan_id"] else None
-                _, role_warnings = scan_metadata.validate_role_metadata(role, imgs, role_meta, mrd_mod=mrd)
+                _, role_warnings = scan_metadata.validate_role_metadata(role, imgs, None, mrd_mod=mrd)
                 for note in role_warnings:
                     if note not in warnings:
                         warnings.append(note)
-                role_patients[role] = scan_metadata.extract_patient_ids(imgs, role_meta, mrd)
-                prov = scan_metadata.scan_provenance(role, imgs, role_meta, mrd)
+                role_patients[role] = scan_metadata.extract_patient_ids(imgs, None, mrd)
+                prov = scan_metadata.scan_provenance(role, imgs, None, mrd)
                 scans_used.append({k: prov[k] for k in ("role", "series", "series_number", "acq_time", "acq_ref")})
             for note in scan_metadata.compare_all_role_patients(role_patients):
                 if note not in warnings:
@@ -128,9 +127,9 @@ def process(connection, config, metadata):
         if skull not in _SKULL_STRIP_CHOICES:
             raise ValueError(f"Unsupported skullstrip option {skull!r}; choose from {sorted(_SKULL_STRIP_CHOICES)}.")
         needed = list(SUPPORTED_SETS[chosen_seq])
+        evidence_json = scan_metadata.build_evidence_json(selected, metadata, mrd) if selected else ""
         if selected:
-            validate_role_metadata(scan_id, selected, metadata, mrd_mod=mrd)
-            scan_metadata.extract_patient_ids(selected, metadata, mrd)
+            scan_metadata.validate_role_metadata(scan_id, selected, metadata, mrd_mod=mrd, use_evidence=False)
         if scan_id not in needed:
             scan_metadata.send_originals(connection, all_images, software_tag, openrecon_webapp, mrd)
             connection.send_logging(
@@ -146,11 +145,12 @@ def process(connection, config, metadata):
         connection.send_close()
         return
 
+    replay_items = scan_metadata.attach_evidence_copies(received, evidence_json, mrd) if evidence_json else received
     replay = scan_metadata.ReplayConnection(
-        connection, received, all_images, software_tag, openrecon_webapp, mrd,
+        connection, replay_items, all_images, software_tag, openrecon_webapp, mrd,
         waiting_suffix=f"scan set: {_SET_LABELS[chosen_seq]} ({chosen_seq})",
     )
-    _CTX.gliomoda = {"chosen_seq": chosen_seq, "needed": needed, "scan_id": scan_id, "metadata": metadata, "scans_used": [], "warnings": []}
+    _CTX.gliomoda = {"chosen_seq": chosen_seq, "needed": needed, "scans_used": [], "warnings": []}
     try:
         return openrecon_webapp.process_profile(replay, config, metadata, PROFILE_PATH, adapter_file=__file__)
     finally:
