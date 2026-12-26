@@ -16,7 +16,7 @@ auto_update:
       method: artifact_listing
       url: https://grigoriefflab.umassmed.edu/ctf_estimation_ctffind_ctftilt
       download_base: https://grigoriefflab.umassmed.edu/system/
-      version_regex: https://grigoriefflab\.umassmed\.edu/system/tdf\?path=ctffind-(?P<version>4\.\d+\.\d+)\.tar\.gz&file=1
+      version_regex: https://grigoriefflab\.umassmed\.edu/system/tdf/ctffind-(?P<version>4\.\d+\.\d+)\.tar\.gz\?file=1&type=page&id=26
       target:
         file: ctffind_source
         variables:
@@ -58,7 +58,7 @@ build:
         PATH: /opt/ctffind-{{ context.upstream_version }}/bin:$PATH
 files:
   - name: ctffind_source
-    url: https://grigoriefflab.umassmed.edu/system/tdf?path=ctffind-4.1.14.tar.gz&file=1
+    url: https://grigoriefflab.umassmed.edu/system/tdf/ctffind-4.1.14.tar.gz?file=1&type=page&id=26
     sha256: db17b2ebeb3c3b2b3764e42b820cd50d19ccccf6956c64257bfe5d5ba6b40cb5
 deploy:
   bins:
