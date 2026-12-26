@@ -104,3 +104,68 @@ def test_miniconda_passes_quoted_requirements_as_literal_arguments(packages, ins
         else ["install", "-y", "--name", "example"]
     )
     assert result.stdout.splitlines() == [*expected, *shlex.split(packages)]
+
+
+def test_fsl_installer_download_failure_is_not_masked_by_pipe(tmp_path):
+    directives = []
+    apply_builtin_template(
+        "fsl",
+        {"version": "6.0.7.22", "install_path": str(tmp_path / "fsl")},
+        "apt",
+        directives.append,
+    )
+    run = next(item for item in directives if isinstance(item, Run))
+    rendered = render_directive(run)[0].removeprefix("RUN ").replace("\\\n", " ")
+    subprocess.run(["sh", "-n"], input=rendered, text=True, check=True)
+
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+
+    def write_stub(name: str, body: str) -> None:
+        path = stubs / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    write_stub("apt-get", "exit 0")
+    write_stub(
+        "rm",
+        'for a in "$@"; do case "$a" in "$TMPDIR"/*) /bin/rm -f "$a" ;; esac; done',
+    )
+    write_stub("curl", "exit 7")
+    write_stub("python3", "echo UNEXPECTED_PYTHON; exit 0")
+
+    env = {"PATH": f"{stubs}:/usr/bin:/bin", "TMPDIR": str(tmp_path)}
+    failed = subprocess.run(
+        ["sh", "-c", rendered],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert failed.returncode == 7
+    assert "UNEXPECTED_PYTHON" not in failed.stdout
+
+    marker = tmp_path / "ran.txt"
+    write_stub(
+        "curl",
+        'out=""\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi\n'
+        "done\n"
+        'printf "# stub\\n" > "$out"',
+    )
+    write_stub("python3", f'printf "%s\\n" "$*" > {shlex.quote(str(marker))}')
+
+    succeeded = subprocess.run(
+        ["sh", "-c", rendered],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert succeeded.returncode == 0
+    recorded = marker.read_text().strip()
+    installer_path = recorded.split()[0]
+    assert installer_path.startswith(f"{tmp_path}/fslinstaller.")
+    assert f"-d {tmp_path / 'fsl'} -V 6.0.7.22" in recorded
+    assert not (tmp_path / installer_path.rsplit("/", 1)[-1]).exists()
