@@ -329,7 +329,12 @@ tests:
       stopifnot(identical(dim(output),c(8L,6L,4L)), identical(as.numeric(output),as.numeric(expected)), identical(output@srow_x,parcels@srow_x), identical(output@srow_y,parcels@srow_y), identical(output@srow_z,parcels@srow_z), identical(output@pixdim,parcels@pixdim))
       copied <- readnii(file.path(cfg$out_path,cfg$pat_id,'analytical_lesion.nii.gz'))
       stopifnot(identical(as.numeric(copied),as.numeric(lesion)),identical(tools::md5sum(c(lp,pp)),before))
-      cat('LQT exact192-voxel parcel damage100/50/25/0, geometry and input hashes verified\n')
+      small <- file.path(root,'mismatched.nii.gz')
+      writenii(oro.nifti::nifti(array(1,dim=c(2L,2L,2L))),small)
+      bad_cfg <- cfg; bad_cfg$parcel_path <- small
+      failure <- tryCatch({get_parcel_damage(bad_cfg,verbose=FALSE); NULL}, error=function(e) conditionMessage(e))
+      stopifnot(is.character(failure),length(failure)==1L,grepl('Lesion and parcel volumes have different dimensions',failure,fixed=TRUE))
+      cat('LQT exact192-voxel parcel damage100/50/25/0, geometry, input hashes and dimension-mismatch diagnostic verified\n')
       unlink(root,recursive=TRUE)
       RS
     expected_exit_code: 0
