@@ -1665,10 +1665,10 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
         None,
         {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
     ),
-    ("MIP post", {}, None, {"t1c": "warn", "t1n": "warn"}),
-    ("t1_mprage_sag-KM_iso", {}, None, {"t1c": "warn", "t1n": "warn"}),
-    ("T1-MPRAGE-post", {}, None, {"t1c": "warn", "t1n": "warn"}),
-    ("t1_mprage_KM-tra", {}, None, {"t1c": "warn", "t1n": "warn"}),
+    ("MIP post", {}, None, {"t1c": "warn", "t1n": "refuse"}),
+    ("t1_mprage_sag-KM_iso", {}, None, {"t1c": "accept", "t1n": "refuse"}),
+    ("T1-MPRAGE-post", {}, None, {"t1c": "accept", "t1n": "refuse"}),
+    ("t1_mprage_KM-tra", {}, None, {"t1c": "accept", "t1n": "refuse"}),
     ("MP-RAGE_+C", {}, None, {"t1c": "accept", "t1n": "refuse"}),
     # --- Astra R5 cases (signed/parenthesized minus, neg, subtraction, fat-sat negation, pre-op) ---
     (
@@ -2834,9 +2834,7 @@ def test_closed_vocabulary_property_over_generated_names(monkeypatch):
         )
         for suffix in neg_or_unknown:
             candidate = (
-                f"{base} {suffix}"
-                if not suffix.startswith(("_", "-"))
-                else f"{base}{suffix}"
+                f"{base}{suffix}" if suffix.startswith("_") else f"{base} {suffix}"
             )
             got = classify("t1c", candidate)
             assert got != "accept", (
@@ -3699,7 +3697,7 @@ def test_multivalued_metadata_identity_study_and_sequence_both_apps(
             "t1c",
             {
                 "SeriesDescription": "T1_MPRAGE",
-                "ContrastBolusAgent": ["Dotarem", "NONE"],
+                "ContrastBolusAgent": ["Dotarem", "no contrast"],
             },
         ),
         ("t1c", {"SeriesDescription": "T1_MPRAGE_+C", "EchoTime": ["3.0", "95.0"]}),

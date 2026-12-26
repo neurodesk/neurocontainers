@@ -48,7 +48,13 @@ def _install_hooks() -> None:
     if not getattr(assemble, "_gliomoda_assemble_hook", False):
 
         def checked_assemble(images, metadata, profile, config, options, **kwargs):
-            result = assemble(images, metadata, profile, config, options, **kwargs)
+            for attempt in range(2):
+                try:
+                    result = assemble(images, metadata, profile, config, options, **kwargs)
+                    break
+                except FileNotFoundError as exc:
+                    if attempt == 1 or not (exc.filename and str(exc.filename).endswith(".scan")):
+                        raise
             state = getattr(_CTX, "gliomoda", None)
             if profile.get("app") != "gliomoda" or state is None or result.waiting_for:
                 return result
@@ -70,8 +76,8 @@ def _install_hooks() -> None:
                     warnings.append(note)
             state["scans_used"] = scans_used
             state["warnings"] = warnings
-            # F3: a T1c-only run supersedes any older stored T1c of the same study so a
-            # later multi-scan run waits for a fresh T1c rather than reusing the stale one.
+            # F3: a T1c-only run supersedes an older stored T1c of the same study only when
+            # patient identity matches; log the removal immediately so operators know even if the run fails.
             if state["chosen_seq"] == "t1c" and profile.get("input", {}).get("store"):
                 study_uid = openrecon_webapp.multi_input._uid(
                     images, metadata, "StudyInstanceUID", "studyInformation", openrecon_webapp, mrd
@@ -79,8 +85,30 @@ def _install_hooks() -> None:
                 if study_uid:
                     store = openrecon_webapp.multi_input._StudyStore(profile["input"], profile["app"], study_uid)
                     if store.study_dir.exists():
-                        store.load(["t1c"], mrd)
-                        store.forget_loaded()
+                        try:
+                            loaded = store.load(["t1c"], mrd)
+                        except FileNotFoundError:
+                            loaded = []
+                        matching = []
+                        for (path, gen), (_, stored_imgs) in zip(store.loaded, loaded):
+                            try:
+                                stored_pat = scan_metadata.extract_patient_ids(stored_imgs, None, mrd)
+                                if scan_metadata.compare_all_role_patients({"stored": stored_pat, "new": role_patients["t1c"]}) == []:
+                                    matching.append((path, gen))
+                            except ValueError:
+                                continue
+                        if matching:
+                            store.loaded = matching
+                            try:
+                                store.forget_loaded()
+                            except FileNotFoundError:
+                                pass
+                            if any(not p.exists() for p, _ in matching):
+                                state["connection"].send_logging(
+                                    openrecon_webapp.constants.MRD_LOGGING_INFO,
+                                    f"{state['software_tag']}: Removed the previously stored T1c scan for this study because "
+                                    "a T1c-only run superseded it. Send a T1c scan again before running a multi-scan set.",
+                                )
             return result
 
         checked_assemble._gliomoda_assemble_hook = True  # type: ignore[attr-defined]
@@ -165,7 +193,7 @@ def process(connection, config, metadata):
         connection, replay_items, all_images, software_tag, openrecon_webapp, mrd,
         waiting_suffix=f"scan set: {_SET_LABELS[chosen_seq]} ({chosen_seq})",
     )
-    _CTX.gliomoda = {"chosen_seq": chosen_seq, "needed": needed, "scans_used": [], "warnings": []}
+    _CTX.gliomoda = {"chosen_seq": chosen_seq, "needed": needed, "scans_used": [], "warnings": [], "connection": replay, "software_tag": software_tag}
     try:
         return openrecon_webapp.process_profile(replay, config, metadata, PROFILE_PATH, adapter_file=__file__)
     finally:

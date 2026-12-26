@@ -1493,3 +1493,684 @@ def test_generated_t1_contrast_agent_conflict_matrix_both_apps(
                     f"conflict not refused: role={role} base={base_desc!r} "
                     f"slice={slice_idx} {conflict_field}={conflict_val!r}: aurora={a_got}, glio={g_got}"
                 )
+
+
+def test_c1_c2_c3_and_f3_astra_r4_regressions(tmp_path: Path, monkeypatch):
+    """TDD regression tests for Astra r4 findings (C1-C3 contrast rules and F3 store details)."""
+    pytest.importorskip("PIL")
+    a_dir, g_dir = tmp_path / "aurora", tmp_path / "gliomoda"
+    a_dir.mkdir()
+    g_dir.mkdir()
+    aurora, _ = _setup_recipe_env(
+        "aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch
+    )
+    aurora_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
+    glio, _ = _setup_recipe_env(
+        "gliomoda-webapp",
+        "gliomodawebapp",
+        _gliomoda_contract_descriptor(),
+        g_dir,
+        monkeypatch,
+    )
+    glio_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
+    qc_reports = _capture_qc_reports(monkeypatch)
+
+    # 1. Astra r4 case 1: ambiguous/negated agent phrases NEVER silently accept as t1c;
+    #    warnings must NOT quote free text (SeriesDescription or ContrastBolusAgent).
+    for idx, bad_agent in enumerate(
+        (
+            "Gadovist: 0 ml",
+            "Gadovist nicht verabreicht",
+            "Gadovist i.v. 0 ml",
+            "Gadovist 1.0 mmol/ml 0 ml",
+            "KM: nein",
+            "Contrast: None",
+            "Kontrastmittelallergie",
+            "GadovistPlus",
+            "Gadovist (nicht gegeben)",
+        )
+    ):
+        desc = "t1_mprage_sag_p2_iso"
+        imgs = _meta_images(
+            _volume(200),
+            study=f"1.2.840.r4.agent.{idx}",
+            description=desc,
+            extra_meta={
+                "SeriesDescription": desc,
+                "ContrastBolusAgent": bad_agent,
+                "PatientID": "P01",
+            },
+        )
+        for app_name, sha, fn in (
+            (
+                "aurora",
+                aurora_sha,
+                lambda c: aurora.process(
+                    c, {"parameters": {"sendoriginal": False}}, None
+                ),
+            ),
+            (
+                "gliomoda",
+                glio_sha,
+                lambda c: glio.process(
+                    c,
+                    {
+                        "parameters": {
+                            "scaninput": "t1c",
+                            "sequences": "t1c",
+                            "sendoriginal": False,
+                        }
+                    },
+                    None,
+                ),
+            ),
+        ):
+            monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", sha)
+            before = len(qc_reports)
+            conn = RecordingConnection(imgs)
+            fn(conn)
+            err = _errors(conn)
+            if not err:
+                assert len(qc_reports) > before
+                warns = qc_reports[-1]["warnings"]
+                assert warns, (
+                    f"{app_name} silently accepted t1c with ContrastBolusAgent={bad_agent!r}"
+                )
+                for w in warns:
+                    assert bad_agent not in w and desc not in w, (
+                        f"C3 warning must not quote free text: {w!r}"
+                    )
+                    assert "could not confirm" in w.lower() and "check" in w.lower(), w
+
+    # 2. Astra r4 case 2: hyphenated contrast names + native protocol, and native name + Gd-DTPA -> MUST REFUSE.
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", glio_sha)
+    for idx, (desc, proto, agent) in enumerate(
+        (
+            ("T1-KM", "t1_mprage_sag_nativ", ""),
+            ("T1-Gd", "t1_mprage_sag_nativ", ""),
+            ("T1-CE", "t1_mprage_sag_nativ", ""),
+            ("t1_mprage_sag-KM", "t1_mprage_sag_nativ", ""),
+            ("T1_MPRAGE_KM-tra", "t1_mprage_sag_nativ", ""),
+            ("T1_KM-tra", "t1_mprage_sag_nativ", ""),
+            ("T1-MPRAGE-CE", "t1_mprage_sag_nativ", ""),
+            ("T1_MPRAGE_Gd-3D", "t1_mprage_sag_nativ", ""),
+            ("T1_mprage_sag_post-contrast", "t1_mprage_sag_nativ", ""),
+            ("T1_sag_nativ", "", "Gd-DTPA"),
+        )
+    ):
+        extra = {"SeriesDescription": desc, "PatientID": "P01"}
+        if proto:
+            extra["ProtocolName"] = proto
+        if agent:
+            extra["ContrastBolusAgent"] = agent
+        imgs = _meta_images(
+            _volume(201),
+            study=f"1.2.840.r4.hyp.{idx}",
+            description=desc,
+            extra_meta=extra,
+        )
+        cg = RecordingConnection(imgs)
+        glio.process(
+            cg,
+            {
+                "parameters": {
+                    "scaninput": "t1n",
+                    "sequences": "t1c-t1n",
+                    "sendoriginal": False,
+                }
+            },
+            None,
+        )
+        assert cg.closed and _errors(cg) != "", (
+            f"gliomoda failed to refuse t1n for ({desc!r}, proto={proto!r}, agent={agent!r})"
+        )
+
+    # 3. Astra r4 case 3 (C1 & operation words): NO false refusals for post_op / T2w / FLAIR.
+    for idx, (role, desc, proto, agent, expect_silent) in enumerate(
+        (
+            ("t1n", "T1_mprage_sag_nativ", "Brain_post_op", "", True),
+            ("t2f", "t2_space_dark-fluid_sag", "Brain_post_op", "No Contrast", True),
+            ("t2w", "t2_tse_tra", "Kopf_post_OP", "kein KM", True),
+            ("t1n", "T1_mprage_sag_pre", "", "Gadovist (not administered)", False),
+        )
+    ):
+        st = f"1.2.840.r4.nofalseref.{idx}"
+        seq = f"t1c-{role}"
+        c_t1c = RecordingConnection(
+            _meta_images(
+                _volume(202),
+                study=st,
+                description="t1_mprage_sag_p2_iso_+C",
+                extra_meta={
+                    "SeriesDescription": "t1_mprage_sag_p2_iso_+C",
+                    "PatientID": "P01",
+                },
+            )
+        )
+        glio.process(
+            c_t1c,
+            {
+                "parameters": {
+                    "scaninput": "t1c",
+                    "sequences": seq,
+                    "sendoriginal": False,
+                }
+            },
+            None,
+        )
+        assert c_t1c.closed and _errors(c_t1c) == ""
+        extra = {"SeriesDescription": desc, "PatientID": "P01"}
+        if proto:
+            extra["ProtocolName"] = proto
+        if agent:
+            extra["ContrastBolusAgent"] = agent
+        c_role = RecordingConnection(
+            _meta_images(_volume(203), study=st, description=desc, extra_meta=extra)
+        )
+        glio.process(
+            c_role,
+            {
+                "parameters": {
+                    "scaninput": role,
+                    "sequences": seq,
+                    "sendoriginal": False,
+                }
+            },
+            None,
+        )
+        assert c_role.closed and _errors(c_role) == "", (
+            f"false refusal for {role} ({desc!r}, {proto!r}, {agent!r}): {_errors(c_role)}"
+        )
+        if expect_silent:
+            assert qc_reports[-1]["warnings"] == [], (
+                f"unexpected warning for {role} ({desc!r}, {proto!r}, {agent!r}): {qc_reports[-1]['warnings']}"
+            )
+        else:
+            assert qc_reports[-1]["warnings"], (
+                f"expected warning for {role} ({desc!r}, {agent!r})"
+            )
+
+    # 4. T1_pre_post_KM_sub refused; subtraction names warn.
+    imgs_pp = _meta_images(
+        _volume(204),
+        description="T1_pre_post_KM_sub",
+        extra_meta={"SeriesDescription": "T1_pre_post_KM_sub"},
+    )
+    with pytest.raises(ValueError):
+        aurora.validate_t1c_metadata(imgs_pp, None)
+    with pytest.raises(ValueError):
+        glio.validate_role_metadata("t1c", imgs_pp, None)
+    with pytest.raises(ValueError):
+        glio.validate_role_metadata("t1n", imgs_pp, None)
+    for sub_name in (
+        "T1_MPRAGE_post_subtraction",
+        "t1_mprage_sag_subtraction_post_KM",
+        "t1_mprage_sag_KM_sub",
+        "t1_mprage_sag_T1_KM_Subtraktion",
+    ):
+        imgs_sub = _meta_images(
+            _volume(204),
+            description=sub_name,
+            extra_meta={"SeriesDescription": sub_name},
+        )
+        assert aurora.validate_t1c_metadata(imgs_sub, None)[1]
+        assert glio.validate_role_metadata("t1c", imgs_sub, None)
+        assert glio.validate_role_metadata("t1n", imgs_sub, None)
+
+    # 5. F3 details:
+    # 5a. Different PatientID on t1c-only run MUST KEEP the stored older T1c.
+    st_diff = "1.2.840.r4.f3.diffpid"
+    c1 = RecordingConnection(
+        _meta_images(
+            _volume(110),
+            study=st_diff,
+            description="t1_mprage_sag_+C",
+            extra_meta={
+                "SeriesDescription": "t1_mprage_sag_+C",
+                "SeriesNumber": "10",
+                "PatientID": "P01",
+            },
+        )
+    )
+    glio.process(
+        c1,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    assert c1.closed and _errors(c1) == ""
+    c2 = RecordingConnection(
+        _meta_images(
+            _volume(120),
+            study=st_diff,
+            description="t1_mprage_tra_post",
+            extra_meta={
+                "SeriesDescription": "t1_mprage_tra_post",
+                "SeriesNumber": "12",
+                "PatientID": "P02",
+            },
+        )
+    )
+    glio.process(
+        c2,
+        {"parameters": {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": False}},
+        None,
+    )
+    assert c2.closed and _errors(c2) == ""
+    # P01's stored T1c must still be present so P01's FLAIR completes using series #10!
+    c3 = RecordingConnection(
+        _meta_images(
+            _volume(130),
+            study=st_diff,
+            description="t2_flair_tra",
+            extra_meta={
+                "SeriesDescription": "t2_flair_tra",
+                "SeriesNumber": "13",
+                "PatientID": "P01",
+            },
+        )
+    )
+    glio.process(
+        c3,
+        {
+            "parameters": {
+                "scaninput": "t2f",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    assert c3.closed and _errors(c3) == "" and len(c3.batches) == 3
+    assert {r["role"]: r["series_number"] for r in qc_reports[-1]["scans_used"]} == {
+        "t1c": "10",
+        "t2f": "13",
+    }
+
+    # 5b. Matching patient on a FAILING t1c-only run still logs that the stored T1c was removed.
+    st_fail = "1.2.840.r4.f3.fail"
+    cf1 = RecordingConnection(
+        _meta_images(
+            _volume(111),
+            study=st_fail,
+            description="t1_mprage_sag_+C",
+            extra_meta={
+                "SeriesDescription": "t1_mprage_sag_+C",
+                "SeriesNumber": "10",
+                "PatientID": "P01",
+            },
+        )
+    )
+    glio.process(
+        cf1,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    assert cf1.closed and _errors(cf1) == ""
+    monkeypatch.setenv("FAKE_CLI_FAIL_MSG", "deliberate")
+    cf2 = RecordingConnection(
+        _meta_images(
+            _volume(121),
+            study=st_fail,
+            description="t1_mprage_tra_post",
+            extra_meta={
+                "SeriesDescription": "t1_mprage_tra_post",
+                "SeriesNumber": "12",
+                "PatientID": "P01",
+            },
+        )
+    )
+    glio.process(
+        cf2,
+        {"parameters": {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": False}},
+        None,
+    )
+    monkeypatch.delenv("FAKE_CLI_FAIL_MSG", raising=False)
+    assert cf2.closed and "deliberate" in _errors(cf2)
+    info_logs = "\n".join(msg for lvl, msg in cf2.logs if lvl != "ERROR")
+    assert "removed" in info_logs.lower() and "t1c" in info_logs.lower(), (
+        f"Expected removal notice in log on failed t1c-only run, got logs={cf2.logs!r}"
+    )
+
+    # 5c. Disappearing .scan file between _entries() listing and open() counts as removed (WAIT, not FileNotFoundError).
+    st_race = "1.2.840.r4.f3.race"
+    cr1 = RecordingConnection(
+        _meta_images(
+            _volume(112),
+            study=st_race,
+            description="t1_mprage_sag_+C",
+            extra_meta={
+                "SeriesDescription": "t1_mprage_sag_+C",
+                "SeriesNumber": "10",
+                "PatientID": "P01",
+            },
+        )
+    )
+    glio.process(
+        cr1,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    assert cr1.closed and _errors(cr1) == ""
+    store_cls = webapp.multi_input._StudyStore
+    real_entries = store_cls._entries
+    triggered = {"done": False}
+
+    def racy_entries(self):
+        rows = real_entries(self)
+        if not triggered["done"] and (self.study_dir / "t2f.scan").exists():
+            triggered["done"] = True
+            (self.study_dir / "t1c.scan").unlink(missing_ok=True)
+        return rows
+
+    monkeypatch.setattr(store_cls, "_entries", racy_entries)
+    cr2 = RecordingConnection(
+        _meta_images(
+            _volume(113),
+            study=st_race,
+            description="t2_flair_tra",
+            extra_meta={
+                "SeriesDescription": "t2_flair_tra",
+                "SeriesNumber": "11",
+                "PatientID": "P01",
+            },
+        )
+    )
+    glio.process(
+        cr2,
+        {
+            "parameters": {
+                "scaninput": "t2f",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    assert triggered["done"]
+    assert cr2.closed and _errors(cr2) == "" and len(cr2.batches) == 1
+
+
+def test_generated_matrix_real_process_and_random_stem_fuzz(
+    tmp_path: Path, monkeypatch
+):
+    """Run >=60 representative matrix combinations (including all conflict positions) through real process(),
+    and fuzz random combinations of contrast stems + separators + DE/EN filler words + doses to prove
+    no text with a contrast stem can ever give a silent result unless it matches a strict rule."""
+    import random
+
+    pytest.importorskip("PIL")
+    a_dir, g_dir = tmp_path / "aurora", tmp_path / "gliomoda"
+    a_dir.mkdir()
+    g_dir.mkdir()
+    aurora, _ = _setup_recipe_env(
+        "aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch
+    )
+    aurora_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
+    glio, _ = _setup_recipe_env(
+        "gliomoda-webapp",
+        "gliomodawebapp",
+        _gliomoda_contract_descriptor(),
+        g_dir,
+        monkeypatch,
+    )
+    glio_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
+    qc_reports = _capture_qc_reports(monkeypatch)
+
+    # Part A: >=60 combinations through real aurora.process() and gliomodawebapp.process()
+    wordings = (
+        ("native", "nativ"),
+        ("native", "ohne_KM"),
+        ("native", "pre_Gadovist"),
+        ("contrast", "+C"),
+        ("contrast", "KM"),
+        ("contrast", "post"),
+        ("neutral", ""),
+    )
+    agents = (
+        ("positive", "Gadovist 7.5 ml"),
+        ("positive", "Gd-DTPA"),
+        ("neutral", "N/A"),
+        ("negative", "Not administered"),
+        ("zero", "Dotarem 0 ml"),
+        ("unclear", "Gadovist: 0 ml"),
+        ("absent", None),
+    )
+
+    def exp_result(role: str, wk: str, ak: str) -> str:
+        has_c = wk == "contrast" or ak == "positive"
+        has_n = wk == "native" or ak in ("negative", "zero")
+        has_u = ak == "unclear"
+        if has_c and has_n:
+            return "refuse"
+        if role == "t1c":
+            if has_n:
+                return "refuse"
+            return "accept" if (has_c and not has_u) else "warn"
+        if has_c:
+            return "refuse"
+        return "accept" if (has_n and not has_u) else "warn"
+
+    def run_proc(role: str, imgs: list[Any], idx: int) -> tuple[str, str]:
+        monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", glio_sha)
+        before_g = len(qc_reports)
+        cg = RecordingConnection(imgs)
+        seq = "t1c" if role == "t1c" else "t1c-t1n"
+        glio.process(
+            cg,
+            {
+                "parameters": {
+                    "scaninput": role,
+                    "sequences": seq,
+                    "sendoriginal": False,
+                }
+            },
+            None,
+        )
+        if _errors(cg):
+            g_res = "refuse"
+        elif role == "t1c":
+            assert len(qc_reports) > before_g
+            g_res = "warn" if qc_reports[-1]["warnings"] else "accept"
+        else:
+            # Complete the t1c-t1n study with a clean T1c to observe real assemble warnings/accept
+            t1c_imgs = _meta_images(
+                _volume(209),
+                study=f"1.2.840.procmat.{role}.{idx}",
+                description="t1_mprage_sag_+C",
+                extra_meta={
+                    "SeriesDescription": "t1_mprage_sag_+C",
+                    "PatientID": "P-MAT",
+                },
+            )
+            cg2 = RecordingConnection(t1c_imgs)
+            glio.process(
+                cg2,
+                {
+                    "parameters": {
+                        "scaninput": "t1c",
+                        "sequences": seq,
+                        "sendoriginal": False,
+                    }
+                },
+                None,
+            )
+            assert cg2.closed and _errors(cg2) == "" and len(qc_reports) > before_g
+            g_res = "warn" if qc_reports[-1]["warnings"] else "accept"
+
+        if role != "t1c":
+            return g_res, g_res
+        monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", aurora_sha)
+        before_a = len(qc_reports)
+        ca = RecordingConnection(imgs)
+        aurora.process(ca, {"parameters": {"sendoriginal": False}}, None)
+        if _errors(ca):
+            a_res = "refuse"
+        else:
+            assert len(qc_reports) > before_a
+            a_res = "warn" if qc_reports[-1]["warnings"] else "accept"
+        return a_res, g_res
+
+    executed = 0
+    for wk, suf in wordings:
+        desc = f"t1_mprage_sag_{suf}" if suf else "t1_mprage_sag"
+        for ak, aval in agents:
+            for role in ("t1c", "t1n"):
+                extra: dict[str, Any] = {
+                    "SeriesDescription": desc,
+                    "PatientID": "P-MAT",
+                }
+                if aval is not None:
+                    extra["ContrastBolusAgent"] = aval
+                imgs = _meta_images(
+                    _volume(208),
+                    study=f"1.2.840.procmat.{role}.{executed}",
+                    description=desc,
+                    extra_meta=extra,
+                )
+                a_got, g_got = run_proc(role, imgs, executed)
+                exp = exp_result(role, wk, ak)
+                assert a_got == exp and g_got == exp, (
+                    f"process matrix #{executed} role={role} desc={desc!r} agent={aval!r}: "
+                    f"expected={exp}, aurora={a_got}, glio={g_got}"
+                )
+                executed += 1
+
+    # Also test all conflict placements (description, protocol, agent x slice first/middle/last) via real process()
+    for role in ("t1c", "t1n"):
+        for base_desc, cfield, cval in (
+            ("t1_mprage_sag_nativ", "SeriesDescription", "T1-KM"),
+            ("t1_mprage_sag_nativ", "ProtocolName", "t1_mprage_sag_post-contrast"),
+            ("t1_mprage_sag_nativ", "ContrastBolusAgent", "Gd-DTPA"),
+            ("t1_mprage_sag_+C", "SeriesDescription", "t1_mprage_sag_ohne_Gadovist"),
+            ("t1_mprage_sag_+C", "ProtocolName", "t1_mprage_sag_nativ"),
+            ("t1_mprage_sag_+C", "ContrastBolusAgent", "Dotarem 0 ml"),
+        ):
+            for sidx in (0, 2, 4):
+                imgs = _meta_images(
+                    np.full((4, 4, 5), 211, dtype=np.uint16),
+                    study=f"1.2.840.procmat.conf.{executed}",
+                    description=base_desc,
+                    extra_meta={"SeriesDescription": base_desc, "PatientID": "P-MAT"},
+                )
+                _with_slice_overrides(imgs, {sidx: {cfield: cval}})
+                a_got, g_got = run_proc(role, imgs, executed)
+                assert a_got == "refuse" and g_got == "refuse", (
+                    f"process conflict #{executed} role={role} slice={sidx} {cfield}={cval!r}: "
+                    f"aurora={a_got}, glio={g_got}"
+                )
+                executed += 1
+    assert executed >= 60
+
+    # Part B: Random stem fuzz — NO text with a contrast stem + filler/noise can ever give silent accept!
+    rng = random.Random(20261227)
+    stems = (
+        "Gadovist",
+        "Dotarem",
+        "Gd",
+        "KM",
+        "CE",
+        "contrast",
+        "Kontrastmittel",
+        "post",
+        "pre",
+        "nativ",
+        "+C",
+        "gadobutrol",
+    )
+    seps = ("_", "-", " ", "/", ".", ": ", " = ", " (", ") ")
+    fillers = (
+        "allergie",
+        "verabreicht",
+        "nicht",
+        "nein",
+        "gegeben",
+        "allergy",
+        "maybe",
+        "delayed",
+        "unbekannt",
+        "plus",
+        "check",
+        "kontrolle",
+        "verzicht",
+        "sub",
+        "subtraction",
+        "i.v.",
+        "none",
+    )
+    doses = ("", "0 ml", "0.0 ml", "0,0ml", "7.5 ml", "1.0 mmol/ml", "1 mmol/ml: 0 ml")
+
+    for i in range(250):
+        st = rng.choice(stems)
+        sep1 = rng.choice(seps)
+        fl = rng.choice(fillers)
+        dose = rng.choice(doses)
+        # Always includes a non-strict filler word -> MUST NEVER silently accept in either agent or name!
+        parts = [st, fl] + ([dose] if dose else [])
+        rng.shuffle(parts)
+        candidate = sep1.join(parts)
+
+        # As ContrastBolusAgent on neutral T1 name
+        imgs_a = _meta_images(
+            _volume(215),
+            description="t1_mprage_sag",
+            extra_meta={
+                "SeriesDescription": "t1_mprage_sag",
+                "ContrastBolusAgent": candidate,
+            },
+        )
+        for role in ("t1c", "t1n"):
+            try:
+                gw = glio.validate_role_metadata(role, imgs_a, None)
+                assert gw, (
+                    f"fuzz agent #{i} role={role} silently accepted: {candidate!r}"
+                )
+            except ValueError:
+                pass
+            if role == "t1c":
+                try:
+                    _, aw = aurora.validate_t1c_metadata(imgs_a, None)
+                    assert aw, (
+                        f"fuzz agent #{i} aurora silently accepted: {candidate!r}"
+                    )
+                except ValueError:
+                    pass
+
+        # As SeriesDescription on T1 name
+        desc_cand = f"t1_mprage_sag_{candidate}"
+        imgs_n = _meta_images(
+            _volume(216),
+            description=desc_cand,
+            extra_meta={"SeriesDescription": desc_cand},
+        )
+        for role in ("t1c", "t1n"):
+            try:
+                gw = glio.validate_role_metadata(role, imgs_n, None)
+                assert gw, (
+                    f"fuzz name #{i} role={role} silently accepted: {desc_cand!r}"
+                )
+            except ValueError:
+                pass
+            if role == "t1c":
+                try:
+                    _, aw = aurora.validate_t1c_metadata(imgs_n, None)
+                    assert aw, f"fuzz name #{i} aurora silently accepted: {desc_cand!r}"
+                except ValueError:
+                    pass
