@@ -54,5 +54,6 @@ python3 workflows/openrecon_webapp.py render-label recipes/aurora/openrecon_prof
 
 ## Limits
 
-Research use only, not for diagnosis or surgical planning. Lesions can be missed or
-wrongly outlined, and an empty mask does not rule out metastases.
+Only tissue inside the extracted brain is analysed. Tumours at the skull base or
+outside the brain, and very small tumours, can be missed. Check the brain mask.
+An empty result does not exclude disease. Research use only, not for diagnosis.

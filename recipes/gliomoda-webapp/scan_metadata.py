@@ -13,6 +13,22 @@ import numpy as np
 
 ROLE_LABELS: dict[str, str] = {"t1c": "T1c", "t2f": "FLAIR", "t1n": "T1", "t2w": "T2"}
 EVIDENCE_META_KEY = "GliomodaEvidence"
+FIXED_NOTICE = (
+    "Only tissue inside the extracted brain is analysed. Tumours at the skull base "
+    "or outside the brain, and very small tumours, can be missed. Check the brain "
+    "mask. An empty result does not exclude disease. Research use only, not for diagnosis."
+)
+
+
+def normalize_notices(raw: Any) -> list[str]:
+    if isinstance(raw, str):
+        items = [raw]
+    elif isinstance(raw, (list, tuple)):
+        items = [v for v in raw if isinstance(v, str)]
+    else:
+        items = []
+    cleaned = list(dict.fromkeys(" ".join(s.split()) for s in items if s.strip()))
+    return cleaned or [FIXED_NOTICE]
 
 _UNICODE_DASH_RE = re.compile(r"[\u2010-\u2015\u2212]")
 _KEEP_OR_SEP_RE = re.compile(r"(?<![a-z0-9])(?:w/o|[mno]\.km)(?![a-z0-9])|\d+\.\d+|[./]+", re.IGNORECASE)

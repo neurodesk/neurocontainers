@@ -176,7 +176,12 @@ readme: |-
   valid outcome and produces an empty mask with a report.
 
   See `recipes/aurora/OpenReconREADME.md` for the Siemens OpenRecon parameters
-  and output contract. Research use only, not for diagnosis.
+  and output contract.
+
+  Only tissue inside the extracted brain is analysed. Tumours at the skull base
+  or outside the brain, and very small tumours, can be missed. Check the brain
+  mask. An empty result does not exclude disease. Research use only, not for
+  diagnosis.
 
   Citation:
   ```{% raw %}

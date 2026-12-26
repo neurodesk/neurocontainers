@@ -46,7 +46,9 @@ def _install_report_hook() -> None:
         if kwargs.get("expected_app") == "aurora" and state is not None and "qc-report" in artifacts:
             qc_path = artifacts["qc-report"]
             payload = json.loads(qc_path.read_text(encoding="utf-8"))
-            enriched: dict[str, Any] = {"source_series": state["source_series"], **payload}
+            notices = scan_metadata.normalize_notices(payload.get("notices"))
+            body = {k: v for k, v in payload.items() if k != "notices"}
+            enriched: dict[str, Any] = {"notices": notices, "source_series": state["source_series"], **body}
             warnings = list(enriched.get("warnings") or [])
             for note in state["warnings"]:
                 if note not in warnings:

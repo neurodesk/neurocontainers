@@ -179,8 +179,12 @@ readme: |-
   with a report.
 
   See `recipes/gliomoda-webapp/OpenReconREADME.md` for Siemens OpenRecon
-  parameters, study pairing rules, and output contracts. Research use only, not
-  for diagnosis.
+  parameters, study pairing rules, and output contracts.
+
+  Only tissue inside the extracted brain is analysed. Tumours at the skull base
+  or outside the brain, and very small tumours, can be missed. Check the brain
+  mask. An empty result does not exclude disease. Research use only, not for
+  diagnosis.
 
   Citation:
   ```{% raw %}

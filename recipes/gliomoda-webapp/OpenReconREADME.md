@@ -88,5 +88,6 @@ turnaround, matching the scanner descriptor default.
 
 ## Limits
 
-Research use only, not for diagnosis or surgical planning. Tumour subregions can
-be missed or wrongly outlined, and an empty mask does not rule out disease.
+Only tissue inside the extracted brain is analysed. Tumours at the skull base or
+outside the brain, and very small tumours, can be missed. Check the brain mask.
+An empty result does not exclude disease. Research use only, not for diagnosis.

@@ -86,14 +86,14 @@
     "timeout_seconds": 1800,
     "workspace_root": "/tmp/share/aurora",
     "threads": 4,
-    "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSIS OR SURGICAL PLANNING; REVIEW THE SEGMENTATION"
+    "research_warning": "Skull-base/small tumours can be missed. Not for diagnosis."
   },
   "label": {
     "name": "aurora",
     "information": "Research-only brain metastasis segmentation on a post-contrast T1w series with built-in brain extraction, atlas alignment and a lesion volume report (BrainLes AURORA).",
     "vendor": "neurodesk",
     "manufacture_date": "2026/12/25",
-    "safety_advices": "Research use only. Lesions can be missed or wrongly outlined, and an empty mask does not rule out metastases. Review the masks and measurements alongside the original images.",
+    "safety_advices": "Only tissue inside the extracted brain is analysed. Tumours at the skull base or outside the brain, and very small tumours, can be missed. Check the brain mask. An empty result does not exclude disease. Research use only, not for diagnosis.",
     "special_operating_instructions": "OpenRecon AURORA on a single reconstructed post-contrast T1-weighted 3D brain series. Whole-head scans are skull-stripped and aligned automatically.",
     "additional_relevant_information": "Runs the Neurodesk webapps portable AURORA CLI on CPU and returns optional restamped originals, a metastasis segmentation (1 peritumoral oedema, 2 metastasis core), a brain mask when skull stripping runs, and a lesion volume report.",
     "min_required_memory": 16384,

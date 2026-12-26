@@ -1160,22 +1160,22 @@ if skull_strip != "none":
     artifacts.append({"role": "brain_mask", "path": str(mask_path)})
 
 cli_warnings = json.loads(os.environ.get("FAKE_CLI_WARNINGS", "[]"))
+qc_payload = {
+    "model": "-".join(present) if app == "gliomoda" else "t1c-o_best",
+    "channels": present,
+    "sequences": "-".join(present),
+    "requested_sequences": sequences_arg,
+    "preprocessed": True,
+    "skull_strip": skull_strip,
+    "output_grid": "native",
+    "lesion_count": 1 if os.environ.get("FAKE_CLI_NONZERO_SEG") == "1" else 0,
+    "warnings": cli_warnings,
+    "args": args,
+}
+if "FAKE_CLI_NOTICES" in os.environ:
+    qc_payload["notices"] = json.loads(os.environ["FAKE_CLI_NOTICES"])
 qc_path = out_dir / "qc-report.json"
-qc_path.write_text(
-    json.dumps({
-        "model": "-".join(present) if app == "gliomoda" else "t1c-o_best",
-        "channels": present,
-        "sequences": "-".join(present),
-        "requested_sequences": sequences_arg,
-        "preprocessed": True,
-        "skull_strip": skull_strip,
-        "output_grid": "native",
-        "lesion_count": 1 if os.environ.get("FAKE_CLI_NONZERO_SEG") == "1" else 0,
-        "warnings": cli_warnings,
-        "args": args,
-    }),
-    encoding="utf-8",
-)
+qc_path.write_text(json.dumps(qc_payload), encoding="utf-8")
 artifacts.append({"role": "qc-report", "path": str(qc_path)})
 report.write_text(
     json.dumps({
@@ -2219,3 +2219,81 @@ def test_aurora_ignores_incoming_gliomoda_evidence_and_stripping_fails_closed(tm
     replay_ambig.send_image(tainted_direct)
     assert len(inner_ambig.batches) == 1
     assert [FakeMeta.deserialize(im.attribute_string)["IdxTag"] for im in inner_ambig.batches[0]] == ["1", "2", "3", "4"]
+
+
+@pytest.mark.parametrize(
+    ("recipe_name", "module_name", "descriptor_fn", "base_params"),
+    [
+        ("aurora", "aurora", _aurora_contract_descriptor, {}),
+        ("gliomoda-webapp", "gliomodawebapp", _gliomoda_contract_descriptor, {"scaninput": "t1c", "sequences": "t1c"}),
+    ],
+)
+def test_fixed_notice_on_normal_empty_and_warning_results(tmp_path: Path, monkeypatch, recipe_name, module_name, descriptor_fn, base_params):
+    pytest.importorskip("PIL")
+    handler, _ = _setup_recipe_env(recipe_name, module_name, descriptor_fn(), tmp_path, monkeypatch)
+    qc_reports = _capture_qc_reports(monkeypatch)
+    fixed = handler.scan_metadata.FIXED_NOTICE
+    short_notice = "Skull-base/small tumours can be missed. Not for diagnosis."
+
+    def run_case(desc: str, *, nonzero: bool = False, cli_notices=None, cli_warnings=None):
+        if nonzero:
+            monkeypatch.setenv("FAKE_CLI_NONZERO_SEG", "1")
+        else:
+            monkeypatch.delenv("FAKE_CLI_NONZERO_SEG", raising=False)
+        if cli_notices is not None:
+            monkeypatch.setenv("FAKE_CLI_NOTICES", json.dumps(cli_notices))
+        else:
+            monkeypatch.delenv("FAKE_CLI_NOTICES", raising=False)
+        if cli_warnings is not None:
+            monkeypatch.setenv("FAKE_CLI_WARNINGS", json.dumps(cli_warnings))
+        else:
+            monkeypatch.delenv("FAKE_CLI_WARNINGS", raising=False)
+        vol = _volume(260)
+        imgs = _meta_images(vol, study=f"1.2.840.notice.{recipe_name}.{len(qc_reports)}", description=desc, extra_meta={"SeriesDescription": desc})
+        conn = RecordingConnection(imgs)
+        handler.process(conn, {"parameters": {**base_params, "sendoriginal": True}}, None)
+        assert conn.closed and _errors(conn) == "" and len(conn.batches) == 4
+        # Originals remain completely unchanged (exact voxels, no notice stamped onto originals).
+        assert np.array_equal(_reconstruct_mrd_volume(conn.batches[0]), vol)
+        orig_meta = FakeMeta.deserialize(conn.batches[0][0].attribute_string)
+        assert short_notice not in str(orig_meta.get("ImageComments", ""))
+        # Every derived series (segmentation, brain_mask, qc-report) carries the short notice in ImageComments.
+        for derived_batch in conn.batches[1:]:
+            dmeta = FakeMeta.deserialize(derived_batch[0].attribute_string)
+            assert short_notice in dmeta["ImageComments"]
+            assert dmeta["ImageComment"] == dmeta["ImageComments"]
+        return conn, qc_reports[-1]
+
+    # 1. Normal non-empty result with CLI-provided notices (including duplicates) -> uses CLI notice, deduplicated, 0 warnings.
+    cli_text = "CLI notice: check brain mask and skull base."
+    _, qc_norm = run_case("t1_mprage_sag_+C", nonzero=True, cli_notices=[cli_text, cli_text])
+    assert list(qc_norm.keys())[0] == "notices"
+    assert qc_norm["notices"] == [cli_text]
+    assert qc_norm["warnings"] == []
+    lines_norm = webapp.grid_qc.report_lines(qc_norm)
+    assert lines_norm[0] == f"Notices: {cli_text}"
+    assert not any(line.startswith("Warnings:") for line in lines_norm)
+
+    # 2. Empty (zero-lesion) result with `notices` field missing -> falls back to FIXED_NOTICE, 0 warnings.
+    conn_empty, qc_empty = run_case("t1_mprage_sag_+C", nonzero=False, cli_notices=None)
+    assert all(not np.any(im.data) for im in conn_empty.batches[1])
+    assert qc_empty["notices"] == [fixed]
+    assert qc_empty["warnings"] == []
+    assert webapp.grid_qc.report_lines(qc_empty)[0] == f"Notices: {fixed}"
+
+    # 3. Warning result (ambiguous name + CLI warning) with empty CLI notices -> fallback FIXED_NOTICE, warnings intact & separate.
+    _, qc_warn = run_case("t1_mprage_preop", nonzero=True, cli_notices=[], cli_warnings=["Registration residual elevated."])
+    assert qc_warn["notices"] == [fixed]
+    assert len(qc_warn["warnings"]) == 2
+    assert fixed not in qc_warn["warnings"]
+    lines_warn = webapp.grid_qc.report_lines(qc_warn)
+    assert lines_warn[0] == f"Notices: {fixed}"
+    assert any(line.startswith("Warnings:") for line in lines_warn)
+
+    # 4. Label, OpenReconREADME.md, and build.yaml readme all carry the full fixed notice text.
+    repo_root = Path(__file__).resolve().parents[2] / "recipes" / recipe_name
+    label = json.loads((repo_root / "OpenReconLabel.json").read_text(encoding="utf-8"))
+    assert label["general"]["regulatory_information"]["safety_advices"] == fixed
+    readme_text = " ".join((repo_root / "OpenReconREADME.md").read_text(encoding="utf-8").split())
+    build_text = " ".join((repo_root / "build.yaml").read_text(encoding="utf-8").split())
+    assert fixed in readme_text and fixed in build_text

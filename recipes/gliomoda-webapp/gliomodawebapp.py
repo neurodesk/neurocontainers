@@ -84,7 +84,9 @@ def _install_hooks() -> None:
             if kwargs.get("expected_app") == "gliomoda" and state is not None and "qc-report" in artifacts:
                 qc_path = artifacts["qc-report"]
                 payload = json.loads(qc_path.read_text(encoding="utf-8"))
-                enriched: dict[str, Any] = {"selected_scan_set": state["chosen_seq"], "scans_used": state["scans_used"], **payload}
+                notices = scan_metadata.normalize_notices(payload.get("notices"))
+                body = {k: v for k, v in payload.items() if k != "notices"}
+                enriched: dict[str, Any] = {"notices": notices, "selected_scan_set": state["chosen_seq"], "scans_used": state["scans_used"], **body}
                 warnings = list(enriched.get("warnings") or [])
                 for note in state["warnings"]:
                     if note not in warnings:
