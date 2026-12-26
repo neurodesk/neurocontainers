@@ -1,5 +1,5 @@
 name: spinalcordtoolbox
-version: "7.3.0"
+version: "7.4.0"
 copyright:
   - license: LGPL-3.0
     url: https://github.com/spinalcordtoolbox/spinalcordtoolbox/blob/master/LICENSE
@@ -23,10 +23,10 @@ variables:
   openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
-  openrecon_ismrmrd_version: "1.14.2"
+  openrecon_ismrmrd_version: "1.15.0"
   install_version: "7.3.3"
-  upstream_version: "7.3"
-  miniforge_version: "24.11.2-1"
+  upstream_version: "7.4"
+  miniforge_version: "26.11.0-0"
   ants_version: "2.6.5"
   sct_dev_commit: "e49a827533d244e5172f244c0768be830079ccda"
 auto_update:
