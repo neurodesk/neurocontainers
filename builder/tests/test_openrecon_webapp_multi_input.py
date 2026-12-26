@@ -1432,6 +1432,14 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
     ("T1_MPRAGE_pre-op", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
     ("T1 KM (\u2212)", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
     ("T1 Gd ?", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    # --- Astra R6 cases (fat suppression must not consume contrast negation) ---
+    ("T1 FS NO contrast", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 fat sat no gad", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 FS no KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 post FS no CE", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 post no fat sat", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 KM FS no", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_MPRAGE_fatsat_off_KM", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
     # --- Timing & ContrastBolusAgent edge cases ---
     ("scan_neutral", {}, SimpleNamespace(TI=2500.0, TR=9000.0), {"t1c": "warn", "t1n": "warn", "t2f": "warn", "t2w": "warn"}),
     ("scan_neutral", {}, SimpleNamespace(TI=2500.0, TR=9000.0, TE=85.0), {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"}),
@@ -1882,9 +1890,34 @@ def test_closed_vocabulary_property_over_generated_names(monkeypatch):
 
     # 2. Complete fat-suppression negation phrases never cause refusal on valid T1c names.
     for base in ("T1 Gd", "T1 KM", "T1_MPRAGE_+C", "3D_T1_BRAVO_POST"):
-        for fs_phrase in ("no fat sat", "ohne FS", "non fs", "w/o fs", "without fatsat", "FS off"):
+        for fs_phrase in ("no fat sat", "ohne FS", "non fs", "w/o fs", "without fatsat", "FS off", "fatsat off"):
             got = classify("t1c", f"{base} {fs_phrase}")
             assert got == "accept", f"fat-sat phrase wrongly blocked {base} {fs_phrase}: {got}"
+
+    # 2b. Fat suppression x negation (before/after) x contrast words (both orders):
+    #     a negation directly before a contrast word is NEVER accepted silently as t1c and NEVER refused as t1n.
+    fs_terms = ("FS", "fat sat", "fatsat", "fat-sat", "SPIR", "SPAIR", "STIR", "DIXON")
+    neg_terms = ("no", "non", "ohne", "w/o", "wo", "without", "kein", "keine", "pre", "vor")
+    contrast_terms = ("contrast", "kontrast", "KM", "Gd", "gad", "CE", "enhanced", "post", "+C", "Dotarem")
+    for fs in fs_terms:
+        for neg in neg_terms:
+            for cword in contrast_terms:
+                # Negation directly before contrast word (after FS, before FS, and with an earlier "post"):
+                for name in (
+                    f"T1 {fs} {neg} {cword}",
+                    f"T1 post {fs} {neg} {cword}",
+                    f"T1 {neg} {cword} {fs}",
+                ):
+                    assert classify("t1c", name) != "accept", f"negated contrast accepted silently as t1c: {name!r}"
+                    assert classify("t1n", name) != "refuse", f"negated contrast refused as t1n: {name!r}"
+                # Ambiguous trailing negation after FS (e.g., "T1 KM FS no") must never silently accept as t1c:
+                trailing = f"T1 {cword} {fs} {neg}"
+                assert classify("t1c", trailing) != "accept", f"ambiguous trailing negation accepted silently: {trailing!r}"
+            # Negation directly before FS word (allowed fat-sat negation forms) keeps positive T1c accepted:
+            if neg in ("no", "non", "ohne", "w/o", "wo", "without"):
+                for pos in ("Gd", "KM", "post", "+C", "Dotarem"):
+                    for ok_name in (f"T1 {neg} {fs} {pos}", f"T1 {pos} {neg} {fs}"):
+                        assert classify("t1c", ok_name) == "accept", f"valid fat-sat negation blocked: {ok_name!r}"
 
     # 3. Names without any explicit refusal statement (other weighting / non-structural / unmistakable native) are NEVER refused.
     neutral_tokens = ("series", "scan", "custom", "proto", "alpha", "beta", "delayed", "sub", "mip", "01", "v2", "recon", "xyz")
@@ -2041,3 +2074,62 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(tmp_
     restored_meta = ismrmrd.Meta.deserialize(stripped[0].attribute_string)
     assert restored_meta["SeriesDescription"] == "T1_POST_+C" and restored_meta["CustomKeep"] == "preserved"
     np.testing.assert_array_equal(stripped[0].data, arr)
+
+
+def test_aurora_ignores_incoming_gliomoda_evidence_and_stripping_fails_closed(tmp_path: Path, monkeypatch):
+    pytest.importorskip("PIL")
+    a_dir = tmp_path / "aurora"
+    a_dir.mkdir()
+    aurora, _ = _setup_recipe_env("aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch)
+    qc_reports = _capture_qc_reports(monkeypatch)
+    ev_key = aurora.scan_metadata.EVIDENCE_META_KEY
+    spoof_ev = json.dumps({"series_description": "spoofed_series", "protocol_name": "T1_POST_+C"})
+
+    # 1. AURORA ignores incoming GliomodaEvidence for BOTH validation and provenance.
+    imgs_named = _meta_images(_volume(250), description="T1", extra_meta={"SeriesDescription": "T1", ev_key: spoof_ev})
+    label_named, warn_named = aurora.validate_t1c_metadata(imgs_named, None, mrd_mod=MRD)
+    assert warn_named and "spoofed_series" not in label_named and "T1_POST_+C" not in label_named
+
+    conn_a = RecordingConnection(imgs_named)
+    aurora.process(conn_a, {"parameters": {}}, None)
+    assert conn_a.closed and _errors(conn_a) == ""
+    assert any("could not confirm post-contrast" in w for w in qc_reports[-1]["warnings"])
+    assert qc_reports[-1]["source_series"].startswith("T1 (")
+    assert "spoofed_series" not in qc_reports[-1]["source_series"]
+
+    imgs_empty = _meta_images(_volume(250), description="", extra_meta={"SeriesDescription": "", ev_key: spoof_ev})
+    label_empty, warn_empty = aurora.validate_t1c_metadata(imgs_empty, None, mrd_mod=MRD)
+    assert warn_empty and "spoofed_series" not in label_empty and "T1_POST_+C" not in label_empty
+
+    # 2. Evidence removal fails closed: if stripping fails on an originals batch, untouched originals are sent;
+    #    if stripping fails on an image without a clean untouched original (e.g. derived), raise instead of leaking.
+    sm = aurora.scan_metadata
+    untouched = _meta_images(_volume(215), description="T1_POST_+C", extra_meta={"CustomTag": "clean-orig"})
+    tainted_orig = sm.attach_evidence_copies(untouched, spoof_ev, MRD)
+    tainted_derived = sm.attach_evidence_copies(_meta_images(_volume(999), description="SEG"), spoof_ev, MRD)
+
+    class BrokenMeta:
+        @staticmethod
+        def deserialize(raw):
+            raise RuntimeError("corrupt meta")
+
+    broken_mrd = SimpleNamespace(Image=StoredImage, Meta=BrokenMeta, IMTYPE_MAGNITUDE=1)
+    inner = RecordingConnection([])
+    replay = sm.ReplayConnection(inner, tainted_orig, untouched, "GlioMODA", webapp, broken_mrd)
+
+    # 2a. Tainted original recovers the clean untouched original (exact voxels + original metadata, no GliomodaEvidence).
+    replay.send_image(tainted_orig)
+    assert len(inner.batches) == 1 and len(inner.batches[0]) == len(untouched)
+    assert all(ev_key not in (im.attribute_string or "") for im in inner.batches[0])
+    assert np.array_equal(_reconstruct_mrd_volume(inner.batches[0]), _volume(215))
+    assert FakeMeta.deserialize(inner.batches[0][0].attribute_string)["CustomTag"] == "clean-orig"
+
+    # 2b. Tainted derived image (no matching clean original) MUST raise and NEVER be sent!
+    sent_before = len(inner.batches)
+    with pytest.raises(RuntimeError, match=ev_key):
+        replay.send_image(tainted_derived)
+    assert len(inner.batches) == sent_before
+
+    # 2c. mrd_mod=None with tainted image and no fallback also fails closed.
+    with pytest.raises(RuntimeError, match=ev_key):
+        sm.strip_evidence_batch(tainted_derived, None)

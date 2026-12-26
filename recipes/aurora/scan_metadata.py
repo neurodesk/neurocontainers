@@ -18,7 +18,7 @@ _UNICODE_DASH_RE = re.compile(r"[\u2010-\u2015\u2212]")
 _FAT_SAT_RE = re.compile(
     r"(?<![a-z0-9])("
     r"(?:no|non|ohne|w/o|wo|without)[-_ /.]*(?:fat[-_ /.]*sat\w*|fatsat|fs|spir|spair|stir|water[-_ /.]*ex\w*|dixon)"
-    r"|(?:fat[-_ /.]*sat\w*|fatsat|fs)[-_ /.]*(?:off|frei|free|no|none)"
+    r"|(?:fat[-_ /.]*sat\w*|fatsat|fs)[-_ /.]*off"
     r")(?![a-z0-9])",
     re.IGNORECASE,
 )
@@ -191,23 +191,57 @@ def attach_evidence_copies(items: list[Any], evidence_json: str, mrd_mod: Any) -
     return out
 
 
-def strip_evidence_batch(batch: list[Any], mrd_mod: Any) -> list[Any]:
-    if mrd_mod is None:
-        return batch
+def _fallback_key(im: Any) -> tuple[Any, ...]:
+    head = im.getHead()
+    arr = np.ascontiguousarray(np.asarray(im.data))
+    return (
+        int(getattr(head, "image_type", 0)),
+        int(getattr(head, "slice", 0)),
+        int(getattr(head, "contrast", 0)),
+        int(getattr(head, "phase", 0)),
+        int(getattr(head, "repetition", 0)),
+        arr.shape,
+        hashlib.sha256(arr.tobytes()).digest(),
+    )
+
+
+def _clean_fallback_map(images: list[Any]) -> dict[tuple[Any, ...], Any]:
+    out: dict[tuple[Any, ...], Any] = {}
+    for im in images:
+        if EVIDENCE_META_KEY not in (getattr(im, "attribute_string", "") or ""):
+            try:
+                out[_fallback_key(im)] = im
+            except Exception:
+                pass
+    return out
+
+
+def strip_evidence_batch(batch: list[Any], mrd_mod: Any, *, fallbacks: dict[tuple[Any, ...], Any] | None = None) -> list[Any]:
     out: list[Any] = []
     for im in batch:
-        raw = getattr(im, "attribute_string", "")
-        if raw and EVIDENCE_META_KEY in raw:
-            try:
-                meta = mrd_mod.Meta.deserialize(raw)
-                if EVIDENCE_META_KEY in meta.keys():
+        raw = getattr(im, "attribute_string", "") or ""
+        if EVIDENCE_META_KEY in raw:
+            stripped = None
+            if mrd_mod is not None:
+                try:
+                    meta = mrd_mod.Meta.deserialize(raw)
                     cleaned = mrd_mod.Meta()
                     for k in meta.keys():
                         if k != EVIDENCE_META_KEY:
                             cleaned[k] = meta[k]
-                    im = _clone_with_meta(im, cleaned.serialize(), mrd_mod)
-            except Exception:
-                pass
+                    candidate = _clone_with_meta(im, cleaned.serialize(), mrd_mod)
+                    if EVIDENCE_META_KEY not in (getattr(candidate, "attribute_string", "") or ""):
+                        stripped = candidate
+                except Exception:
+                    stripped = None
+            if stripped is None and fallbacks:
+                try:
+                    stripped = fallbacks.get(_fallback_key(im))
+                except Exception:
+                    stripped = None
+            if stripped is None or EVIDENCE_META_KEY in (getattr(stripped, "attribute_string", "") or ""):
+                raise RuntimeError(f"Failed to remove private {EVIDENCE_META_KEY} metadata before sending image.")
+            im = stripped
         out.append(im)
     return out
 
@@ -223,9 +257,9 @@ def _acq_ref(images: list[Any], mrd_mod: Any) -> str:
     return f"sha:{h.hexdigest()[:10]}"
 
 
-def scan_provenance(role: str, images: list[Any], metadata: Any, mrd_mod: Any) -> dict[str, str]:
+def scan_provenance(role: str, images: list[Any], metadata: Any, mrd_mod: Any, *, use_evidence: bool = True) -> dict[str, str]:
     meta = meta_dict(images[0], mrd_mod) if images else {}
-    ev = _read_embedded_evidence(images, mrd_mod)
+    ev = _read_embedded_evidence(images, mrd_mod) if use_evidence else {}
     head = images[0].getHead() if images else None
     desc = (
         text(meta.get("SeriesDescription")) or text(ev.get("series_description"))
@@ -273,7 +307,7 @@ def _tokens_known(clean_text: str, allowed: frozenset[str]) -> bool:
 def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_mod: Any = None, app_label: str | None = None, use_evidence: bool = True) -> tuple[str, list[str]]:
     if role not in ROLE_LABELS:
         raise ValueError(f"Unsupported MRI role: {role!r}")
-    label = scan_provenance("unnamed series" if app_label == "AURORA" else role, images, metadata, mrd_mod)["label"]
+    label = scan_provenance("unnamed series" if app_label == "AURORA" else role, images, metadata, mrd_mod, use_evidence=use_evidence)["label"]
     meta = meta_dict(images[0], mrd_mod) if images else {}
     ev = _read_embedded_evidence(images, mrd_mod) if use_evidence else {}
     names = [
@@ -352,6 +386,7 @@ def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_m
 def send_originals(connection: Any, images: list[Any], software_tag: str, webapp_mod: Any, mrd_mod: Any) -> None:
     if not images:
         return
+    fallbacks = _clean_fallback_map(images)
     next_idx = max(int(getattr(im.getHead(), "image_series_index", 0)) for im in images) + 1
     batches: list[list[Any]] = []
     try:
@@ -361,7 +396,7 @@ def send_originals(connection: Any, images: list[Any], software_tag: str, webapp
     except Exception:
         batches = [images]
     for series in batches:
-        webapp_mod._send_images(connection, strip_evidence_batch(series, mrd_mod), "original")
+        webapp_mod._send_images(connection, strip_evidence_batch(series, mrd_mod, fallbacks=fallbacks), "original")
 
 
 class ReplayConnection:
@@ -370,6 +405,7 @@ class ReplayConnection:
     def __init__(self, inner: Any, items: list[Any], originals: list[Any], software_tag: str, webapp_mod: Any, mrd_mod: Any, *, waiting_suffix: str = ""):
         self._inner, self._items, self._originals = inner, items, originals
         self._software_tag, self._webapp, self._mrd, self._waiting_suffix = software_tag, webapp_mod, mrd_mod, waiting_suffix
+        self._fallbacks = _clean_fallback_map(originals)
         self.any_sent = False
         self.transport_failed = False
 
@@ -378,7 +414,7 @@ class ReplayConnection:
         yield None
 
     def send_image(self, batch: Any) -> Any:
-        cleaned = strip_evidence_batch(list(batch), self._mrd)
+        cleaned = strip_evidence_batch(list(batch), self._mrd, fallbacks=self._fallbacks)
         try:
             res = self._inner.send_image(cleaned)
         except Exception:

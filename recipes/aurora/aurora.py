@@ -31,7 +31,7 @@ def validate_t1c_metadata(
     images: list[Any], metadata: Any, *, mrd_mod: Any = None
 ) -> tuple[str, list[str]]:
     return scan_metadata.validate_role_metadata(
-        "t1c", images, metadata, mrd_mod=mrd_mod or openrecon_webapp.ismrmrd, app_label="AURORA"
+        "t1c", images, metadata, mrd_mod=mrd_mod or openrecon_webapp.ismrmrd, app_label="AURORA", use_evidence=False
     )
 
 
