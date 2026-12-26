@@ -19,8 +19,8 @@
       "gtin": "00860000171212",
       "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
       "safety_advices": "Research use only. Signal that is lost in the EPI scan cannot be recovered. Compare the result with an anatomical scan.",
-      "special_operating_instructions": "Run on two EPI scans of one study with the same slices and readout but opposite phase encoding, and say in each scan which one it is.",
-      "additional_relevant_information": "Runs the Neurodesk webapps sdc command line (PyHySCO) on the CPU. Uses the first b=0 volume of each scan. The scan that completes the pair returns its own images and then both corrected volumes."
+      "special_operating_instructions": "Run on two EPI scans of one study with the same slices and readout but opposite phase encoding, and set a different scaninput in each: image1 for one, image2 for the other.",
+      "additional_relevant_information": "Runs the Neurodesk webapps sdc command line (PyHySCO) on the CPU. Uses the first b=0 volume of each scan. The scan that completes the pair returns both corrected volumes, after its original images unless sendoriginal is off."
     }
   },
   "reconstruction": {
