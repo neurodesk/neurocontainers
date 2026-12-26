@@ -31,8 +31,19 @@ WORKFLOW_TOOLS = {
 }
 SHARED_INPUTS = {"requirements.txt", "pyproject.toml", "uv.lock", ".codespellrc"}
 INTEGRATION_ROOTS = ("builder/", "workflows/", "tools/", "macros/", ".github/")
-REQUIRED_JOBS = ("detect-changes", "python-quality", "test-builder", "test-go")
-OPTIONAL_JOBS = {"buildkit": "buildkit", "recipes": "recipes"}
+BUILDER_ROOTS = (*INTEGRATION_ROOTS, "cvmfs/")
+PYTHON_ROOTS = (*INTEGRATION_ROOTS, "dashboard/")
+GO_ROOTS = ("dashboard/", "builder/")
+GO_TRIGGER_FILES = {".github/workflows/test-builder.yml", "workflows/quality_checks.py"}
+REQUIRED_JOBS = ("detect-changes",)
+OPTIONAL_JOBS = {
+    "python-quality": "python",
+    "test-builder": "builder",
+    "test-go": "go",
+    "buildkit": "buildkit",
+    "recipes": "recipes",
+}
+SELECTION_FLAGS = ("python", "builder", "go", "buildkit", "recipes", "all-recipes")
 
 
 def run(command: list[str], **kwargs: object) -> None:
@@ -44,7 +55,13 @@ def integration_selection(paths: list[str]) -> dict[str, str]:
     shared = any(
         path.startswith(INTEGRATION_ROOTS) or path in SHARED_INPUTS for path in paths
     )
+    python = shared or any(path.startswith(PYTHON_ROOTS) for path in paths)
+    builder = shared or any(path.startswith(BUILDER_ROOTS) for path in paths)
+    go = any(path.startswith(GO_ROOTS) or path in GO_TRIGGER_FILES for path in paths)
     return {
+        "python": str(python).lower(),
+        "builder": str(builder).lower(),
+        "go": str(go).lower(),
         "buildkit": str(shared).lower(),
         "recipes": str(shared or any(p.startswith("recipes/") for p in paths)).lower(),
         "all-recipes": str(shared).lower(),
@@ -53,11 +70,11 @@ def integration_selection(paths: list[str]) -> dict[str, str]:
 
 def select(base: str | None, head: str, output: Path) -> None:
     if not base or set(base) == {"0"}:
-        selection = dict.fromkeys(("buildkit", "recipes", "all-recipes"), "true")
+        selection = dict.fromkeys(SELECTION_FLAGS, "true")
         base = ""
     else:
         changed = subprocess.check_output(
-            ["git", "diff", "--name-only", "-z", f"{base}...{head}"],
+            ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],
         )
         paths = [os.fsdecode(path) for path in changed.split(b"\0") if path]
         selection = integration_selection(paths)

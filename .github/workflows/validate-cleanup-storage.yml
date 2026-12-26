@@ -87,3 +87,4 @@ jobs:
           name: cleanup-storage-dry-run
           path: cleanup-dry-run.log
           if-no-files-found: warn
+          retention-days: 14

@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "dashboard/**"
+      - "releases/**"
+      - "recipes/**"
+      - ".github/workflows/publish-dashboard.yml"
   workflow_dispatch:
 
 permissions:

@@ -20,6 +20,9 @@ jobs:
   detect-changes:
     runs-on: ubuntu-22.04
     outputs:
+      python: ${{ steps.select.outputs.python }}
+      builder: ${{ steps.select.outputs.builder }}
+      go: ${{ steps.select.outputs.go }}
       buildkit: ${{ steps.select.outputs.buildkit }}
       recipes: ${{ steps.select.outputs.recipes }}
       all-recipes: ${{ steps.select.outputs.all-recipes }}
@@ -40,6 +43,8 @@ jobs:
             --base "$BASE_SHA" --head "$HEAD_SHA" --output "$GITHUB_OUTPUT"
 
   python-quality:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.python == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -65,6 +70,8 @@ jobs:
 
   test-builder:
     name: Python ${{ matrix.python-version }} unit tests
+    needs: detect-changes
+    if: needs.detect-changes.outputs.builder == 'true'
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -87,6 +94,8 @@ jobs:
         run: python -m pytest builder/tests
 
   test-go:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.go == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7

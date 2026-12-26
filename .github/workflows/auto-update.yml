@@ -71,3 +71,4 @@ jobs:
           name: recipe-update-results
           path: update-results.json
           if-no-files-found: warn
+          retention-days: 14
