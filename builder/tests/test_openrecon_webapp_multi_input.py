@@ -1107,6 +1107,7 @@ def test_invalid_opposite_pair_profiles_are_rejected():
         lambda p: p["outputs"][0].update(delivery="source-label"),
     )
 
+
 # ---------------------------------------------------------------------------
 # AURORA & GlioMODA OpenRecon contracts (Design A-G: read-first pre-checks,
 # single _StudyStore source of truth, ReplayConnection original recovery,
@@ -1204,7 +1205,15 @@ def _aurora_contract_descriptor() -> dict:
         "notices": ["LICENSE", "NOTICE"],
         "selfCheck": {"args": ["self-check"], "minFreeRamMiB": 4096},
         "invocation": {
-            "args": ["{input:t1c}", "{output_dir}", "--offline", "--threads", "{threads}", "--report", "{report}"],
+            "args": [
+                "{input:t1c}",
+                "{output_dir}",
+                "--offline",
+                "--threads",
+                "{threads}",
+                "--report",
+                "{report}",
+            ],
             "optionArgs": {
                 "threshold": ["--threshold", "{opt:threshold}"],
                 "preprocess": ["--preprocess", "{opt:preprocess}"],
@@ -1216,14 +1225,50 @@ def _aurora_contract_descriptor() -> dict:
         },
         "inputs": [{"role": "t1c", "required": True}],
         "options": [
-            {"name": "threshold", "type": "number", "minimum": 0.05, "maximum": 0.95, "default": 0.5},
-            {"name": "preprocess", "type": "string", "enum": ["auto", "always", "never"], "default": "auto"},
-            {"name": "skullStrip", "type": "string", "enum": ["synthstrip", "bet", "mindgrab", "none"], "default": "synthstrip"},
+            {
+                "name": "threshold",
+                "type": "number",
+                "minimum": 0.05,
+                "maximum": 0.95,
+                "default": 0.5,
+            },
+            {
+                "name": "preprocess",
+                "type": "string",
+                "enum": ["auto", "always", "never"],
+                "default": "auto",
+            },
+            {
+                "name": "skullStrip",
+                "type": "string",
+                "enum": ["synthstrip", "bet", "mindgrab", "none"],
+                "default": "synthstrip",
+            },
         ],
         "outputs": [
-            {"role": "segmentation", "encoding": "label-map", "gridMode": "source-slices", "gridCheck": "exact-input", "requireNonzeroVoxels": False, "allowEmptyMask": True},
-            {"role": "brain_mask", "encoding": "label-map", "gridMode": "source-slices", "gridCheck": "exact-input", "required": False},
-            {"role": "qc-report", "encoding": "qc-report", "seriesDescription": "AURORA QC report", "gridMode": "none", "gridCheck": "none", "required": False},
+            {
+                "role": "segmentation",
+                "encoding": "label-map",
+                "gridMode": "source-slices",
+                "gridCheck": "exact-input",
+                "requireNonzeroVoxels": False,
+                "allowEmptyMask": True,
+            },
+            {
+                "role": "brain_mask",
+                "encoding": "label-map",
+                "gridMode": "source-slices",
+                "gridCheck": "exact-input",
+                "required": False,
+            },
+            {
+                "role": "qc-report",
+                "encoding": "qc-report",
+                "seriesDescription": "AURORA QC report",
+                "gridMode": "none",
+                "gridCheck": "none",
+                "required": False,
+            },
         ],
     }
 
@@ -1234,7 +1279,9 @@ def _gliomoda_contract_descriptor() -> dict:
     desc["version"] = "0.3.20261225"
     desc["executable"] = "gliomoda"
     desc["displayName"] = "GlioMODA Glioma"
-    desc["invocation"]["optionalArgs"] = {r: [f"--{r}", f"{{input:{r}}}"] for r in ("t2f", "t1n", "t2w")}
+    desc["invocation"]["optionalArgs"] = {
+        r: [f"--{r}", f"{{input:{r}}}"] for r in ("t2f", "t1n", "t2w")
+    }
     desc["invocation"]["optionArgs"] = {
         "mirror": {"false": ["--no-mirror"]},
         "preprocess": ["--preprocess", "{opt:preprocess}"],
@@ -1249,9 +1296,32 @@ def _gliomoda_contract_descriptor() -> dict:
     ]
     desc["options"] = [
         {"name": "mirror", "type": "boolean", "default": False},
-        {"name": "preprocess", "type": "string", "enum": ["auto", "always", "never"], "default": "auto"},
-        {"name": "sequences", "type": "string", "enum": ["auto", "t1c", "t1c-t2f", "t1c-t1n", "t1c-t2w", "t1c-t1n-t2w", "t1c-t2f-t1n-t2w"], "default": "auto"},
-        {"name": "skullStrip", "type": "string", "enum": ["synthstrip", "bet", "mindgrab", "none"], "default": "synthstrip"},
+        {
+            "name": "preprocess",
+            "type": "string",
+            "enum": ["auto", "always", "never"],
+            "default": "auto",
+        },
+        {
+            "name": "sequences",
+            "type": "string",
+            "enum": [
+                "auto",
+                "t1c",
+                "t1c-t2f",
+                "t1c-t1n",
+                "t1c-t2w",
+                "t1c-t1n-t2w",
+                "t1c-t2f-t1n-t2w",
+            ],
+            "default": "auto",
+        },
+        {
+            "name": "skullStrip",
+            "type": "string",
+            "enum": ["synthstrip", "bet", "mindgrab", "none"],
+            "default": "synthstrip",
+        },
     ]
     desc["outputs"][2]["seriesDescription"] = "GlioMODA QC report"
     return desc
@@ -1288,13 +1358,19 @@ def _meta_images(
 
 
 def _reconstruct_mrd_volume(images: list[StoredImage]) -> np.ndarray:
-    ordered = sorted(images, key=lambda im: (int(im.getHead().slice), int(im.getHead().image_index)))
+    ordered = sorted(
+        images, key=lambda im: (int(im.getHead().slice), int(im.getHead().image_index))
+    )
     return np.stack([np.asarray(im.data)[0, 0].T for im in ordered], axis=-1)
 
 
-def _assert_exact_originals_only(conn: RecordingConnection, expected_vol: np.ndarray) -> None:
+def _assert_exact_originals_only(
+    conn: RecordingConnection, expected_vol: np.ndarray
+) -> None:
     flat = [im for batch in conn.batches for im in batch]
-    assert len(flat) == expected_vol.shape[2], f"Expected {expected_vol.shape[2]} original slices once, got {len(flat)}"
+    assert len(flat) == expected_vol.shape[2], (
+        f"Expected {expected_vol.shape[2]} original slices once, got {len(flat)}"
+    )
     series_ids = {int(im.getHead().image_series_index) for im in flat}
     assert len(series_ids) == 1, f"Expected 1 original series, got {series_ids}"
     assert np.array_equal(_reconstruct_mrd_volume(flat), expected_vol)
@@ -1306,7 +1382,9 @@ def _load_recipe_handler(recipe_name: str, module_name: str, monkeypatch):
 
     repo_root = Path(__file__).resolve().parents[2]
     monkeypatch.setitem(sys.modules, "openrecon_webapp", webapp)
-    monkeypatch.setattr(webapp, "resolve_report_artifacts", webapp.resolve_report_artifacts)
+    monkeypatch.setattr(
+        webapp, "resolve_report_artifacts", webapp.resolve_report_artifacts
+    )
     monkeypatch.setattr(webapp.multi_input, "assemble", webapp.multi_input.assemble)
     monkeypatch.setattr(webapp, "ismrmrd", MRD)
     monkeypatch.delitem(sys.modules, "scan_metadata", raising=False)
@@ -1319,10 +1397,16 @@ def _load_recipe_handler(recipe_name: str, module_name: str, monkeypatch):
     return mod
 
 
-def _setup_recipe_env(recipe_name: str, module_name: str, descriptor: dict, tmp_path: Path, monkeypatch):
+def _setup_recipe_env(
+    recipe_name: str, module_name: str, descriptor: dict, tmp_path: Path, monkeypatch
+):
     repo_root = Path(__file__).resolve().parents[2]
     handler = _load_recipe_handler(recipe_name, module_name, monkeypatch)
-    profile = json.loads((repo_root / "recipes" / recipe_name / "openrecon_profile.json").read_text(encoding="utf-8"))
+    profile = json.loads(
+        (repo_root / "recipes" / recipe_name / "openrecon_profile.json").read_text(
+            encoding="utf-8"
+        )
+    )
     webapp.validate_profile(profile, descriptor)
 
     install_dir = tmp_path / f"opt_{recipe_name}"
@@ -1370,90 +1454,455 @@ def test_shared_scan_metadata_files_are_identical():
 # covers all Astra R2 + R3 cases plus realistic Siemens, GE and Philips names in English & German.
 _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = [
     # --- Astra R2 + R3 cases ---
-    ("T1 pre contrast", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 pre-contrast", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 vor KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 C-", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 -C", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 o.KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 no gad", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 w/o contrast", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 KM frei", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 sin contraste", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 sans contraste", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 MPRAGE pre and post", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 com contraste", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 après injection", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 injecté", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 con mdc", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T2* GRE", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T2star", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T2 SWI", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("DWI T2", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 FLAIR post", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T2FLAIR", {"EchoTime": "90.0"}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"}),
-    ("MP2RAGE", {}, SimpleNamespace(TE=3.0, TI=1600.0, TR=5000.0), {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("MP2RAGE_nativ", {}, SimpleNamespace(TE=3.0, TI=1600.0, TR=5000.0), {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("Unknown sequence", {"EchoTime": "3.0"}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    (
+        "T1 pre contrast",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 pre-contrast",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 vor KM",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 C-",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 -C",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 o.KM",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 no gad",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 w/o contrast",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 KM frei",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 sin contraste",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 sans contraste",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 MPRAGE pre and post",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 com contraste",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 après injection",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 injecté",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 con mdc",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T2* GRE",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T2star",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T2 SWI",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "DWI T2",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 FLAIR post",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T2FLAIR",
+        {"EchoTime": "90.0"},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"},
+    ),
+    (
+        "MP2RAGE",
+        {},
+        SimpleNamespace(TE=3.0, TI=1600.0, TR=5000.0),
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "MP2RAGE_nativ",
+        {},
+        SimpleNamespace(TE=3.0, TI=1600.0, TR=5000.0),
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "Unknown sequence",
+        {"EchoTime": "3.0"},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
     # --- Astra R4 cases (signed/negated contrast, MIP post, separator safety) ---
-    ("T1 KM-", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 Gd-", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 MPRAGE kein KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 MPRAGE keine Kontrastmittel", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 MPRAGE o_KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 SE -GD", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 SE -KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 SE KM negativ", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 negative contrast", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 minus KM", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    (
+        "T1 KM-",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 Gd-",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 MPRAGE kein KM",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 MPRAGE keine Kontrastmittel",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 MPRAGE o_KM",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 SE -GD",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 SE -KM",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 SE KM negativ",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 negative contrast",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 minus KM",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
     ("MIP post", {}, None, {"t1c": "warn", "t1n": "warn"}),
     ("t1_mprage_sag-KM_iso", {}, None, {"t1c": "warn", "t1n": "warn"}),
     ("T1-MPRAGE-post", {}, None, {"t1c": "warn", "t1n": "warn"}),
     ("t1_mprage_KM-tra", {}, None, {"t1c": "warn", "t1n": "warn"}),
     ("MP-RAGE_+C", {}, None, {"t1c": "accept", "t1n": "refuse"}),
     # --- Astra R5 cases (signed/parenthesized minus, neg, subtraction, fat-sat negation, pre-op) ---
-    ("T1 KM (-)", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 Gd (-)", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 contrast -", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_-KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 - Gd", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 GD neg", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 Gd no fat sat", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 KM ohne FS", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 post subtraction", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 post sub", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 +C non fs", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_MPRAGE_w/o_fs_+C", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_MPRAGE_w/o_fs+C", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_MPRAGE_FS_off_Gd", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_MPRAGE_pre-op", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 KM (\u2212)", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 Gd ?", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    (
+        "T1 KM (-)",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 Gd (-)",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 contrast -",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1_-KM",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 - Gd",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 GD neg",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 Gd no fat sat",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 KM ohne FS",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 post subtraction",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 post sub",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 +C non fs",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1_MPRAGE_w/o_fs_+C",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1_MPRAGE_w/o_fs+C",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1_MPRAGE_FS_off_Gd",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1_MPRAGE_pre-op",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 KM (\u2212)",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 Gd ?",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
     # --- Astra R6 cases (fat suppression must not consume contrast negation) ---
-    ("T1 FS NO contrast", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 fat sat no gad", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 FS no KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 post FS no CE", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 post no fat sat", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 KM FS no", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_MPRAGE_fatsat_off_KM", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    (
+        "T1 FS NO contrast",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 fat sat no gad",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 FS no KM",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 post FS no CE",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 post no fat sat",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 KM FS no",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1_MPRAGE_fatsat_off_KM",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
     # --- Astra R7 cases (underscores must not swallow negations; zero beside contrast warns) ---
-    ("T1_ohne_Fatsat_ohne_KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_no_fat_sat_pre_contrast", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_no_water_excitation_ohne_KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1 FS KM (0)", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_FS_KM_0", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_MPRAGE_KM_0.8mm", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_MPRAGE_KM_01", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    (
+        "T1_ohne_Fatsat_ohne_KM",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1_no_fat_sat_pre_contrast",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1_no_water_excitation_ohne_KM",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1 FS KM (0)",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1_FS_KM_0",
+        {},
+        None,
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1_MPRAGE_KM_0.8mm",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "T1_MPRAGE_KM_01",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
     # --- Timing & ContrastBolusAgent edge cases ---
-    ("scan_neutral", {}, SimpleNamespace(TI=2500.0, TR=9000.0), {"t1c": "warn", "t1n": "warn", "t2f": "warn", "t2w": "warn"}),
-    ("scan_neutral", {}, SimpleNamespace(TI=2500.0, TR=9000.0, TE=85.0), {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"}),
-    ("scan_neutral", {"EchoTime": "90.0"}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "warn", "t2w": "warn"}),
-    ("MPRAGE_1mm", {"ContrastBolusAgent": "NONE"}, None, {"t1c": "warn", "t1n": "warn"}),
-    ("MPRAGE_1mm", {"ContrastBolusAgent": "Dotarem"}, None, {"t1c": "accept", "t1n": "refuse"}),
-    ("MPRAGE_1mm", {"ContrastBolusAgent": "Gadovist"}, None, {"t1c": "accept", "t1n": "refuse"}),
+    (
+        "scan_neutral",
+        {},
+        SimpleNamespace(TI=2500.0, TR=9000.0),
+        {"t1c": "warn", "t1n": "warn", "t2f": "warn", "t2w": "warn"},
+    ),
+    (
+        "scan_neutral",
+        {},
+        SimpleNamespace(TI=2500.0, TR=9000.0, TE=85.0),
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"},
+    ),
+    (
+        "scan_neutral",
+        {"EchoTime": "90.0"},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "warn", "t2w": "warn"},
+    ),
+    (
+        "MPRAGE_1mm",
+        {"ContrastBolusAgent": "NONE"},
+        None,
+        {"t1c": "warn", "t1n": "warn"},
+    ),
+    (
+        "MPRAGE_1mm",
+        {"ContrastBolusAgent": "Dotarem"},
+        None,
+        {"t1c": "accept", "t1n": "refuse"},
+    ),
+    (
+        "MPRAGE_1mm",
+        {"ContrastBolusAgent": "Gadovist"},
+        None,
+        {"t1c": "accept", "t1n": "refuse"},
+    ),
     # --- Siemens / GE / Philips post-contrast T1c names (English & German) ---
-    ("t1_mprage_sag_p2_iso_+C", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    (
+        "t1_mprage_sag_p2_iso_+C",
+        {},
+        None,
+        {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
     ("t1_mprage_tra_KM", {}, None, {"t1c": "accept", "t1n": "refuse"}),
     ("t1_mprage_sag_p2_iso_m.KM", {}, None, {"t1c": "accept", "t1n": "refuse"}),
     ("t1_mprage_tra_n.KM", {}, None, {"t1c": "accept", "t1n": "refuse"}),
@@ -1481,7 +1930,12 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
     ("Ax_T1_FSPGR_PRE_CONTRAST", {}, None, {"t1c": "refuse", "t1n": "accept"}),
     ("3D_T1_TFE_NATIVE", {}, None, {"t1c": "refuse", "t1n": "accept"}),
     ("T1_non_enhanced", {}, None, {"t1c": "refuse", "t1n": "accept"}),
-    ("T1_FLAIR_tra_nativ", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse"}),
+    (
+        "T1_FLAIR_tra_nativ",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse"},
+    ),
     # --- Ordinary / ambiguous T1 names without contrast hint -> WARN for both t1c and t1n ---
     ("t1_mprage_sag_p2_iso", {}, None, {"t1c": "warn", "t1n": "warn"}),
     ("t1_mprage_sag_p2_iso_preop", {}, None, {"t1c": "warn", "t1n": "warn"}),
@@ -1490,25 +1944,110 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
     ("scan_04", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "warn", "t2w": "warn"}),
     ("", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "warn", "t2w": "warn"}),
     # --- T2-FLAIR ---
-    ("t2_space_da-fl_sag_p2_iso", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"}),
-    ("t2_tirm_tra_dark-fluid_3mm", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"}),
-    ("3D_Cube_T2_FLAIR", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"}),
-    ("3D_Brain_VIEW_FLAIR", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"}),
-    ("Ax_T2_FLAIR_PROPELLER", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"}),
+    (
+        "t2_space_da-fl_sag_p2_iso",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"},
+    ),
+    (
+        "t2_tirm_tra_dark-fluid_3mm",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"},
+    ),
+    (
+        "3D_Cube_T2_FLAIR",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"},
+    ),
+    (
+        "3D_Brain_VIEW_FLAIR",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"},
+    ),
+    (
+        "Ax_T2_FLAIR_PROPELLER",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"},
+    ),
     # --- Conventional T2w ---
-    ("t2_tse_tra_512", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"}),
-    ("t2_blade_tra_p2", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"}),
-    ("t2_space_sag_p2_iso", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"}),
-    ("Ax_T2_FRFSE", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"}),
-    ("T2W_MVXD_tra", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"}),
-    ("3D_T2_VISTA_SENSE", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"}),
+    (
+        "t2_tse_tra_512",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"},
+    ),
+    (
+        "t2_blade_tra_p2",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"},
+    ),
+    (
+        "t2_space_sag_p2_iso",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"},
+    ),
+    (
+        "Ax_T2_FRFSE",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"},
+    ),
+    (
+        "T2W_MVXD_tra",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"},
+    ),
+    (
+        "3D_T2_VISTA_SENSE",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "accept"},
+    ),
     # --- Non-structural / separate families ---
-    ("t2_fl2d_tra_hemo", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("ep2d_diff_3scan_trace_p2_ADC", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("swi3d_tra_p2_1.5mm", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("3D_SWAN_Ax", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("tof_fl3d_tra_p2", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
-    ("AAHead_Scout_32ch", {}, None, {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    (
+        "t2_fl2d_tra_hemo",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "ep2d_diff_3scan_trace_p2_ADC",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "swi3d_tra_p2_1.5mm",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "3D_SWAN_Ax",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "tof_fl3d_tra_p2",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
+    (
+        "AAHead_Scout_32ch",
+        {},
+        None,
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+    ),
 ]
 
 
@@ -1525,52 +2064,93 @@ def test_shared_contrast_classification_corpus_both_handlers(monkeypatch):
         return "warn" if warnings else "accept"
 
     for desc, extra_meta, seq_params, expected_map in _SHARED_CLASSIFICATION_CORPUS:
-        imgs = _meta_images(_volume(200), description=desc, extra_meta={"SeriesDescription": desc, **extra_meta})
+        imgs = _meta_images(
+            _volume(200),
+            description=desc,
+            extra_meta={"SeriesDescription": desc, **extra_meta},
+        )
         meta = SimpleNamespace(sequenceParameters=seq_params) if seq_params else None
         for role, expected in expected_map.items():
-            got_glio = classify(lambda ims, md, mrd_mod, r=role: glio.validate_role_metadata(r, ims, md, mrd_mod=mrd_mod), imgs, meta)
-            assert got_glio == expected, f"gliomoda role={role} desc={desc!r} extra={extra_meta} timing={seq_params}: expected {expected!r}, got {got_glio!r}"
+            got_glio = classify(
+                lambda ims, md, mrd_mod, r=role: glio.validate_role_metadata(
+                    r, ims, md, mrd_mod=mrd_mod
+                ),
+                imgs,
+                meta,
+            )
+            assert got_glio == expected, (
+                f"gliomoda role={role} desc={desc!r} extra={extra_meta} timing={seq_params}: expected {expected!r}, got {got_glio!r}"
+            )
             if role == "t1c":
                 got_aurora = classify(aurora.validate_t1c_metadata, imgs, meta)
-                assert got_aurora == expected, f"aurora desc={desc!r}: expected {expected!r}, got {got_aurora!r}"
+                assert got_aurora == expected, (
+                    f"aurora desc={desc!r}: expected {expected!r}, got {got_aurora!r}"
+                )
 
 
-def test_aurora_successful_zero_lesions_warnings_mixed_phase_and_cleanup(tmp_path: Path, monkeypatch):
+def test_aurora_successful_zero_lesions_warnings_mixed_phase_and_cleanup(
+    tmp_path: Path, monkeypatch
+):
     pytest.importorskip("PIL")
-    handler, _ = _setup_recipe_env("aurora", "aurora", _aurora_contract_descriptor(), tmp_path, monkeypatch)
+    handler, _ = _setup_recipe_env(
+        "aurora", "aurora", _aurora_contract_descriptor(), tmp_path, monkeypatch
+    )
     qc_reports = _capture_qc_reports(monkeypatch)
 
     # 1. Ordinary successful run (zero lesions + synthstrip + source_series with acq_ref).
     conn = RecordingConnection(
-        _meta_images(_volume(250), description="t1_mprage_sag_p2_iso_+C", series_index=7, extra_meta={"SeriesNumber": "7", "AcquisitionTime": "142305.125"})
+        _meta_images(
+            _volume(250),
+            description="t1_mprage_sag_p2_iso_+C",
+            series_index=7,
+            extra_meta={"SeriesNumber": "7", "AcquisitionTime": "142305.125"},
+        )
     )
     handler.process(conn, {"parameters": {}}, None)
     assert conn.closed and _errors(conn) == ""
-    assert getattr(handler._CTX, "aurora", None) is None  # Thread-local cleared in finally.
+    assert (
+        getattr(handler._CTX, "aurora", None) is None
+    )  # Thread-local cleared in finally.
     assert len(conn.batches) == 4
     assert all(not np.any(im.data) for im in conn.batches[1])  # Zero-lesion mask valid.
     assert np.asarray(conn.batches[3][0].data).shape[-2:] == (1024, 1024)
-    assert qc_reports[-1]["source_series"].startswith("t1_mprage_sag_p2_iso_+C (#7, 14:23:05, uid:")
+    assert qc_reports[-1]["source_series"].startswith(
+        "t1_mprage_sag_p2_iso_+C (#7, 14:23:05, uid:"
+    )
     assert qc_reports[-1]["warnings"] == []
 
     # 2. Ambiguous T1c name + CLI warning -> runs with both warnings in report.
-    monkeypatch.setenv("FAKE_CLI_WARNINGS", json.dumps(["SRI24 residual slightly elevated."]))
-    conn_w = RecordingConnection(_meta_images(_volume(250), description="t1_mprage_preop", series_index=8))
+    monkeypatch.setenv(
+        "FAKE_CLI_WARNINGS", json.dumps(["SRI24 residual slightly elevated."])
+    )
+    conn_w = RecordingConnection(
+        _meta_images(_volume(250), description="t1_mprage_preop", series_index=8)
+    )
     handler.process(conn_w, {"parameters": {}}, None)
     monkeypatch.delenv("FAKE_CLI_WARNINGS", raising=False)
     assert conn_w.closed and _errors(conn_w) == ""
     assert len(qc_reports[-1]["warnings"]) == 2
     assert any("SRI24 residual" in w for w in qc_reports[-1]["warnings"])
-    assert any("could not confirm post-contrast" in w for w in qc_reports[-1]["warnings"])
+    assert any(
+        "could not confirm post-contrast" in w for w in qc_reports[-1]["warnings"]
+    )
 
     # 3. skullstrip=none omits optional brain_mask cleanly.
-    conn_none = RecordingConnection(_meta_images(_volume(250), description="t1_mprage_tra_KM", series_index=9))
-    handler.process(conn_none, {"parameters": {"skullstrip": "none", "threshold": 0.7}}, None)
+    conn_none = RecordingConnection(
+        _meta_images(_volume(250), description="t1_mprage_tra_KM", series_index=9)
+    )
+    handler.process(
+        conn_none, {"parameters": {"skullstrip": "none", "threshold": 0.7}}, None
+    )
     assert conn_none.closed and _errors(conn_none) == "" and len(conn_none.batches) == 3
 
     # 4. Mixed phase + magnitude: AURORA validates magnitude ONLY, and on refusal/failure returns ALL 6 received images!
-    phase_t1c = _meta_images(_volume(100), description="T1_POST_+C", series_index=1, image_type=PHASE)
-    mag_flair = _meta_images(_volume(220), description="AX_FLAIR", series_index=2, image_type=1)
+    phase_t1c = _meta_images(
+        _volume(100), description="T1_POST_+C", series_index=1, image_type=PHASE
+    )
+    mag_flair = _meta_images(
+        _volume(220), description="AX_FLAIR", series_index=2, image_type=1
+    )
     for sendorig in (True, False):
         c_mix_ref = RecordingConnection(phase_t1c + mag_flair)
         handler.process(c_mix_ref, {"parameters": {"sendoriginal": sendorig}}, None)
@@ -1584,8 +2164,12 @@ def test_aurora_successful_zero_lesions_warnings_mixed_phase_and_cleanup(tmp_pat
         assert np.array_equal(_reconstruct_mrd_volume(by_type[1]), _volume(220))
 
     # CLI failure on mixed series with sendoriginal=False also recovers ALL 6 received images!
-    phase_flair = _meta_images(_volume(100), description="AX_FLAIR", series_index=1, image_type=PHASE)
-    mag_t1c = _meta_images(_volume(250), description="T1_POST_+C", series_index=2, image_type=1)
+    phase_flair = _meta_images(
+        _volume(100), description="AX_FLAIR", series_index=1, image_type=PHASE
+    )
+    mag_t1c = _meta_images(
+        _volume(250), description="T1_POST_+C", series_index=2, image_type=1
+    )
     monkeypatch.setenv("FAKE_CLI_FAIL_MSG", "Alignment failed")
     c_mix_cli = RecordingConnection(phase_flair + mag_t1c)
     handler.process(c_mix_cli, {"parameters": {"sendoriginal": False}}, None)
@@ -1599,11 +2183,19 @@ def test_aurora_successful_zero_lesions_warnings_mixed_phase_and_cleanup(tmp_pat
     assert qc_reports[-1]["source_series"].startswith("T1_POST_+C (#2, uid:")
 
 
-def test_gliomoda_24_orders_patient_checks_out_of_set_and_provenance(tmp_path: Path, monkeypatch):
+def test_gliomoda_24_orders_patient_checks_out_of_set_and_provenance(
+    tmp_path: Path, monkeypatch
+):
     import itertools
 
     pytest.importorskip("PIL")
-    handler, _ = _setup_recipe_env("gliomoda-webapp", "gliomodawebapp", _gliomoda_contract_descriptor(), tmp_path, monkeypatch)
+    handler, _ = _setup_recipe_env(
+        "gliomoda-webapp",
+        "gliomodawebapp",
+        _gliomoda_contract_descriptor(),
+        tmp_path,
+        monkeypatch,
+    )
     qc_reports = _capture_qc_reports(monkeypatch)
     cli_calls = 0
     orig_run = webapp.run_webapp_cli
@@ -1615,13 +2207,37 @@ def test_gliomoda_24_orders_patient_checks_out_of_set_and_provenance(tmp_path: P
 
     monkeypatch.setattr(webapp, "run_webapp_cli", counted)
 
-    role_descs = {"t1c": "t1_mprage_sag_+C", "t2f": "t2_space_da-fl_sag", "t1n": "t1_mprage_sag_nativ", "t2w": "t2_tse_tra_p2"}
+    role_descs = {
+        "t1c": "t1_mprage_sag_+C",
+        "t2f": "t2_space_da-fl_sag",
+        "t1n": "t1_mprage_sag_nativ",
+        "t2w": "t2_tse_tra_p2",
+    }
     role_vals = {"t1c": 200, "t2f": 250, "t1n": 300, "t2w": 350}
 
-    def send(study, scaninput, *, sequences="t1c", desc="", val=200, series_index=3, shift=0.0, sendorig=True, extra_meta=None, metadata=None):
+    def send(
+        study,
+        scaninput,
+        *,
+        sequences="t1c",
+        desc="",
+        val=200,
+        series_index=3,
+        shift=0.0,
+        sendorig=True,
+        extra_meta=None,
+        metadata=None,
+    ):
         affine = _oblique_affine()
         affine[:3, 3] += shift
-        imgs = _meta_images(_volume(val), study=study, description=desc, series_index=series_index, affine=affine, extra_meta=extra_meta)
+        imgs = _meta_images(
+            _volume(val),
+            study=study,
+            description=desc,
+            series_index=series_index,
+            affine=affine,
+            extra_meta=extra_meta,
+        )
         params = {"sequences": sequences, "sendoriginal": sendorig}
         if scaninput is not None:
             params["scaninput"] = scaninput
@@ -1637,9 +2253,19 @@ def test_gliomoda_24_orders_patient_checks_out_of_set_and_provenance(tmp_path: P
         seen: set[str] = set()
         for step, role in enumerate(order):
             conn = send(
-                study, role, sequences="t1c-t2f-t1n-t2w", desc=role_descs[role], val=role_vals[role],
-                series_index=step + 1, shift=float(step * 3), sendorig=(step % 2 == 0),
-                extra_meta={"SeriesNumber": str(step + 1), "AcquisitionTime": f"100{step}00", "PatientID": f"P{idx}"},
+                study,
+                role,
+                sequences="t1c-t2f-t1n-t2w",
+                desc=role_descs[role],
+                val=role_vals[role],
+                series_index=step + 1,
+                shift=float(step * 3),
+                sendorig=(step % 2 == 0),
+                extra_meta={
+                    "SeriesNumber": str(step + 1),
+                    "AcquisitionTime": f"100{step}00",
+                    "PatientID": f"P{idx}",
+                },
             )
             assert _errors(conn) == ""
             seen.add(role)
@@ -1653,68 +2279,191 @@ def test_gliomoda_24_orders_patient_checks_out_of_set_and_provenance(tmp_path: P
                         assert m in msg
             else:
                 assert cli_calls == calls_before + 1
-                assert len(conn.batches) == 3  # sendorig=False on step 3 -> seg + brain + qc-report
+                assert (
+                    len(conn.batches) == 3
+                )  # sendorig=False on step 3 -> seg + brain + qc-report
                 assert _metrics(conn)["channels"] == ["t1c", "t2f", "t1n", "t2w"]
                 args = _metrics(conn)["args"]
-                assert args[args.index("--sequences") + 1] == "t1c-t2f-t1n-t2w" and "--no-mirror" in args
+                assert (
+                    args[args.index("--sequences") + 1] == "t1c-t2f-t1n-t2w"
+                    and "--no-mirror" in args
+                )
 
     # 2. Out-of-set scan: returned unchanged, NOT stored, never reaches CLI.
     calls_before = cli_calls
-    c_out = send("1.2.840.out.1", "t2f", sequences="t1c", desc="FLAIR_3D", sendorig=False)
+    c_out = send(
+        "1.2.840.out.1", "t2f", sequences="t1c", desc="FLAIR_3D", sendorig=False
+    )
     assert _errors(c_out) == "" and cli_calls == calls_before
     _assert_exact_originals_only(c_out, _volume(200))
     assert "outside the chosen scan set" in c_out.logs[-1][1]
     c_t1c = send("1.2.840.out.1", "t1c", sequences="t1c", desc="t1_mprage_+C")
-    assert _errors(c_t1c) == "" and _metrics(c_t1c)["channels"] == ["t1c"] and "--t2f" not in _metrics(c_t1c)["args"]
+    assert (
+        _errors(c_t1c) == ""
+        and _metrics(c_t1c)["channels"] == ["t1c"]
+        and "--t2f" not in _metrics(c_t1c)["args"]
+    )
 
     # 3. Other patient refused (no PII in error); disjoint/absent patient IDs warn cleanly.
-    send("1.2.840.pat.1", "t2f", sequences="t1c-t2f", desc="FLAIR_3D", extra_meta={"PatientID": "SECRET-A", "PatientName": "Jane"})
+    send(
+        "1.2.840.pat.1",
+        "t2f",
+        sequences="t1c-t2f",
+        desc="FLAIR_3D",
+        extra_meta={"PatientID": "SECRET-A", "PatientName": "Jane"},
+    )
     calls_before = cli_calls
-    c_p_err = send("1.2.840.pat.1", "t1c", sequences="t1c-t2f", desc="t1_mprage_+C", sendorig=False, extra_meta={"PatientID": "SECRET-B"})
+    c_p_err = send(
+        "1.2.840.pat.1",
+        "t1c",
+        sequences="t1c-t2f",
+        desc="t1_mprage_+C",
+        sendorig=False,
+        extra_meta={"PatientID": "SECRET-B"},
+    )
     assert cli_calls == calls_before
     assert "Patient details differ" in _errors(c_p_err)
-    assert "SECRET-A" not in _errors(c_p_err) and "SECRET-B" not in _errors(c_p_err) and "Jane" not in _errors(c_p_err)
+    assert (
+        "SECRET-A" not in _errors(c_p_err)
+        and "SECRET-B" not in _errors(c_p_err)
+        and "Jane" not in _errors(c_p_err)
+    )
     _assert_exact_originals_only(c_p_err, _volume(200))
 
     # Disjoint identifiers (PatientID on FLAIR, only PatientName on T1c): continues WITH visible warning!
-    send("1.2.840.pat.2", "t2f", sequences="t1c-t2f", desc="FLAIR_3D", extra_meta={"PatientID": "ID_ONLY"})
-    c_disjoint = send("1.2.840.pat.2", "t1c", sequences="t1c-t2f", desc="t1_mprage_+C", extra_meta={"PatientName": "NAME_ONLY"})
+    send(
+        "1.2.840.pat.2",
+        "t2f",
+        sequences="t1c-t2f",
+        desc="FLAIR_3D",
+        extra_meta={"PatientID": "ID_ONLY"},
+    )
+    c_disjoint = send(
+        "1.2.840.pat.2",
+        "t1c",
+        sequences="t1c-t2f",
+        desc="t1_mprage_+C",
+        extra_meta={"PatientName": "NAME_ONLY"},
+    )
     assert _errors(c_disjoint) == "" and len(c_disjoint.batches) == 4
     assert any("could not be compared" in w for w in qc_reports[-1]["warnings"])
 
     # 4. Repeat scan replaces earlier copy (latest pixels win) + latest scan set applies + provenance in report.
-    send("1.2.840.rep.1", "t2f", sequences="t1c-t2f", desc="FLAIR_old", val=220, series_index=2, extra_meta={"SeriesNumber": "2", "AcquisitionTime": "091500", "PatientID": "P9"})
-    send("1.2.840.rep.1", "t2f", sequences="t1c-t2f", desc="FLAIR_new", val=440, series_index=4, extra_meta={"SeriesNumber": "4", "AcquisitionTime": "092130", "PatientID": "P9"})
-    c_rep = send("1.2.840.rep.1", "t1c", sequences="t1c-t2f", desc="t1_mprage_+C", val=200, series_index=5, extra_meta={"SeriesNumber": "5", "AcquisitionTime": "092545", "PatientID": "P9"})
+    send(
+        "1.2.840.rep.1",
+        "t2f",
+        sequences="t1c-t2f",
+        desc="FLAIR_old",
+        val=220,
+        series_index=2,
+        extra_meta={
+            "SeriesNumber": "2",
+            "AcquisitionTime": "091500",
+            "PatientID": "P9",
+        },
+    )
+    send(
+        "1.2.840.rep.1",
+        "t2f",
+        sequences="t1c-t2f",
+        desc="FLAIR_new",
+        val=440,
+        series_index=4,
+        extra_meta={
+            "SeriesNumber": "4",
+            "AcquisitionTime": "092130",
+            "PatientID": "P9",
+        },
+    )
+    c_rep = send(
+        "1.2.840.rep.1",
+        "t1c",
+        sequences="t1c-t2f",
+        desc="t1_mprage_+C",
+        val=200,
+        series_index=5,
+        extra_meta={
+            "SeriesNumber": "5",
+            "AcquisitionTime": "092545",
+            "PatientID": "P9",
+        },
+    )
     assert _errors(c_rep) == "" and _metrics(c_rep)["input_means"]["t2f"] > 400.0
     qc = qc_reports[-1]
     assert qc["selected_scan_set"] == "t1c-t2f"
     by_role = {r["role"]: r for r in qc["scans_used"]}
-    assert by_role["t2f"]["series"] == "FLAIR_new" and by_role["t2f"]["series_number"] == "4" and by_role["t2f"]["acq_time"] == "09:21:30" and by_role["t2f"]["acq_ref"].startswith("uid:")
-    assert by_role["t1c"]["series"] == "t1_mprage_+C" and by_role["t1c"]["series_number"] == "5" and by_role["t1c"]["acq_ref"].startswith("uid:")
+    assert (
+        by_role["t2f"]["series"] == "FLAIR_new"
+        and by_role["t2f"]["series_number"] == "4"
+        and by_role["t2f"]["acq_time"] == "09:21:30"
+        and by_role["t2f"]["acq_ref"].startswith("uid:")
+    )
+    assert (
+        by_role["t1c"]["series"] == "t1_mprage_+C"
+        and by_role["t1c"]["series_number"] == "5"
+        and by_role["t1c"]["acq_ref"].startswith("uid:")
+    )
 
     # 5. Astra R4 F1: cross-stored-role patient conflict (FLAIR ID=A, T2 ID=B, T1/T1c no ID, same Name) MUST REFUSE.
     for role, seq, desc, meta in (
-        ("t2f", "t1c-t2f", "FLAIR_3D", {"PatientID": "ID-AAA", "PatientName": "Shared"}),
+        (
+            "t2f",
+            "t1c-t2f",
+            "FLAIR_3D",
+            {"PatientID": "ID-AAA", "PatientName": "Shared"},
+        ),
         ("t2w", "t1c-t2w", "T2_TSE", {"PatientID": "ID-BBB", "PatientName": "Shared"}),
         ("t1n", "t1c-t1n", "T1_nativ", {"PatientName": "Shared"}),
     ):
         send("1.2.840.r4.f1", role, sequences=seq, desc=desc, extra_meta=meta)
     calls_before = cli_calls
-    c_f1 = send("1.2.840.r4.f1", "t1c", sequences="t1c-t2f-t1n-t2w", desc="T1_post_+C", sendorig=False, extra_meta={"PatientName": "Shared"})
+    c_f1 = send(
+        "1.2.840.r4.f1",
+        "t1c",
+        sequences="t1c-t2f-t1n-t2w",
+        desc="T1_post_+C",
+        sendorig=False,
+        extra_meta={"PatientName": "Shared"},
+    )
     assert cli_calls == calls_before
     err_f1 = _errors(c_f1)
-    assert "Patient details differ across roles" in err_f1 and "t2f" in err_f1 and "t2w" in err_f1
+    assert (
+        "Patient details differ across roles" in err_f1
+        and "t2f" in err_f1
+        and "t2w" in err_f1
+    )
     assert "ID-AAA" not in err_f1 and "ID-BBB" not in err_f1 and "Shared" not in err_f1
     _assert_exact_originals_only(c_f1, _volume(200))
 
     # 6. Astra R4 F2: GlioMODA mixed phase (T1 POST) + magnitude (FLAIR) selected as t1c -> refuses & returns all 6!
-    phase_t1 = _meta_images(_volume(100), study="1.2.840.r4.f2", description="T1_POST_+C", series_index=1, image_type=PHASE)
-    mag_fl = _meta_images(_volume(220), study="1.2.840.r4.f2", description="AX_FLAIR", series_index=2, image_type=1)
+    phase_t1 = _meta_images(
+        _volume(100),
+        study="1.2.840.r4.f2",
+        description="T1_POST_+C",
+        series_index=1,
+        image_type=PHASE,
+    )
+    mag_fl = _meta_images(
+        _volume(220),
+        study="1.2.840.r4.f2",
+        description="AX_FLAIR",
+        series_index=2,
+        image_type=1,
+    )
     for sendorig in (True, False):
         calls_before = cli_calls
         c_f2 = RecordingConnection(phase_t1 + mag_fl)
-        handler.process(c_f2, {"parameters": {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": sendorig}}, None)
+        handler.process(
+            c_f2,
+            {
+                "parameters": {
+                    "scaninput": "t1c",
+                    "sequences": "t1c",
+                    "sendoriginal": sendorig,
+                }
+            },
+            None,
+        )
         assert c_f2.closed and cli_calls == calls_before and "FLAIR" in _errors(c_f2)
         flat = [im for b in c_f2.batches for im in b]
         assert len(flat) == 6
@@ -1725,7 +2474,14 @@ def test_gliomoda_24_orders_patient_checks_out_of_set_and_provenance(tmp_path: P
         assert np.array_equal(_reconstruct_mrd_volume(by_type[1]), _volume(220))
 
     # 7. Astra R4 F3: deterministic interleaving right before assemble sees the ACTUAL stored scan used!
-    send("1.2.840.r4.f3a", "t2f", sequences="t1c-t2f", desc="FLAIR_old", val=210, extra_meta={"PatientID": "PAT-A"})
+    send(
+        "1.2.840.r4.f3a",
+        "t2f",
+        sequences="t1c-t2f",
+        desc="FLAIR_old",
+        val=210,
+        extra_meta={"PatientID": "PAT-A"},
+    )
     store_cls = webapp.multi_input._StudyStore
     orig_load = store_cls.load
     injected_b = [False]
@@ -1733,65 +2489,138 @@ def test_gliomoda_24_orders_patient_checks_out_of_set_and_provenance(tmp_path: P
     def interleave_b(self, roles, mrd_mod):
         if not injected_b[0] and "t2f" in roles:
             injected_b[0] = True
-            self.save("t2f", ["t2f"], _meta_images(_volume(260), study="1.2.840.r4.f3a", description="FLAIR_new_B", extra_meta={"PatientID": "PAT-B"}), {"description": "FLAIR_new_B"})
+            self.save(
+                "t2f",
+                ["t2f"],
+                _meta_images(
+                    _volume(260),
+                    study="1.2.840.r4.f3a",
+                    description="FLAIR_new_B",
+                    extra_meta={"PatientID": "PAT-B"},
+                ),
+                {"description": "FLAIR_new_B"},
+            )
         return orig_load(self, roles, mrd_mod)
 
     monkeypatch.setattr(store_cls, "load", interleave_b)
     calls_before = cli_calls
-    c_f3a = send("1.2.840.r4.f3a", "t1c", sequences="t1c-t2f", desc="T1_post_+C", sendorig=False, extra_meta={"PatientID": "PAT-A"})
+    c_f3a = send(
+        "1.2.840.r4.f3a",
+        "t1c",
+        sequences="t1c-t2f",
+        desc="T1_post_+C",
+        sendorig=False,
+        extra_meta={"PatientID": "PAT-A"},
+    )
     monkeypatch.setattr(store_cls, "load", orig_load)
-    assert cli_calls == calls_before and "Patient details differ across roles" in _errors(c_f3a)
+    assert (
+        cli_calls == calls_before
+        and "Patient details differ across roles" in _errors(c_f3a)
+    )
     _assert_exact_originals_only(c_f3a, _volume(200))
 
     # Interleaved same-patient replacement updates provenance to FLAIR_new_A (not stale FLAIR_old).
-    send("1.2.840.r4.f3b", "t2f", sequences="t1c-t2f", desc="FLAIR_old", val=210, extra_meta={"PatientID": "PAT-A"})
+    send(
+        "1.2.840.r4.f3b",
+        "t2f",
+        sequences="t1c-t2f",
+        desc="FLAIR_old",
+        val=210,
+        extra_meta={"PatientID": "PAT-A"},
+    )
     injected_a = [False]
 
     def interleave_a(self, roles, mrd_mod):
         if not injected_a[0] and "t2f" in roles:
             injected_a[0] = True
-            self.save("t2f", ["t2f"], _meta_images(_volume(260), study="1.2.840.r4.f3b", description="FLAIR_new_A", extra_meta={"PatientID": "PAT-A"}), {"description": "FLAIR_new_A"})
+            self.save(
+                "t2f",
+                ["t2f"],
+                _meta_images(
+                    _volume(260),
+                    study="1.2.840.r4.f3b",
+                    description="FLAIR_new_A",
+                    extra_meta={"PatientID": "PAT-A"},
+                ),
+                {"description": "FLAIR_new_A"},
+            )
         return orig_load(self, roles, mrd_mod)
 
     monkeypatch.setattr(store_cls, "load", interleave_a)
-    c_f3b = send("1.2.840.r4.f3b", "t1c", sequences="t1c-t2f", desc="T1_post_+C", extra_meta={"PatientID": "PAT-A"})
+    c_f3b = send(
+        "1.2.840.r4.f3b",
+        "t1c",
+        sequences="t1c-t2f",
+        desc="T1_post_+C",
+        extra_meta={"PatientID": "PAT-A"},
+    )
     monkeypatch.setattr(store_cls, "load", orig_load)
     assert _errors(c_f3b) == ""
     by_role_f3b = {r["role"]: r for r in qc_reports[-1]["scans_used"]}
     assert by_role_f3b["t2f"]["series"] == "FLAIR_new_A"
 
     # 8. Astra R4 F4: stored unconfirmed FLAIR warning is preserved in the final QC report!
-    send("1.2.840.r4.f4", "t2f", sequences="t1c-t2f", desc="unknown", extra_meta={"PatientID": "PAT-W"})
-    c_f4 = send("1.2.840.r4.f4", "t1c", sequences="t1c-t2f", desc="T1_POST_+C", extra_meta={"PatientID": "PAT-W"})
+    send(
+        "1.2.840.r4.f4",
+        "t2f",
+        sequences="t1c-t2f",
+        desc="unknown",
+        extra_meta={"PatientID": "PAT-W"},
+    )
+    c_f4 = send(
+        "1.2.840.r4.f4",
+        "t1c",
+        sequences="t1c-t2f",
+        desc="T1_POST_+C",
+        extra_meta={"PatientID": "PAT-W"},
+    )
     assert _errors(c_f4) == ""
     assert any("could not confirm T2-FLAIR" in w for w in qc_reports[-1]["warnings"])
 
 
 @pytest.mark.parametrize("sendoriginal", [True, False])
-def test_originals_exact_once_all_paths_derived_invalid_options_and_transport(tmp_path: Path, monkeypatch, sendoriginal: bool):
+def test_originals_exact_once_all_paths_derived_invalid_options_and_transport(
+    tmp_path: Path, monkeypatch, sendoriginal: bool
+):
     pytest.importorskip("PIL")
     multi_vol = _volume(275, shape=(6, 5, 20))  # 20 slices > SEND_CHUNK_SIZE=16
 
     # --- AURORA ---
     a_dir = tmp_path / f"a_{sendoriginal}"
     a_dir.mkdir()
-    aurora, _ = _setup_recipe_env("aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch)
+    aurora, _ = _setup_recipe_env(
+        "aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch
+    )
 
     # Contrast refusal (including incoming ImageType=DERIVED!)
-    c_ar = RecordingConnection(_meta_images(multi_vol, description="AX_FLAIR", extra_meta={"ImageType": "DERIVED\\PRIMARY\\M\\ND"}))
+    c_ar = RecordingConnection(
+        _meta_images(
+            multi_vol,
+            description="AX_FLAIR",
+            extra_meta={"ImageType": "DERIVED\\PRIMARY\\M\\ND"},
+        )
+    )
     aurora.process(c_ar, {"parameters": {"sendoriginal": sendoriginal}}, None)
     assert c_ar.closed and "FLAIR" in _errors(c_ar)
     _assert_exact_originals_only(c_ar, multi_vol)
 
     # Invalid option
     c_ao = RecordingConnection(_meta_images(multi_vol, description="t1_mprage_+C"))
-    aurora.process(c_ao, {"parameters": {"sendoriginal": sendoriginal, "threshold": 99.0}}, None)
+    aurora.process(
+        c_ao, {"parameters": {"sendoriginal": sendoriginal, "threshold": 99.0}}, None
+    )
     assert c_ao.closed and "out of range" in _errors(c_ao)
     _assert_exact_originals_only(c_ao, multi_vol)
 
     # CLI failure (stderr reaches operator through shared WebappCliError!)
     monkeypatch.setenv("FAKE_CLI_FAIL_MSG", "SRI24 alignment failed: Dice 0.31")
-    c_ac = RecordingConnection(_meta_images(multi_vol, description="t1_mprage_+C", extra_meta={"ImageType": "DERIVED\\PRIMARY\\M\\ND"}))
+    c_ac = RecordingConnection(
+        _meta_images(
+            multi_vol,
+            description="t1_mprage_+C",
+            extra_meta={"ImageType": "DERIVED\\PRIMARY\\M\\ND"},
+        )
+    )
     aurora.process(c_ac, {"parameters": {"sendoriginal": sendoriginal}}, None)
     monkeypatch.delenv("FAKE_CLI_FAIL_MSG", raising=False)
     assert c_ac.closed and "SRI24 alignment failed: Dice 0.31" in _errors(c_ac)
@@ -1810,48 +2639,130 @@ def test_originals_exact_once_all_paths_derived_invalid_options_and_transport(tm
     if sendoriginal:
         c_tr = FailingTransport(_meta_images(_volume(250), description="t1_mprage_+C"))
         aurora.process(c_tr, {"parameters": {"sendoriginal": True}}, None)
-        assert c_tr.closed and c_tr.send_calls == 1 and "BrokenPipeError" in _errors(c_tr)
+        assert (
+            c_tr.closed and c_tr.send_calls == 1 and "BrokenPipeError" in _errors(c_tr)
+        )
 
     # --- GlioMODA ---
     g_dir = tmp_path / f"g_{sendoriginal}"
     g_dir.mkdir()
-    glio, _ = _setup_recipe_env("gliomoda-webapp", "gliomodawebapp", _gliomoda_contract_descriptor(), g_dir, monkeypatch)
+    glio, _ = _setup_recipe_env(
+        "gliomoda-webapp",
+        "gliomodawebapp",
+        _gliomoda_contract_descriptor(),
+        g_dir,
+        monkeypatch,
+    )
 
     # Unselected scaninput
-    c_gu = RecordingConnection(_meta_images(multi_vol, study="1.2.840.g.1", description="t1_mprage_+C"))
-    glio.process(c_gu, {"parameters": {"sequences": "t1c", "sendoriginal": sendoriginal}}, None)
+    c_gu = RecordingConnection(
+        _meta_images(multi_vol, study="1.2.840.g.1", description="t1_mprage_+C")
+    )
+    glio.process(
+        c_gu, {"parameters": {"sequences": "t1c", "sendoriginal": sendoriginal}}, None
+    )
     assert c_gu.closed and "No scan type was selected" in _errors(c_gu)
     _assert_exact_originals_only(c_gu, multi_vol)
 
     # Invalid sequences option
-    c_go = RecordingConnection(_meta_images(multi_vol, study="1.2.840.g.2", description="t1_mprage_+C"))
-    glio.process(c_go, {"parameters": {"scaninput": "t1c", "sequences": "bogus", "sendoriginal": sendoriginal}}, None)
+    c_go = RecordingConnection(
+        _meta_images(multi_vol, study="1.2.840.g.2", description="t1_mprage_+C")
+    )
+    glio.process(
+        c_go,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "bogus",
+                "sendoriginal": sendoriginal,
+            }
+        },
+        None,
+    )
     assert c_go.closed and "Unsupported 'Scans to use'" in _errors(c_go)
     _assert_exact_originals_only(c_go, multi_vol)
 
     # Contrast refusal with incoming ImageType=DERIVED\PRIMARY\M\ND (never duplicated!)
-    c_gd = RecordingConnection(_meta_images(multi_vol, study="1.2.840.g.3", description="AX_FLAIR", extra_meta={"ImageType": "DERIVED\\PRIMARY\\M\\ND"}))
-    glio.process(c_gd, {"parameters": {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": sendoriginal}}, None)
+    c_gd = RecordingConnection(
+        _meta_images(
+            multi_vol,
+            study="1.2.840.g.3",
+            description="AX_FLAIR",
+            extra_meta={"ImageType": "DERIVED\\PRIMARY\\M\\ND"},
+        )
+    )
+    glio.process(
+        c_gd,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "t1c",
+                "sendoriginal": sendoriginal,
+            }
+        },
+        None,
+    )
     assert c_gd.closed and "FLAIR" in _errors(c_gd)
     _assert_exact_originals_only(c_gd, multi_vol)
 
     # Assembly error: missing StudyInstanceUID on multi-scan study
-    c_gn = RecordingConnection(_meta_images(multi_vol, study="", description="t1_mprage_+C"))
-    glio.process(c_gn, {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f", "sendoriginal": sendoriginal}}, None)
+    c_gn = RecordingConnection(
+        _meta_images(multi_vol, study="", description="t1_mprage_+C")
+    )
+    glio.process(
+        c_gn,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "t1c-t2f",
+                "sendoriginal": sendoriginal,
+            }
+        },
+        None,
+    )
     assert c_gn.closed and "StudyInstanceUID" in _errors(c_gn)
     _assert_exact_originals_only(c_gn, multi_vol)
 
     # Assembly error: 1-slice geometry
     one_vol = _volume(275, shape=(6, 5, 1))
-    c_g1 = RecordingConnection(_meta_images(one_vol, study="1.2.840.g.4", description="t1_mprage_+C"))
-    glio.process(c_g1, {"parameters": {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": sendoriginal}}, None)
+    c_g1 = RecordingConnection(
+        _meta_images(one_vol, study="1.2.840.g.4", description="t1_mprage_+C")
+    )
+    glio.process(
+        c_g1,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "t1c",
+                "sendoriginal": sendoriginal,
+            }
+        },
+        None,
+    )
     assert c_g1.closed and _errors(c_g1) != ""
     _assert_exact_originals_only(c_g1, one_vol)
 
     # CLI failure (stderr reaches operator through shared WebappCliError!)
     monkeypatch.setenv("FAKE_CLI_FAIL_MSG", "GlioMODA alignment failed: overlap 0.28")
-    c_gc = RecordingConnection(_meta_images(multi_vol, study="1.2.840.g.5", description="t1_mprage_+C", extra_meta={"ImageType": "DERIVED\\PRIMARY\\M\\ND"}))
-    glio.process(c_gc, {"parameters": {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": sendoriginal}}, None)
+    c_gc = RecordingConnection(
+        _meta_images(
+            multi_vol,
+            study="1.2.840.g.5",
+            description="t1_mprage_+C",
+            extra_meta={"ImageType": "DERIVED\\PRIMARY\\M\\ND"},
+        )
+    )
+    glio.process(
+        c_gc,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "t1c",
+                "sendoriginal": sendoriginal,
+            }
+        },
+        None,
+    )
     monkeypatch.delenv("FAKE_CLI_FAIL_MSG", raising=False)
     assert c_gc.closed and "GlioMODA alignment failed: overlap 0.28" in _errors(c_gc)
     _assert_exact_originals_only(c_gc, multi_vol)
@@ -1862,7 +2773,9 @@ def test_closed_vocabulary_property_over_generated_names(monkeypatch):
     glio = _load_recipe_handler("gliomoda-webapp", "gliomodawebapp", monkeypatch)
 
     def classify(role: str, desc: str) -> str:
-        imgs = _meta_images(_volume(200), description=desc, extra_meta={"SeriesDescription": desc})
+        imgs = _meta_images(
+            _volume(200), description=desc, extra_meta={"SeriesDescription": desc}
+        )
         try:
             w = glio.validate_role_metadata(role, imgs, None, mrd_mod=MRD)
         except ValueError:
@@ -1880,30 +2793,99 @@ def test_closed_vocabulary_property_over_generated_names(monkeypatch):
         return res
 
     # 1. Valid T1c base + ANY negation sign or unknown token is NEVER silently accepted as t1c.
-    t1c_bases = ("T1 MPRAGE +C", "t1_mprage_sag_p2_iso_+C", "T1 Gd", "T1 KM", "3D_T1_BRAVO_POST", "t1_vibe_dixon_mit_KM")
+    t1c_bases = (
+        "T1 MPRAGE +C",
+        "t1_mprage_sag_p2_iso_+C",
+        "T1 Gd",
+        "T1 KM",
+        "3D_T1_BRAVO_POST",
+        "t1_vibe_dixon_mit_KM",
+    )
     neg_or_unknown = (
-        "-", "(-)", "[-]", "\u2212", "(\u2212)", " - ", "_-KM", "-GD", "KM-", "Gd-", "-post",
-        "neg", "no", "sub", "subtraction", "mip", "delayed", "reconstructed", "contraste",
-        "injecte", "xyz123", "?", "!", "~", "w/o",
+        "-",
+        "(-)",
+        "[-]",
+        "\u2212",
+        "(\u2212)",
+        " - ",
+        "_-KM",
+        "-GD",
+        "KM-",
+        "Gd-",
+        "-post",
+        "neg",
+        "no",
+        "sub",
+        "subtraction",
+        "mip",
+        "delayed",
+        "reconstructed",
+        "contraste",
+        "injecte",
+        "xyz123",
+        "?",
+        "!",
+        "~",
+        "w/o",
     )
     for base in t1c_bases:
-        assert classify("t1c", base) == "accept", f"base {base!r} should silently accept"
+        assert classify("t1c", base) == "accept", (
+            f"base {base!r} should silently accept"
+        )
         for suffix in neg_or_unknown:
-            candidate = f"{base} {suffix}" if not suffix.startswith(("_", "-")) else f"{base}{suffix}"
+            candidate = (
+                f"{base} {suffix}"
+                if not suffix.startswith(("_", "-"))
+                else f"{base}{suffix}"
+            )
             got = classify("t1c", candidate)
-            assert got != "accept", f"contradictory/unknown name {candidate!r} was silently accepted as t1c"
+            assert got != "accept", (
+                f"contradictory/unknown name {candidate!r} was silently accepted as t1c"
+            )
 
     # 2. Complete fat-suppression negation phrases never cause refusal on valid T1c names.
     for base in ("T1 Gd", "T1 KM", "T1_MPRAGE_+C", "3D_T1_BRAVO_POST"):
-        for fs_phrase in ("no fat sat", "ohne FS", "non fs", "w/o fs", "without fatsat", "FS off", "fatsat off"):
+        for fs_phrase in (
+            "no fat sat",
+            "ohne FS",
+            "non fs",
+            "w/o fs",
+            "without fatsat",
+            "FS off",
+            "fatsat off",
+        ):
             got = classify("t1c", f"{base} {fs_phrase}")
-            assert got == "accept", f"fat-sat phrase wrongly blocked {base} {fs_phrase}: {got}"
+            assert got == "accept", (
+                f"fat-sat phrase wrongly blocked {base} {fs_phrase}: {got}"
+            )
 
     # 2b. Fat suppression x negation (before/after) x contrast words (both orders):
     #     a negation directly before a contrast word is NEVER accepted silently as t1c and NEVER refused as t1n.
     fs_terms = ("FS", "fat sat", "fatsat", "fat-sat", "SPIR", "SPAIR", "STIR", "DIXON")
-    neg_terms = ("no", "non", "ohne", "w/o", "wo", "without", "kein", "keine", "pre", "vor")
-    contrast_terms = ("contrast", "kontrast", "KM", "Gd", "gad", "CE", "enhanced", "post", "+C", "Dotarem")
+    neg_terms = (
+        "no",
+        "non",
+        "ohne",
+        "w/o",
+        "wo",
+        "without",
+        "kein",
+        "keine",
+        "pre",
+        "vor",
+    )
+    contrast_terms = (
+        "contrast",
+        "kontrast",
+        "KM",
+        "Gd",
+        "gad",
+        "CE",
+        "enhanced",
+        "post",
+        "+C",
+        "Dotarem",
+    )
     for fs in fs_terms:
         for neg in neg_terms:
             for cword in contrast_terms:
@@ -1913,26 +2895,54 @@ def test_closed_vocabulary_property_over_generated_names(monkeypatch):
                     f"T1 post {fs} {neg} {cword}",
                     f"T1 {neg} {cword} {fs}",
                 ):
-                    assert classify("t1c", name) != "accept", f"negated contrast accepted silently as t1c: {name!r}"
-                    assert classify("t1n", name) != "refuse", f"negated contrast refused as t1n: {name!r}"
+                    assert classify("t1c", name) != "accept", (
+                        f"negated contrast accepted silently as t1c: {name!r}"
+                    )
+                    assert classify("t1n", name) != "refuse", (
+                        f"negated contrast refused as t1n: {name!r}"
+                    )
                 # Ambiguous trailing negation after FS (e.g., "T1 KM FS no") must never silently accept as t1c:
                 trailing = f"T1 {cword} {fs} {neg}"
-                assert classify("t1c", trailing) != "accept", f"ambiguous trailing negation accepted silently: {trailing!r}"
+                assert classify("t1c", trailing) != "accept", (
+                    f"ambiguous trailing negation accepted silently: {trailing!r}"
+                )
             # Negation directly before FS word (allowed fat-sat negation forms) keeps positive T1c accepted:
             if neg in ("no", "non", "ohne", "w/o", "wo", "without"):
                 for pos in ("Gd", "KM", "post", "+C", "Dotarem"):
                     for ok_name in (f"T1 {neg} {fs} {pos}", f"T1 {pos} {neg} {fs}"):
-                        assert classify("t1c", ok_name) == "accept", f"valid fat-sat negation blocked: {ok_name!r}"
+                        assert classify("t1c", ok_name) == "accept", (
+                            f"valid fat-sat negation blocked: {ok_name!r}"
+                        )
 
     # 3. Names without any explicit refusal statement (other weighting / non-structural / unmistakable native) are NEVER refused.
-    neutral_tokens = ("series", "scan", "custom", "proto", "alpha", "beta", "delayed", "sub", "mip", "01", "v2", "recon", "xyz")
+    neutral_tokens = (
+        "series",
+        "scan",
+        "custom",
+        "proto",
+        "alpha",
+        "beta",
+        "delayed",
+        "sub",
+        "mip",
+        "01",
+        "v2",
+        "recon",
+        "xyz",
+    )
     for i in range(len(neutral_tokens)):
         name = "_".join(neutral_tokens[i : i + 3])
         for role in ("t1c", "t1n", "t2f", "t2w"):
-            assert classify(role, name) != "refuse", f"neutral name {name!r} refused for {role}"
+            assert classify(role, name) != "refuse", (
+                f"neutral name {name!r} refused for {role}"
+            )
         t1_name = f"T1_MPRAGE_{name}"
-        assert classify("t1c", t1_name) == "warn", f"unknown-token T1 name {t1_name!r} should warn for t1c"
-        assert classify("t1n", t1_name) == "warn", f"unknown-token T1 name {t1_name!r} should warn for t1n"
+        assert classify("t1c", t1_name) == "warn", (
+            f"unknown-token T1 name {t1_name!r} should warn for t1c"
+        )
+        assert classify("t1n", t1_name) == "warn", (
+            f"unknown-token T1 name {t1_name!r} should warn for t1n"
+        )
 
     # 4. Separator invariance across the entire shared corpus (spaces, underscores, and mixed separators give identical results).
     import re as _re
@@ -1945,7 +2955,12 @@ def test_closed_vocabulary_property_over_generated_names(monkeypatch):
         as_spaces = " ".join(parts)
         as_underscores = "_".join(parts)
         mixed = "".join(
-            p + ("" if i == len(parts) - 1 else ("_" if i % 3 == 0 else ("/" if i % 3 == 1 else " ")))
+            p
+            + (
+                ""
+                if i == len(parts) - 1
+                else ("_" if i % 3 == 0 else ("/" if i % 3 == 1 else " "))
+            )
             for i, p in enumerate(parts)
         )
         return (as_spaces, as_underscores, mixed)
@@ -1955,42 +2970,78 @@ def test_closed_vocabulary_property_over_generated_names(monkeypatch):
             continue
         meta = SimpleNamespace(sequenceParameters=seq_params) if seq_params else None
         for variant in _variants(desc):
-            imgs = _meta_images(_volume(200), description=variant, extra_meta={"SeriesDescription": variant, **extra_meta})
+            imgs = _meta_images(
+                _volume(200),
+                description=variant,
+                extra_meta={"SeriesDescription": variant, **extra_meta},
+            )
             for role, expected in expected_map.items():
                 try:
                     w = glio.validate_role_metadata(role, imgs, meta, mrd_mod=MRD)
                     got = "warn" if w else "accept"
                 except ValueError:
                     got = "refuse"
-                assert got == expected, f"separator variant {variant!r} (from {desc!r}) role={role}: expected {expected!r}, got {got!r}"
+                assert got == expected, (
+                    f"separator variant {variant!r} (from {desc!r}) role={role}: expected {expected!r}, got {got!r}"
+                )
 
     # 5. Astra R7 cross-field cases: underscore-separated SeriesDescription against XML protocolName.
     for sdesc, proto, expected in (
         ("T1_ohne_Fatsat_ohne_KM", "T1_MPRAGE_KM", "refuse"),
         ("T1_no_fat_sat_pre_contrast", "T1_POST", "warn"),
     ):
-        imgs = _meta_images(_volume(200), description=sdesc, extra_meta={"SeriesDescription": sdesc})
-        xml_meta = SimpleNamespace(measurementInformation=SimpleNamespace(protocolName=proto))
+        imgs = _meta_images(
+            _volume(200), description=sdesc, extra_meta={"SeriesDescription": sdesc}
+        )
+        xml_meta = SimpleNamespace(
+            measurementInformation=SimpleNamespace(protocolName=proto)
+        )
         for label_fn, fn in (
-            ("gliomoda", lambda: glio.validate_role_metadata("t1c", imgs, xml_meta, mrd_mod=MRD)),
-            ("aurora", lambda: aurora.validate_t1c_metadata(imgs, xml_meta, mrd_mod=MRD)[1]),
+            (
+                "gliomoda",
+                lambda: glio.validate_role_metadata("t1c", imgs, xml_meta, mrd_mod=MRD),
+            ),
+            (
+                "aurora",
+                lambda: aurora.validate_t1c_metadata(imgs, xml_meta, mrd_mod=MRD)[1],
+            ),
         ):
             try:
                 got = "warn" if fn() else "accept"
             except ValueError:
                 got = "refuse"
-            assert got == expected, f"{label_fn} cross-field ({sdesc!r} vs {proto!r}): expected {expected!r}, got {got!r}"
+            assert got == expected, (
+                f"{label_fn} cross-field ({sdesc!r} vs {proto!r}): expected {expected!r}, got {got!r}"
+            )
 
 
-def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(tmp_path: Path, monkeypatch):
+def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(
+    tmp_path: Path, monkeypatch
+):
     pytest.importorskip("PIL")
-    handler, _ = _setup_recipe_env("gliomoda-webapp", "gliomodawebapp", _gliomoda_contract_descriptor(), tmp_path, monkeypatch)
+    handler, _ = _setup_recipe_env(
+        "gliomoda-webapp",
+        "gliomodawebapp",
+        _gliomoda_contract_descriptor(),
+        tmp_path,
+        monkeypatch,
+    )
     qc_reports = _capture_qc_reports(monkeypatch)
     ev_key = handler.scan_metadata.EVIDENCE_META_KEY
 
-    def xml_hdr(*, protocol: str = "", patient_id: str = "", patient_name: str = "", te=None, tr=None, ti=None):
+    def xml_hdr(
+        *,
+        protocol: str = "",
+        patient_id: str = "",
+        patient_name: str = "",
+        te=None,
+        tr=None,
+        ti=None,
+    ):
         return SimpleNamespace(
-            measurementInformation=SimpleNamespace(protocolName=protocol) if protocol else None,
+            measurementInformation=SimpleNamespace(protocolName=protocol)
+            if protocol
+            else None,
             subjectInformation=SimpleNamespace(
                 patientID=patient_id or None,
                 patientName=patient_name or None,
@@ -1999,70 +3050,165 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(tmp_
             sequenceParameters=SimpleNamespace(TE=te, TR=tr, TI=ti),
         )
 
-    def assert_clean_outputs(conn: RecordingConnection, forbidden_pii: tuple[str, ...] = ()) -> None:
+    def assert_clean_outputs(
+        conn: RecordingConnection, forbidden_pii: tuple[str, ...] = ()
+    ) -> None:
         for batch in conn.batches:
             for im in batch:
                 raw = getattr(im, "attribute_string", "") or ""
-                assert ev_key not in raw, f"Private {ev_key} leaked into outgoing image metadata!"
+                assert ev_key not in raw, (
+                    f"Private {ev_key} leaked into outgoing image metadata!"
+                )
                 for secret in forbidden_pii:
-                    assert secret not in raw, f"PII {secret!r} leaked into outgoing image metadata!"
+                    assert secret not in raw, (
+                        f"PII {secret!r} leaked into outgoing image metadata!"
+                    )
         for _, msg in conn.logs:
             assert ev_key not in str(msg)
             for secret in forbidden_pii:
-                assert secret not in str(msg), f"PII {secret!r} leaked into log message!"
+                assert secret not in str(msg), (
+                    f"PII {secret!r} leaked into log message!"
+                )
 
     # 1. Astra R5 F2a: stored FLAIR has XML PatientID="PAT-A" + image PatientName="Test";
     #    incoming T1c has image PatientID="PAT-B" + same PatientName="Test" -> MUST REFUSE!
-    flair_a = _meta_images(_volume(240), study="1.2.840.xml.f2a", description="FLAIR_3D", extra_meta={"PatientName": "Test", "CustomTag": "keep-f"})
+    flair_a = _meta_images(
+        _volume(240),
+        study="1.2.840.xml.f2a",
+        description="FLAIR_3D",
+        extra_meta={"PatientName": "Test", "CustomTag": "keep-f"},
+    )
     c_f2a_1 = RecordingConnection(flair_a)
-    handler.process(c_f2a_1, {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f", "sendoriginal": False}}, xml_hdr(patient_id="PAT-A"))
+    handler.process(
+        c_f2a_1,
+        {
+            "parameters": {
+                "scaninput": "t2f",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        xml_hdr(patient_id="PAT-A"),
+    )
     assert c_f2a_1.closed and _errors(c_f2a_1) == ""
     _assert_exact_originals_only(c_f2a_1, _volume(240))
     assert_clean_outputs(c_f2a_1, ("PAT-A",))
-    assert ev_key not in flair_a[0].attribute_string  # Caller's original images were not mutated!
+    assert (
+        ev_key not in flair_a[0].attribute_string
+    )  # Caller's original images were not mutated!
 
     for sendorig in (True, False):
-        t1c_b = _meta_images(_volume(210), study="1.2.840.xml.f2a", description="T1_POST_+C", extra_meta={"PatientID": "PAT-B", "PatientName": "Test", "CustomTag": "keep-t"})
+        t1c_b = _meta_images(
+            _volume(210),
+            study="1.2.840.xml.f2a",
+            description="T1_POST_+C",
+            extra_meta={
+                "PatientID": "PAT-B",
+                "PatientName": "Test",
+                "CustomTag": "keep-t",
+            },
+        )
         c_f2a_2 = RecordingConnection(t1c_b)
-        handler.process(c_f2a_2, {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f", "sendoriginal": sendorig}}, None)
+        handler.process(
+            c_f2a_2,
+            {
+                "parameters": {
+                    "scaninput": "t1c",
+                    "sequences": "t1c-t2f",
+                    "sendoriginal": sendorig,
+                }
+            },
+            None,
+        )
         assert c_f2a_2.closed
         err = _errors(c_f2a_2)
-        assert "Patient details differ across roles" in err and "t1c" in err and "t2f" in err
+        assert (
+            "Patient details differ across roles" in err
+            and "t1c" in err
+            and "t2f" in err
+        )
         assert "PAT-A" not in err and "PAT-B" not in err and "Test" not in err
         _assert_exact_originals_only(c_f2a_2, _volume(210))
         assert_clean_outputs(c_f2a_2, ("PAT-A",))
-        assert FakeMeta.deserialize(c_f2a_2.batches[0][0].attribute_string)["CustomTag"] == "keep-t"
+        assert (
+            FakeMeta.deserialize(c_f2a_2.batches[0][0].attribute_string)["CustomTag"]
+            == "keep-t"
+        )
 
     # 2. Astra R5 F2b: stored T1c has image SeriesDescription="T1 POST" + XML protocolName="T1 native";
     #    incoming FLAIR completes the set -> conflict warning MUST survive into qc-report.json!
-    c_f2b_1 = RecordingConnection(_meta_images(_volume(200), study="1.2.840.xml.f2b", description="T1 POST", extra_meta={"PatientID": "P-F2B"}))
-    handler.process(c_f2b_1, {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}}, xml_hdr(protocol="T1 native"))
+    c_f2b_1 = RecordingConnection(
+        _meta_images(
+            _volume(200),
+            study="1.2.840.xml.f2b",
+            description="T1 POST",
+            extra_meta={"PatientID": "P-F2B"},
+        )
+    )
+    handler.process(
+        c_f2b_1,
+        {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}},
+        xml_hdr(protocol="T1 native"),
+    )
     assert c_f2b_1.closed and _errors(c_f2b_1) == ""
-    c_f2b_2 = RecordingConnection(_meta_images(_volume(250), study="1.2.840.xml.f2b", description="3D_Cube_T2_FLAIR", extra_meta={"PatientID": "P-F2B"}))
-    handler.process(c_f2b_2, {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}}, None)
+    c_f2b_2 = RecordingConnection(
+        _meta_images(
+            _volume(250),
+            study="1.2.840.xml.f2b",
+            description="3D_Cube_T2_FLAIR",
+            extra_meta={"PatientID": "P-F2B"},
+        )
+    )
+    handler.process(
+        c_f2b_2, {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}}, None
+    )
     assert c_f2b_2.closed and _errors(c_f2b_2) == ""
-    assert any("could not confirm post-contrast T1w" in w for w in qc_reports[-1]["warnings"])
+    assert any(
+        "could not confirm post-contrast T1w" in w for w in qc_reports[-1]["warnings"]
+    )
     assert_clean_outputs(c_f2b_2)
 
     # 3. Ordinary study with XML-ONLY metadata (empty SeriesDescription; protocolName & patientID ONLY in XML):
     #    runs cleanly with ZERO false warnings and XML protocol names in scans_used!
     for sendorig in (True, False):
         study = f"1.2.840.xml.clean.{int(sendorig)}"
-        fl_imgs = _meta_images(_volume(230), study=study, description="", extra_meta={"SeriesDescription": "", "CustomTag": "xml-fl"})
+        fl_imgs = _meta_images(
+            _volume(230),
+            study=study,
+            description="",
+            extra_meta={"SeriesDescription": "", "CustomTag": "xml-fl"},
+        )
         c_xml_1 = RecordingConnection(fl_imgs)
         handler.process(
             c_xml_1,
-            {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f", "sendoriginal": sendorig}},
+            {
+                "parameters": {
+                    "scaninput": "t2f",
+                    "sequences": "t1c-t2f",
+                    "sendoriginal": sendorig,
+                }
+            },
             xml_hdr(protocol="t2_space_da-fl_sag_p2_iso", patient_id="XML-ONLY-SECRET"),
         )
         assert c_xml_1.closed and _errors(c_xml_1) == ""
         assert_clean_outputs(c_xml_1, ("XML-ONLY-SECRET",))
 
-        t1_imgs = _meta_images(_volume(205), study=study, description="", extra_meta={"SeriesDescription": "", "CustomTag": "xml-t1"})
+        t1_imgs = _meta_images(
+            _volume(205),
+            study=study,
+            description="",
+            extra_meta={"SeriesDescription": "", "CustomTag": "xml-t1"},
+        )
         c_xml_2 = RecordingConnection(t1_imgs)
         handler.process(
             c_xml_2,
-            {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f", "sendoriginal": sendorig}},
+            {
+                "parameters": {
+                    "scaninput": "t1c",
+                    "sequences": "t1c-t2f",
+                    "sendoriginal": sendorig,
+                }
+            },
             xml_hdr(protocol="t1_mprage_sag_p2_iso_+C", patient_id="XML-ONLY-SECRET"),
         )
         assert c_xml_2.closed and _errors(c_xml_2) == ""
@@ -2074,32 +3220,91 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(tmp_
         assert "XML-ONLY-SECRET" not in json.dumps(qc_reports[-1])
         assert_clean_outputs(c_xml_2, ("XML-ONLY-SECRET",))
         if sendorig:
-            assert np.array_equal(_reconstruct_mrd_volume(c_xml_2.batches[0]), _volume(205))
-            assert FakeMeta.deserialize(c_xml_2.batches[0][0].attribute_string)["CustomTag"] == "xml-t1"
+            assert np.array_equal(
+                _reconstruct_mrd_volume(c_xml_2.batches[0]), _volume(205)
+            )
+            assert (
+                FakeMeta.deserialize(c_xml_2.batches[0][0].attribute_string)[
+                    "CustomTag"
+                ]
+                == "xml-t1"
+            )
 
     # 4. Replacement: resending stored FLAIR replaces its GliomodaEvidence atomically with the scan.
     study_rep = "1.2.840.xml.replace"
-    c_r1 = RecordingConnection(_meta_images(_volume(220), study=study_rep, description="", extra_meta={"SeriesDescription": ""}))
-    handler.process(c_r1, {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}}, xml_hdr(protocol="t2_space_da-fl_sag_p2_iso", patient_id="OLD-PAT"))
-    c_r2 = RecordingConnection(_meta_images(_volume(410), study=study_rep, description="", extra_meta={"SeriesDescription": ""}))
-    handler.process(c_r2, {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}}, xml_hdr(protocol="3D_Cube_T2_FLAIR", patient_id="NEW-PAT"))
-    c_r3 = RecordingConnection(_meta_images(_volume(200), study=study_rep, description="", extra_meta={"SeriesDescription": ""}))
-    handler.process(c_r3, {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}}, xml_hdr(protocol="t1_mprage_sag_+C", patient_id="NEW-PAT"))
+    c_r1 = RecordingConnection(
+        _meta_images(
+            _volume(220),
+            study=study_rep,
+            description="",
+            extra_meta={"SeriesDescription": ""},
+        )
+    )
+    handler.process(
+        c_r1,
+        {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}},
+        xml_hdr(protocol="t2_space_da-fl_sag_p2_iso", patient_id="OLD-PAT"),
+    )
+    c_r2 = RecordingConnection(
+        _meta_images(
+            _volume(410),
+            study=study_rep,
+            description="",
+            extra_meta={"SeriesDescription": ""},
+        )
+    )
+    handler.process(
+        c_r2,
+        {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}},
+        xml_hdr(protocol="3D_Cube_T2_FLAIR", patient_id="NEW-PAT"),
+    )
+    c_r3 = RecordingConnection(
+        _meta_images(
+            _volume(200),
+            study=study_rep,
+            description="",
+            extra_meta={"SeriesDescription": ""},
+        )
+    )
+    handler.process(
+        c_r3,
+        {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}},
+        xml_hdr(protocol="t1_mprage_sag_+C", patient_id="NEW-PAT"),
+    )
     assert c_r3.closed and _errors(c_r3) == ""
     assert qc_reports[-1]["warnings"] == []
-    assert {r["role"]: r["series"] for r in qc_reports[-1]["scans_used"]}["t2f"] == "3D_Cube_T2_FLAIR"
+    assert {r["role"]: r["series"] for r in qc_reports[-1]["scans_used"]}[
+        "t2f"
+    ] == "3D_Cube_T2_FLAIR"
     assert_clean_outputs(c_r3, ("OLD-PAT", "NEW-PAT"))
 
     # 5. Expiry: aging stored .scan past store.hours removes its evidence together with the scan.
     study_exp = "1.2.840.xml.expire"
-    c_e1 = RecordingConnection(_meta_images(_volume(225), study=study_exp, description="", extra_meta={"SeriesDescription": ""}))
-    handler.process(c_e1, {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}}, xml_hdr(protocol="3D_Cube_T2_FLAIR", patient_id="EXPIRED-PAT"))
+    c_e1 = RecordingConnection(
+        _meta_images(
+            _volume(225),
+            study=study_exp,
+            description="",
+            extra_meta={"SeriesDescription": ""},
+        )
+    )
+    handler.process(
+        c_e1,
+        {"parameters": {"scaninput": "t2f", "sequences": "t1c-t2f"}},
+        xml_hdr(protocol="3D_Cube_T2_FLAIR", patient_id="EXPIRED-PAT"),
+    )
     expired_files = list((tmp_path / "store").glob("*/*.scan"))
     old_ts = time.time() - (25 * 3600)
     for sf in expired_files:
         os.utime(sf, (old_ts, old_ts))
-    c_e2 = RecordingConnection(_meta_images(_volume(200), study=study_exp, description="t1_mprage_sag_+C"))
-    handler.process(c_e2, {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}}, xml_hdr(patient_id="FRESH-PAT"))
+    c_e2 = RecordingConnection(
+        _meta_images(_volume(200), study=study_exp, description="t1_mprage_sag_+C")
+    )
+    handler.process(
+        c_e2,
+        {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}},
+        xml_hdr(patient_id="FRESH-PAT"),
+    )
     assert c_e2.closed and _errors(c_e2) == ""
     assert "Waiting for t2f" in c_e2.logs[-1][1]
     assert_clean_outputs(c_e2, ("EXPIRED-PAT", "FRESH-PAT"))
@@ -2113,53 +3318,95 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(tmp_
     m["CustomKeep"] = "preserved"
     real_img.attribute_string = m.serialize()
     orig_attr = real_img.attribute_string
-    ev_json = handler.scan_metadata.build_evidence_json([real_img], xml_hdr(protocol="t1_mprage_+C", patient_id="REAL-PAT"), ismrmrd)
+    ev_json = handler.scan_metadata.build_evidence_json(
+        [real_img], xml_hdr(protocol="t1_mprage_+C", patient_id="REAL-PAT"), ismrmrd
+    )
     copies = handler.scan_metadata.attach_evidence_copies([real_img], ev_json, ismrmrd)
-    assert real_img.attribute_string == orig_attr and ev_key not in real_img.attribute_string
+    assert (
+        real_img.attribute_string == orig_attr
+        and ev_key not in real_img.attribute_string
+    )
     assert ev_key in copies[0].attribute_string
     monkeypatch.setattr(multi_input, "STORE_ROOT", str(tmp_path / "real_store"))
     store = multi_input._StudyStore({"store": {"hours": 1}}, "gliomoda", "1.2.3")
     store.save("t1c", ["t1c"], copies, {})
     ((_, loaded),) = store.load(["t1c"], ismrmrd)
-    assert handler.scan_metadata.extract_patient_ids(loaded, None, ismrmrd) == {"patient_id": "real-pat"}
+    assert handler.scan_metadata.extract_patient_ids(loaded, None, ismrmrd) == {
+        "patient_id": "real-pat"
+    }
     stripped = handler.scan_metadata.strip_evidence_batch(loaded, ismrmrd)
     assert ev_key not in stripped[0].attribute_string
     restored_meta = ismrmrd.Meta.deserialize(stripped[0].attribute_string)
-    assert restored_meta["SeriesDescription"] == "T1_POST_+C" and restored_meta["CustomKeep"] == "preserved"
+    assert (
+        restored_meta["SeriesDescription"] == "T1_POST_+C"
+        and restored_meta["CustomKeep"] == "preserved"
+    )
     np.testing.assert_array_equal(stripped[0].data, arr)
 
 
-def test_aurora_ignores_incoming_gliomoda_evidence_and_stripping_fails_closed(tmp_path: Path, monkeypatch):
+def test_aurora_ignores_incoming_gliomoda_evidence_and_stripping_fails_closed(
+    tmp_path: Path, monkeypatch
+):
     pytest.importorskip("PIL")
     a_dir = tmp_path / "aurora"
     a_dir.mkdir()
-    aurora, _ = _setup_recipe_env("aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch)
+    aurora, _ = _setup_recipe_env(
+        "aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch
+    )
     qc_reports = _capture_qc_reports(monkeypatch)
     ev_key = aurora.scan_metadata.EVIDENCE_META_KEY
-    spoof_ev = json.dumps({"series_description": "spoofed_series", "protocol_name": "T1_POST_+C"})
+    spoof_ev = json.dumps(
+        {"series_description": "spoofed_series", "protocol_name": "T1_POST_+C"}
+    )
 
     # 1. AURORA ignores incoming GliomodaEvidence for BOTH validation and provenance.
-    imgs_named = _meta_images(_volume(250), description="T1", extra_meta={"SeriesDescription": "T1", ev_key: spoof_ev})
-    label_named, warn_named = aurora.validate_t1c_metadata(imgs_named, None, mrd_mod=MRD)
-    assert warn_named and "spoofed_series" not in label_named and "T1_POST_+C" not in label_named
+    imgs_named = _meta_images(
+        _volume(250),
+        description="T1",
+        extra_meta={"SeriesDescription": "T1", ev_key: spoof_ev},
+    )
+    label_named, warn_named = aurora.validate_t1c_metadata(
+        imgs_named, None, mrd_mod=MRD
+    )
+    assert (
+        warn_named
+        and "spoofed_series" not in label_named
+        and "T1_POST_+C" not in label_named
+    )
 
     conn_a = RecordingConnection(imgs_named)
     aurora.process(conn_a, {"parameters": {}}, None)
     assert conn_a.closed and _errors(conn_a) == ""
-    assert any("could not confirm post-contrast" in w for w in qc_reports[-1]["warnings"])
+    assert any(
+        "could not confirm post-contrast" in w for w in qc_reports[-1]["warnings"]
+    )
     assert qc_reports[-1]["source_series"].startswith("T1 (")
     assert "spoofed_series" not in qc_reports[-1]["source_series"]
 
-    imgs_empty = _meta_images(_volume(250), description="", extra_meta={"SeriesDescription": "", ev_key: spoof_ev})
-    label_empty, warn_empty = aurora.validate_t1c_metadata(imgs_empty, None, mrd_mod=MRD)
-    assert warn_empty and "spoofed_series" not in label_empty and "T1_POST_+C" not in label_empty
+    imgs_empty = _meta_images(
+        _volume(250),
+        description="",
+        extra_meta={"SeriesDescription": "", ev_key: spoof_ev},
+    )
+    label_empty, warn_empty = aurora.validate_t1c_metadata(
+        imgs_empty, None, mrd_mod=MRD
+    )
+    assert (
+        warn_empty
+        and "spoofed_series" not in label_empty
+        and "T1_POST_+C" not in label_empty
+    )
 
     # 2. Evidence removal fails closed: if stripping fails on an originals batch, untouched originals are sent;
     #    if stripping fails on an image without a clean untouched original (e.g. derived), raise instead of leaking.
     sm = aurora.scan_metadata
-    untouched = _meta_images(_volume(215), description="T1_POST_+C", extra_meta={"CustomTag": "clean-orig"})
+    untouched = _meta_images(
+        _volume(215), description="T1_POST_+C", extra_meta={"CustomTag": "clean-orig"}
+    )
     tainted_orig = sm.attach_evidence_copies(untouched, spoof_ev, MRD)
-    tainted_derived = sm.attach_evidence_copies(_meta_images(_volume(999), description="SEG"), spoof_ev, MRD)
+    tainted_derived = sm.attach_evidence_copies(
+        _meta_images(_volume(999), description="SEG"), spoof_ev, MRD
+    )
 
     class BrokenMeta:
         @staticmethod
@@ -2168,14 +3415,19 @@ def test_aurora_ignores_incoming_gliomoda_evidence_and_stripping_fails_closed(tm
 
     broken_mrd = SimpleNamespace(Image=StoredImage, Meta=BrokenMeta, IMTYPE_MAGNITUDE=1)
     inner = RecordingConnection([])
-    replay = sm.ReplayConnection(inner, tainted_orig, untouched, "GlioMODA", webapp, broken_mrd)
+    replay = sm.ReplayConnection(
+        inner, tainted_orig, untouched, "GlioMODA", webapp, broken_mrd
+    )
 
     # 2a. Tainted original recovers the clean untouched original (exact voxels + original metadata, no GliomodaEvidence).
     replay.send_image(tainted_orig)
     assert len(inner.batches) == 1 and len(inner.batches[0]) == len(untouched)
     assert all(ev_key not in (im.attribute_string or "") for im in inner.batches[0])
     assert np.array_equal(_reconstruct_mrd_volume(inner.batches[0]), _volume(215))
-    assert FakeMeta.deserialize(inner.batches[0][0].attribute_string)["CustomTag"] == "clean-orig"
+    assert (
+        FakeMeta.deserialize(inner.batches[0][0].attribute_string)["CustomTag"]
+        == "clean-orig"
+    )
 
     # 2b. Tainted derived image (no matching clean original) MUST raise and NEVER be sent!
     sent_before = len(inner.batches)
@@ -2190,7 +3442,11 @@ def test_aurora_ignores_incoming_gliomoda_evidence_and_stripping_fails_closed(tm
     # 2d. Astra R7: ambiguous fallback (identical blank slices sharing slice=0) MUST NOT guess on restamped copies.
     blank_origs: list[StoredImage] = []
     for idx in range(1, 5):
-        im = _meta_images(_volume(0, shape=(6, 5, 1)), description="T1_POST_+C", extra_meta={"IdxTag": str(idx)})[0]
+        im = _meta_images(
+            _volume(0, shape=(6, 5, 1)),
+            description="T1_POST_+C",
+            extra_meta={"IdxTag": str(idx)},
+        )[0]
         h = im.getHead()
         h.slice = 0
         h.image_index = idx
@@ -2207,7 +3463,9 @@ def test_aurora_ignores_incoming_gliomoda_evidence_and_stripping_fails_closed(tm
         restamped_tainted.append(c)
 
     inner_ambig = RecordingConnection([])
-    replay_ambig = sm.ReplayConnection(inner_ambig, tainted_direct, blank_origs, "GlioMODA", webapp, broken_mrd)
+    replay_ambig = sm.ReplayConnection(
+        inner_ambig, tainted_direct, blank_origs, "GlioMODA", webapp, broken_mrd
+    )
     # Restamped copies with ambiguous fallback keys MUST raise instead of duplicating slice 4!
     with pytest.raises(RuntimeError, match=ev_key):
         replay_ambig.send_image(restamped_tainted)
@@ -2216,24 +3474,38 @@ def test_aurora_ignores_incoming_gliomoda_evidence_and_stripping_fails_closed(tm
     # Direct copies (exact 1-to-1 object link from items -> originals) still recover each original cleanly!
     replay_ambig.send_image(tainted_direct)
     assert len(inner_ambig.batches) == 1
-    assert [FakeMeta.deserialize(im.attribute_string)["IdxTag"] for im in inner_ambig.batches[0]] == ["1", "2", "3", "4"]
+    assert [
+        FakeMeta.deserialize(im.attribute_string)["IdxTag"]
+        for im in inner_ambig.batches[0]
+    ] == ["1", "2", "3", "4"]
 
 
 @pytest.mark.parametrize(
     ("recipe_name", "module_name", "descriptor_fn", "base_params"),
     [
         ("aurora", "aurora", _aurora_contract_descriptor, {}),
-        ("gliomoda-webapp", "gliomodawebapp", _gliomoda_contract_descriptor, {"scaninput": "t1c", "sequences": "t1c"}),
+        (
+            "gliomoda-webapp",
+            "gliomodawebapp",
+            _gliomoda_contract_descriptor,
+            {"scaninput": "t1c", "sequences": "t1c"},
+        ),
     ],
 )
-def test_fixed_notice_on_normal_empty_and_warning_results(tmp_path: Path, monkeypatch, recipe_name, module_name, descriptor_fn, base_params):
+def test_fixed_notice_on_normal_empty_and_warning_results(
+    tmp_path: Path, monkeypatch, recipe_name, module_name, descriptor_fn, base_params
+):
     pytest.importorskip("PIL")
-    handler, _ = _setup_recipe_env(recipe_name, module_name, descriptor_fn(), tmp_path, monkeypatch)
+    handler, _ = _setup_recipe_env(
+        recipe_name, module_name, descriptor_fn(), tmp_path, monkeypatch
+    )
     qc_reports = _capture_qc_reports(monkeypatch)
     fixed = handler.scan_metadata.FIXED_NOTICE
     short_notice = "Skull-base/small tumours can be missed. Not for diagnosis."
 
-    def run_case(desc: str, *, nonzero: bool = False, cli_notices=None, cli_warnings=None):
+    def run_case(
+        desc: str, *, nonzero: bool = False, cli_notices=None, cli_warnings=None
+    ):
         if nonzero:
             monkeypatch.setenv("FAKE_CLI_NONZERO_SEG", "1")
         else:
@@ -2247,9 +3519,16 @@ def test_fixed_notice_on_normal_empty_and_warning_results(tmp_path: Path, monkey
         else:
             monkeypatch.delenv("FAKE_CLI_WARNINGS", raising=False)
         vol = _volume(260)
-        imgs = _meta_images(vol, study=f"1.2.840.notice.{recipe_name}.{len(qc_reports)}", description=desc, extra_meta={"SeriesDescription": desc})
+        imgs = _meta_images(
+            vol,
+            study=f"1.2.840.notice.{recipe_name}.{len(qc_reports)}",
+            description=desc,
+            extra_meta={"SeriesDescription": desc},
+        )
         conn = RecordingConnection(imgs)
-        handler.process(conn, {"parameters": {**base_params, "sendoriginal": True}}, None)
+        handler.process(
+            conn, {"parameters": {**base_params, "sendoriginal": True}}, None
+        )
         assert conn.closed and _errors(conn) == "" and len(conn.batches) == 4
         # Originals remain completely unchanged (exact voxels, no notice stamped onto originals).
         assert np.array_equal(_reconstruct_mrd_volume(conn.batches[0]), vol)
@@ -2264,7 +3543,9 @@ def test_fixed_notice_on_normal_empty_and_warning_results(tmp_path: Path, monkey
 
     # 1. Normal non-empty result with CLI-provided notices (including duplicates) -> uses CLI notice, deduplicated, 0 warnings.
     cli_text = "CLI notice: check brain mask and skull base."
-    _, qc_norm = run_case("t1_mprage_sag_+C", nonzero=True, cli_notices=[cli_text, cli_text])
+    _, qc_norm = run_case(
+        "t1_mprage_sag_+C", nonzero=True, cli_notices=[cli_text, cli_text]
+    )
     assert list(qc_norm.keys())[0] == "notices"
     assert qc_norm["notices"] == [cli_text]
     assert qc_norm["warnings"] == []
@@ -2280,7 +3561,12 @@ def test_fixed_notice_on_normal_empty_and_warning_results(tmp_path: Path, monkey
     assert webapp.grid_qc.report_lines(qc_empty)[0] == f"Notices: {fixed}"
 
     # 3. Warning result (ambiguous name + CLI warning) with empty CLI notices -> fallback FIXED_NOTICE, warnings intact & separate.
-    _, qc_warn = run_case("t1_mprage_preop", nonzero=True, cli_notices=[], cli_warnings=["Registration residual elevated."])
+    _, qc_warn = run_case(
+        "t1_mprage_preop",
+        nonzero=True,
+        cli_notices=[],
+        cli_warnings=["Registration residual elevated."],
+    )
     assert qc_warn["notices"] == [fixed]
     assert len(qc_warn["warnings"]) == 2
     assert fixed not in qc_warn["warnings"]
@@ -2292,6 +3578,10 @@ def test_fixed_notice_on_normal_empty_and_warning_results(tmp_path: Path, monkey
     repo_root = Path(__file__).resolve().parents[2] / "recipes" / recipe_name
     label = json.loads((repo_root / "OpenReconLabel.json").read_text(encoding="utf-8"))
     assert label["general"]["regulatory_information"]["safety_advices"] == fixed
-    readme_text = " ".join((repo_root / "OpenReconREADME.md").read_text(encoding="utf-8").split())
-    build_text = " ".join((repo_root / "build.yaml").read_text(encoding="utf-8").split())
+    readme_text = " ".join(
+        (repo_root / "OpenReconREADME.md").read_text(encoding="utf-8").split()
+    )
+    build_text = " ".join(
+        (repo_root / "build.yaml").read_text(encoding="utf-8").split()
+    )
     assert fixed in readme_text and fixed in build_text
