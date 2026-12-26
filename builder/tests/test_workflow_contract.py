@@ -861,3 +861,18 @@ def test_recipes_ci_expands_only_the_fusion_arm64_matrix_limit() -> None:
         "${{ github.repository == 'neurodesk/neurocontainers' && "
         "inputs.architecture == 'arm64' && 30 || 8 }}"
     )
+
+
+def test_candidate_workflow_reclaims_docker_storage_after_saving_archive() -> None:
+    workflow = yaml.safe_load(
+        Path(".github/workflows/pr-container-candidate.yml").read_text()
+    )
+    steps = workflow["jobs"]["candidate"]["steps"]
+    create_step = next(
+        step for step in steps if step.get("name") == "Create immutable candidate files"
+    )
+    run = create_step["run"]
+    save_idx = run.index('docker save "${CANDIDATE_TAG}"')
+    rmi_idx = run.index('docker rmi -f "${CANDIDATE_TAG}"')
+    prune_idx = run.index("docker builder prune -af")
+    assert save_idx < rmi_idx < prune_idx
