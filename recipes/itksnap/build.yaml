@@ -107,4 +107,5 @@ files:
     url: https://downloads.sourceforge.net/project/itk-snap/itk-snap/{{ context.upstream_version }}/itksnap-{{ context.upstream_version }}-linux-x64.tar.gz
     sha256: eae220d843cdaf0217ce1a2386de1d058b7636f7e7c529e5563b3552e8b59f27
   - name: MRI_crop_zip
-    url: https://www.nitrc.org/frs/download.php/750/MRI-crop.zip
+    url: https://www.itksnap.org/download/snap/files/MRI-crop.zip
+    sha256: e88658d9ad704ed966854ff1ef292fd3fd79fd4922c0e76fab0ea1edcbf2d6dd

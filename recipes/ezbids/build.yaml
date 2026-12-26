@@ -146,11 +146,13 @@ build:
         - mv /tmp/dcm2niix /usr/local/bin
         - rm -f /tmp/dcm2niix_lnx.zip
 
-    # Install ROBEX
+    # Install ROBEX (verified BSD/Apache ROBEX v1.2 Linux x86_64 binary from
+    # jcreinhold/pyrobex v0.4.3; NITRC download.php is gated by Anubis)
     - run:
-        - cd / && wget -q "https://www.nitrc.org/frs/download.php/5994/ROBEXv12.linux64.tar.gz//?i_agree=1&download_now=1" -O /ROBEXv12.linux64.tar.gz
-        - tar -xzf /ROBEXv12.linux64.tar.gz -C /
-        - rm -f /ROBEXv12.linux64.tar.gz
+        - mkdir -p /ROBEX
+        - tar -xzf {{ get_file("robex_targz") }} -C /ROBEX --strip-components=3 pyrobex-0.4.3/pyrobex/ROBEX
+        - test -f /ROBEX/runROBEX.sh
+        - chmod +x /ROBEX/runROBEX.sh /ROBEX/ROBEX
 
     # Install Node.js global packages
     - run:
@@ -232,6 +234,10 @@ deploy:
 files:
   - name: ezbids_source_tar_gz
     url: https://github.com/openneuropet/ezbids_docker/archive/{{ context.upstream_commit }}.tar.gz
+
+  - name: robex_targz
+    url: https://github.com/jcreinhold/pyrobex/archive/refs/tags/v0.4.3.tar.gz
+    sha256: 839a2bdc4a90fd5e3e08ce97b61c5c49f73b234eb9b1399fa8356791e176e25c
 
   - name: tornado_multipart_limit_patch
     filename: tornado-multipart-limit.patch

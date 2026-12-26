@@ -2,24 +2,29 @@ name: cmtk
 version: 3.4.0
 copyright:
   - license: GPL-3.0-or-later
-    url: https://www.nitrc.org/projects/cmtk/
+    url: https://github.com/sibis-platform/cmtk/blob/main/core/COPYING.txt
 architectures:
   - x86_64
 variables:
   upstream_version: 3.4.0
+  source_commit: c20ff39423733864c1abfa483d2a76f91423ac21
 auto_update:
   method: sources
-  container_version: cmtk
+  container_version:
+    variable: upstream_version
   sources:
     - id: cmtk
-      method: artifact_listing
-      url: https://www.nitrc.org/frs/?group_id=212
-      download_base: https://www.nitrc.org/frs/
-      version_regex: CMTK-(?P<version>\d+\.\d+\.\d+)-Source\.tar\.gz
+      method: github_commit
+      repo: sibis-platform/cmtk
+      ref: main
+      target:
+        variable: source_commit
+    - id: source_archive_digest
+      dependency: true
+      method: http_digest
+      url: https://github.com/sibis-platform/cmtk/archive/{{ context.source_commit }}.tar.gz
       target:
         file: source
-        variables:
-          upstream_version: version
   local: []
 build:
   kind: neurodocker
@@ -36,17 +41,15 @@ build:
         - liblzma-dev
         - python3
         - man-db
-        - patch
     - run:
         - mkdir -p /tmp/cmtk-source
-        - tar -xzf {{ get_file("source") }} -C /tmp/cmtk-source --strip-components=2
-        - patch -d /tmp/cmtk-source -p1 < {{ get_file("dicom-const.patch") }}
-        - cmake -S /tmp/cmtk-source -B /tmp/cmtk-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=14 -DCMAKE_INSTALL_PREFIX=/opt/cmtk -DCMTK_USE_CUDA=OFF -DCMTK_USE_DCMTK=ON
+        - tar -xzf {{ get_file("source") }} -C /tmp/cmtk-source --strip-components=1
+        - cmake -S /tmp/cmtk-source/core -B /tmp/cmtk-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=14 -DCMAKE_INSTALL_PREFIX=/opt/cmtk -DCMTK_USE_CUDA=OFF -DCMTK_USE_DCMTK=ON
           -DCMTK_BUILD_DCMTK=ON -DCMTK_USE_QT=OFF -DBUILD_TESTING=OFF
         - cmake --build /tmp/cmtk-build --parallel 2
         - cmake --install /tmp/cmtk-build
         - mkdir -p /opt/cmtk/share/licenses
-        - cp -a /tmp/cmtk-source/Licenses /opt/cmtk/share/licenses/cmtk
+        - cp -a /tmp/cmtk-source/core/Licenses /opt/cmtk/share/licenses/cmtk
         - rm -rf /tmp/cmtk-source /tmp/cmtk-build
     # Ubuntu diverts man to a stub; CMTK help needs the real man-db binary.
     - run:
@@ -59,10 +62,8 @@ deploy:
     - cmtk
 files:
   - name: source
-    url: https://www.nitrc.org/frs/download.php/15655/CMTK-3.4.0-Source.tar.gz
-    sha256: 14e05f16dbf75e618b79eb7fc13ea985ffc8e158cfd9a6374a6c9af33fcc336e
-  - name: dicom-const.patch
-    filename: dicom-const.patch
+    url: https://github.com/sibis-platform/cmtk/archive/{{ context.source_commit }}.tar.gz
+    sha256: 873124a824d93b6fcce913f8fe1f600d199df8bdef0eb18c4d934d5fd624f89c
 domains:
   - neuroimaging
   - microscopy
@@ -78,9 +79,9 @@ readme: |
   Run `cmtk registration --help`, `cmtk warp --help`, or `cmtk reformatx --help`
   for the affine, nonrigid, and resampling commands.
 
-  Installed from the official CMTK {{ context.upstream_version }} source release.
+  Installed from the official SRI International CMTK {{ context.upstream_version }} GitHub source.
   This build supports NIfTI, Analyze, and NRRD images. DICOM support uses the bundled DCMTK library. Optional CUDA
   and Qt viewers are disabled. License texts are in `/opt/cmtk/share/licenses/cmtk`.
 
-  [Upstream documentation](https://www.nitrc.org/projects/cmtk/)
+  [Upstream repository](https://github.com/sibis-platform/cmtk)
 icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABhElEQVR4nO2YzQ3CMAxGA2IBmAYJFmAE2AEW4IA4sEC7Q1dggR6YpjNwiISQSFzXjmNX+F37o+/FwaZZrHfHMGeW2gG4uIA2LqCNC2jjAtq4gDYrzE3n60U6B0D7aICr/1GBSG4lYn3krsLMvgIuoI0JgaHvyM/qC9wPW87jE7oQjZhvNOXQd5v9ifB+8Qrcni/R9y8wpxL8SYzcJ0lbE5MYUwdarepN4vbRwN3m9w22JjGnVwJUEhBKH+oIMDs9jLhAMj2t5ScRFBj6LrlzYvpSDlICuU3/nbuIg4gAJn2EP6fLT+LkpoeDxkdy99SbxPfDlpAecwNAsUmc65UxHGZO567ClKlALn3BdpmjwPeAdKeHYQngu40c9C1kIX0gCxhJH2hbCPiDUJ9pArmFl/7wBZgwieFOL0exSZwMqrj2kWmT+LsIn00/p9PpT2itn+wvlDZqJ30gCJhKHywc7jJxAW1mL1DpdJqDidNpMnD6gKyAZaxXYBQX0MYFtHEBbVxAmzdevZu3g++J8AAAAABJRU5ErkJggg==

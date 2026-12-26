@@ -2,28 +2,31 @@ name: ashs
 version: 2.0.0
 
 copyright:
-  - name: GNU General Public License (version unspecified)
-    url: https://www.nitrc.org/projects/ashs/
+  - license: GPL-3.0-or-later
+    url: https://github.com/pyushkevich/ashs/blob/v2.0.0/LICENSE
 
 architectures:
   - x86_64
 
 auto_update:
-  container_version: "standalone"
+  container_version: ashs
   method: sources
   sources:
-  - id: standalone
-    method: artifact_listing
-    url: https://www.nitrc.org/frs/?group_id=370
-    version_regex: ashs-fastashs_(?P<version>\d+(?:\.\d+)+)_\d+\.zip$
-    download_base: https://www.nitrc.org/frs/
-    target:
-      file: archive
-      variables:
-        upstream_version: version
+    - id: ashs
+      method: github_tags
+      repo: pyushkevich/ashs
+      target:
+        variable: upstream_version
+        fulltest_variable: upstream_version
+    - id: archive_digest
+      dependency: true
+      method: http_digest
+      url: https://github.com/pyushkevich/ashs/archive/refs/tags/v{{ context.upstream_version }}.tar.gz
+      target:
+        file: archive
 build:
   kind: neurodocker
-  base-image: ubuntu:16.04
+  base-image: ubuntu:22.04
   pkg-manager: apt
 
   directives:
@@ -34,20 +37,20 @@ build:
         - libxt6
         - libxext6
         - libxtst6
-        - libgl1-mesa-glx
+        - libgl1
         - libc6
         - libice6
         - libsm6
         - libx11-6
+        - qhull-bin
         - tcsh
 
     - run:
         - mkdir -p /opt/ashs-{{ context.upstream_version }}
-        - unzip -q {{ get_file("archive") }} -d /opt
-        - ASHS_DIR=$(find /opt -maxdepth 1 -mindepth 1 -type d -name "ashs-fastashs*" | head -n1)
-        - test -n "$ASHS_DIR"
-        - rmdir /opt/ashs-{{ context.upstream_version }}
-        - ln -s "$ASHS_DIR" /opt/ashs-{{ context.upstream_version }}
+        - tar -xzf {{ get_file("archive") }} -C /opt/ashs-{{ context.upstream_version }} --strip-components=1
+        # pyushkevich/ashs v2.0.0 ships a 32-bit i386 qvoronoi binary; replace
+        # it with the native x86_64 qhull-bin executable.
+        - ln -sf /usr/bin/qvoronoi /opt/ashs-{{ context.upstream_version }}/ext/Linux/bin/qvoronoi
         - ln -s /opt/ashs-{{ context.upstream_version }} /opt/ashs
     - environment:
         ASHS_ROOT: /opt/ashs
@@ -96,6 +99,6 @@ readme: |
 variables:
   upstream_version: 2.0.0
 files:
-- name: archive
-  url: https://www.nitrc.org/frs/download.php/10887/ashs-fastashs_2.0.0_07202018.zip
-  sha256: 9999d6aa005b39a02e3bf91ce35d541d2b9e3018db891496975739071df478ba
+  - name: archive
+    url: https://github.com/pyushkevich/ashs/archive/refs/tags/v{{ context.upstream_version }}.tar.gz
+    sha256: 4d0dc9b425879979b0e9b2ed47867dd8c8e9a75fe27979cc2a2966effcd6c090
