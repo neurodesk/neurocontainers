@@ -7,8 +7,6 @@ on:
   push:
     branches: [main]
     paths:
-      - "releases/**/*.json"
-      - "recipes/**/build.yaml"
       - "tools/generate_webapps_json.py"
       - ".github/workflows/update-webapps-json.yml"
   workflow_dispatch:
