@@ -8,14 +8,37 @@
   "input": {
     "stream": "multi-role",
     "role": "t1c",
-    "required_roles": [
-      "t1c"
-    ],
-    "optional_roles": [
-      "t2f",
-      "t1n",
-      "t2w"
-    ],
+    "required_roles": {
+      "option": "sequences",
+      "values": {
+        "t1c": [
+          "t1c"
+        ],
+        "t1c-t2f": [
+          "t1c",
+          "t2f"
+        ],
+        "t1c-t1n": [
+          "t1c",
+          "t1n"
+        ],
+        "t1c-t2w": [
+          "t1c",
+          "t2w"
+        ],
+        "t1c-t1n-t2w": [
+          "t1c",
+          "t1n",
+          "t2w"
+        ],
+        "t1c-t2f-t1n-t2w": [
+          "t1c",
+          "t2f",
+          "t1n",
+          "t2w"
+        ]
+      }
+    },
     "geometry": "independent",
     "min_slices": 2,
     "allow_explicit_3d": true,
@@ -23,6 +46,13 @@
       "hours": 24
     },
     "scans": [
+      {
+        "id": "unselected",
+        "name": "Select scan type (required)",
+        "roles": {
+          "t1c": {}
+        }
+      },
       {
         "id": "t1c",
         "name": "T1-weighted with contrast (T1c)",
@@ -32,21 +62,21 @@
       },
       {
         "id": "t2f",
-        "name": "T2-FLAIR (optional)",
+        "name": "T2-FLAIR",
         "roles": {
           "t2f": {}
         }
       },
       {
         "id": "t1n",
-        "name": "T1-weighted without contrast (optional)",
+        "name": "T1-weighted without contrast (T1)",
         "roles": {
           "t1n": {}
         }
       },
       {
         "id": "t2w",
-        "name": "T2-weighted (optional)",
+        "name": "T2-weighted (T2)",
         "roles": {
           "t2w": {}
         }
@@ -54,6 +84,41 @@
     ]
   },
   "options": {
+    "sequences": {
+      "expose": {
+        "id": "sequences",
+        "label": "Scans to use",
+        "type": "choice",
+        "default": "t1c",
+        "values": [
+          {
+            "id": "t1c",
+            "name": "T1c only"
+          },
+          {
+            "id": "t1c-t2f",
+            "name": "T1c + FLAIR"
+          },
+          {
+            "id": "t1c-t1n",
+            "name": "T1c + T1"
+          },
+          {
+            "id": "t1c-t2w",
+            "name": "T1c + T2"
+          },
+          {
+            "id": "t1c-t1n-t2w",
+            "name": "T1c + T1 + T2"
+          },
+          {
+            "id": "t1c-t2f-t1n-t2w",
+            "name": "All four (T1c + FLAIR + T1 + T2)"
+          }
+        ],
+        "information": "Exact scan set for this study. Use the same choice on every scan; segmentation runs once when all chosen scans have arrived."
+      }
+    },
     "mirror": {
       "fixed": false
     },
@@ -127,8 +192,8 @@
     "vendor": "neurodesk",
     "manufacture_date": "2026/12/25",
     "safety_advices": "Research use only. Tumour subregions can be missed or wrongly outlined, and an empty mask does not rule out disease. Review the masks and volumes alongside the original images.",
-    "special_operating_instructions": "Run on the post-contrast T1w (T1c, required) and optional FLAIR, T1w or T2w scans of one study, setting scaninput on each scan. Supported sets: T1c, T1c+FLAIR, T1c+T1, T1c+T2, T1c+T1+T2, or all four.",
-    "additional_relevant_information": "Runs the Neurodesk webapps portable GlioMODA CLI on CPU. Scans without T1c, or unsupported sets (T1c+FLAIR+T1, T1c+FLAIR+T2), return originals and wait rather than running silently on a different subset. Results return on the T1c slices with a brain mask and a report naming the scans used.",
+    "special_operating_instructions": "Select the scan set in 'Scans to use' (same choice on every scan of the study) and select each scan's sequence in 'This scan contains' (unselected by default). Segmentation runs once when the exact chosen set has arrived.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable GlioMODA CLI on CPU. Scans outside the chosen set return originals unchanged without being stored or used. Conflicting scan-set choices, conflicting patient IDs under one study UID, and clear contrast contradictions are refused. Results return on the T1c slices with a brain mask and a report listing every used scan.",
     "min_required_memory": 12288,
     "min_count_required_cpu_cores": 4,
     "can_use_gpu": false

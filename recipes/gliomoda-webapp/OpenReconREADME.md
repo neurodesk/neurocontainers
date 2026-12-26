@@ -7,37 +7,47 @@ powered by the Neurodesk webapps portable `gliomoda` CLI and the shared
 
 ## Input and Study Pairing
 
-Run this app on the post-contrast T1-weighted scan (`t1c`, required) and any
-optional T2-FLAIR (`t2f`), pre-contrast T1-weighted (`t1n`), or T2-weighted
-(`t2w`) scans of the same study, setting `scaninput` on each scan. Scans may
-have different matrices, voxel sizes, and slice positions: `gliomoda` performs
-skull stripping, co-registration, and SRI24 atlas alignment internally
-(`--preprocess auto`) and maps the outputs back onto the `t1c` input slices.
+Choose the exact scan set for the study in `sequences` (`Scans to use`, default
+`t1c` — T1c only) and use that same choice on every scan of the study. On each
+scan, explicitly select what it contains in `scaninput` (`This scan contains`,
+unselected by default so a scan cannot silently default to T1c).
+
+Scans may arrive in any order and may have different matrices, voxel sizes, and
+slice positions: `gliomoda` performs skull stripping, co-registration, and SRI24
+atlas alignment internally (`--preprocess auto`) and maps outputs back onto the
+`t1c` input slices. Segmentation runs **once**, when every scan in the chosen
+set has arrived.
 
 Scans wait for up to 24 hours in `/tmp/share`, which must be a persistent host
 directory so scans of one study can be matched by `StudyInstanceUID`.
 
-### Supported and Unsupported Scan Combinations
+### Supported Scan Sets and Guardrails
 
-GlioMODA bundles six T1c-containing models offline:
+Only the six T1c-containing combinations with an exact bundled GlioMODA model
+are offered in `sequences`:
 
-- `T1c`
-- `T1c + FLAIR`
-- `T1c + T1`
-- `T1c + T2`
-- `T1c + T1 + T2`
-- `T1c + FLAIR + T1 + T2`
+- `t1c` (T1c only, default)
+- `t1c-t2f` (T1c + FLAIR)
+- `t1c-t1n` (T1c + T1)
+- `t1c-t2w` (T1c + T2)
+- `t1c-t1n-t2w` (T1c + T1 + T2)
+- `t1c-t2f-t1n-t2w` (All four: T1c + FLAIR + T1 + T2)
 
-Combinations without an exact bundled model are **never** run silently on a
-reduced subset:
+Guardrails enforced by `gliomodawebapp.py`:
 
-- **Scans without T1c** (e.g., `T1` alone, `T1 + T2`, `FLAIR` alone): kept in
-  the study store; the scan returns only its original images and logs that it is
-  waiting for `t1c`.
-- **`T1c + FLAIR + T1` or `T1c + FLAIR + T2`**: kept in the study store; the
-  scan returns only its original images and logs that GlioMODA has no model for
-  that 3-sequence set and is waiting for the missing fourth sequence (`T2` or
-  `T1`) to run the 4-sequence model.
+- **Unselected scan type (`scaninput=unselected`)**: refused with an explicit
+  message telling the operator what to select; original images are still returned.
+- **Scan outside the chosen set**: returned unchanged, not stored, and not
+  passed to `gliomoda`, with a message naming the scan and chosen set.
+- **Conflicting `sequences` choices within one study**: refused without mixing.
+- **Conflicting patient identifiers under one `StudyInstanceUID`**: refused
+  whenever available patient identifiers disagree.
+- **Repeated scan of the same role**: the latest copy replaces the earlier one
+  and the replacement is visibly noted in the rendered report.
+- **Header contrast contradictions**: clear mismatches (e.g., FLAIR or T2 sent
+  as T1c, judged from `TE`/`TI`/protocol/series names) are refused with a clear
+  reason; ambiguous or missing metadata proceeds with a visible warning in the
+  report.
 
 ## Scanner Parameters
 
@@ -51,7 +61,8 @@ python3 workflows/openrecon_webapp.py render-label recipes/gliomoda-webapp/openr
 | --- | --- | --- | --- |
 | `config` | choice | `gliomodawebapp` | Selects the `gliomodawebapp` MRD server module |
 | `sendoriginal` | boolean | `true` | Sends restamped original images before derived outputs |
-| `scaninput` | choice | `t1c` | Which sequence this scan contains (`t1c`, `t2f`, `t1n`, `t2w`) |
+| `scaninput` | choice | `unselected` | What this scan contains (`unselected`, `t1c`, `t2f`, `t1n`, `t2w`) |
+| `sequences` | choice | `t1c` | Exact scan set to use (`t1c`, `t1c-t2f`, `t1c-t1n`, `t1c-t2w`, `t1c-t1n-t2w`, `t1c-t2f-t1n-t2w`) |
 | `skullstrip` | choice | `synthstrip` | Brain extraction method (`synthstrip`, `bet`, `mindgrab`, `none`) |
 
 Mirror test-time augmentation is fixed off (`--no-mirror`) for inline CPU
@@ -59,8 +70,8 @@ turnaround, matching the scanner descriptor default.
 
 ## Output Contract
 
-1. **Restamped originals** (when `sendoriginal=true`, and always when a scan is
-   held waiting for another sequence).
+1. **Restamped originals** (when `sendoriginal=true`, and always when a scan
+   waits, is outside the chosen set, or is refused).
 2. **Glioma segmentation** (`_gliomoda`): `DERIVED\PRIMARY\M\OR_GLIO_SEG` on
    the `t1c` input slices (`1` necrotic core, `2` oedema, `3` enhancing tumour).
    Zero lesions is a valid result and produces an empty all-zero mask rather
@@ -68,9 +79,10 @@ turnaround, matching the scanner descriptor default.
 3. **Brain mask** (`_brain_mask`): `DERIVED\PRIMARY\M\OR_GLIO_BRAIN` on the
    `t1c` input slices (`0`/`1`), returned when skull stripping runs.
 4. **Report** (`_gliomoda_report`): `DERIVED\PRIMARY\M\OR_GLIO_REPORT`,
-   secondary-capture text pages listing the model, channels, subregion volumes,
-   and in the footer and `ImageComments` the exact scanner series descriptions
-   used (`inputs t1c=..., ...`).
+   secondary-capture text pages listing the selected scan set, every scan used
+   (role, series description, series number, acquisition time, replacement
+   status), model, channels, registration/co-registration metrics, subregion
+   volumes, warnings, and research-only footer with `inputs ...`.
 
 ## Limits
 

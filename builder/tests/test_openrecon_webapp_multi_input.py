@@ -1109,25 +1109,58 @@ def test_invalid_opposite_pair_profiles_are_rejected():
 
 
 # ---------------------------------------------------------------------------
-# AURORA & GlioMODA OpenRecon contracts (zero-lesion, optional brain_mask,
-# unsupported GlioMODA sequence combinations, and scan provenance in report)
+# AURORA & GlioMODA OpenRecon contracts (Round 1: explicit scan sets, all 24
+# arrival orders, contrast checks, study/patient isolation, scan replacement,
+# report provenance & warnings, CLI/alignment errors, and zero-lesion outputs)
 # ---------------------------------------------------------------------------
 
 _TUMOUR_CONTRACT_CLI = """
-import json, sys
+import json, os, sys
 from pathlib import Path
 import nibabel as nib
 import numpy as np
 
 args = sys.argv[1:]
 app = Path(sys.argv[0]).name
-t1c = nib.load(args[0])
+t1c_path = args[0]
 out_dir = Path(args[1])
 report = Path(args[args.index("--report") + 1])
+
+if os.environ.get("FAKE_CLI_FAIL_MSG"):
+    report_err = os.environ.get("FAKE_CLI_REPORT_ERROR", "")
+    if report_err:
+        report.write_text(
+            json.dumps({"schemaVersion": 1, "app": app, "error": report_err}),
+            encoding="utf-8",
+        )
+    sys.stderr.write(os.environ["FAKE_CLI_FAIL_MSG"] + "\\n")
+    sys.exit(2)
+
+t1c = nib.load(t1c_path)
 skull_strip = args[args.index("--skull-strip") + 1] if "--skull-strip" in args else "synthstrip"
+sequences_arg = args[args.index("--sequences") + 1] if "--sequences" in args else "auto"
+
+present = ["t1c"]
+input_means = {"t1c": float(np.asarray(t1c.dataobj, dtype=float).mean())}
+for role in ("t2f", "t1n", "t2w"):
+    if f"--{role}" in args:
+        present.append(role)
+        vol = nib.load(args[args.index(f"--{role}") + 1])
+        input_means[role] = float(np.asarray(vol.dataobj, dtype=float).mean())
+
+# Mirror webapps --sequences enforcement: explicit set refuses mismatch.
+if app == "gliomoda" and sequences_arg != "auto":
+    expected = sequences_arg.split("-")
+    if set(present) != set(expected):
+        sys.stderr.write(
+            f"Requested --sequences {sequences_arg} but received {present}\\n"
+        )
+        sys.exit(2)
 
 # Zero lesions is a valid clinical result: write an all-zero segmentation mask.
 seg = np.zeros(t1c.shape[:3], dtype=np.uint8)
+if os.environ.get("FAKE_CLI_NONZERO_SEG") == "1":
+    seg[1:3, 1:3, 1] = 1
 seg_path = out_dir / "segmentation.nii.gz"
 nib.save(nib.Nifti1Image(seg, t1c.affine), str(seg_path))
 artifacts = [{"role": "segmentation", "path": str(seg_path)}]
@@ -1138,18 +1171,21 @@ if skull_strip != "none":
     nib.save(nib.Nifti1Image(mask, t1c.affine), str(mask_path))
     artifacts.append({"role": "brain_mask", "path": str(mask_path)})
 
-present = ["t1c"] + [r for r in ("t2f", "t1n", "t2w") if f"--{r}" in args]
+cli_warnings = json.loads(os.environ.get("FAKE_CLI_WARNINGS", "[]"))
+qc_payload = {
+    "model": "-".join(present) if app == "gliomoda" else "t1c-o_best",
+    "channels": present,
+    "sequences": "-".join(present),
+    "requested_sequences": sequences_arg,
+    "preprocessed": True,
+    "skull_strip": skull_strip,
+    "output_grid": "native",
+    "lesion_count": 1 if os.environ.get("FAKE_CLI_NONZERO_SEG") == "1" else 0,
+    "warnings": cli_warnings,
+    "args": args,
+}
 qc_path = out_dir / "qc-report.json"
-qc_path.write_text(
-    json.dumps({
-        "model": "-".join(present) if app == "gliomoda" else "t1c-o_best",
-        "channels": present,
-        "skull_strip": skull_strip,
-        "lesion_count": 0,
-        "args": args,
-    }),
-    encoding="utf-8",
-)
+qc_path.write_text(json.dumps(qc_payload), encoding="utf-8")
 artifacts.append({"role": "qc-report", "path": str(qc_path)})
 report.write_text(
     json.dumps({
@@ -1157,7 +1193,12 @@ report.write_text(
         "app": app,
         "operation": "segment",
         "artifacts": artifacts,
-        "metrics": {"channels": present, "args": args},
+        "metrics": {
+            "channels": present,
+            "sequences": sequences_arg,
+            "input_means": input_means,
+            "args": args,
+        },
     }),
     encoding="utf-8",
 )
@@ -1258,6 +1299,7 @@ def _gliomoda_contract_descriptor() -> dict:
     desc["invocation"]["optionArgs"] = {
         "mirror": {"false": ["--no-mirror"]},
         "preprocess": ["--preprocess", "{opt:preprocess}"],
+        "sequences": ["--sequences", "{opt:sequences}"],
         "skullStrip": ["--skull-strip", "{opt:skullStrip}"],
     }
     desc["inputs"] = [
@@ -1275,6 +1317,20 @@ def _gliomoda_contract_descriptor() -> dict:
             "default": "auto",
         },
         {
+            "name": "sequences",
+            "type": "string",
+            "enum": [
+                "auto",
+                "t1c",
+                "t1c-t2f",
+                "t1c-t1n",
+                "t1c-t2w",
+                "t1c-t1n-t2w",
+                "t1c-t2f-t1n-t2w",
+            ],
+            "default": "auto",
+        },
+        {
             "name": "skullStrip",
             "type": "string",
             "enum": ["synthstrip", "bet", "mindgrab", "none"],
@@ -1285,12 +1341,46 @@ def _gliomoda_contract_descriptor() -> dict:
     return desc
 
 
+def _meta_images(
+    volume: np.ndarray,
+    *,
+    description: str = "",
+    study: str = "1.2.840.1",
+    series_index: int = 3,
+    affine=None,
+    extra_meta: dict | None = None,
+) -> list[StoredImage]:
+    imgs = _images(
+        volume,
+        study=study,
+        description=description,
+        series_index=series_index,
+        affine=affine,
+    )
+    if extra_meta:
+        for img in imgs:
+            meta = FakeMeta.deserialize(img.attribute_string)
+            for key, value in extra_meta.items():
+                if value is None:
+                    meta.pop(key, None)
+                else:
+                    meta[key] = value
+            img.attribute_string = meta.serialize()
+    return imgs
+
+
 def _load_recipe_handler(recipe_name: str, module_name: str, monkeypatch):
     import importlib.util
     import sys
 
     repo_root = Path(__file__).resolve().parents[2]
     monkeypatch.setitem(sys.modules, "openrecon_webapp", webapp)
+    monkeypatch.setattr(webapp, "run_webapp_cli", webapp.run_webapp_cli)
+    monkeypatch.setattr(
+        webapp, "resolve_report_artifacts", webapp.resolve_report_artifacts
+    )
+    monkeypatch.setattr(webapp.multi_input, "assemble", webapp.multi_input.assemble)
+    monkeypatch.setattr(webapp, "ismrmrd", MRD)
     path = repo_root / "recipes" / recipe_name / f"{module_name}.py"
     spec = importlib.util.spec_from_file_location(f"test_{module_name}", path)
     assert spec is not None and spec.loader is not None
@@ -1300,39 +1390,77 @@ def _load_recipe_handler(recipe_name: str, module_name: str, monkeypatch):
     return mod
 
 
-def test_aurora_profile_allows_zero_lesions_and_optional_brain_mask(
-    tmp_path: Path, monkeypatch
+def _setup_recipe_env(
+    recipe_name: str,
+    module_name: str,
+    descriptor: dict,
+    tmp_path: Path,
+    monkeypatch,
 ):
-    pytest.importorskip("PIL")
     repo_root = Path(__file__).resolve().parents[2]
+    handler = _load_recipe_handler(recipe_name, module_name, monkeypatch)
     profile = json.loads(
-        (repo_root / "recipes" / "aurora" / "openrecon_profile.json").read_text(
+        (repo_root / "recipes" / recipe_name / "openrecon_profile.json").read_text(
             encoding="utf-8"
         )
     )
-    descriptor = _aurora_contract_descriptor()
     webapp.validate_profile(profile, descriptor)
 
-    install_dir = tmp_path / "opt_aurora"
+    install_dir = tmp_path / f"opt_{recipe_name}"
     _, digest = _install_fake_cli(install_dir, descriptor, _TUMOUR_CONTRACT_CLI)
     monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
     orig_validate = webapp.validate_profile
 
     def validate_tmp(prof, desc=None):
         patched = copy.deepcopy(prof)
-        patched["install_dir"] = "/opt/aurora"
-        patched["runtime"]["workspace_root"] = "/tmp/share/aurora"
+        patched["install_dir"] = f"/opt/{descriptor['app']}"
+        patched["runtime"]["workspace_root"] = f"/tmp/share/{descriptor['app']}"
+        if patched.get("input", {}).get("store"):
+            patched["input"]["store"]["root"] = "/tmp/share/store"
         return orig_validate(patched, desc)
 
     monkeypatch.setattr(webapp, "validate_profile", validate_tmp)
+    monkeypatch.setattr(handler, "PROFILE_PATH", tmp_path / "openrecon_profile.json")
     profile["install_dir"] = str(install_dir)
     profile["runtime"]["workspace_root"] = str(tmp_path / "work")
-    profile_path = tmp_path / "openrecon_profile.json"
-    profile_path.write_text(json.dumps(profile), encoding="utf-8")
+    if profile.get("input", {}).get("store"):
+        profile["input"]["store"]["root"] = str(tmp_path / "store")
+    handler.PROFILE_PATH.write_text(json.dumps(profile), encoding="utf-8")
+    return handler, profile
 
-    # Default synthstrip: originals + empty segmentation + brain_mask + report.
-    conn = RecordingConnection(_images(_volume(250), description="T1c_MPRAGE"))
-    webapp.process_profile(conn, {"parameters": {}}, None, profile_path, mrd_mod=MRD)
+
+def _capture_qc_reports(monkeypatch) -> list[dict]:
+    captured: list[dict] = []
+    orig_build = webapp.grid_qc.build_output_series
+
+    def spy_build(engine, source_path, prepared, out_cfg, *args, **kwargs):
+        if out_cfg.get("delivery") == webapp.grid_qc.QC_DELIVERY:
+            captured.append(json.loads(Path(source_path).read_text(encoding="utf-8")))
+        return orig_build(engine, source_path, prepared, out_cfg, *args, **kwargs)
+
+    monkeypatch.setattr(webapp.grid_qc, "build_output_series", spy_build)
+    return captured
+
+
+def test_aurora_zero_lesions_source_series_warnings_and_cli_errors(
+    tmp_path: Path, monkeypatch
+):
+    pytest.importorskip("PIL")
+    handler, _ = _setup_recipe_env(
+        "aurora", "aurora", _aurora_contract_descriptor(), tmp_path, monkeypatch
+    )
+    qc_reports = _capture_qc_reports(monkeypatch)
+
+    # 1. Default synthstrip + zero lesions + source_series in QC report.
+    conn = RecordingConnection(
+        _meta_images(
+            _volume(250),
+            description="t1_mprage_sag_p2_iso_+C",
+            series_index=7,
+            extra_meta={"SeriesNumber": "7", "AcquisitionTime": "142305.125"},
+        )
+    )
+    handler.process(conn, {"parameters": {}}, None)
     assert conn.closed and _errors(conn) == ""
     assert len(conn.batches) == 4
     seg_meta = FakeMeta.deserialize(conn.batches[1][0].attribute_string)
@@ -1343,15 +1471,32 @@ def test_aurora_profile_allows_zero_lesions_and_optional_brain_mask(
     assert args[args.index("--skull-strip") + 1] == "synthstrip"
     assert args[args.index("--threshold") + 1] == "0.5"
     assert np.asarray(conn.batches[3][0].data).shape[-2:] == (1024, 1024)
+    assert qc_reports[-1]["source_series"] == "t1_mprage_sag_p2_iso_+C (series #7, 14:23:05)"
+    assert qc_reports[-1]["warnings"] == []
 
-    # skullstrip=none omits optional brain_mask without failing.
-    conn_none = RecordingConnection(_images(_volume(250), description="T1c_stripped"))
-    webapp.process_profile(
-        conn_none,
-        {"parameters": {"skullstrip": "none", "threshold": 0.7}},
-        None,
-        profile_path,
-        mrd_mod=MRD,
+    # 2. Ambiguous T1c protocol name (no contrast hint) + CLI warning -> runs with both warnings in report.
+    monkeypatch.setenv(
+        "FAKE_CLI_WARNINGS",
+        json.dumps(["SRI24 affine residual slightly elevated (test warning)."]),
+    )
+    conn_warn = RecordingConnection(
+        _meta_images(_volume(250), description="t1_mprage_preop", series_index=8)
+    )
+    handler.process(conn_warn, {"parameters": {}}, None)
+    assert conn_warn.closed and _errors(conn_warn) == ""
+    assert len(conn_warn.batches) == 4
+    assert np.asarray(conn_warn.batches[3][0].data).shape[-2:] == (1024, 1024)
+    assert len(qc_reports[-1]["warnings"]) == 2
+    assert any("SRI24 affine residual" in w for w in qc_reports[-1]["warnings"])
+    assert any("could not confirm post-contrast" in w for w in qc_reports[-1]["warnings"])
+    monkeypatch.delenv("FAKE_CLI_WARNINGS", raising=False)
+
+    # 3. skullstrip=none omits optional brain_mask cleanly.
+    conn_none = RecordingConnection(
+        _meta_images(_volume(250), description="t1_mprage_tra_KM", series_index=9)
+    )
+    handler.process(
+        conn_none, {"parameters": {"skullstrip": "none", "threshold": 0.7}}, None
     )
     assert conn_none.closed and _errors(conn_none) == ""
     assert len(conn_none.batches) == 3
@@ -1359,90 +1504,482 @@ def test_aurora_profile_allows_zero_lesions_and_optional_brain_mask(
     assert args[args.index("--threshold") + 1] == "0.7"
     assert args[args.index("--skull-strip") + 1] == "none"
 
+    # 4. CLI alignment failure (non-zero exit + structured report error): originals returned, 0 derived series, clear error.
+    monkeypatch.setenv("FAKE_CLI_FAIL_MSG", "Alignment check failed")
+    monkeypatch.setenv(
+        "FAKE_CLI_REPORT_ERROR",
+        "SRI24 registration Dice below threshold; refusing to segment.",
+    )
+    conn_fail = RecordingConnection(
+        _meta_images(_volume(250), description="t1_mprage_sag_+C", series_index=10)
+    )
+    handler.process(conn_fail, {"parameters": {}}, None)
+    assert conn_fail.closed
+    assert len(conn_fail.batches) == 1  # Originals only; no derived series.
+    err = _errors(conn_fail)
+    assert "Alignment check failed" in err
+    assert "SRI24 registration Dice below threshold" in err
 
-def test_gliomoda_holds_unsupported_sets_and_reports_used_scans(
+
+@pytest.mark.parametrize(
+    "desc,extra_meta,seq_params",
+    [
+        ("t2_space_da-fl_sag_p2_iso", {}, None),
+        ("AX_FLAIR_3D", {}, None),
+        ("scan_neutral", {}, SimpleNamespace(TI=2500.0, TR=9000.0, TE=85.0)),
+        ("t2_tse_tra_512", {}, None),
+        ("scan_neutral", {"EchoTime": "95.0"}, None),
+        ("ep2d_diff_3scan_trace_p2", {}, None),
+        ("AAHead_Scout_32ch", {}, None),
+        ("t1_mprage_sag_nativ", {}, None),
+        ("t1_se_tra_ohne_KM", {}, None),
+        ("t1_pre", {}, None),
+        ("T1_non-contrast", {}, None),
+    ],
+)
+def test_aurora_refuses_non_t1c_contradictions(
+    tmp_path: Path, monkeypatch, desc, extra_meta, seq_params
+):
+    handler, _ = _setup_recipe_env(
+        "aurora", "aurora", _aurora_contract_descriptor(), tmp_path, monkeypatch
+    )
+    cli_calls = 0
+    orig_run = webapp.run_webapp_cli
+
+    def counted(*args, **kwargs):
+        nonlocal cli_calls
+        cli_calls += 1
+        return orig_run(*args, **kwargs)
+
+    monkeypatch.setattr(webapp, "run_webapp_cli", counted)
+    meta = SimpleNamespace(sequenceParameters=seq_params) if seq_params else None
+    conn = RecordingConnection(
+        _meta_images(_volume(250), description=desc, extra_meta=extra_meta)
+    )
+    handler.process(conn, {"parameters": {}}, meta)
+    assert conn.closed
+    assert cli_calls == 0
+    assert len(conn.batches) == 1  # Originals returned; no segmentation.
+    assert "AURORA requires a post-contrast T1w (T1c) scan" in _errors(conn)
+
+
+@pytest.mark.parametrize(
+    "desc,extra_meta,expect_warning",
+    [
+        # Realistic vendor & German post-contrast T1c names -> accepted WITHOUT warning.
+        ("t1_mprage_sag_p2_iso_+C", {}, False),
+        ("t1_mprage_tra_KM", {}, False),
+        ("t1_vibe_dixon_mit_KM", {}, False),
+        ("t1_space_p2_iso_n_KM", {}, False),
+        ("t1_mprage_nach_KM", {}, False),
+        ("t1_fl2d_tra_Kontrast", {}, False),
+        ("Ax_T1_FSPGR_3D_GAD", {}, False),
+        ("3D_T1_TFE_POST", {}, False),
+        ("t1_mprage_preop_+KM", {}, False),
+        ("MPRAGE_1mm", {"ContrastBolusAgent": "Dotarem"}, False),
+        # Ordinary/ambiguous T1c names without contrast hint -> NOT refused; visible warning.
+        ("t1_mprage_sag_p2_iso", {}, True),
+        ("3D_BRAVO", {}, True),
+        ("t1_mprage_preop", {}, True),
+        ("scan_04", {}, True),
+        ("", {}, True),
+    ],
+)
+def test_aurora_accepts_vendor_german_and_ambiguous_t1c_names(
+    monkeypatch, desc, extra_meta, expect_warning
+):
+    handler = _load_recipe_handler("aurora", "aurora", monkeypatch)
+    imgs = _meta_images(
+        _volume(200),
+        description=desc,
+        extra_meta={"SeriesDescription": desc, **extra_meta},
+    )
+    _, warnings = handler.validate_t1c_metadata(imgs, None, mrd_mod=MRD)
+    assert bool(warnings) is expect_warning
+
+
+def test_gliomoda_all_24_arrival_orders_and_explicit_sequence_guardrails(
     tmp_path: Path, monkeypatch
 ):
+    import itertools
+
     pytest.importorskip("PIL")
-    repo_root = Path(__file__).resolve().parents[2]
-    handler = _load_recipe_handler("gliomoda-webapp", "gliomodawebapp", monkeypatch)
-    profile = json.loads(
-        (repo_root / "recipes" / "gliomoda-webapp" / "openrecon_profile.json").read_text(
-            encoding="utf-8"
-        )
+    handler, _ = _setup_recipe_env(
+        "gliomoda-webapp",
+        "gliomodawebapp",
+        _gliomoda_contract_descriptor(),
+        tmp_path,
+        monkeypatch,
     )
-    descriptor = _gliomoda_contract_descriptor()
-    webapp.validate_profile(profile, descriptor)
+    qc_reports = _capture_qc_reports(monkeypatch)
+    cli_calls = 0
+    orig_run = webapp.run_webapp_cli
 
-    install_dir = tmp_path / "opt_gliomoda"
-    _, digest = _install_fake_cli(install_dir, descriptor, _TUMOUR_CONTRACT_CLI)
-    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
-    orig_validate = webapp.validate_profile
+    def counted(*args, **kwargs):
+        nonlocal cli_calls
+        cli_calls += 1
+        return orig_run(*args, **kwargs)
 
-    def validate_tmp(prof, desc=None):
-        patched = copy.deepcopy(prof)
-        patched["install_dir"] = "/opt/gliomoda"
-        patched["runtime"]["workspace_root"] = "/tmp/share/gliomoda"
-        patched["input"]["store"]["root"] = "/tmp/share/store"
-        return orig_validate(patched, desc)
+    monkeypatch.setattr(webapp, "run_webapp_cli", counted)
 
-    monkeypatch.setattr(webapp, "validate_profile", validate_tmp)
-    monkeypatch.setattr(handler, "PROFILE_PATH", tmp_path / "openrecon_profile.json")
-    profile["install_dir"] = str(install_dir)
-    profile["runtime"]["workspace_root"] = str(tmp_path / "work")
-    profile["input"]["store"]["root"] = str(tmp_path / "store")
-    handler.PROFILE_PATH.write_text(json.dumps(profile), encoding="utf-8")
+    role_descs = {
+        "t1c": "t1_mprage_sag_p2_iso_+C",
+        "t2f": "t2_space_da-fl_sag_p2_iso",
+        "t1n": "t1_mprage_sag_nativ",
+        "t2w": "t2_tse_tra_p2",
+    }
+    role_vals = {"t1c": 200, "t2f": 250, "t1n": 300, "t2w": 350}
 
-    # Restore multi_input.assemble cleanly after this test.
-    monkeypatch.setattr(webapp.multi_input, "assemble", webapp.multi_input.assemble)
-    monkeypatch.setattr(webapp, "ismrmrd", MRD)
-
-    def send(study: str, role: str, desc: str, *, shift: float = 0.0, sendorig=True):
+    def send(
+        study: str,
+        scaninput: str | None,
+        *,
+        sequences: str = "t1c",
+        desc: str = "",
+        val: int = 200,
+        series_index: int = 3,
+        shift: float = 0.0,
+        sendorig: bool = True,
+        extra_meta: dict | None = None,
+        metadata=None,
+    ):
         affine = _oblique_affine()
         affine[:3, 3] += shift
-        imgs = _images(_volume(200), study=study, description=desc, affine=affine)
-        conn = RecordingConnection(imgs)
-        handler.process(
-            conn,
-            {"parameters": {"scaninput": role, "sendoriginal": sendorig}},
-            None,
+        imgs = _meta_images(
+            _volume(val),
+            study=study,
+            description=desc,
+            series_index=series_index,
+            affine=affine,
+            extra_meta=extra_meta,
         )
-        assert conn.closed and _errors(conn) == ""
+        params: dict = {"sequences": sequences, "sendoriginal": sendorig}
+        if scaninput is not None:
+            params["scaninput"] = scaninput
+        conn = RecordingConnection(imgs)
+        handler.process(conn, {"parameters": params}, metadata)
+        assert conn.closed
         return conn
 
-    # 1. T1 alone and T1+T2 wait for T1c without running the CLI.
-    c_t1 = send("1.2.840.10", "t1n", "T1_pre")
-    assert len(c_t1.batches) == 1
-    assert "Waiting for t1c" in c_t1.logs[-1][1]
+    # 1. All 24 arrival orders of the 4-sequence set: scans 1-3 wait (0 CLI calls), scan 4 runs ONCE.
+    all_orders = list(itertools.permutations(("t1c", "t2f", "t1n", "t2w")))
+    assert len(all_orders) == 24
+    for idx, order in enumerate(all_orders):
+        study = f"1.2.840.24.{idx}"
+        calls_before = cli_calls
+        seen: set[str] = set()
+        for step, role in enumerate(order):
+            conn = send(
+                study,
+                role,
+                sequences="t1c-t2f-t1n-t2w",
+                desc=role_descs[role],
+                val=role_vals[role],
+                series_index=step + 1,
+                shift=float(step * 3),
+                sendorig=(step % 2 == 0),
+                extra_meta={
+                    "SeriesNumber": str(step + 1),
+                    "AcquisitionTime": f"100{step}00",
+                },
+            )
+            assert _errors(conn) == ""
+            seen.add(role)
+            if step < 3:
+                assert cli_calls == calls_before
+                assert len(conn.batches) == 1  # Originals returned even when sendorig=False.
+                missing = [r for r in ("t1c", "t2f", "t1n", "t2w") if r not in seen]
+                msg = conn.logs[-1][1]
+                for m in missing:
+                    assert m in msg
+            else:
+                assert cli_calls == calls_before + 1
+                assert len(conn.batches) == 3  # seg + brain_mask + qc-report (sendorig=False on step 3)
+                args = _metrics(conn)["args"]
+                assert args[args.index("--sequences") + 1] == "t1c-t2f-t1n-t2w"
+                assert "--no-mirror" in args
+                assert _metrics(conn)["channels"] == ["t1c", "t2f", "t1n", "t2w"]
 
-    c_t1_t2 = send("1.2.840.10", "t2w", "T2_SPACE", shift=4.0)
-    assert len(c_t1_t2.batches) == 1
-    assert "Waiting for t1c" in c_t1_t2.logs[-1][1]
+    # 2. Missing scan: T1c+FLAIR chosen, only T1c sent -> waits, names FLAIR (t2f), 0 CLI calls.
+    calls_before = cli_calls
+    c_wait = send(
+        "1.2.840.missing.1",
+        "t1c",
+        sequences="t1c-t2f",
+        desc="t1_mprage_sag_+C",
+        sendorig=False,
+    )
+    assert _errors(c_wait) == ""
+    assert cli_calls == calls_before
+    assert len(c_wait.batches) == 1
+    assert "FLAIR (t2f)" in c_wait.logs[-1][1]
 
-    # 2. T1c+FLAIR+T1 has no exact model: must hold and wait for T2 (even when sendoriginal=False).
-    send("1.2.840.20", "t1n", "T1_MPRAGE", shift=2.0)
-    send("1.2.840.20", "t2f", "FLAIR_3D", shift=5.0)
-    c_3seq = send("1.2.840.20", "t1c", "T1c_MPRAGE", sendorig=False)
-    assert len(c_3seq.batches) == 1
-    assert "no model for T1c+FLAIR+T1" in c_3seq.logs[-1][1]
-    assert "Waiting for T2" in c_3seq.logs[-1][1]
+    # 3. Scan outside chosen set: returned unchanged (even sendorig=False), NOT stored, NOT passed to CLI.
+    c_extra = send(
+        "1.2.840.outset.1",
+        "t2f",
+        sequences="t1c",
+        desc="t2_space_da-fl_sag",
+        sendorig=False,
+    )
+    assert _errors(c_extra) == ""
+    assert cli_calls == calls_before
+    assert len(c_extra.batches) == 1
+    assert "outside the chosen scan set" in c_extra.logs[-1][1]
+    assert "not stored or used" in c_extra.logs[-1][1]
 
-    # 3. Adding T2 completes the 4-sequence study, runs with --no-mirror, and reports all scans.
-    c_4seq = send("1.2.840.20", "t2w", "T2_TSE", shift=9.0)
-    assert len(c_4seq.batches) == 4
-    args = _metrics(c_4seq)["args"]
-    assert "--no-mirror" in args
-    assert args[args.index("--preprocess") + 1] == "auto"
-    assert args[args.index("--skull-strip") + 1] == "synthstrip"
-    assert _metrics(c_4seq)["channels"] == ["t1c", "t2f", "t1n", "t2w"]
-    report_meta = FakeMeta.deserialize(c_4seq.batches[3][0].attribute_string)
-    for token in ("t1c=T1c_MPRAGE", "t2f=FLAIR_3D", "t1n=T1_MPRAGE", "t2w=T2_TSE"):
-        assert token in report_meta["ImageComments"]
+    # Now T1c arrives for same study with sequences="t1c": runs T1c-only, t2f NEVER reaches CLI.
+    c_t1c_only = send(
+        "1.2.840.outset.1",
+        "t1c",
+        sequences="t1c",
+        desc="t1_mprage_sag_+C",
+    )
+    assert _errors(c_t1c_only) == ""
+    assert cli_calls == calls_before + 1
+    assert _metrics(c_t1c_only)["channels"] == ["t1c"]
+    assert "--t2f" not in _metrics(c_t1c_only)["args"]
+    assert _metrics(c_t1c_only)["args"][
+        _metrics(c_t1c_only)["args"].index("--sequences") + 1
+    ] == "t1c"
 
-    # 4. T1c+FLAIR+T2 has no exact model: must hold and wait for T1.
-    send("1.2.840.30", "t2f", "FLAIR_3D")
-    send("1.2.840.30", "t2w", "T2_TSE")
-    c_3seq_b = send("1.2.840.30", "t1c", "T1c_MPRAGE")
-    assert len(c_3seq_b.batches) == 1
-    assert "no model for T1c+FLAIR+T2" in c_3seq_b.logs[-1][1]
-    assert "Waiting for T1" in c_3seq_b.logs[-1][1]
+    # Defense in depth: even if an extra role already exists in the _StudyStore,
+    # running with sequences="t1c" never passes it to the CLI.
+    store = webapp.multi_input._StudyStore(
+        {"store": {"root": str(tmp_path / "store"), "hours": 24}},
+        "gliomoda",
+        "1.2.840.prestored.1",
+    )
+    store.save(
+        "t2f",
+        ["t2f"],
+        _meta_images(_volume(250), study="1.2.840.prestored.1", description="FLAIR"),
+        {"description": "FLAIR"},
+    )
+    c_prestored = send(
+        "1.2.840.prestored.1",
+        "t1c",
+        sequences="t1c",
+        desc="t1_mprage_sag_+C",
+    )
+    assert _errors(c_prestored) == ""
+    assert _metrics(c_prestored)["channels"] == ["t1c"]
+    assert "--t2f" not in _metrics(c_prestored)["args"]
+
+    # 4. Conflicting sequences choices within one study: refused, originals returned, 0 CLI calls.
+    send("1.2.840.conflict.1", "t2f", sequences="t1c-t2f", desc="FLAIR_3D")
+    calls_before = cli_calls
+    c_conflict = send(
+        "1.2.840.conflict.1",
+        "t1c",
+        sequences="t1c-t2f-t1n-t2w",
+        desc="t1_mprage_+C",
+        sendorig=False,
+    )
+    assert cli_calls == calls_before
+    assert len(c_conflict.batches) == 1
+    assert "Conflicting 'Scans to use' choice" in _errors(c_conflict)
+    assert "t1c-t2f" in _errors(c_conflict)
+    assert "t1c-t2f-t1n-t2w" in _errors(c_conflict)
+
+    # 5. Unselected scaninput default: refused with clear guidance, originals returned, 0 CLI calls.
+    calls_before = cli_calls
+    c_unsel = send(
+        "1.2.840.unsel.1",
+        None,
+        sequences="t1c",
+        desc="t1_mprage_+C",
+        sendorig=False,
+    )
+    assert cli_calls == calls_before
+    assert len(c_unsel.batches) == 1
+    assert "No scan type was selected" in _errors(c_unsel)
+
+    # 6. Patient identity mismatch under same StudyInstanceUID: refused, originals returned, 0 CLI calls.
+    send(
+        "1.2.840.patient.1",
+        "t2f",
+        sequences="t1c-t2f",
+        desc="FLAIR_3D",
+        extra_meta={"PatientID": "PAT-001", "PatientName": "Alice"},
+    )
+    calls_before = cli_calls
+    c_pat_err = send(
+        "1.2.840.patient.1",
+        "t1c",
+        sequences="t1c-t2f",
+        desc="t1_mprage_+C",
+        sendorig=False,
+        extra_meta={"PatientID": "PAT-999", "PatientName": "Alice"},
+    )
+    assert cli_calls == calls_before
+    assert len(c_pat_err.batches) == 1
+    assert "Patient identity mismatch" in _errors(c_pat_err)
+
+    # 7. Repeat scan of same role replaces prior copy; latest pixels win; report lists series/number/time/replaced.
+    send(
+        "1.2.840.repeat.1",
+        "t2f",
+        sequences="t1c-t2f",
+        desc="FLAIR_motion",
+        val=250,
+        series_index=2,
+        extra_meta={"SeriesNumber": "2", "AcquisitionTime": "091500"},
+    )
+    c_rep_wait = send(
+        "1.2.840.repeat.1",
+        "t2f",
+        sequences="t1c-t2f",
+        desc="FLAIR_repeat",
+        val=450,
+        series_index=4,
+        extra_meta={"SeriesNumber": "4", "AcquisitionTime": "092130"},
+    )
+    assert _errors(c_rep_wait) == ""
+    assert "Replaced earlier FLAIR_motion (#2, 09:15:00)" in c_rep_wait.logs[-1][1]
+
+    monkeypatch.setenv(
+        "FAKE_CLI_WARNINGS",
+        json.dumps(["Modalities co-registered with minor residual (test warning)."]),
+    )
+    c_rep_done = send(
+        "1.2.840.repeat.1",
+        "t1c",
+        sequences="t1c-t2f",
+        desc="t1_mprage_sag",  # Ambiguous contrast -> adds warning
+        val=200,
+        series_index=5,
+        extra_meta={"SeriesNumber": "5", "AcquisitionTime": "092545"},
+    )
+    monkeypatch.delenv("FAKE_CLI_WARNINGS", raising=False)
+    assert _errors(c_rep_done) == ""
+    assert len(c_rep_done.batches) == 4
+    # Verify CLI received the replacement scan's pixel data (450, not 250).
+    assert _metrics(c_rep_done)["input_means"]["t2f"] > 400.0
+    # Verify genuinely empty segmentation + non-empty brain_mask + 1024x1024 QC report.
+    assert all(not np.any(im.data) for im in c_rep_done.batches[1])
+    assert any(np.any(im.data) for im in c_rep_done.batches[2])
+    assert np.asarray(c_rep_done.batches[3][0].data).shape[-2:] == (1024, 1024)
+    qc = qc_reports[-1]
+    assert qc["selected_scan_set"] == "t1c-t2f"
+    by_role = {row["role"]: row for row in qc["scans_used"]}
+    assert by_role["t2f"]["series"] == "FLAIR_repeat"
+    assert by_role["t2f"]["series_number"] == "4"
+    assert by_role["t2f"]["acq_time"] == "09:21:30"
+    assert "FLAIR_motion (#2, 09:15:00)" in by_role["t2f"]["replaced"]
+    assert by_role["t1c"]["series"] == "t1_mprage_sag"
+    assert by_role["t1c"]["series_number"] == "5"
+    assert by_role["t1c"]["acq_time"] == "09:25:45"
+    assert by_role["t1c"]["replaced"] == "no"
+    assert any("was replaced" in w for w in qc["warnings"])
+    assert any("could not confirm post-contrast" in w for w in qc["warnings"])
+    assert any("minor residual" in w for w in qc["warnings"])
+
+    # 8. CLI alignment failure on GlioMODA: originals returned, 0 derived series, clear error.
+    monkeypatch.setenv("FAKE_CLI_FAIL_MSG", "SRI24 alignment failed")
+    monkeypatch.setenv(
+        "FAKE_CLI_REPORT_ERROR",
+        "Brain overlap after affine registration too low (0.31 < 0.70).",
+    )
+    c_fail = send(
+        "1.2.840.fail.1",
+        "t1c",
+        sequences="t1c",
+        desc="t1_mprage_sag_+C",
+    )
+    assert len(c_fail.batches) == 1
+    assert "SRI24 alignment failed" in _errors(c_fail)
+    assert "Brain overlap after affine registration too low" in _errors(c_fail)
+
+
+@pytest.mark.parametrize(
+    "role,desc,extra_meta,seq_params",
+    [
+        ("t1c", "t2_space_da-fl_sag_p2_iso", {}, None),
+        ("t1c", "scan_x", {}, SimpleNamespace(TI=2400.0, TR=8500.0, TE=90.0)),
+        ("t1c", "t2_tse_tra", {}, None),
+        ("t1c", "scan_x", {"EchoTime": "85.0"}, None),
+        ("t1c", "t1_mprage_sag_nativ", {}, None),
+        ("t1c", "t1_se_tra_ohne_KM", {}, None),
+        ("t1n", "t1_mprage_sag_KM", {}, None),
+        ("t1n", "t1_mprage_sag_p2_iso_+C", {}, None),
+        ("t1n", "MPRAGE_1mm", {"ContrastBolusAgent": "Gadovist"}, None),
+        ("t1n", "AX_FLAIR", {}, None),
+        ("t1n", "t2_tse_tra", {}, None),
+        ("t2f", "t1_mprage_sag", {}, None),
+        ("t2f", "t2_tse_tra", {}, None),
+        ("t2f", "scan_x", {"EchoTime": "3.0"}, None),
+        ("t2w", "t2_space_da-fl_sag", {}, None),
+        ("t2w", "scan_x", {}, SimpleNamespace(TI=2500.0, TR=9000.0, TE=80.0)),
+        ("t2w", "t1_mprage_sag", {}, None),
+        ("t2w", "scan_x", {"EchoTime": "4.0"}, None),
+        ("t1c", "ep2d_diff_trace", {}, None),
+    ],
+)
+def test_gliomoda_refuses_wrong_scan_type_contradictions(
+    tmp_path: Path, monkeypatch, role, desc, extra_meta, seq_params
+):
+    handler, _ = _setup_recipe_env(
+        "gliomoda-webapp",
+        "gliomodawebapp",
+        _gliomoda_contract_descriptor(),
+        tmp_path,
+        monkeypatch,
+    )
+    cli_calls = 0
+    orig_run = webapp.run_webapp_cli
+
+    def counted(*args, **kwargs):
+        nonlocal cli_calls
+        cli_calls += 1
+        return orig_run(*args, **kwargs)
+
+    monkeypatch.setattr(webapp, "run_webapp_cli", counted)
+    meta = SimpleNamespace(sequenceParameters=seq_params) if seq_params else None
+    conn = RecordingConnection(
+        _meta_images(
+            _volume(200),
+            study="1.2.840.badtype",
+            description=desc,
+            extra_meta=extra_meta,
+        )
+    )
+    handler.process(
+        conn,
+        {"parameters": {"scaninput": role, "sequences": "t1c-t2f-t1n-t2w", "sendoriginal": False}},
+        meta,
+    )
+    assert conn.closed
+    assert cli_calls == 0
+    assert len(conn.batches) == 1  # Originals returned even when sendoriginal=False.
+    assert _errors(conn) != ""
+
+
+@pytest.mark.parametrize(
+    "desc,extra_meta,expect_warning",
+    [
+        ("t1_mprage_sag_p2_iso_+C", {}, False),
+        ("t1_mprage_tra_KM", {}, False),
+        ("t1_vibe_dixon_mit_KM", {}, False),
+        ("t1_space_p2_iso_n_KM", {}, False),
+        ("Ax_T1_FSPGR_3D_GAD", {}, False),
+        ("3D_T1_TFE_POST", {}, False),
+        ("t1_mprage_preop_+KM", {}, False),
+        ("MPRAGE_1mm", {"ContrastBolusAgent": "Dotarem"}, False),
+        ("t1_mprage_sag_p2_iso", {}, True),
+        ("3D_BRAVO", {}, True),
+        ("t1_mprage_preop", {}, True),
+        ("scan_04", {}, True),
+    ],
+)
+def test_gliomoda_accepts_vendor_german_and_ambiguous_t1c_names(
+    monkeypatch, desc, extra_meta, expect_warning
+):
+    handler = _load_recipe_handler("gliomoda-webapp", "gliomodawebapp", monkeypatch)
+    imgs = _meta_images(
+        _volume(200),
+        description=desc,
+        extra_meta={"SeriesDescription": desc, **extra_meta},
+    )
+    warnings = handler.validate_role_metadata("t1c", imgs, None, mrd_mod=MRD)
+    assert bool(warnings) is expect_warning

@@ -19,8 +19,8 @@
       "gtin": "00860000171212",
       "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
       "safety_advices": "Research use only. Tumour subregions can be missed or wrongly outlined, and an empty mask does not rule out disease. Review the masks and volumes alongside the original images.",
-      "special_operating_instructions": "Run on the post-contrast T1w (T1c, required) and optional FLAIR, T1w or T2w scans of one study, setting scaninput on each scan. Supported sets: T1c, T1c+FLAIR, T1c+T1, T1c+T2, T1c+T1+T2, or all four.",
-      "additional_relevant_information": "Runs the Neurodesk webapps portable GlioMODA CLI on CPU. Scans without T1c, or unsupported sets (T1c+FLAIR+T1, T1c+FLAIR+T2), return originals and wait rather than running silently on a different subset. Results return on the T1c slices with a brain mask and a report naming the scans used."
+      "special_operating_instructions": "Select the scan set in 'Scans to use' (same choice on every scan of the study) and select each scan's sequence in 'This scan contains' (unselected by default). Segmentation runs once when the exact chosen set has arrived.",
+      "additional_relevant_information": "Runs the Neurodesk webapps portable GlioMODA CLI on CPU. Scans outside the chosen set return originals unchanged without being stored or used. Conflicting scan-set choices, conflicting patient IDs under one study UID, and clear contrast contradictions are refused. Results return on the T1c slices with a brain mask and a report listing every used scan."
     }
   },
   "reconstruction": {
@@ -78,6 +78,12 @@
       "type": "choice",
       "values": [
         {
+          "id": "unselected",
+          "name": {
+            "en": "Select scan type (required)"
+          }
+        },
+        {
           "id": "t1c",
           "name": {
             "en": "T1-weighted with contrast (T1c)"
@@ -86,26 +92,75 @@
         {
           "id": "t2f",
           "name": {
-            "en": "T2-FLAIR (optional)"
+            "en": "T2-FLAIR"
           }
         },
         {
           "id": "t1n",
           "name": {
-            "en": "T1-weighted without contrast (optional)"
+            "en": "T1-weighted without contrast (T1)"
           }
         },
         {
           "id": "t2w",
           "name": {
-            "en": "T2-weighted (optional)"
+            "en": "T2-weighted (T2)"
           }
         }
       ],
-      "default": "t1c",
+      "default": "unselected",
       "information": {
         "en": "Say what this scan contains. Images are kept for the other scans of this study until all inputs are there; the scan that completes the set returns the result."
       }
+    },
+    {
+      "id": "sequences",
+      "label": {
+        "en": "Scans to use"
+      },
+      "type": "choice",
+      "default": "t1c",
+      "information": {
+        "en": "Exact scan set for this study. Use the same choice on every scan; segmentation runs once when all chosen scans have arrived."
+      },
+      "values": [
+        {
+          "id": "t1c",
+          "name": {
+            "en": "T1c only"
+          }
+        },
+        {
+          "id": "t1c-t2f",
+          "name": {
+            "en": "T1c + FLAIR"
+          }
+        },
+        {
+          "id": "t1c-t1n",
+          "name": {
+            "en": "T1c + T1"
+          }
+        },
+        {
+          "id": "t1c-t2w",
+          "name": {
+            "en": "T1c + T2"
+          }
+        },
+        {
+          "id": "t1c-t1n-t2w",
+          "name": {
+            "en": "T1c + T1 + T2"
+          }
+        },
+        {
+          "id": "t1c-t2f-t1n-t2w",
+          "name": {
+            "en": "All four (T1c + FLAIR + T1 + T2)"
+          }
+        }
+      ]
     },
     {
       "id": "skullstrip",

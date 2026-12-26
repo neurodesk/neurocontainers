@@ -11,6 +11,16 @@ Whole-head scans from the scanner are skull-stripped and aligned to the SRI24
 atlas grid automatically inside the `aurora` command line (`--preprocess auto`),
 and output masks are resampled back onto the input T1c slices.
 
+Before running the CLI, the adapter inspects MRD/DICOM header metadata (protocol
+and series names, `TE`, `TR`, `TI`, and `ContrastBolusAgent`):
+
+- Clear contradictions (for example a FLAIR, T2w, DWI, or explicitly pre-contrast/native
+  scan) are refused with a clear message naming the header reason; restamped
+  originals are still returned.
+- Ambiguous or missing contrast metadata (for example an ordinary T1w scan whose
+  name has no contrast marker) proceeds normally and adds a visible warning to
+  the rendered report.
+
 ## Scanner Parameters
 
 `OpenReconLabel.json` is generated from `openrecon_profile.json`:

@@ -6,12 +6,19 @@ copyright:
     url: https://github.com/neurodesk/webapps/blob/gliomoda-v{{ context.gliomoda_version }}/packages/gliomoda/LICENSE
   - license: Apache-2.0
     url: https://github.com/BrainLesion/GlioMODA/blob/main/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/pyushkevich/greedy/blob/master/LICENSE.txt
   - license: CC-BY-4.0
     url: https://zenodo.org/records/15625233
   - license: CC-BY-SA-3.0
     url: https://github.com/CBICA/CaPTk/blob/cce88180d3159546a057b32ca9b4172d3ee2624d/LICENSE
-  - license: GPL-3.0-or-later
-    url: https://github.com/pyushkevich/greedy/blob/master/LICENSE.txt
+  - license: other-open
+    name: FreeSurfer Software License Agreement
+    url: https://surfer.nmr.mgh.harvard.edu/fswiki/FreeSurferSoftwareLicense
+  - license: MIT
+    url: https://github.com/astewartau/QSM.rs/blob/main/LICENSE
+  - license: MIT
+    url: https://github.com/neuroneural/brainchop-core/blob/main/LICENSE
 
 architectures:
   - x86_64
