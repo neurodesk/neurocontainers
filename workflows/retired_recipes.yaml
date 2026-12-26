@@ -165,3 +165,161 @@ retired:
     reason: >-
       Experimental OpenRecon NIfTI round-trip/normalization prototype;
       arfirecon carries the maintained ARFI reconstruction pipeline.
+  - recipe: diffusiontoolkit
+    domains: [neuroimaging]
+    reason: >-
+      Legacy EOL CentOS 7 recipe packaging an unmaintained 2017 Diffusion
+      Toolkit 0.6.4.1 binary archive on Nectar (last built March 2022);
+      existing release remains available in releases/ and on CVMFS.
+    catalog:
+      citation: >-
+        You may use acknowledgement like "Ruopeng Wang, Van J. Wedeen,
+        TrackVis.org, Martinos Center for Biomedical Imaging, Massachusetts
+        General Hospital" or cite the related ISMRM abstract Proc. Intl. Soc.
+        Mag. Reason. Med. 15 (2007) 3720
+      description: >-
+        Diffusion Toolkit is a set of command-line tools with a GUI frontend
+        that performs data reconstruction and fiber tracking on diffusion MR
+        images. Basically, it does the preparation work for TrackVis. Features
+        of Diffusion Toolkit includes: - Handles Diffusion Tensor Imaging
+        (DTI), Diffusion Spectrum Imaging (DSI), Q-Ball Imaging and High
+        Angular Resolution Diffusion Imaging (HARDI) data. - Takes raw DICOM
+        image as well as Nifti/Analyze image. - Streamlined workflow. Each
+        step is executable independently. - Scriptable (for advanced users
+        only). Because the core of the toolkit are a set of command-line
+        programs, it allows users to write their own script to process
+        multiple datasets automatically. Cross-platform, of course.
+  - recipe: trackvis
+    domains: [neuroimaging]
+    reason: >-
+      Legacy EOL CentOS 7 recipe packaging an unmaintained 2017 TrackVis
+      0.6.1 binary archive on Nectar; the published 0.6.1 release remains
+      available in releases/ and on CVMFS.
+    catalog:
+      citation: >-
+        You may use acknowledgement like "Ruopeng Wang, Van J. Wedeen,
+        TrackVis.org, Martinos Center for Biomedical Imaging, Massachusetts
+        General Hospital" or cite the related ISMRM abstract Proc. Intl. Soc.
+        Mag. Reason. Med. 15 (2007) 3720
+      description: >-
+        Fibre tracking toolkit. Preprocessing should be performed using
+        Diffusion Toolkit.
+  - recipe: mgltools
+    domains: [neuroimaging]
+    reason: >-
+      Legacy EOL CentOS 7 recipe with embedded Python 2.7 and broken SSL on
+      the upstream ccsb.scripps.edu installer (last built March 2023);
+      existing release remains available in releases/ and on CVMFS.
+    catalog:
+      citation: >-
+        Sanner MF. Python: a programming language for software integration and
+        development. J Mol Graph Model. 1999;17(1):57-61.
+        https://pubmed.ncbi.nlm.nih.gov/10660911/
+      description: >-
+        The MGLTools software suite was developed in the Sanner lab at the
+        Center for Computational Structural Biology (CCRB) formerly known as
+        the Molecular Graphics Laboratory (MGL) of The Scripps Research
+        Institute for visualization and analysis of molecular structures.
+        MGLTools comprises: - the Python Molecular Viewer (PMV), a general
+        purpose molecular viewer - AutoDockTools (ADT) a set of PMV commands
+        specifically developed to support AutoDock users - Vision, a visual
+        programming environment.
+  - recipe: tgvqsm
+    domains: [neuroimaging]
+    reason: >-
+      Legacy EOL Ubuntu 16.04 recipe installing Miniconda2 / Python 2.7 with
+      an upstream TGVQSM-plus archive unchanged since ~2017 and no declared
+      license; existing release remains available in releases/ and on CVMFS.
+    catalog:
+      citation: |-
+        Langkammer, C; Bredies, K; Poser, BA; Barth, M; Reishofer, G; Fan, AP; Bilgic, B; Fazekas, F; Mainero; C; Ropele, S
+        Fast Quantitative Susceptibility Mapping using 3D EPI and Total Generalized Variation.
+        Neuroimage. 2015 May 1;111:622-30. doi: 10.1016/j.neuroimage.2015.02.041
+      description: >-
+        Quantitative susceptibility mapping allows the determination magnetic
+        susceptibility from MRI phase data. TGV QSM is a python implementation
+        to compute this. This container also includes bet2 for brain
+        extraction and dcm2niix to convert dicom data to NiFTI files.
+  - recipe: bidsapppymvpa
+    domains: [neuroimaging]
+    reason: >-
+      Wraps legacy Python 2.7 bids/pymvpa:v4.0.4 (PyMVPA 2.6.4, NumPy 1.13,
+      scikit-learn 0.19) with a dormant bids-apps/PyMVPA upstream; existing
+      2.0.2 and 4.0.4 releases remain available in releases/ and on CVMFS.
+    catalog:
+      citation: >-
+        Torabian S, Vélez N, Sochat V, Halchenko YO, Grossman ED. The PyMVPA
+        BIDS-App: a robust multivariate pattern analysis pipeline for fMRI
+        data. Front Neurosci. 2023;17:1233416. doi:10.3389/fnins.2023.1233416
+      description: >-
+        This pipeline takes fMRI data and generates ROI-based & searchlight
+        MultiVariate Pattern Analysis (MVPA) results (including visualized
+        patterns), and also runs Representational Similarity Analysis (RSA)
+        using functionality from PyMVPA. Before running PyMVPA BIDS-App, data
+        needs to be pre-processed using fMRIPrep.
+  - recipe: civet
+    domains: [neuroimaging]
+    reason: >-
+      Legacy EOL Ubuntu 18.04 / Qt4 recipe building CIVET 2.1.1 (2018) from
+      aces/CIVET_Full_Project (dormant since January 2022); existing release
+      remains available in releases/ and on CVMFS.
+    catalog:
+      citation: >-
+        Ad-Dab'bagh Y, Einarson D, Lyttelton O, et al. The CIVET
+        image-processing environment: a fully automated comprehensive pipeline
+        for anatomical neuroimaging research. Proceedings of the 12th Annual
+        Meeting of the Organization for Human Brain Mapping. 2006.
+        https://forum.bic.mni.mcgill.ca/t/civet-2-1-0-references/1060
+  - recipe: fastcsr
+    domains: [neuroimaging]
+    reason: >-
+      Legacy EOL Ubuntu 20.04 recipe bundling CentOS 6 FreeSurfer 6.0.0,
+      PyTorch 1.10.2, nnU-Net 1.7.1, and fragile Google Drive links against
+      the dormant 0-star IndiLab/FastCSR fork (1.1.0 was never published);
+      the published 1.0 release remains available in releases/ and on CVMFS.
+    catalog:
+      categories:
+        - image segmentation
+        - machine learning
+      citation: >-
+        Ren, J., Hu, Q., Wang, W. et al. Fast cortical surface reconstruction
+        from MRI using deep learning. Brain Inf. 9, 6 (2022).
+        https://doi.org/10.1186/s40708-022-00155-7
+      description: >-
+        Reconstructing cortical surfaces from structural magnetic resonance
+        imaging (MRI) is a prerequisite for surface-based functional and
+        anatomical image analyses. Conventional algorithms for cortical
+        surface construction are computationally inefficient and typically
+        take several hours for each subject, causing a bottleneck in
+        applications when fast turnaround time is needed. To address this
+        challenge, here we proposed a fast cortical surface reconstruction
+        (FastCSR) pipeline based on deep machine learning.
+  - recipe: oshyx
+    domains: [neuroimaging]
+    reason: >-
+      Wraps a personal DockerHub image (jerync/oshyx_0.4:20220614) for the
+      dormant Cadaei-Yuvxvs/OSHy-X repository (last pushed August 2022,
+      container last built June 2022); existing 0.4 release remains
+      available in releases/ and on CVMFS.
+    catalog:
+      citation: >-
+        Chang J, Steyn F, Ngo S, et al. Open-Source Hypothalamic-ForniX
+        (OSHy-X) atlases and segmentation tool for 3T and 7T. J Open Source
+        Softw. 2022;7(76):4368. doi:10.21105/joss.04368
+  - recipe: linda
+    domains: [neuroimaging]
+    reason: >-
+      Wraps a pinned digest of dorianps/linda:latest whose upstream
+      dorianps/LINDA has been dormant since May 2020; the published 0.5.1
+      release (including linda_predict_with_mask.sh) remains available in
+      releases/ and on CVMFS.
+    catalog:
+      citation: >-
+        Pustina, D., Coslett, H. B., Turkeltaub, P. E., Tustison, N.,
+        Schwartz, M. F., & Avants, B. (2016). Automated segmentation of
+        chronic stroke lesions using LINDA: Lesion identification with
+        neighborhood data analysis. Hum Brain Mapp, 37(4), 1405-1421.
+        https://doi.org/10.1002/hbm.23110
+      description: >-
+        Lesion Identification with Neighborhood Data Analysis. LINDA is an R
+        package for automatic segmentation of chronic stroke lesions.

@@ -14,11 +14,13 @@ auto_update:
   method: sources
   container_version: upstream
   sources:
+    # LST-AI 2.x is a PyTorch reimplementation whose model bundle moved to
+    # v2.0.0-data (no assets on v2.0.0); keep automated updates on the 1.x line.
     - id: upstream
       method: github_release_asset
       repo: CompImg/LST-AI
       asset: lst_data.zip
-      version_regex: 'v(?P<version>\d+\.\d+\.\d+)'
+      version_regex: 'v(?P<version>1\.\d+\.\d+)'
       target:
         file: lst_data_zip
         variables:

@@ -22,21 +22,33 @@ on four CPU cores.
 The `robustfov` methods of the CLI and the web app crop slices of the neck. They would not
 fit the slices of the scan and are not available on the scanner.
 
+## Input
+
+One 3D head scan with at least 10 slices and one magnitude image per slice. A scan with several
+magnitude series, for example several echoes, is refused.
+
+The scan has to cover the whole head from front to back and must reach at least 2 cm below both
+eyes. When a scan ends at the eyes, the template can land some centimetres too high or too low
+and the eyes are left, also in a head with the right orientation. Such a scan is refused.
+
 ## Check Before Sending
 
 The command line also reports success when the template lands on the wrong part of the head,
 for example because the orientation in the header is wrong. The face is then left. So the
 adapter checks every result, which takes about a minute:
 
+- The scan must reach far enough below the eyes, see above.
 - The registered template must explain the intensities of the scan, in the whole head and in
-  the block around the eyes.
-- At most 25 % of each eye and 10 % of the rest of the face may be left.
+  the block around the eyes, and clearly better than a template that faces backwards.
+- At most 25 % of each eye may be left, and 10 % of the rest of the face from the forehead to
+  the bottom of the nose. The check does not cover the mouth and the chin.
 
 If one of them fails, the scan returns its original images and an error that starts with
 `Not defaced`, and no `_defaced` series. With `sendoriginal` off it then returns no images.
 The check finds a template in the wrong place. It cannot find small remains of the face, so
 still look at every series. It may refuse a good result, for example from a thin block of
-slices or an image with strong wraparound. Then use another scan.
+slices, an image with strong wraparound, or one where the scanner has set the background and
+dark tissue to 0. Then use another scan.
 
 The field of view must be longer than the head from front to back. Otherwise the face can fold
 onto the back of the brain, where no method can remove it, and the check may not notice.

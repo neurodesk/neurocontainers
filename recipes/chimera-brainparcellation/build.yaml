@@ -36,16 +36,20 @@ auto_update:
       dependency: true
       target:
         variable: clabtoolkit_version
+    # Constrain to versions present in builder/templates/ants.yaml.
     - id: ants
       method: github_release
       repo: ANTsX/ANTs
+      version_regex: '^v?(?P<version>2\.(?:4\.3|5\.1|6\.2))$'
       dependency: true
       target:
         variable: ants_version
         value: version
+    # Constrain to versions present in builder/templates/freesurfer.yaml.
     - id: freesurfer
       method: github_tags
       repo: freesurfer/freesurfer
+      version_regex: '^v?(?P<version>7\.4\.\d+)$'
       dependency: true
       target:
         variable: freesurfer_version
