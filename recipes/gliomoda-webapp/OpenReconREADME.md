@@ -36,18 +36,20 @@ are offered in `sequences`:
 Guardrails enforced by `gliomodawebapp.py`:
 
 - **Unselected scan type (`scaninput=unselected`)**: refused with an explicit
-  message telling the operator what to select; original images are still returned.
+  message telling the operator what to select; original images are returned unchanged.
 - **Scan outside the chosen set**: returned unchanged, not stored, and not
   passed to `gliomoda`, with a message naming the scan and chosen set.
-- **Conflicting `sequences` choices within one study**: refused without mixing.
-- **Conflicting patient identifiers under one `StudyInstanceUID`**: refused
-  whenever available patient identifiers disagree.
-- **Repeated scan of the same role**: the latest copy replaces the earlier one
-  and the replacement is visibly noted in the rendered report.
-- **Header contrast contradictions**: clear mismatches (e.g., FLAIR or T2 sent
-  as T1c, judged from `TE`/`TI`/protocol/series names) are refused with a clear
-  reason; ambiguous or missing metadata proceeds with a visible warning in the
-  report.
+- **Latest scan set applies**: scans are kept in the private store for 24 hours;
+  repeating a scan replaces the earlier copy, and the `sequences` choice on the
+  latest scan governs the study (named in waiting messages and the report).
+- **Patient identifier check**: `PatientID`, `PatientName`, and `PatientBirthDate`
+  are compared directly from the stored and incoming images' metadata; any shared
+  field that disagrees is refused (without printing values), while missing or
+  disjoint identifiers proceed with a visible warning in the report.
+- **Header contrast checks**: strict known indicators for each role accept
+  silently; clear contradictions (e.g., FLAIR, T2, T2\*, SWI, DWI, or pre-contrast
+  `vor KM`/`ohne KM`/`C-`/`nativ` sent as T1c) are refused; everything else
+  proceeds with a visible warning in the report.
 
 ## Scanner Parameters
 
@@ -80,9 +82,9 @@ turnaround, matching the scanner descriptor default.
    `t1c` input slices (`0`/`1`), returned when skull stripping runs.
 4. **Report** (`_gliomoda_report`): `DERIVED\PRIMARY\M\OR_GLIO_REPORT`,
    secondary-capture text pages listing the selected scan set, every scan used
-   (role, series description, series number, acquisition time, replacement
-   status), model, channels, registration/co-registration metrics, subregion
-   volumes, warnings, and research-only footer with `inputs ...`.
+   (role, series description, series number, acquisition time, acquisition ref),
+   model, channels, registration/co-registration metrics, subregion volumes,
+   warnings, and research-only footer with `inputs ...`.
 
 ## Limits
 

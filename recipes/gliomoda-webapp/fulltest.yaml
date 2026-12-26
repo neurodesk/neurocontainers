@@ -97,7 +97,7 @@ tests:
       LPS = np.diag([-1.0, -1.0, 1.0])
       run_uid = str(uuid.uuid4().int % 10**12)
 
-      gliomodawebapp._install_gliomoda_hooks()
+      gliomodawebapp._install_report_hook()
       files = {}
       resolve = webapp.resolve_report_artifacts
       def resolve_and_keep(*args, **kwargs):
@@ -216,9 +216,9 @@ tests:
       study4 = f'1.2.826.{run_uid}.2'
       for idx, (role, fname, desc, expect_missing) in enumerate(
           [
-              ('t1n', 't1n.nii.gz', 'T1_pre', 'T1c (t1c)'),
-              ('t2f', 't2f.nii.gz', 'FLAIR_3D', 'T1c (t1c)'),
-              ('t1c', 't1c.nii.gz', 'T1c_post_+C', 'T2 (t2w)'),
+              ('t1n', 't1n.nii.gz', 'T1_pre', 't1c'),
+              ('t2f', 't2f.nii.gz', 'FLAIR_3D', 't1c'),
+              ('t1c', 't1c.nii.gz', 'T1c_post_+C', 't2w'),
           ],
           start=1,
       ):

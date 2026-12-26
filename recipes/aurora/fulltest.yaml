@@ -86,8 +86,8 @@ tests:
       profile = json.loads(aurora.PROFILE_PATH.read_text())
       LPS = np.diag([-1.0, -1.0, 1.0])
 
-      # Ensure aurora hooks are installed before wrapping resolve_report_artifacts to keep copies.
-      aurora._install_aurora_hooks()
+      # Ensure aurora report hook is installed before wrapping resolve_report_artifacts to keep copies.
+      aurora._install_report_hook()
       files = {}
       resolve = webapp.resolve_report_artifacts
       def resolve_and_keep(*args, **kwargs):
