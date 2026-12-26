@@ -137,10 +137,14 @@ def merge_container_releases(
     return {**merged_visibility, **container_data}
 
 
-def source_recipe(
-    container_name: str, release_files: list, recipes_dir: Path
-) -> tuple[Path, dict, dict] | None:
-    """Return the recipe directory, parsed build.yaml and newest release data.
+def _is_safe_recipe_name(name: object) -> bool:
+    return isinstance(name, str) and bool(name) and name not in {".", ".."} and Path(name).name == name
+
+
+def source_recipe_name(
+    container_name: str, release_files: list
+) -> tuple[str, dict] | None:
+    """Return the unique source recipe name and newest release data.
 
     Named variants record their source recipe in release metadata. Never infer
     it by splitting container names, which may themselves contain underscores.
@@ -154,12 +158,19 @@ def source_recipe(
     if len(sources) != 1:
         return None
     source = sources.pop()
-    if (
-        not isinstance(source, str)
-        or source in {".", ".."}
-        or Path(source).name != source
-    ):
+    if not _is_safe_recipe_name(source):
         return None
+    return source, releases[-1]
+
+
+def source_recipe(
+    container_name: str, release_files: list, recipes_dir: Path
+) -> tuple[Path, dict, dict] | None:
+    """Return the recipe directory, parsed build.yaml and newest release data."""
+    source_info = source_recipe_name(container_name, release_files)
+    if source_info is None:
+        return None
+    source, newest_release = source_info
     path = recipes_dir / source / "build.yaml"
     if not path.is_file():
         return None
@@ -170,11 +181,39 @@ def source_recipe(
         return None
     if not isinstance(recipe, dict):
         return None
-    return path.parent, recipe, releases[-1]
+    return path.parent, recipe, newest_release
+
+
+def load_retired_recipes(manifest_path: Path) -> dict[str, dict[str, Any]]:
+    """Load retired recipe metadata entries keyed by recipe directory name."""
+    if not manifest_path.is_file():
+        return {}
+    try:
+        document = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as error:
+        print(f"Warning: ignoring retired manifest {manifest_path}: {error}")
+        return {}
+    if not isinstance(document, dict):
+        return {}
+    entries = document.get("retired")
+    if not isinstance(entries, list):
+        return {}
+    retired: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("recipe")
+        if _is_safe_recipe_name(name):
+            retired[name] = entry
+    return retired
 
 
 def compile_for_release(
-    container_name: str, recipe_dir: Path, release: dict
+    container_name: str,
+    recipe_dir: Path,
+    release: dict,
+    *,
+    warn: bool = True,
 ) -> CompiledRecipe | None:
     """Render the recipe for the variant and architecture the release names."""
     try:
@@ -186,8 +225,65 @@ def compile_for_release(
             resolve_readme_url=False,
         )
     except Exception as error:
-        print(f"Warning: no citation or description for {container_name}: {error}")
+        if warn:
+            print(f"Warning: no citation or description for {container_name}: {error}")
         return None
+
+
+def _clean_text_field(field: str, value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = drop_lead_in(value) if field == "description" else value
+    cleaned = LINE_SEPARATORS.sub(" ", text).strip()
+    return cleaned or None
+
+
+def retired_catalog_metadata(
+    container_name: str,
+    source: str,
+    release: dict,
+    retired_entries: dict[str, dict[str, Any]],
+    recipes_dir: Path,
+) -> dict[str, Any]:
+    """Return preserved catalog fields for a retired recipe.
+
+    Explicit ``categories``, ``description``, and ``citation`` values in
+    ``workflows/retired_recipes.yaml`` take precedence. When ``description`` or
+    ``citation`` is omitted and ``superseded_by`` names an active recipe, those
+    missing text fields fall back to the successor recipe.
+    """
+    entry = retired_entries.get(source)
+    if entry is None:
+        return {}
+
+    metadata: dict[str, Any] = {}
+    if "categories" in entry:
+        categories = literal_categories(entry)
+        if categories is not None:
+            metadata["categories"] = sorted(set(categories))
+
+    for field in ("citation", "description"):
+        cleaned = _clean_text_field(field, entry.get(field))
+        if cleaned is not None:
+            metadata[field] = cleaned
+
+    successor = entry.get("superseded_by")
+    if (
+        ("citation" not in metadata or "description" not in metadata)
+        and _is_safe_recipe_name(successor)
+    ):
+        successor_dir = recipes_dir / successor
+        if (successor_dir / "build.yaml").is_file():
+            compiled = compile_for_release(
+                container_name, successor_dir, release, warn=False
+            )
+            if compiled is None and (release.get("variant") or release.get("architecture")):
+                compiled = compile_for_release(container_name, successor_dir, {})
+            if compiled is not None:
+                for field, value in recipe_text_fields(compiled).items():
+                    metadata.setdefault(field, value)
+
+    return metadata
 
 
 def recipe_text_fields(compiled: CompiledRecipe) -> dict[str, str]:
@@ -326,7 +422,10 @@ def parse_readme_description(readme_text: str) -> str | None:
 
 
 def generate_apps_json(
-    releases_dir: str, output_file: str, recipes_dir: str | None = None
+    releases_dir: str,
+    output_file: str,
+    recipes_dir: str | None = None,
+    retired_manifest: str | None = None,
 ) -> None:
     """
     Generate apps.json from all release files.
@@ -335,6 +434,7 @@ def generate_apps_json(
         releases_dir: Directory containing release files
         output_file: Path to write the generated apps.json
         recipes_dir: Current recipes; defaults to a sibling of releases_dir
+        retired_manifest: Retired recipes YAML; defaults to workflows/retired_recipes.yaml sibling
     """
     print(f"Collecting release files from: {releases_dir}")
 
@@ -345,6 +445,12 @@ def generate_apps_json(
         if recipes_dir is not None
         else Path(releases_dir).parent / "recipes"
     )
+    manifest_path = (
+        Path(retired_manifest)
+        if retired_manifest is not None
+        else Path(releases_dir).parent / "workflows" / "retired_recipes.yaml"
+    )
+    retired_entries = load_retired_recipes(manifest_path)
 
     if not containers:
         print("No release files found!")
@@ -377,6 +483,15 @@ def generate_apps_json(
             compiled = compile_for_release(container_name, recipe_dir, release)
             if compiled is not None:
                 container_data.update(recipe_text_fields(compiled))
+        else:
+            source_info = source_recipe_name(container_name, release_files)
+            if source_info is not None:
+                source, release = source_info
+                container_data.update(
+                    retired_catalog_metadata(
+                        container_name, source, release, retired_entries, recipe_root
+                    )
+                )
         for app_name in container_data["apps"]:
             existing_owner = app_owners.get(app_name)
             if existing_owner is not None:
@@ -420,6 +535,13 @@ def main():
         ),
     )
     parser.add_argument(
+        "--retired-manifest",
+        help=(
+            "Retired recipes manifest for catalog metadata preservation "
+            "(defaults to workflows/retired_recipes.yaml sibling of releases)"
+        ),
+    )
+    parser.add_argument(
         "--output", default="apps.json", help="Output path for generated apps.json"
     )
 
@@ -429,7 +551,9 @@ def main():
     releases_dir = os.path.abspath(args.releases_dir)
     output_file = os.path.abspath(args.output)
 
-    generate_apps_json(releases_dir, output_file, args.recipes_dir)
+    generate_apps_json(
+        releases_dir, output_file, args.recipes_dir, args.retired_manifest
+    )
 
     return 0
 

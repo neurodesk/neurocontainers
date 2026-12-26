@@ -416,3 +416,146 @@ def test_catalog_omits_citation_it_cannot_find(tmp_path, recipe_text, release) -
 
     assert "citation" not in entry
     assert entry["apps"] == {"demo 1.0.0": {"version": "20260101"}}
+
+
+def write_retired_manifest(tmp_path, entries: list[dict]) -> None:
+    manifest = tmp_path / "workflows" / "retired_recipes.yaml"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(yaml.safe_dump({"retired": entries}), encoding="utf-8")
+
+
+def write_release_only(
+    tmp_path,
+    container: str,
+    *,
+    categories: list[str] | None = None,
+    release: dict | None = None,
+) -> None:
+    release_dir = tmp_path / "releases" / container
+    release_dir.mkdir(parents=True, exist_ok=True)
+    (release_dir / "1.0.0.json").write_text(
+        json.dumps(
+            {
+                "apps": {f"{container} 1.0.0": {"version": "20260101"}},
+                "categories": categories if categories is not None else ["body"],
+                **(release or {}),
+            }
+        )
+    )
+
+
+def test_catalog_preserves_explicit_metadata_for_retired_recipe(tmp_path) -> None:
+    write_release_only(tmp_path, "fatsegnet", categories=["body"])
+    write_retired_manifest(
+        tmp_path,
+        [
+            {
+                "recipe": "fatsegnet",
+                "domains": ["neuroimaging"],
+                "categories": ["machine learning", "image segmentation"],
+                "description": "FatSegNet segments adipose tissue. Tools included:",
+                "citation": "Estrada S, et al. MRM. 2020.",
+                "reason": "Unmaintained legacy stack.",
+            }
+        ],
+    )
+
+    entry = catalog_entry(tmp_path, "fatsegnet")
+
+    assert entry["categories"] == ["image segmentation", "machine learning"]
+    assert entry["description"] == "FatSegNet segments adipose tissue."
+    assert entry["citation"] == "Estrada S, et al. MRM. 2020."
+
+
+@pytest.mark.parametrize(
+    "container,release",
+    [
+        ("romeo", {}),
+        ("romeo_arm64", {"recipe": "romeo", "variant": "arm64", "architecture": "aarch64"}),
+        ("romeo_legacy", {"recipe": "romeo", "variant": "legacy_only"}),
+    ],
+    ids=["default", "arm64-variant", "variant-fallback"],
+)
+def test_catalog_falls_back_to_successor_for_retired_recipe(
+    tmp_path, container, release
+) -> None:
+    write_catalog_source(
+        tmp_path,
+        """\
+structured_readme:
+  description: "Successor description."
+  citation: "Successor citation 2025."
+""",
+        container="demo",
+    )
+    write_release_only(
+        tmp_path, container, categories=["phase processing"], release=release
+    )
+    write_retired_manifest(
+        tmp_path,
+        [
+            {
+                "recipe": "romeo",
+                "domains": ["neuroimaging"],
+                "superseded_by": "demo",
+                "reason": "Duplicate of demo.",
+            }
+        ],
+    )
+
+    entry = catalog_entry(tmp_path, container)
+
+    assert entry["categories"] == ["phase processing"]
+    assert entry["description"] == "Successor description."
+    assert entry["citation"] == "Successor citation 2025."
+
+
+def test_catalog_prefers_explicit_retired_fields_over_successor(tmp_path) -> None:
+    write_catalog_source(
+        tmp_path,
+        """\
+structured_readme:
+  description: "Successor description."
+  citation: "Successor citation 2025."
+""",
+        container="demo",
+    )
+    write_release_only(tmp_path, "oldtool", categories=["bids apps"])
+    write_retired_manifest(
+        tmp_path,
+        [
+            {
+                "recipe": "oldtool",
+                "domains": ["neuroimaging"],
+                "superseded_by": "demo",
+                "description": "Retired tool description.",
+                "reason": "Superseded by demo.",
+            }
+        ],
+    )
+
+    entry = catalog_entry(tmp_path, "oldtool")
+
+    assert entry["categories"] == ["bids apps"]
+    assert entry["description"] == "Retired tool description."
+    assert entry["citation"] == "Successor citation 2025."
+
+
+def test_catalog_handles_retired_recipe_without_metadata_or_successor(tmp_path) -> None:
+    write_release_only(tmp_path, "orphan", categories=["workflows"])
+    write_retired_manifest(
+        tmp_path,
+        [
+            {
+                "recipe": "orphan",
+                "domains": ["neuroimaging"],
+                "reason": "Removed without successor.",
+            }
+        ],
+    )
+
+    entry = catalog_entry(tmp_path, "orphan")
+
+    assert entry["categories"] == ["workflows"]
+    assert "description" not in entry
+    assert "citation" not in entry

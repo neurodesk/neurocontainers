@@ -5,12 +5,19 @@
 # Retiring a recipe publishes nothing and withdraws nothing. Artifacts already
 # in releases/ keep their metadata, so the catalog and apps.json continue to
 # serve every version that was built. Name the successor in superseded_by when
-# the work moved rather than ended.
+# the work moved rather than ended; tools/generate_apps_json.py falls back to
+# the active successor for description and citation unless this manifest
+# specifies explicit categories, description, or citation fields.
 #
 #   retired:
 #     - recipe: oldname
 #       superseded_by: newname
 #       reason: Renamed; newname carries the maintained recipe.
+#       categories: [image segmentation]   # optional override over release JSON
+#       description: >-                    # optional preserved catalog summary
+#         ...
+#       citation: >-                       # optional preserved citation
+#         ...
 #
 # Listing a recipe here and deleting it belong in the same pull request: the
 # planner rejects an entry whose recipes/<name>/build.yaml still exists.
@@ -46,12 +53,36 @@ retired:
       already retired and no current releases remain.
   - recipe: fatsegnet
     domains: [neuroimaging]
+    categories:
+      - image segmentation
+      - machine learning
+    description: >-
+      Tool designed for the Rhineland Study for segmenting visceral and
+      subcutaneous adipose tissue on fat images from a two-point Dixon
+      sequence.
+    citation: >-
+      Estrada S, Lu R, Conjeti S, et al. FatSegNet: A fully automated deep
+      learning pipeline for adipose tissue segmentation on abdominal dixon MRI.
+      Magnetic Resonance in Medicine. 2020;83(4):1471-1483.
+      doi:10.1002/mrm.28022
     reason: >-
       Unmaintained TensorFlow 1.6 / Python 3.5 stack last published in
       December 2020 with a dormant upstream; the existing 2020 release remains
       available in releases/ and on CVMFS.
   - recipe: bidsappaa
     domains: [neuroimaging]
+    categories:
+      - bids apps
+    description: >-
+      BIDS App containing an instance of Automatic Analysis (aa), a pipeline
+      system for neuroimaging written primarily in Matlab supporting SPM and
+      selected functions from other software packages for automatic, flexible,
+      and replicable neuroimaging analyses.
+    citation: >-
+      Cusack R, Vicente-Grabovetsky A, Mitchell DJ, Wild CJ, Auer T, Linke AC,
+      Peelle JE (2015) Automatic analysis (aa): Efficient neuroimaging
+      workflows and parallel processing using Matlab and XML. Frontiers in
+      Neuroinformatics 8:90.
     reason: >-
       Upstream bids-apps/aa is archived and explicitly declared unmaintained,
       and the container relies on a legacy Python 2 / Docker schema 1 image;
