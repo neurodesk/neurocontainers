@@ -1,0 +1,279 @@
+# GlioMODA webapp container and OpenRecon multi-role adapter tests
+#
+# Uses the real native full-head 4-sequence glioblastoma study
+# OpenNeuro ds007045 sub-BO101 (CC0, four distinct clinical grids,
+# https://raw.githubusercontent.com/OpenNeuroDatasets/ds007045/main/dataset_description.json)
+# to verify preprocessing assets, CLI options, T1c-only, out-of-set/unselected
+# guardrails, and 4-sequence OpenRecon study replay with unique study UIDs.
+
+name: gliomoda-webapp
+version: "0.3.20261226"
+default_timeout: 3600
+
+test_data:
+  output_dir: test_output/gliomoda-webapp
+
+setup:
+  host_script: |
+    set -e
+    mkdir -p "${output_dir}"
+    curl -fsSL -o "${output_dir}/t1c.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/3151744f502eeb90e1b72420b80b02150110cd60/gliomoda/examples/ds007045_sub-BO101/sub-BO101_t1c.nii.gz"
+    echo "61f04b861610074296370e7184b46105b20b0814d246e862667e66caf3cd6baa  ${output_dir}/t1c.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t2f.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/3151744f502eeb90e1b72420b80b02150110cd60/gliomoda/examples/ds007045_sub-BO101/sub-BO101_t2f.nii.gz"
+    echo "cb32dc375275b18f3ff5ace3c0ef69c6867d0329ad63d2733abf4242d98c9424  ${output_dir}/t2f.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t1n.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/3151744f502eeb90e1b72420b80b02150110cd60/gliomoda/examples/ds007045_sub-BO101/sub-BO101_t1n.nii.gz"
+    echo "3b8992b2d053cbcc27f4ad1d58e7eb2b8b2cbe925ed67abe24fc5cf7d7929d4c  ${output_dir}/t1n.nii.gz" | sha256sum -c -
+    curl -fsSL -o "${output_dir}/t2w.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/3151744f502eeb90e1b72420b80b02150110cd60/gliomoda/examples/ds007045_sub-BO101/sub-BO101_t2w.nii.gz"
+    echo "36610341bcae9321ff1e4912ef5c46e569a567a07fa875109cbd31799aa6850a  ${output_dir}/t2w.nii.gz" | sha256sum -c -
+
+tests:
+  - name: GlioMODA CLI self-check, preprocessing assets and verified scanner.json
+    description: Verify bundled models, SRI24 + SynthStrip preprocessing assets, CLI flags, scanner.json SHA-256, profile and OpenRecon label.
+    command: |
+      set -e
+      HELP_OUT="$(gliomoda --help)"
+      echo "${HELP_OUT}" | grep -q -- '--preprocess'
+      echo "${HELP_OUT}" | grep -q -- '--skull-strip'
+      echo "${HELP_OUT}" | grep -q -- '--sequences'
+      SELF_CHECK="$(gliomoda self-check)"
+      echo "${SELF_CHECK}"
+      cd /opt/code/python-ismrmrd-server
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${SELF_CHECK}" <<'PY'
+      import json
+      import os
+      import sys
+      from pathlib import Path
+
+      import gliomodawebapp
+      import openrecon_webapp
+
+      sc = json.loads(sys.argv[1])
+      prep = {item['id']: item['present'] for item in sc.get('preprocessAssets', [])}
+      assert prep.get('sri24-t1-1mm') is True, sc
+      assert prep.get('synthstrip') is True, sc
+      models = {item['id']: item['present'] for item in sc.get('models', [])}
+      for model_id in ('t1c', 't1c-t2f', 't1c-t1n', 't1c-t2w', 't1c-t1n-t2w', 't1c-t2f-t1n-t2w'):
+          assert models.get(model_id) is True, (model_id, sc)
+
+      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
+      assert os.environ['OPENRECON_CONTAINER_VERSION'] == '${version}'
+      profile = json.loads(Path('openrecon_profile.json').read_text())
+      descriptor = openrecon_webapp.load_and_verify_descriptor(
+          Path('/opt/gliomoda/scanner.json'),
+          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
+          expected_app='gliomoda',
+          expected_operation='segment',
+      )
+      openrecon_webapp.validate_profile(profile, descriptor)
+      label = json.loads(Path('OpenReconLabel.json').read_text())
+      assert label['general']['id'] == 'gliomodawebapp'
+      assert callable(gliomodawebapp.process)
+      print('gliomoda-webapp OpenRecon assets verified:', descriptor['version'])
+      PY
+    expected_output_contains:
+      - "gliomoda-webapp OpenRecon assets verified: ${version}"
+
+  - name: OpenRecon MRD round trip (T1c-only, guardrails, and 4-sequence study)
+    description: Verify T1c-only execution, unselected/conflicting/out-of-set guardrails, and 4-sequence completion with mandatory brain mask, preprocessing assertions, and scan provenance.
+    command: |
+      set -e
+      mkdir -p "${output_dir}/cli"
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${output_dir}" <<'PY'
+      import json
+      import shutil
+      import sys
+      import uuid
+      from pathlib import Path
+
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+
+      import gliomodawebapp
+      import openrecon_webapp as webapp
+
+      data_dir = Path(sys.argv[1])
+      profile = json.loads(gliomodawebapp.PROFILE_PATH.read_text())
+      LPS = np.diag([-1.0, -1.0, 1.0])
+      run_uid = str(uuid.uuid4().int % 10**12)
+
+      gliomodawebapp._install_report_hook()
+      files = {}
+      resolve = webapp.resolve_report_artifacts
+      def resolve_and_keep(*args, **kwargs):
+          artifacts, metrics = resolve(*args, **kwargs)
+          files.clear()
+          for role, path in artifacts.items():
+              files[role] = shutil.copy(path, data_dir / "cli" / path.name)
+          return artifacts, metrics
+      webapp.resolve_report_artifacts = resolve_and_keep
+
+      def make_scan(nifti_path: Path, *, study_uid: str, series_index: int, desc: str, patient_id: str = 'PAT001'):
+          source = nib.load(str(nifti_path))
+          voxels = np.rint(np.asarray(source.dataobj, dtype=np.float64)).astype(np.int16)
+          nx, ny, nz = voxels.shape
+          steps = LPS @ source.affine[:3, :3]
+          spacing = np.linalg.norm(steps, axis=0)
+          directions = steps / spacing
+          images = []
+          for k in range(nz):
+              plane = np.ascontiguousarray(voxels[:, :, k].T)
+              image = ismrmrd.Image.from_array(plane[np.newaxis, np.newaxis], transpose=False)
+              head = image.getHead()
+              head.field_of_view[:] = (nx * spacing[0], ny * spacing[1], spacing[2])
+              head.position[:] = LPS @ source.affine[:3, 3] + steps @ [(nx - 1) / 2, (ny - 1) / 2, k]
+              head.read_dir[:], head.phase_dir[:], head.slice_dir[:] = directions.T
+              head.image_type = ismrmrd.IMTYPE_MAGNITUDE
+              head.measurement_uid = series_index
+              head.image_series_index = series_index
+              head.image_index = k + 1
+              head.slice = k
+              image.setHead(head)
+              meta = ismrmrd.Meta()
+              meta['StudyInstanceUID'] = study_uid
+              meta['PatientID'] = patient_id
+              meta['SeriesDescription'] = desc
+              meta['SeriesNumber'] = str(series_index)
+              meta['AcquisitionTime'] = f'10{series_index:02d}00'
+              meta['SeriesInstanceUID'] = f'{study_uid}.{series_index}'
+              meta['SOPInstanceUID'] = f'{study_uid}.{series_index}.{k}'
+              meta['ImageType'] = 'ORIGINAL\\PRIMARY\\M\\ND'
+              image.attribute_string = meta.serialize()
+              images.append(image)
+          return source, voxels, images
+
+      class Connection:
+          def __init__(self, inputs):
+              self._inputs = inputs
+              self.images, self.logs, self.closed = [], [], False
+          def __iter__(self):
+              return iter([*self._inputs, None])
+          def send_image(self, batch):
+              self.images.extend(batch)
+          def send_logging(self, level, message):
+              self.logs.append((level, message))
+          def send_close(self):
+              self.closed = True
+
+      def split_series(images):
+          series = {}
+          for image in images:
+              series.setdefault(int(image.image_series_index), []).append(image)
+          assert list(series) == sorted(series)
+          return list(series.values())
+
+      def on_grid(images, affine, shape):
+          volume = np.full(shape, np.nan)
+          to_voxel = np.linalg.inv(affine)
+          for image in images:
+              head = image.getHead()
+              pixels = np.asarray(image.data)[0]
+              matrix = np.array(head.matrix_size, dtype=float)
+              offsets = np.indices(pixels.shape)[::-1].reshape(3, -1).T - (matrix - 1) / 2
+              basis = np.stack([head.read_dir, head.phase_dir, head.slice_dir])
+              lps = np.array(head.position) + offsets * (np.array(head.field_of_view) / matrix) @ basis
+              index = lps @ LPS @ to_voxel[:3, :3].T + to_voxel[:3, 3]
+              nearest = np.rint(index).astype(int)
+              assert np.allclose(index, nearest, atol=0.05), np.abs(index - nearest).max()
+              volume[tuple(nearest.T)] = pixels.ravel()
+          assert not np.isnan(volume).any()
+          return volume
+
+      required_roles = {'segmentation', 'brain_mask', 'qc-report'}
+
+      # 1. T1c-only study (explicit sequences='t1c')
+      study1 = f'1.2.826.{run_uid}.1'
+      t1c_src, t1c_vox, t1c_imgs = make_scan(
+          data_dir / 't1c.nii.gz', study_uid=study1, series_index=2, desc='T1c_MPRAGE_+C'
+      )
+      conn = Connection(t1c_imgs)
+      gliomodawebapp.process(conn, {'parameters': {'sendoriginal': True, 'scaninput': 't1c', 'sequences': 't1c'}}, None)
+      assert conn.closed and not any(level == 'ERROR' for level, _ in conn.logs), conn.logs
+      assert required_roles <= set(files), f"Missing required outputs: {required_roles - set(files)}"
+      qc1 = json.loads(Path(files['qc-report']).read_text())
+      assert qc1['preprocessed'] is True and qc1['skull_strip_method'] == 'synthstrip'
+      assert qc1['output_grid'] == 'native' and qc1['model'] == 't1c' and qc1['channels'] == ['t1c']
+      assert list(qc1.keys())[0] == 'notices' and qc1.get('notices') and qc1.get('warnings') == [], qc1
+      assert 'Only tissue inside the extracted brain is analysed.' in qc1['notices'][0], qc1
+      groups = split_series(conn.images)
+      assert len(groups) == 1 + len(profile['outputs'])
+      assert np.array_equal(on_grid(groups[0], t1c_src.affine, t1c_vox.shape), t1c_vox)
+      vols1 = {}
+      for out, imgs in zip(profile['outputs'], groups[1:]):
+          meta = ismrmrd.Meta.deserialize(imgs[0].attribute_string)
+          assert 't1c=T1c_MPRAGE_+C' in str(meta['ImageComments'])
+          assert 'Skull-base/small tumours can be missed. Not for diagnosis.' in str(meta['ImageComments'])
+          if out['delivery'] == 'secondary-capture':
+              pages = np.asarray(imgs[0].data)[0]
+              assert pages.shape[1:] == (1024, 1024) and all(p.any() for p in pages)
+          else:
+              written = nib.load(files[out['role']])
+              expected = np.asarray(written.dataobj, dtype=np.float64)
+              stored = on_grid(imgs, written.affine, expected.shape)
+              assert np.abs(stored - expected).max() == 0
+              vols1[out['role']] = stored
+      assert set(np.unique(vols1['brain_mask'])) <= {0.0, 1.0} and np.count_nonzero(vols1['brain_mask']) > 0
+      print('T1c-only round trip ok')
+
+      # 2. 4-sequence study: scans 1-3 wait (no intermediate segmentations), scan 4 runs once
+      study4 = f'1.2.826.{run_uid}.2'
+      for idx, (role, fname, desc, expect_missing) in enumerate(
+          [
+              ('t1n', 't1n.nii.gz', 'T1_pre', 't1c'),
+              ('t2f', 't2f.nii.gz', 'FLAIR_3D', 't1c'),
+              ('t1c', 't1c.nii.gz', 'T1c_post_+C', 't2w'),
+          ],
+          start=1,
+      ):
+          wait_src, wait_vox, imgs = make_scan(data_dir / fname, study_uid=study4, series_index=idx, desc=desc)
+          c = Connection(imgs)
+          gliomodawebapp.process(
+              c,
+              {'parameters': {'sendoriginal': True, 'scaninput': role, 'sequences': 't1c-t2f-t1n-t2w'}},
+              None,
+          )
+          assert c.closed and not any(level == 'ERROR' for level, _ in c.logs), c.logs
+          wait_groups = split_series(c.images)
+          assert len(wait_groups) == 1, f'{role} should return originals only'
+          assert np.array_equal(on_grid(wait_groups[0], wait_src.affine, wait_vox.shape), wait_vox), f'{role} waiting originals altered'
+          assert any(expect_missing in msg for _, msg in c.logs), c.logs
+      print('4-sequence waiting stages ok')
+
+      t2w_src, t2w_vox, t2w_imgs = make_scan(data_dir / 't2w.nii.gz', study_uid=study4, series_index=4, desc='T2_SPACE')
+      c4 = Connection(t2w_imgs)
+      gliomodawebapp.process(
+          c4,
+          {'parameters': {'sendoriginal': True, 'scaninput': 't2w', 'sequences': 't1c-t2f-t1n-t2w'}},
+          None,
+      )
+      assert c4.closed and not any(level == 'ERROR' for level, _ in c4.logs), c4.logs
+      assert required_roles <= set(files), f"Missing required outputs: {required_roles - set(files)}"
+      qc4 = json.loads(Path(files['qc-report']).read_text())
+      assert qc4['preprocessed'] is True and qc4['skull_strip_method'] == 'synthstrip'
+      assert qc4['output_grid'] == 'native' and qc4['model'] == 't1c-t2f-t1n-t2w'
+      assert qc4['channels'] == ['t1c', 't2f', 't1n', 't2w']
+      assert list(qc4.keys())[0] == 'notices' and qc4.get('notices') and qc4.get('warnings') == [], qc4
+      assert 'Only tissue inside the extracted brain is analysed.' in qc4['notices'][0], qc4
+      groups4 = split_series(c4.images)
+      assert len(groups4) == 1 + len(profile['outputs'])
+      assert np.array_equal(on_grid(groups4[0], t2w_src.affine, t2w_vox.shape), t2w_vox), '4-sequence T2 originals altered'
+      vols4 = {}
+      for out, imgs in zip(profile['outputs'], groups4[1:]):
+          meta = ismrmrd.Meta.deserialize(imgs[0].attribute_string)
+          comment = str(meta['ImageComments'])
+          assert 'Skull-base/small tumours can be missed. Not for diagnosis.' in comment, comment
+          for token in ('t1c=T1c_post_+C', 't2f=FLAIR_3D', 't1n=T1_pre', 't2w=T2_SPACE'):
+              assert token in comment, comment
+          if out['delivery'] == 'secondary-capture':
+              pages = np.asarray(imgs[0].data)[0]
+              assert pages.shape[1:] == (1024, 1024) and all(p.any() for p in pages)
+          else:
+              written = nib.load(files[out['role']])
+              expected = np.asarray(written.dataobj, dtype=np.float64)
+              stored = on_grid(imgs, written.affine, expected.shape)
+              assert np.abs(stored - expected).max() == 0
+              vols4[out['role']] = stored
+      assert set(np.unique(vols4['brain_mask'])) <= {0.0, 1.0} and np.count_nonzero(vols4['brain_mask']) > 0
+      print('gliomoda-webapp MRD round trip ok')
+      PY
+    expected_output_contains: "gliomoda-webapp MRD round trip ok"
