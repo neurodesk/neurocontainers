@@ -93,7 +93,7 @@ def process(connection, config, metadata):
     try:
         _validate_options(config)
         if selected:
-            scan_metadata.extract_study_ids(selected, metadata, mrd)
+            scan_metadata.validate_uid_fields(selected, metadata, mrd)
             scan_metadata.extract_patient_ids(selected, metadata, mrd, use_evidence=False)
         source_label, warnings = validate_t1c_metadata(selected, metadata, mrd_mod=mrd) if selected else ("unknown", [])
     except ValueError as exc:

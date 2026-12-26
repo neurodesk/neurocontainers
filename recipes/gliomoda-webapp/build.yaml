@@ -175,8 +175,8 @@ readme: |-
 
   Supported T1c-based model combinations bundled offline: `t1c`, `t1c+t2f`,
   `t1c+t1n`, `t1c+t2w`, `t1c+t1n+t2w`, and `t1c+t2f+t1n+t2w`. Outputs are
-  returned on the input T1c voxel grid together with an optional brain mask and
-  a volume report. Zero lesions is a valid outcome and produces an empty mask
+  returned on the input T1c voxel grid together with a brain mask (also returned
+  with `skullstrip=none` on preprocessed runs) and a volume report. Zero lesions is a valid outcome and produces an empty mask
   with a report.
 
   See `recipes/gliomoda-webapp/OpenReconREADME.md` for Siemens OpenRecon

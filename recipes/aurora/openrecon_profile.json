@@ -95,7 +95,7 @@
     "manufacture_date": "2026/12/25",
     "safety_advices": "Only tissue inside the extracted brain is analysed. Tumours at the skull base or outside the brain, and very small tumours, can be missed. Check the brain mask. An empty result does not exclude disease. Research use only, not for diagnosis.",
     "special_operating_instructions": "OpenRecon AURORA on a single reconstructed post-contrast T1-weighted 3D brain series. Whole-head scans are aligned to the SRI24 atlas, skull-stripped on the aligned image, and refined automatically.",
-    "additional_relevant_information": "Runs the Neurodesk webapps portable AURORA CLI on CPU and returns optional restamped originals, a metastasis segmentation (1 peritumoral oedema, 2 metastasis core), a brain mask when skull stripping runs, and a lesion volume report.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable AURORA CLI on CPU and returns optional restamped originals, a metastasis segmentation (1 peritumoral oedema, 2 metastasis core), a brain mask on preprocessed runs (including skullstrip=none), and a lesion volume report.",
     "min_required_memory": 16384,
     "min_count_required_cpu_cores": 4,
     "can_use_gpu": false

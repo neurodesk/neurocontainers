@@ -172,8 +172,8 @@ readme: |-
   ```
 
   Outputs are returned on the input T1c voxel grid: a two-region metastasis label
-  map (1 peritumoral oedema, 2 metastasis core), an optional brain mask when skull
-  stripping runs, channel masks, and a lesion volume report. Zero lesions is a
+  map (1 peritumoral oedema, 2 metastasis core), a brain mask on preprocessed
+  runs (including `skullstrip=none`), channel masks, and a lesion volume report. Zero lesions is a
   valid outcome and produces an empty mask with a report.
 
   See `recipes/aurora/OpenReconREADME.md` for the Siemens OpenRecon parameters

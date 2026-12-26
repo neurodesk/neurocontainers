@@ -48,7 +48,9 @@ python3 workflows/openrecon_webapp.py render-label recipes/aurora/openrecon_prof
    input T1c slices (`1` peritumoral oedema, `2` metastasis core). Zero lesions is a
    valid result and produces an empty all-zero mask rather than a failure.
 3. **Brain mask** (`_brain_mask`): `DERIVED\PRIMARY\M\OR_AURORA_BRAIN` on the input
-   T1c slices (`0`/`1`), returned when skull stripping runs.
+   T1c slices (`0`/`1`), returned on all preprocessed runs (including
+   `skullstrip=none`, where it reflects the non-background input mask; omitted
+   only when atlas-ready input bypasses preprocessing).
 4. **Report** (`_aurora_report`): `DERIVED\PRIMARY\M\OR_AURORA_REPORT`, secondary-capture
    text pages with lesion count, whole-lesion and metastasis-core volumes, and
    preprocessing details.

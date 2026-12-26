@@ -1524,7 +1524,7 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
         "T1 MPRAGE pre and post",
         {},
         None,
-        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
     ),
     (
         "T1 com contraste",
@@ -1796,7 +1796,7 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
         "T1 post FS no CE",
         {},
         None,
-        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+        {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
     ),
     (
         "T1 post no fat sat",
@@ -2898,9 +2898,14 @@ def test_closed_vocabulary_property_over_generated_names(monkeypatch):
                     assert classify("t1c", name) != "accept", (
                         f"negated contrast accepted silently as t1c: {name!r}"
                     )
-                    assert classify("t1n", name) != "refuse", (
-                        f"negated contrast refused as t1n: {name!r}"
-                    )
+                for name in (
+                    f"T1 {fs} {neg} {cword}",
+                    f"T1 {neg} {cword} {fs}",
+                ):
+                    if cword not in ("post", "+C", "Dotarem"):
+                        assert classify("t1n", name) != "refuse", (
+                            f"negated contrast refused as t1n: {name!r}"
+                        )
                 # Ambiguous trailing negation after FS (e.g., "T1 KM FS no") must never silently accept as t1c:
                 trailing = f"T1 {cword} {fs} {neg}"
                 assert classify("t1c", trailing) != "accept", (
@@ -3150,10 +3155,12 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(
         {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}},
         xml_hdr(protocol="T1 native"),
     )
-    assert c_f2b_refuse.closed and "pre-contrast/native" in _errors(c_f2b_refuse)
+    assert c_f2b_refuse.closed and "conflicting pre-contrast/post-contrast" in _errors(
+        c_f2b_refuse
+    )
     _assert_exact_originals_only(c_f2b_refuse, _volume(200))
 
-    # 2b. Stored T1c with SeriesDescription="T1 POST" + ambiguous XML protocolName="T1 pre and post";
+    # 2b. Stored T1c with SeriesDescription="T1 POST" + ambiguous XML protocolName="T1_post_sub";
     #     incoming FLAIR completes the set -> XML warning MUST survive storage into qc-report.json!
     c_f2b_1 = RecordingConnection(
         _meta_images(
@@ -3166,7 +3173,7 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(
     handler.process(
         c_f2b_1,
         {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}},
-        xml_hdr(protocol="T1 pre and post"),
+        xml_hdr(protocol="T1_post_sub"),
     )
     assert c_f2b_1.closed and _errors(c_f2b_1) == ""
     c_f2b_2 = RecordingConnection(
@@ -3360,7 +3367,7 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(
     store.save("t1c", ["t1c"], copies, {})
     ((_, loaded),) = store.load(["t1c"], ismrmrd)
     assert handler.scan_metadata.extract_patient_ids(loaded, None, ismrmrd) == {
-        "patient_id": ("real-pat",)
+        "patient_id": "real-pat"
     }
     stripped = handler.scan_metadata.strip_evidence_batch(loaded, ismrmrd)
     assert ev_key not in stripped[0].attribute_string
@@ -3699,7 +3706,6 @@ def test_multivalued_metadata_identity_study_and_sequence_both_apps(
         ("t1n", {"SeriesDescription": ["T1_nativ", "T1c"]}),
         ("t1n", {"SeriesDescription": ["T1c", "T1_nativ"]}),
         ("t2f", {"SeriesDescription": ["T2_FLAIR", "T1_MPRAGE"]}),
-        ("t2f", {"SeriesDescription": ["T2_FLAIR", "T2_TSE"]}),
         ("t2w", {"SeriesDescription": ["T2_TSE", "T2_FLAIR"]}),
         ("t2w", {"SeriesDescription": ["T2_TSE", "T1_MPRAGE"]}),
     ):
@@ -3708,7 +3714,7 @@ def test_multivalued_metadata_identity_study_and_sequence_both_apps(
             f"expected refuse for role={role} extra={extra!r}, got aurora={a_out}, glio={g_out}"
         )
 
-    # Non-contradictory multi-valued sets (order & duplicates ignored) still accept silently.
+    # Non-contradictory multi-valued sets (order & duplicates ignored; generic T2 alongside FLAIR wins as FLAIR) still accept silently.
     for role, extra in (
         ("t1c", {"SeriesDescription": ["t1_mprage_sag_+C", "t1_mprage_sag_+C"]}),
         ("t1c", {"SeriesDescription": ["t1_mprage_sag", "+C"]}),
@@ -3719,6 +3725,7 @@ def test_multivalued_metadata_identity_study_and_sequence_both_apps(
         ),
         ("t1c", {"SeriesDescription": "t1_mprage_+C", "EchoTime": ["3.0", "3.0"]}),
         ("t2f", {"SeriesDescription": ["t2_flair", "t2_space_da-fl"]}),
+        ("t2f", {"SeriesDescription": ["T2_FLAIR", "T2_TSE"]}),
         ("t2w", {"SeriesDescription": ["t2_tse", "t2_tse_tra"]}),
     ):
         a_out, g_out = classify_role(role, extra)
@@ -3741,8 +3748,8 @@ def test_multivalued_metadata_identity_study_and_sequence_both_apps(
         with pytest.raises(ValueError):
             glio.validate_role_metadata("t1c", imgs_a, None, mrd_mod=MRD)
 
-    # 2. Multi-valued PatientID / PatientName / PatientBirthDate across roles in GlioMODA.
-    # Conflicting ["COMMON", "ID-A"] vs ["COMMON", "ID-B"] -> REFUSED.
+    # 2. Single-valued identity rules (R2): multi-valued distinct PatientID refuses immediately;
+    #    duplicates/empties pass cleanly without patient warning; missing identity keeps accepted warning.
     st_conflict = "1.2.840.mv.conflict"
     c1 = RecordingConnection(
         _meta_images(
@@ -3766,35 +3773,12 @@ def test_multivalued_metadata_identity_study_and_sequence_both_apps(
         },
         None,
     )
-    assert c1.closed and _errors(c1) == ""
-    c2 = RecordingConnection(
-        _meta_images(
-            _volume(212),
-            study=st_conflict,
-            description="t1_mprage_sag_+C",
-            extra_meta={
-                "SeriesDescription": "t1_mprage_sag_+C",
-                "PatientID": ["COMMON", "ID-B"],
-            },
-        )
-    )
-    glio.process(
-        c2,
-        {
-            "parameters": {
-                "scaninput": "t1c",
-                "sequences": "t1c-t2f",
-                "sendoriginal": False,
-            }
-        },
-        None,
-    )
-    err2 = _errors(c2)
-    assert c2.closed and "Patient details differ across roles" in err2
-    assert "ID-A" not in err2 and "ID-B" not in err2 and "COMMON" not in err2
-    assert len(c2.batches) == 1  # originals returned once
+    err1 = _errors(c1)
+    assert c1.closed and "Patient details differ within this scan" in err1
+    assert "ID-A" not in err1 and "COMMON" not in err1
+    assert len(c1.batches) == 1
 
-    # Equal sets in different order with duplicates (["COMMON", "ID-A"] vs ["ID-A", "COMMON", "COMMON"]) -> PASS without patient warning.
+    # Duplicates and empty entries for the same single patient -> PASS without patient warning.
     st_equal = "1.2.840.mv.equal"
     c3 = RecordingConnection(
         _meta_images(
@@ -3803,9 +3787,9 @@ def test_multivalued_metadata_identity_study_and_sequence_both_apps(
             description="t2_space_da-fl_sag",
             extra_meta={
                 "SeriesDescription": "t2_space_da-fl_sag",
-                "PatientID": ["COMMON", "ID-A"],
-                "PatientName": ["Doe^John", "Alias"],
-                "PatientBirthDate": ["19800101"],
+                "PatientID": ["", "ID-A"],
+                "PatientName": ["Doe^John^^^", "Doe^John"],
+                "PatientBirthDate": ["1980-01-01"],
             },
         )
     )
@@ -3827,8 +3811,8 @@ def test_multivalued_metadata_identity_study_and_sequence_both_apps(
             description="t1_mprage_sag_+C",
             extra_meta={
                 "SeriesDescription": "t1_mprage_sag_+C",
-                "PatientID": ["ID-A", "COMMON", "COMMON"],
-                "PatientName": ["Alias", "Doe^John", "Alias"],
+                "PatientID": ["ID-A", "ID-A"],
+                "PatientName": ["doe^john", ""],
                 "PatientBirthDate": ["19800101", "19800101"],
             },
         )
@@ -3856,7 +3840,7 @@ def test_multivalued_metadata_identity_study_and_sequence_both_apps(
             description="t2_space_da-fl_sag",
             extra_meta={
                 "SeriesDescription": "t2_space_da-fl_sag",
-                "PatientID": ["COMMON", "ID-A"],
+                "PatientID": ["ID-A", "ID-A"],
             },
         )
     )

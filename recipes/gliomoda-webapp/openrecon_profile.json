@@ -192,8 +192,8 @@
     "vendor": "neurodesk",
     "manufacture_date": "2026/12/25",
     "safety_advices": "Only tissue inside the extracted brain is analysed. Tumours at the skull base or outside the brain, and very small tumours, can be missed. Check the brain mask. An empty result does not exclude disease. Research use only, not for diagnosis.",
-    "special_operating_instructions": "Select the scan set in 'Scans to use' (same choice on every scan of the study) and select each scan's sequence in 'This scan contains' (unselected by default). Segmentation runs once when the exact chosen set has arrived.",
-    "additional_relevant_information": "Runs the Neurodesk webapps portable GlioMODA CLI on CPU. Scans outside the chosen set return originals unchanged without being stored or used. When 'Scans to use' changes within a study, the latest scan's choice applies; conflicting patient details under one study UID and clear contrast contradictions are refused. Results return on the T1c slices with a brain mask and a report listing every used scan.",
+    "special_operating_instructions": "Select the scan set in 'Scans to use' (same choice on every scan of the study) and select each scan's sequence in 'This scan contains' (unselected by default). Segmentation runs once the exact chosen set has arrived; sending a replacement scan later replaces that role and starts another segmentation.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable GlioMODA CLI on CPU. Scans outside the chosen set return originals unchanged without being stored or used. When 'Scans to use' changes within a study, the latest scan's choice applies; conflicting patient details under one study UID and clear contrast contradictions are refused. Results return on the T1c slices with a brain mask (also returned with skullstrip=none on preprocessed runs) and a report listing every used scan.",
     "min_required_memory": 12288,
     "min_count_required_cpu_cores": 4,
     "can_use_gpu": false

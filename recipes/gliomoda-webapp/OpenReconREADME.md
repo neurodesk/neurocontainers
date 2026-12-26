@@ -16,8 +16,9 @@ Scans may arrive in any order and may have different matrices, voxel sizes, and
 slice positions: `gliomoda` performs initial SRI24 atlas alignment, brain
 extraction on the aligned image, alignment refinement, and multi-sequence
 co-registration internally (`--preprocess auto`) and maps outputs back onto the
-`t1c` input slices. Segmentation runs **once**, when every scan in the chosen
-set has arrived.
+`t1c` input slices. Segmentation runs once every scan in the chosen set has
+arrived; sending a replacement scan later while the study is still stored
+replaces that role and starts another segmentation.
 
 Scans wait for up to 24 hours in `/tmp/share`, which must be a persistent host
 directory so scans of one study can be matched by `StudyInstanceUID`.
@@ -80,7 +81,9 @@ turnaround, matching the scanner descriptor default.
    Zero lesions is a valid result and produces an empty all-zero mask rather
    than a failure.
 3. **Brain mask** (`_brain_mask`): `DERIVED\PRIMARY\M\OR_GLIO_BRAIN` on the
-   `t1c` input slices (`0`/`1`), returned when skull stripping runs.
+   `t1c` input slices (`0`/`1`), returned on all preprocessed runs (including
+   `skullstrip=none`, where it reflects the non-background input mask; omitted
+   only when atlas-ready input bypasses preprocessing).
 4. **Report** (`_gliomoda_report`): `DERIVED\PRIMARY\M\OR_GLIO_REPORT`,
    secondary-capture text pages listing the selected scan set, every scan used
    (role, series description, series number, acquisition time, acquisition ref),
