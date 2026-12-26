@@ -33,3 +33,63 @@ retired:
     reason: >-
       Published by mistake as a separate tool. FreeSurfer 6.0.0 is released
       as freesurfer/6.0.0 alongside the other FreeSurfer versions instead.
+  - recipe: tinyrange
+    domains: [neuroimaging]
+    reason: >-
+      Upstream tinyrange/tinyrange is archived (alpha), and this recipe had no
+      license, description, or published releases.
+  - recipe: delphi
+    domains: [neuroimaging]
+    reason: >-
+      Obsolete TensorFlow 1.15 / Ubuntu 18.04 CUDA cryptographic inference
+      stack tracking an inactive personal fork; its previous release was
+      already retired and no current releases remain.
+  - recipe: fatsegnet
+    domains: [neuroimaging]
+    reason: >-
+      Unmaintained TensorFlow 1.6 / Python 3.5 stack last published in
+      December 2020 with a dormant upstream; the existing 2020 release remains
+      available in releases/ and on CVMFS.
+  - recipe: bidsappaa
+    domains: [neuroimaging]
+    reason: >-
+      Upstream bids-apps/aa is archived and explicitly declared unmaintained,
+      and the container relies on a legacy Python 2 / Docker schema 1 image;
+      existing releases remain available in releases/ and on CVMFS.
+  - recipe: lqt
+    domains: [neuroimaging]
+    superseded_by: lesionquantificationtoolkit
+    reason: >-
+      Duplicate of lesionquantificationtoolkit built from the same upstream
+      commit without pinned dependency checksums or the get_patient_sspl.R
+      fix; parcel-damage dimension-mismatch test coverage was carried over.
+  - recipe: romeo
+    domains: [neuroimaging]
+    superseded_by: mritools
+    reason: >-
+      Duplicate of mritools, which builds the exact same CompileMRI.jl release
+      and ships romeo alongside clearswi and mcpc3ds; existing romeo releases
+      remain available in releases/ and on CVMFS for module compatibility.
+  - recipe: bidsappbrainsuite
+    domains: [neuroimaging]
+    superseded_by: brainsuite
+    reason: >-
+      Duplicate of brainsuite wrapping the same bids/brainsuite BIDS App
+      image; its 89-test fulltest suite was merged into brainsuite, and
+      existing releases remain available in releases/ and on CVMFS.
+  - recipe: arfimapping
+    domains: [neuroimaging]
+    superseded_by: blochsiegertb1mapping
+    reason: >-
+      Superseded copy of blochsiegertb1mapping sharing the same OpenRecon
+      scanner ID, executable, and module name; blochsiegertb1mapping carries
+      the maintained Bloch-Siegert B1 mapping pipeline (using a calibration
+      table, applymask rather than sendmask, and always emitting B1/B0 maps)
+      while arfirecon carries ARFI reconstruction. Existing releases remain
+      in releases/ and CVMFS.
+  - recipe: arfiproc
+    domains: [neuroimaging]
+    superseded_by: arfirecon
+    reason: >-
+      Experimental OpenRecon NIfTI round-trip/normalization prototype;
+      arfirecon carries the maintained ARFI reconstruction pipeline.
