@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import yaml
 
 from builder.tests.test_openrecon_webapp import (
     FakeMeta,
@@ -119,198 +120,8 @@ def _openads_contract_descriptor() -> dict[str, Any]:
     }
 
 
-FAKE_OPENADS_CLI = """
-import json, sys
-from pathlib import Path
-import nibabel as nib
-import numpy as np
-
-args = sys.argv[1:]
-dwi_path = Path(args[0])
-out_dir = Path(args[1])
-report_path = Path(args[args.index("--report") + 1])
-out_dir.mkdir(parents=True, exist_ok=True)
-if "--fail" in args:
-    sys.stderr.write("simulated openads failure\\n")
-    sys.exit(2)
-
-dwi_img = nib.load(str(dwi_path))
-dwi_data = np.asarray(dwi_img.dataobj, dtype=np.float32)
-has_b0 = "--b0" in args
-has_adc = "--adc" in args
-if not (has_b0 or has_adc):
-    sys.stderr.write("openads: Provide an ADC image or a b0 volume alongside DWI\\n")
-    sys.exit(1)
-
-stroke = np.zeros(dwi_data.shape[:3], dtype=np.float32)
-stroke[1:3, 1:3, 0:2] = 1.0
-brain = np.ones(dwi_data.shape[:3], dtype=np.float32)
-
-stroke_path = out_dir / "dwi_stroke-mask.nii.gz"
-brain_path = out_dir / "dwi_DWIbrain-mask.nii.gz"
-qc_path = out_dir / "qc-report.json"
-nib.save(nib.Nifti1Image(stroke, dwi_img.affine), str(stroke_path))
-nib.save(nib.Nifti1Image(brain, dwi_img.affine), str(brain_path))
-
-summary = {
-    "space": "MNI152 affine",
-    "lesion_mni_ml": 12.34,
-    "lesion_native_ml": 10.5,
-    "icv_ml": 1450.0,
-    "affected_vascular": ["MCA"],
-    "affected_aspects": ["insula", "M1"],
-    "shap_atlases": 0,
-    "elapsed_seconds": 0.1,
-    "cli_args": args,
-}
-qc_path.write_text(json.dumps(summary, indent=2) + "\\n", encoding="utf-8")
-report_path.write_text(
-    json.dumps(
-        {
-            "schemaVersion": 1,
-            "app": "openads",
-            "operation": "analyze",
-            "summary": summary,
-            "artifacts": [
-                {"role": "stroke_native", "path": str(stroke_path)},
-                {"role": "brain_mask", "path": str(brain_path)},
-                {"role": "qc-report", "path": str(qc_path)},
-            ],
-        },
-        indent=2,
-    ),
-    encoding="utf-8",
-)
-"""
-
-
-def _volume(base: int, shape: tuple[int, int, int] = (6, 5, 4)) -> np.ndarray:
-    arr = np.full(shape, base, dtype=np.uint16)
-    arr[0, 0, 0] = base + 5
-    return arr
-
-
-def _make_mrd_volume(
-    data: np.ndarray,
-    *,
-    affine: np.ndarray | None = None,
-    study_uid: str = "1.2.840.openads.1",
-    series_uid: str = "1.2.840.openads.1.1",
-    series_index: int = 2,
-    measurement_uid: int = 1,
-    repetition: int = 0,
-    image_type: int = 1,
-    desc: str = "ep2d_diff_3scan_trace_p2_TRACEW",
-    protocol: str = "ep2d_diff_3scan_trace_p2",
-    dicom_image_type: str = "DERIVED\\PRIMARY\\DIFFUSION\\TRACEW",
-    patient_id: str | None = "PAT-001",
-    bvalue: float | None = 1000.0,
-    extra_meta: dict[str, Any] | None = None,
-    drop_meta: tuple[str, ...] = ("RescaleSlope", "RescaleIntercept"),
-) -> list[StoredImage]:
-    raw_slices = _slice_volume_to_mrd(
-        data,
-        affine if affine is not None else _oblique_affine(),
-        description=desc,
-    )
-    out: list[StoredImage] = []
-    for k, src in enumerate(raw_slices):
-        img = StoredImage(np.array(src.data, copy=True))
-        head = src.getHead()
-        head.image_type = image_type
-        head.measurement_uid = measurement_uid
-        head.image_series_index = series_index
-        head.repetition = repetition
-        head.slice = k
-        head.image_index = repetition * len(raw_slices) + k + 1
-        img.setHead(head)
-        meta = FakeMeta.deserialize(src.attribute_string)
-        for key in drop_meta:
-            meta.pop(key, None)
-        if study_uid:
-            meta["StudyInstanceUID"] = study_uid
-        else:
-            meta.pop("StudyInstanceUID", None)
-        if series_uid:
-            meta["SeriesInstanceUID"] = series_uid
-        else:
-            meta.pop("SeriesInstanceUID", None)
-        meta["SeriesDescription"] = desc
-        if protocol:
-            meta["ProtocolName"] = protocol
-        meta["ImageType"] = dicom_image_type
-        meta["SeriesNumber"] = str(series_index)
-        meta["AcquisitionTime"] = f"10{series_index:02d}00"
-        if patient_id is not None:
-            meta["PatientID"] = patient_id
-        if bvalue is not None:
-            meta["DiffusionBValue"] = str(bvalue)
-        for key, val in (extra_meta or {}).items():
-            meta[key] = val
-        img.attribute_string = meta.serialize()
-        out.append(img)
-    return out
-
-
-def _with_slice_overrides(
-    images: list[Any], overrides: dict[int, dict[str, Any]]
-) -> list[Any]:
-    for idx, fields in overrides.items():
-        meta = FakeMeta.deserialize(images[idx].attribute_string)
-        for key, val in fields.items():
-            meta[key] = val
-        images[idx].attribute_string = meta.serialize()
-    return images
-
-
-def _xml_hdr(
-    *,
-    protocol: Any = None,
-    patient_id: Any = None,
-    patient_name: Any = None,
-    patient_bdate: Any = None,
-    study_uid: Any = None,
-    xml_text: str | None = None,
-) -> Any:
-    hdr = SimpleNamespace(
-        measurementInformation=SimpleNamespace(protocolName=protocol)
-        if protocol is not None
-        else None,
-        subjectInformation=SimpleNamespace(
-            patientID=patient_id,
-            patientName=patient_name,
-            patientBirthdate=patient_bdate,
-        ),
-        studyInformation=SimpleNamespace(studyInstanceUID=study_uid)
-        if study_uid is not None
-        else None,
-    )
-    if xml_text is not None:
-        hdr.toXML = lambda: xml_text
-    return hdr
-
-
-def _setup_openads_env(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli_script: str = FAKE_OPENADS_CLI
-):
-    descriptor = _openads_contract_descriptor()
-    install_dir = tmp_path / "openads_bin"
-    _, desc_sha = _install_fake_cli(install_dir, descriptor, cli_script)
-    _patch_validate_for_tmp(monkeypatch)
-
-    profile = json.loads(
-        (RECIPE_DIR / "openrecon_profile.json").read_text(encoding="utf-8")
-    )
-    profile["install_dir"] = str(install_dir)
-    profile["runtime"]["workspace_root"] = str(tmp_path / "work")
-    profile_path = tmp_path / "openrecon_profile.json"
-    profile_path.write_text(json.dumps(profile, indent=2), encoding="utf-8")
-
-    monkeypatch.setitem(sys.modules, "openrecon_webapp", webapp)
-    monkeypatch.setattr(webapp, "ismrmrd", MRD)
-    monkeypatch.setattr(webapp.multi_input, "STORE_ROOT", str(tmp_path / "store"))
-    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", desc_sha)
-
+def _load_openads_adapter():
+    sys.modules["openrecon_webapp"] = webapp
     spec = importlib.util.spec_from_file_location(
         "openadswebapp", RECIPE_DIR / "openadswebapp.py"
     )
@@ -318,910 +129,1049 @@ def _setup_openads_env(
     module = importlib.util.module_from_spec(spec)
     sys.modules["openadswebapp"] = module
     spec.loader.exec_module(module)
-    monkeypatch.setattr(module, "PROFILE_PATH", profile_path)
-
-    # Restore original macro functions cleanly after each test.
-    orig_assemble = webapp.multi_input.assemble
-    orig_resolve = webapp.resolve_report_artifacts
-    monkeypatch.setattr(webapp.multi_input, "assemble", orig_assemble)
-    monkeypatch.setattr(webapp, "resolve_report_artifacts", orig_resolve)
-    return module, descriptor
+    return module
 
 
-def _capture_qc_reports(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    captured: list[dict[str, Any]] = []
-    orig = webapp.grid_qc.build_qc_series
+def _encode_minihead(*, bvalue: float | None = None, image_type: str = "") -> str:
+    parts = ["<XProtocol> {"]
+    if bvalue is not None:
+        val = "" if bvalue == 0 else f" {bvalue:g} "
+        parts.append(f'  <ParamLong."B_value"> {{ {val} }}')
+    if image_type:
+        parts.append(f'  <ParamString."ImageType"> {{ "{image_type}" }}')
+    parts.append("}")
+    return base64.b64encode("\n".join(parts).encode("utf-8")).decode("ascii")
 
-    def spy(engine, payload, *args, **kwargs):
-        captured.append(json.loads(json.dumps(payload)))
-        return orig(engine, payload, *args, **kwargs)
 
-    monkeypatch.setattr(webapp.grid_qc, "build_qc_series", spy)
-    return captured
+def _fake_openads_cli_body(*, empty_stroke: bool = False, fail_exit: int = 0) -> str:
+    return f"""
+import json, sys
+from pathlib import Path
+import nibabel as nib
+import numpy as np
+
+args = sys.argv[1:]
+if args and args[0] == "self-check":
+    print(json.dumps({{"app": "openads", "assetsTotal": 83, "assetsPresent": 83}}))
+    raise SystemExit(0)
+
+if {fail_exit}:
+    sys.stderr.write("simulated openads CLI failure\\n")
+    raise SystemExit({fail_exit})
+
+dwi_path = Path(args[0])
+out_dir = Path(args[1])
+out_dir.mkdir(parents=True, exist_ok=True)
+opts = {{}}
+i = 2
+while i < len(args):
+    tok = args[i]
+    if tok in ("--b0", "--adc", "--threshold", "--threads", "--report"):
+        opts[tok] = args[i + 1]
+        i += 2
+    else:
+        opts[tok] = True
+        i += 1
+
+dwi_img = nib.load(str(dwi_path))
+dwi_data = np.asarray(dwi_img.dataobj, dtype=np.float32)
+adc_path = Path(opts["--adc"]) if "--adc" in opts else None
+adc_data = np.asarray(nib.load(str(adc_path)).dataobj, dtype=np.float32) if adc_path else None
+
+brain = (dwi_data > 0).astype(np.uint8)
+if not np.any(brain):
+    brain[1:3, 1:3, 1:3] = 1
+stroke = np.zeros_like(brain, dtype=np.uint8)
+if not {empty_stroke}:
+    stroke[1:3, 1:3, 1:2] = 1
+
+stroke_path = out_dir / "dwi_stroke-mask.nii.gz"
+brain_path = out_dir / "dwi_DWIbrain-mask.nii.gz"
+qc_path = out_dir / "qc-report.json"
+nib.save(nib.Nifti1Image(stroke, dwi_img.affine), str(stroke_path))
+nib.save(nib.Nifti1Image(brain, dwi_img.affine), str(brain_path))
+
+summary = {{
+    "space": "MNI152 affine",
+    "lesion_mni_ml": 0.0 if {empty_stroke} else 12.5,
+    "lesion_native_ml": 0.0 if {empty_stroke} else 8.2,
+    "icv_ml": 1520.0,
+    "affected_vascular": [] if {empty_stroke} else ["LMCA"],
+    "affected_aspects": [] if {empty_stroke} else ["L_Insula", "L_M2"],
+    "shap_atlases": 0,
+    "elapsed_seconds": 1.25,
+}}
+qc_path.write_text(json.dumps(summary), encoding="utf-8")
+
+record_path = out_dir.parent.parent / "last_cli_invocation.json"
+record = {{
+    "argv": args,
+    "dwi_shape": list(dwi_data.shape),
+    "dwi_mean": float(np.mean(dwi_data)),
+    "dwi_values": dwi_data.tolist(),
+    "has_b0": "--b0" in opts,
+    "has_adc": "--adc" in opts,
+    "adc_values": adc_data.tolist() if adc_data is not None else None,
+}}
+record_path.write_text(json.dumps(record), encoding="utf-8")
+
+report = {{
+    "schemaVersion": 1,
+    "app": "openads",
+    "operation": "analyze",
+    "summary": summary,
+    "artifacts": [
+        {{"role": "stroke_native", "path": str(stroke_path), "mediaType": "application/gzip"}},
+        {{"role": "brain_mask", "path": str(brain_path), "mediaType": "application/gzip"}},
+        {{"role": "qc-report", "path": str(qc_path), "mediaType": "application/json"}},
+    ],
+}}
+Path(opts["--report"]).write_text(json.dumps(report), encoding="utf-8")
+"""
+
+
+def _make_volume_images(
+    data: np.ndarray,
+    *,
+    affine: np.ndarray | None = None,
+    series_index: int = 1,
+    repetition: int = 0,
+    image_type_int: int = 1,
+    meta: dict[str, Any] | None = None,
+    series_uid: str = "1.2.826.0.1.3680043.9.7404.100",
+    study_uid: str = "1.2.826.0.1.3680043.9.7404.1",
+    frame_uid: str = "1.2.826.0.1.3680043.9.7404.50",
+    patient_id: str = "PAT001",
+    patient_name: str = "Test^Patient",
+    birth_date: Any = "19700101",
+    description: str = "ep2d_diff_3scan_trace_p2",
+    protocol: str = "ep2d_diff_3scan_trace_p2",
+    image_type_str: str = r"ORIGINAL\PRIMARY\M\ND",
+) -> list[StoredImage]:
+    if affine is None:
+        affine = _oblique_affine()
+    raw_images = _slice_volume_to_mrd(data, affine, series_index=series_index)
+    out: list[StoredImage] = []
+    for idx, img in enumerate(raw_images):
+        head = img.getHead()
+        head.repetition = repetition
+        head.image_type = image_type_int
+        head.image_index = repetition * len(raw_images) + idx
+        base_meta: dict[str, Any] = {
+            "SeriesInstanceUID": series_uid,
+            "StudyInstanceUID": study_uid,
+            "FrameOfReferenceUID": frame_uid,
+            "PatientID": patient_id,
+            "PatientName": patient_name,
+            "PatientBirthDate": birth_date,
+            "SeriesDescription": description,
+            "ProtocolName": protocol,
+            "ImageType": image_type_str,
+        }
+        if meta:
+            base_meta.update(meta)
+        stored = StoredImage(img.data.copy(), head)
+        stored.attribute_string = FakeMeta(base_meta).serialize()
+        out.append(stored)
+    return out
+
+
+class _XmlDateTuple(tuple):
+    """Mimic xsdata.models.datatype.XmlDate (tuple subclass with ISO __str__)."""
+
+    def __str__(self) -> str:
+        return f"{self[0]:04d}-{self[1]:02d}-{self[2]:02d}"
+
+
+def _make_metadata(
+    *,
+    patient_id: str | None = "PAT001",
+    patient_name: str | None = "Test^Patient",
+    birth_date: Any = None,
+    study_uid: str | None = "1.2.826.0.1.3680043.9.7404.1",
+    frame_uid: str | None = "1.2.826.0.1.3680043.9.7404.50",
+    xml_text: str | None = None,
+) -> Any:
+    if xml_text is not None:
+        return SimpleNamespace(
+            subjectInformation=SimpleNamespace(
+                patientID=patient_id,
+                patientName=patient_name,
+                patientBirthDate=birth_date,
+            ),
+            studyInformation=SimpleNamespace(studyInstanceUID=study_uid),
+            measurementInformation=SimpleNamespace(frameOfReferenceUID=frame_uid),
+            toXML=lambda: xml_text,
+        )
+    return SimpleNamespace(
+        subjectInformation=SimpleNamespace(
+            patientID=patient_id,
+            patientName=patient_name,
+            patientBirthDate=birth_date,
+        ),
+        studyInformation=SimpleNamespace(studyInstanceUID=study_uid),
+        measurementInformation=SimpleNamespace(frameOfReferenceUID=frame_uid),
+    )
+
+
+def _setup_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    empty_stroke: bool = False,
+    fail_exit: int = 0,
+):
+    _patch_validate_for_tmp(monkeypatch)
+    monkeypatch.setitem(sys.modules, "openrecon_webapp", webapp)
+    adapter = _load_openads_adapter()
+    descriptor = _openads_contract_descriptor()
+    install_dir = tmp_path / "openads_bin"
+    _exe, digest = _install_fake_cli(
+        install_dir,
+        descriptor,
+        _fake_openads_cli_body(empty_stroke=empty_stroke, fail_exit=fail_exit),
+    )
+    profile = json.loads((RECIPE_DIR / "openrecon_profile.json").read_text("utf-8"))
+    profile["install_dir"] = str(install_dir)
+    profile["runtime"]["workspace_root"] = str(tmp_path / "ws")
+    profile_path = tmp_path / "openrecon_profile.json"
+    profile_path.write_text(json.dumps(profile, indent=2), encoding="utf-8")
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", digest)
+    monkeypatch.setattr(webapp, "ismrmrd", MRD)
+    monkeypatch.setattr(adapter, "PROFILE_PATH", profile_path)
+    return adapter, tmp_path / "ws"
 
 
 def _errors(conn: RecordingConnection) -> str:
-    return "\n".join(msg for level, msg in conn.logs if level == "ERROR")
-
-
-# ---------------------------------------------------------------------------
-# Contract & label tests
-# ---------------------------------------------------------------------------
-
-
-def test_openads_profile_label_and_recipe_contract():
-    import yaml
-
-    profile = json.loads(
-        (RECIPE_DIR / "openrecon_profile.json").read_text(encoding="utf-8")
+    return "\n".join(
+        msg for level, msg in conn.logs if level == webapp.constants.MRD_LOGGING_ERROR
     )
+
+
+def _run_adapter(
+    adapter: Any,
+    images: list[Any],
+    *,
+    metadata: Any = None,
+    config: dict[str, Any] | None = None,
+    monkeypatch: pytest.MonkeyPatch | None = None,
+) -> tuple[RecordingConnection, list[dict[str, Any]]]:
+    captured_reports: list[dict[str, Any]] = []
+    orig_build_qc = webapp.grid_qc.build_qc_series
+
+    def spy_build_qc(engine, payload, prepared, **kwargs):
+        captured_reports.append(json.loads(json.dumps(payload)))
+        return orig_build_qc(engine, payload, prepared, **kwargs)
+
+    if monkeypatch is not None:
+        monkeypatch.setattr(webapp.grid_qc, "build_qc_series", spy_build_qc)
+    conn = RecordingConnection(images)
+    cfg = {"parameters": dict(config or {})}
+    adapter.process(
+        conn,
+        cfg,
+        metadata if metadata is not None else _make_metadata(),
+    )
+    return conn, captured_reports
+
+
+# ---------------------------------------------------------------------------
+# S1-S3: Recipe contract, profile, label, and adapter scope
+# ---------------------------------------------------------------------------
+
+
+def test_openads_profile_and_label_contract():
+    profile = json.loads((RECIPE_DIR / "openrecon_profile.json").read_text("utf-8"))
+    label = json.loads((RECIPE_DIR / "OpenReconLabel.json").read_text("utf-8"))
     descriptor = _openads_contract_descriptor()
+
     webapp.validate_profile(profile, descriptor)
+    assert profile["input"]["stream"] == "multi-role"
+    assert profile["input"]["required_roles"] == ["dwi", "adc"]
+    assert "optional_roles" not in profile["input"]
+    assert "store" not in profile["input"]
+    assert len(profile["input"]["scans"]) == 1
+    assert profile["options"]["runSyn"] == {"fixed": False}
+    assert profile["options"]["runShap"] == {"fixed": False}
+
+    param_ids = {p["id"] for p in label["parameters"]}
+    assert param_ids == {"config", "sendoriginal", "threshold"}
+    assert "scaninput" not in param_ids
+    assert "runsyn" not in param_ids
+
     rendered = render_openrecon_label(profile)
-    assert validate_rendered_label(rendered) == []
-    committed = json.loads(
-        (RECIPE_DIR / "OpenReconLabel.json").read_text(encoding="utf-8")
-    )
-    assert committed == rendered
+    assert label == rendered
+    validate_rendered_label(label)
+    recipe = yaml.safe_load((RECIPE_DIR / "build.yaml").read_text("utf-8"))
+    check_recipe_webapp_contract(RECIPE_DIR, "openads-webapp", recipe)
 
-    recipe = yaml.safe_load((RECIPE_DIR / "build.yaml").read_text(encoding="utf-8"))
-    assert check_recipe_webapp_contract(REPO_ROOT, "openads-webapp", recipe) == []
+    safety = label["general"]["regulatory_information"]["safety_advices"]
+    assert "Research use only, not for diagnosis" in safety
+    assert "JHU Non-Profit Research Software License Agreement" in safety
+
+
+def test_adapter_is_small_and_has_no_store_or_name_inference():
+    source = (RECIPE_DIR / "openadswebapp.py").read_text("utf-8")
+    assert len(source.splitlines()) <= 500
+    assert "_StudyStore" not in source
+    assert "scaninput" not in source
 
 
 # ---------------------------------------------------------------------------
-# Normal Siemens acceptance tests
+# F1: Real b-values must be used for ADC across b=0/800, 0/1000, 50/1000, 0/2000
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "desc,protocol,image_type,bval,expected_role",
-    [
-        (
-            "ep2d_diff_3scan_trace_p2_TRACEW",
-            "ep2d_diff_3scan_trace_p2",
-            "DERIVED\\PRIMARY\\DIFFUSION\\TRACEW",
-            1000.0,
-            "dwi",
-        ),
-        (
-            "ep2d_diff_3scan_trace_p2_ADC",
-            "ep2d_diff_3scan_trace_p2",
-            "DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-            1000.0,
-            "adc",
-        ),
-        (
-            "ep2d_diff_b1000_ADC",
-            "ep2d_diff_b1000",
-            "DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-            1000.0,
-            "adc",
-        ),
-        (
-            "resolve_3scan_trace_tra_p2_160_TRACEW",
-            "resolve_3scan_trace_tra_p2_160",
-            "DERIVED\\PRIMARY\\DIFFUSION\\TRACEW",
-            1000.0,
-            "dwi",
-        ),
-        (
-            "resolve_3scan_trace_tra_p2_160_ADC",
-            "resolve_3scan_trace_tra_p2_160",
-            "DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-            None,
-            "adc",
-        ),
-        (
-            "ep2d_diff_3scan_trace_p2_TRACEW_DFC",
-            "ep2d_diff_3scan_trace_p2",
-            "DERIVED\\PRIMARY\\DIFFUSION\\TRACEW",
-            1000.0,
-            "dwi",
-        ),
-        (
-            "ep2d_diff_4scan_trace_p2_b0",
-            "ep2d_diff_4scan_trace_p2",
-            "ORIGINAL\\PRIMARY\\DIFFUSION\\NONE",
-            0.0,
-            "b0",
-        ),
-        (
-            "ep2d_diff_3scan_trace_p2",
-            "ep2d_diff_3scan_trace_p2",
-            "ORIGINAL\\PRIMARY\\M\\ND",
-            0.0,
-            "b0",
-        ),
-        ("DWI_b1000", "DWI_b0_b1000", "ORIGINAL\\PRIMARY\\M\\ND", 1000.0, "dwi"),
-        ("02e8eb42_b0", "", "ORIGINAL\\PRIMARY\\M\\ND", 0.0, "b0"),
-        ("02e8eb42_ADC", "", "DERIVED\\PRIMARY\\DIFFUSION\\ADC", None, "adc"),
-    ],
+    ("b_low", "b_high"),
+    [(0.0, 800.0), (0.0, 1000.0), (50.0, 1000.0), (0.0, 2000.0)],
 )
-def test_normal_siemens_single_volume_names_accepted_silently(
-    tmp_path: Path,
+def test_f1_real_bvalues_compute_exact_adc_in_mm2_per_s(
     monkeypatch: pytest.MonkeyPatch,
-    desc,
-    protocol,
-    image_type,
-    bval,
-    expected_role,
+    tmp_path: Path,
+    b_low: float,
+    b_high: float,
 ):
-    mod, _ = _setup_openads_env(tmp_path, monkeypatch)
-    imgs = _make_mrd_volume(
-        _volume(200),
-        desc=desc,
-        protocol=protocol,
-        dicom_image_type=image_type,
-        bvalue=bval,
-    )
-    frames = [webapp.dwi._Frame(im, webapp, MRD) for im in imgs]
-    role, _, _, warnings = mod._classify_single_volume_series(
-        frames,
-        _xml_hdr(protocol=protocol),
-        webapp.dwi._XmlInfo(),
-        "auto",
-        engine=webapp,
-        mrd_mod=MRD,
-    )
-    assert role == expected_role
-    assert warnings == []
+    adapter, ws = _setup_runtime(monkeypatch, tmp_path)
+    s0 = np.full((6, 6, 4), 1000.0, dtype=np.float64)
+    true_adc = np.full((6, 6, 4), 0.0008, dtype=np.float64)
+    true_adc[1:3, 1:3, 1:2] = 0.0004  # ischemic core
+    true_adc[4:6, 4:6, :] = 0.0025  # CSF
+    s_low = (s0 * np.exp(-b_low * true_adc)).astype(np.float32)
+    s_high = (s0 * np.exp(-b_high * true_adc)).astype(np.float32)
 
-
-def test_single_multi_b_series_trace_and_directional_and_iceminhead(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    pytest.importorskip("PIL")
-    mod, _ = _setup_openads_env(tmp_path, monkeypatch)
-    qc_reports = _capture_qc_reports(monkeypatch)
-
-    # 1. Multi-b TRACEW (b=0, b=500, b=1000) via IceMiniHead B_value only
-    def minihead_b(val: int) -> str:
-        body = f'<ParamLong."B_value"> {{ {val if val else ""} }}'
-        return base64.b64encode(body.encode("utf-8")).decode("ascii")
-
-    imgs_mb = [
-        *_make_mrd_volume(
-            _volume(500),
+    images = [
+        *_make_volume_images(
+            s_low,
             repetition=0,
-            bvalue=None,
-            extra_meta={"IceMiniHead": minihead_b(0)},
+            image_type_str=r"ORIGINAL\PRIMARY\M\ND",
+            meta={"DiffusionBValue": f"{b_low:g}"},
         ),
-        *_make_mrd_volume(
-            _volume(300),
+        *_make_volume_images(
+            s_high,
             repetition=1,
-            bvalue=None,
-            extra_meta={"IceMiniHead": minihead_b(500)},
-        ),
-        *_make_mrd_volume(
-            _volume(200),
-            repetition=2,
-            bvalue=None,
-            extra_meta={"IceMiniHead": minihead_b(1000)},
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={
+                "DiffusionBValue": f"{b_high:g}",
+                "DiffusionDirectionality": "ISOTROPIC",
+            },
         ),
     ]
-    conn = RecordingConnection(imgs_mb)
-    mod.process(conn, {"parameters": {"sendoriginal": True, "scaninput": "auto"}}, None)
-    assert conn.closed and _errors(conn) == ""
-    assert len(conn.batches) == 4  # 1 original + stroke_native + brain_mask + qc-report
-    assert len(conn.batches[0]) == len(imgs_mb)
-    qc = qc_reports[-1]
-    assert list(qc.keys())[0] == "notices"
-    assert "Research use only, not for diagnosis." in qc["notices"][0]
-    assert "JHU Non-Profit Research Software License Agreement" in qc["notices"][1]
-    assert qc["input_mode"] == "dwi+b0 (single multi-b scan)"
-    assert {row["role"] for row in qc["scans_used"]} == {"dwi", "b0"}
-    assert "warnings" not in qc
-    assert "--b0" in qc["cli_args"] and "--no-shap" in qc["cli_args"]
+    conn, reports = _run_adapter(adapter, images, monkeypatch=monkeypatch)
+    assert _errors(conn) == ""
+    inv = json.loads((ws / "last_cli_invocation.json").read_text("utf-8"))
+    assert inv["has_adc"] is True
+    assert inv["has_b0"] is False
+    adc_sent = np.asarray(inv["adc_values"], dtype=np.float64)
+    np.testing.assert_allclose(adc_sent, true_adc, rtol=1e-4, atol=1e-6)
+    assert len(reports) == 1
+    assert f"{b_low:g}" in json.dumps(reports[0])
+    assert f"{b_high:g}" in json.dumps(reports[0])
 
-    # 2. Multi-b directional (b=0 + 3 orthogonal b=1000 directions via XML diffusion table)
-    xml_text = """<?xml version="1.0"?>
-    <ismrmrdHeader xmlns="http://www.ismrmrd.org/ns">
-      <encoding><trajectory>cartesian</trajectory></encoding>
-      <sequenceParameters><diffusionDimension>repetition</diffusionDimension>
-        <diffusion><bvalue>0</bvalue><gradientDirection><rl>0</rl><ap>0</ap><fh>0</fh></gradientDirection></diffusion>
-        <diffusion><bvalue>1000</bvalue><gradientDirection><rl>1</rl><ap>0</ap><fh>0</fh></gradientDirection></diffusion>
-        <diffusion><bvalue>1000</bvalue><gradientDirection><rl>0</rl><ap>1</ap><fh>0</fh></gradientDirection></diffusion>
-        <diffusion><bvalue>1000</bvalue><gradientDirection><rl>0</rl><ap>0</ap><fh>1</fh></gradientDirection></diffusion>
-      </sequenceParameters>
-    </ismrmrdHeader>"""
-    imgs_dir = [
-        *_make_mrd_volume(
-            _volume(500),
+
+def test_s1_multiple_high_b_shells_selects_nearest_1000_and_reports_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    adapter, ws = _setup_runtime(monkeypatch, tmp_path)
+    s0 = np.full((6, 6, 4), 1000.0, dtype=np.float64)
+    true_adc = np.full((6, 6, 4), 0.0008, dtype=np.float64)
+    shells = [0.0, 500.0, 800.0, 2000.0]
+    images: list[StoredImage] = []
+    for rep, bval in enumerate(shells):
+        vol = (s0 * np.exp(-bval * true_adc)).astype(np.float32)
+        images.extend(
+            _make_volume_images(
+                vol,
+                repetition=rep,
+                image_type_str=(
+                    r"ORIGINAL\PRIMARY\M\ND"
+                    if bval == 0
+                    else r"DERIVED\PRIMARY\M\TRACEW"
+                ),
+                meta={
+                    "DiffusionBValue": f"{bval:g}",
+                    **({"DiffusionDirectionality": "ISOTROPIC"} if bval > 0 else {}),
+                },
+            )
+        )
+    conn, reports = _run_adapter(adapter, images, monkeypatch=monkeypatch)
+    assert _errors(conn) == ""
+    inv = json.loads((ws / "last_cli_invocation.json").read_text("utf-8"))
+    # Nearest to 1000 among {500, 800, 2000} is 800.
+    adc_sent = np.asarray(inv["adc_values"], dtype=np.float64)
+    np.testing.assert_allclose(adc_sent, true_adc, rtol=1e-4, atol=1e-6)
+    dwi_sent = np.asarray(inv["dwi_values"], dtype=np.float64)
+    np.testing.assert_allclose(
+        dwi_sent, s0 * np.exp(-800.0 * true_adc), rtol=1e-4, atol=1e-3
+    )
+    report_blob = json.dumps(reports[0])
+    assert "800" in report_blob
+    assert "500" in report_blob and "2000" in report_blob
+
+
+# ---------------------------------------------------------------------------
+# F2: RescaleSlope / RescaleIntercept handling
+# ---------------------------------------------------------------------------
+
+
+def test_f2_different_rescale_slope_and_intercept_applied_before_adc(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    adapter, ws = _setup_runtime(monkeypatch, tmp_path)
+    true_adc = np.full((6, 6, 4), 0.0009, dtype=np.float64)
+    phys_low = np.full((6, 6, 4), 1000.0, dtype=np.float64)
+    phys_high = phys_low * np.exp(-1000.0 * true_adc)
+
+    # Low-b stored with slope=2.0, intercept=0.0; high-b stored with slope=0.5, intercept=-100.0.
+    stored_low = (phys_low / 2.0).astype(np.float32)
+    stored_high = ((phys_high + 100.0) / 0.5).astype(np.float32)
+
+    images = [
+        *_make_volume_images(
+            stored_low,
             repetition=0,
-            bvalue=None,
-            desc="ep2d_diff_mddw_20_p2",
-            dicom_image_type="ORIGINAL\\PRIMARY\\M\\ND",
+            meta={
+                "DiffusionBValue": "0",
+                "RescaleSlope": "2.0",
+                "RescaleIntercept": "0.0",
+                "RescaleType": "US",
+            },
         ),
-        *_make_mrd_volume(
-            _volume(210),
+        *_make_volume_images(
+            stored_high,
             repetition=1,
-            bvalue=None,
-            desc="ep2d_diff_mddw_20_p2",
-            dicom_image_type="ORIGINAL\\PRIMARY\\M\\ND",
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={
+                "DiffusionBValue": "1000",
+                "DiffusionDirectionality": "ISOTROPIC",
+                "RescaleSlope": "0.5",
+                "RescaleIntercept": "-100.0",
+                "RescaleType": "US",
+            },
         ),
-        *_make_mrd_volume(
-            _volume(220),
+    ]
+    conn, _ = _run_adapter(adapter, images, monkeypatch=monkeypatch)
+    assert _errors(conn) == ""
+    inv = json.loads((ws / "last_cli_invocation.json").read_text("utf-8"))
+    adc_sent = np.asarray(inv["adc_values"], dtype=np.float64)
+    np.testing.assert_allclose(adc_sent, true_adc, rtol=1e-4, atol=1e-6)
+    dwi_sent = np.asarray(inv["dwi_values"], dtype=np.float64)
+    np.testing.assert_allclose(dwi_sent, phys_high, rtol=1e-4, atol=1e-3)
+
+
+@pytest.mark.parametrize(
+    "bad_high_meta",
+    [
+        {"RescaleSlope": "0.0"},
+        {"RescaleSlope": "-2.0"},
+        {"RescaleSlope": "2.0", "RescaleType": "mm2/s"},
+    ],
+)
+def test_f2_unclear_or_invalid_rescale_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, bad_high_meta: dict[str, str]
+):
+    adapter, _ = _setup_runtime(monkeypatch, tmp_path)
+    vol = np.full((6, 6, 4), 500.0, dtype=np.float32)
+    images = [
+        *_make_volume_images(
+            vol,
+            repetition=0,
+            meta={"DiffusionBValue": "0", "RescaleSlope": "1.0", "RescaleType": "US"},
+        ),
+        *_make_volume_images(
+            vol * 0.5,
+            repetition=1,
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": "1000", **bad_high_meta},
+        ),
+    ]
+    conn, _ = _run_adapter(adapter, images, monkeypatch=monkeypatch)
+    assert _errors(conn) != ""
+    assert sum(len(b) for b in conn.batches) == len(images)
+
+
+# ---------------------------------------------------------------------------
+# F3: Trace vs >= 3 distinct non-collinear directions & derived map exclusion
+# ---------------------------------------------------------------------------
+
+
+def test_f3_three_distinct_directions_average_repeats_before_geometric_mean(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    adapter, ws = _setup_runtime(monkeypatch, tmp_path)
+    low = np.full((6, 6, 4), 1000.0, dtype=np.float32)
+    # Direction X repeated twice (+x and -x, different values to prove averaging first).
+    gx1 = np.full((6, 6, 4), 300.0, dtype=np.float32)
+    gx2 = np.full((6, 6, 4), 500.0, dtype=np.float32)
+    gy = np.full((6, 6, 4), 400.0, dtype=np.float32)
+    gz = np.full((6, 6, 4), 800.0, dtype=np.float32)
+
+    images = [
+        *_make_volume_images(low, repetition=0, meta={"DiffusionBValue": "0"}),
+        *_make_volume_images(
+            gx1,
+            repetition=1,
+            meta={
+                "DiffusionBValue": "1000",
+                "DiffusionGradientDirection": ["1", "0", "0"],
+            },
+        ),
+        *_make_volume_images(
+            gx2,
             repetition=2,
-            bvalue=None,
-            desc="ep2d_diff_mddw_20_p2",
-            dicom_image_type="ORIGINAL\\PRIMARY\\M\\ND",
+            meta={
+                "DiffusionBValue": "1000",
+                "DiffusionGradientDirection": ["-1", "0", "0"],
+            },
         ),
-        *_make_mrd_volume(
-            _volume(230),
+        *_make_volume_images(
+            gy,
             repetition=3,
-            bvalue=None,
-            desc="ep2d_diff_mddw_20_p2",
-            dicom_image_type="ORIGINAL\\PRIMARY\\M\\ND",
+            meta={
+                "DiffusionBValue": "1000",
+                "DiffusionGradientDirection": ["0", "1", "0"],
+            },
+        ),
+        *_make_volume_images(
+            gz,
+            repetition=4,
+            meta={
+                "DiffusionBValue": "1000",
+                "DiffusionGradientDirection": ["0", "0", "1"],
+            },
         ),
     ]
-    conn2 = RecordingConnection(imgs_dir)
-    mod.process(
-        conn2,
-        {"parameters": {"sendoriginal": False, "scaninput": "auto"}},
-        _xml_hdr(xml_text=xml_text),
+    conn, _ = _run_adapter(adapter, images, monkeypatch=monkeypatch)
+    assert _errors(conn) == ""
+    inv = json.loads((ws / "last_cli_invocation.json").read_text("utf-8"))
+    # Mean of X repeats = 400; geometric mean of (400, 400, 800) = (400*400*800)^(1/3).
+    expected_dwi = (400.0 * 400.0 * 800.0) ** (1.0 / 3.0)
+    expected_adc = np.log(1000.0 / expected_dwi) / 1000.0
+    np.testing.assert_allclose(inv["dwi_mean"], expected_dwi, rtol=1e-4)
+    np.testing.assert_allclose(
+        np.mean(inv["adc_values"]), expected_adc, rtol=1e-4, atol=1e-6
     )
-    assert conn2.closed and _errors(conn2) == ""
-    assert len(conn2.batches) == 3  # derived only when sendoriginal=False and success
-
-
-def test_single_transaction_with_tracew_adc_exp_and_phase(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """Inline ADC + TRACEW + skippable EXP + phase in one transaction."""
-    pytest.importorskip("PIL")
-    mod, _ = _setup_openads_env(tmp_path, monkeypatch)
-    qc_reports = _capture_qc_reports(monkeypatch)
-
-    dwi_imgs = _make_mrd_volume(_volume(200), series_index=2, series_uid="1.2.840.m.2")
-    adc_imgs = _make_mrd_volume(
-        _volume(800),
-        series_index=3,
-        series_uid="1.2.840.m.3",
-        desc="ep2d_diff_3scan_trace_p2_ADC",
-        dicom_image_type="DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-        bvalue=1000.0,
-    )
-    exp_imgs = _make_mrd_volume(
-        _volume(100),
-        series_index=4,
-        series_uid="1.2.840.m.4",
-        desc="ep2d_diff_3scan_trace_p2_EXP",
-        dicom_image_type="DERIVED\\PRIMARY\\DIFFUSION\\EXP",
-        bvalue=1000.0,
-    )
-    phase_imgs = _make_mrd_volume(
-        _volume(2048),
-        series_index=5,
-        series_uid="1.2.840.m.5",
-        image_type=2,
-        desc="ep2d_diff_3scan_trace_p2",
-        dicom_image_type="ORIGINAL\\PRIMARY\\P\\ND",
-        bvalue=1000.0,
-    )
-    conn = RecordingConnection([*dwi_imgs, *adc_imgs, *exp_imgs, *phase_imgs])
-    mod.process(conn, {"parameters": {"sendoriginal": True, "scaninput": "auto"}}, None)
-    assert conn.closed and _errors(conn) == ""
-    # 4 original series + 3 derived series
-    assert len(conn.batches) == 7
-    qc = qc_reports[-1]
-    assert qc["input_mode"] == "dwi+adc (single multi-series scan)"
-    assert [row["role"] for row in qc["scans_used"]] == ["dwi", "adc"]
-    assert "--adc" in qc["cli_args"] and "--b0" not in qc["cli_args"]
-
-
-# ---------------------------------------------------------------------------
-# Multi-scan study pairing, patient identity, XmlDate, and store consumption
-# ---------------------------------------------------------------------------
-
-
-def test_paired_scans_exact_patient_id_xmldate_and_store_consumption(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    pytest.importorskip("PIL")
-    xs_dt = pytest.importorskip("xsdata.models.datatype")
-    XmlDate = xs_dt.XmlDate
-
-    mod, _ = _setup_openads_env(tmp_path, monkeypatch)
-    qc_reports = _capture_qc_reports(monkeypatch)
-
-    # 1. Exact PatientID comparison: 'PAT01' != 'pat01' and 'PAT 01' != 'PAT  01'
-    for idx, (pid1, pid2) in enumerate([("PAT01", "pat01"), ("PAT 01", "PAT  01")]):
-        st = f"1.2.840.pid.{idx}"
-        c1 = RecordingConnection(
-            _make_mrd_volume(
-                _volume(200), study_uid=st, series_uid=f"{st}.1", patient_id=pid1
-            )
-        )
-        mod.process(
-            c1, {"parameters": {"scaninput": "auto", "sendoriginal": False}}, None
-        )
-        assert c1.closed and _errors(c1) == ""
-        assert len(c1.batches) == 1  # waiting scan always returns originals
-
-        adc_bad = _make_mrd_volume(
-            _volume(800),
-            study_uid=st,
-            series_uid=f"{st}.2",
-            desc="ep2d_diff_3scan_trace_p2_ADC",
-            dicom_image_type="DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-            patient_id=pid2,
-        )
-        c2 = RecordingConnection(adc_bad)
-        mod.process(
-            c2, {"parameters": {"scaninput": "auto", "sendoriginal": False}}, None
-        )
-        assert c2.closed and "Patient details differ across roles" in _errors(c2)
-        assert len(c2.batches) == 1 and len(c2.batches[0]) == len(adc_bad)
-
-        # Waiting dwi scan is STILL in store after refused adc, so matching patient succeeds!
-        adc_ok = _make_mrd_volume(
-            _volume(800),
-            study_uid=st,
-            series_uid=f"{st}.3",
-            desc="ep2d_diff_3scan_trace_p2_ADC",
-            dicom_image_type="DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-            patient_id=pid1,
-        )
-        c3 = RecordingConnection(adc_ok)
-        mod.process(
-            c3, {"parameters": {"scaninput": "auto", "sendoriginal": True}}, None
-        )
-        assert c3.closed and _errors(c3) == "" and len(c3.batches) == 4
-        assert "warnings" not in qc_reports[-1]
-        for batch in c3.batches:
-            for im in batch:
-                assert mod.EVIDENCE_META_KEY not in im.attribute_string
-
-        # Store was consumed: sending another adc now waits rather than re-running stale dwi.
-        c4 = RecordingConnection(adc_ok)
-        mod.process(
-            c4, {"parameters": {"scaninput": "auto", "sendoriginal": True}}, None
-        )
-        assert c4.closed and _errors(c4) == "" and len(c4.batches) == 1
-
-    # 2. XmlDate tuple subclass: XmlDate(1980, 1, 2) vs XmlDate(1980, 2, 1) -> REFUSE
-    st_bd = "1.2.840.bd.diff"
-    c_bd1 = RecordingConnection(
-        _make_mrd_volume(
-            _volume(200), study_uid=st_bd, series_uid=f"{st_bd}.1", patient_id=None
-        )
-    )
-    mod.process(
-        c_bd1,
-        {"parameters": {"scaninput": "auto", "sendoriginal": False}},
-        _xml_hdr(patient_bdate=XmlDate(1980, 1, 2)),
-    )
-    assert c_bd1.closed and _errors(c_bd1) == ""
-
-    c_bd2 = RecordingConnection(
-        _make_mrd_volume(
-            _volume(800),
-            study_uid=st_bd,
-            series_uid=f"{st_bd}.2",
-            desc="ep2d_diff_3scan_trace_p2_ADC",
-            dicom_image_type="DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-            patient_id=None,
-        )
-    )
-    mod.process(
-        c_bd2,
-        {"parameters": {"scaninput": "auto", "sendoriginal": False}},
-        _xml_hdr(patient_bdate=XmlDate(1980, 2, 1)),
-    )
-    assert c_bd2.closed and "Patient details differ across roles" in _errors(c_bd2)
-
-    # 3. Same XmlDate(1980, 1, 2) vs DICOM '19800102' + trailing ^ in PatientName -> ACCEPT
-    st_ok = "1.2.840.bd.same"
-    c_ok1 = RecordingConnection(
-        _make_mrd_volume(
-            _volume(200),
-            study_uid=st_ok,
-            series_uid=f"{st_ok}.1",
-            patient_id=None,
-            extra_meta={"PatientName": "Doe^Jane^^^"},
-        )
-    )
-    mod.process(
-        c_ok1,
-        {"parameters": {"scaninput": "auto", "sendoriginal": False}},
-        _xml_hdr(patient_bdate=XmlDate(1980, 1, 2)),
-    )
-    c_ok2 = RecordingConnection(
-        _make_mrd_volume(
-            _volume(800),
-            study_uid=st_ok,
-            series_uid=f"{st_ok}.2",
-            desc="ep2d_diff_3scan_trace_p2_ADC",
-            dicom_image_type="DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-            patient_id=None,
-            extra_meta={"PatientName": "doe^jane", "PatientBirthDate": "19800102"},
-        )
-    )
-    mod.process(
-        c_ok2, {"parameters": {"scaninput": "auto", "sendoriginal": False}}, None
-    )
-    assert c_ok2.closed and _errors(c_ok2) == "" and len(c_ok2.batches) == 3
-    assert "warnings" not in qc_reports[-1]
-
-
-def test_different_studies_and_mismatched_grid_and_missing_patient_warning(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    pytest.importorskip("PIL")
-    mod, _ = _setup_openads_env(tmp_path, monkeypatch)
-    qc_reports = _capture_qc_reports(monkeypatch)
-
-    # Different studies never mix
-    c1 = RecordingConnection(
-        _make_mrd_volume(
-            _volume(200), study_uid="1.2.840.study.A", series_uid="1.2.840.study.A.1"
-        )
-    )
-    mod.process(c1, {"parameters": {"scaninput": "auto"}}, None)
-    assert len(c1.batches) == 1
-    c2 = RecordingConnection(
-        _make_mrd_volume(
-            _volume(800),
-            study_uid="1.2.840.study.B",
-            series_uid="1.2.840.study.B.1",
-            desc="ep2d_diff_3scan_trace_p2_ADC",
-            dicom_image_type="DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-        )
-    )
-    mod.process(c2, {"parameters": {"scaninput": "auto"}}, None)
-    assert c2.closed and _errors(c2) == "" and len(c2.batches) == 1  # waits in study B
-
-    # Mismatched grid in same study -> refused, originals returned
-    shifted = _oblique_affine().copy()
-    shifted[:3, 3] += [5.0, 0.0, 0.0]
-    c3 = RecordingConnection(
-        _make_mrd_volume(
-            _volume(800),
-            affine=shifted,
-            study_uid="1.2.840.study.A",
-            series_uid="1.2.840.study.A.2",
-            desc="ep2d_diff_3scan_trace_p2_ADC",
-            dicom_image_type="DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-        )
-    )
-    mod.process(c3, {"parameters": {"scaninput": "auto", "sendoriginal": False}}, None)
-    assert c3.closed and "not on the same voxel grid" in _errors(c3)
-    assert len(c3.batches) == 1
-
-    # Paired scans with NO patient IDs at all -> proceeds with visible warning
-    st_anon = "1.2.840.anon.1"
-    ca1 = RecordingConnection(
-        _make_mrd_volume(
-            _volume(200), study_uid=st_anon, series_uid=f"{st_anon}.1", patient_id=None
-        )
-    )
-    mod.process(ca1, {"parameters": {"scaninput": "auto"}}, None)
-    ca2 = RecordingConnection(
-        _make_mrd_volume(
-            _volume(800),
-            study_uid=st_anon,
-            series_uid=f"{st_anon}.2",
-            desc="ep2d_diff_3scan_trace_p2_ADC",
-            dicom_image_type="DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-            patient_id=None,
-        )
-    )
-    mod.process(ca2, {"parameters": {"scaninput": "auto"}}, None)
-    assert ca2.closed and _errors(ca2) == "" and len(ca2.batches) == 4
-    assert any(
-        "Patient identity could not be compared" in w
-        for w in qc_reports[-1].get("warnings", [])
-    )
-
-
-# ---------------------------------------------------------------------------
-# Comprehensive refusal cases (multi-valued, reversed, per-slice, unknown text)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "case_id,scaninput,field,vals,extra,substr",
+    "directions",
     [
-        (
-            "unknown_text_auto",
-            "auto",
-            "SeriesDescription",
-            ["scan_unknown"],
-            {
-                "ProtocolName": "head",
-                "ImageType": "ORIGINAL\\PRIMARY\\M\\ND",
-                "DiffusionBValue": "",
-            },
-            "Cannot determine",
-        ),
-        (
-            "generic_diff_no_bval_auto",
-            "auto",
-            "SeriesDescription",
-            ["ep2d_diff_3scan_trace_p2"],
-            {
-                "ProtocolName": "ep2d_diff_3scan_trace_p2",
-                "ImageType": "ORIGINAL\\PRIMARY\\M\\ND",
-                "DiffusionBValue": "",
-            },
-            "Cannot determine",
-        ),
-        (
-            "non_diff_t1_mprage",
-            "auto",
-            "SeriesDescription",
-            ["t1_mprage_sag_p2_iso"],
-            {},
-            "non-diffusion",
-        ),
-        (
-            "non_diff_flair",
-            "dwi",
-            "SeriesDescription",
-            ["t2_space_da-fl_sag"],
-            {},
-            "non-diffusion",
-        ),
-        (
-            "non_diff_b0map",
-            "b0",
-            "SeriesDescription",
-            ["gre_b0map_tra"],
-            {"DiffusionBValue": "0"},
-            "non-diffusion",
-        ),
-        (
-            "derived_exp_alone",
-            "auto",
-            "ImageType",
-            ["DERIVED\\PRIMARY\\DIFFUSION\\EXP"],
-            {"SeriesDescription": "ep2d_diff_3scan_trace_p2_EXP"},
-            "No usable DWI",
-        ),
-        (
-            "conflict_dwi_and_adc_desc",
-            "auto",
-            "SeriesDescription",
-            ["DWI_b1000", "ADC"],
-            {},
-            "Conflicting diffusion role",
-        ),
-        (
-            "conflict_bval_0_vs_1000",
-            "auto",
-            "DiffusionBValue",
-            ["0", "1000"],
-            {},
-            "Conflicting b-values",
-        ),
-        (
-            "conflict_desc_b1000_bval_0",
-            "auto",
-            "SeriesDescription",
-            ["DWI_b1000"],
-            {"DiffusionBValue": "0", "ImageType": "ORIGINAL\\PRIMARY\\M\\ND"},
-            "contradicts",
-        ),
-        (
-            "conflict_desc_b0_bval_1000",
-            "auto",
-            "SeriesDescription",
-            ["DWI_b0"],
-            {"DiffusionBValue": "1000", "ImageType": "ORIGINAL\\PRIMARY\\M\\ND"},
-            "contradicts",
-        ),
-        (
-            "conflict_imagetype_adc_vs_tracew",
-            "auto",
-            "ImageType",
-            ["DERIVED\\PRIMARY\\DIFFUSION\\ADC", "DERIVED\\PRIMARY\\DIFFUSION\\TRACEW"],
-            {},
-            "Conflicting ImageType",
-        ),
-        (
-            "intermediate_bval_200",
-            "auto",
-            "DiffusionBValue",
-            ["200"],
-            {
-                "SeriesDescription": "ep2d_diff_3scan_trace_p2",
-                "ImageType": "ORIGINAL\\PRIMARY\\M\\ND",
-            },
-            "intermediate b-value",
-        ),
-        (
-            "explicit_dwi_given_adc",
-            "dwi",
-            "SeriesDescription",
-            ["ep2d_diff_3scan_trace_p2_ADC"],
-            {"ImageType": "DERIVED\\PRIMARY\\DIFFUSION\\ADC"},
-            "indicates ADC",
-        ),
-        (
-            "explicit_b0_given_high_b",
-            "b0",
-            "DiffusionBValue",
-            ["1000"],
-            {"SeriesDescription": "ep2d_diff_3scan_trace_p2_TRACEW"},
-            "indicates high-b DWI",
-        ),
-        (
-            "malformed_study_uid_empty_first",
-            "auto",
-            "StudyInstanceUID",
-            ["", "1.2.3.4"],
-            {},
-            "Malformed StudyInstanceUID",
-        ),
-        (
-            "malformed_study_uid_empty_last",
-            "auto",
-            "StudyInstanceUID",
-            ["1.2.3.4", ""],
-            {},
-            "Malformed StudyInstanceUID",
-        ),
-        (
-            "two_study_uids",
-            "auto",
-            "StudyInstanceUID",
-            ["1.2.3.4", "1.2.3.5"],
-            {},
-            "StudyInstanceUID differs",
-        ),
-        (
-            "two_series_uids",
-            "auto",
-            "SeriesInstanceUID",
-            ["1.2.3.4.1", "1.2.3.4.2"],
-            {},
-            "SeriesInstanceUID differs",
-        ),
-        (
-            "two_patient_ids",
-            "auto",
-            "PatientID",
-            ["PAT-A", "PAT-B"],
-            {},
-            "Patient details differ",
-        ),
-        (
-            "nonzero_rescale_intercept",
-            "auto",
-            "RescaleIntercept",
-            ["-1024"],
-            {},
-            "RescaleIntercept",
-        ),
+        # One direction repeated 3 times (including antipodal -g)
+        [["1", "0", "0"], ["1", "0", "0"], ["-1", "0", "0"]],
+        # Only two distinct orthogonal directions
+        [["1", "0", "0"], ["0", "1", "0"]],
+        # Three distinct but coplanar directions (zero z-component)
+        [["1", "0", "0"], ["0", "1", "0"], ["0.7071068", "0.7071068", "0"]],
     ],
 )
-def test_refusal_cases_order_and_slice_positions_return_originals(
-    tmp_path: Path,
+def test_f3_insufficient_or_collinear_or_coplanar_directions_refused(
     monkeypatch: pytest.MonkeyPatch,
-    case_id: str,
-    scaninput: str,
-    field: str,
-    vals: list[str],
-    extra: dict[str, Any],
-    substr: str,
+    tmp_path: Path,
+    directions: list[list[str]],
 ):
-    mod, _ = _setup_openads_env(tmp_path, monkeypatch)
-    variants = [vals]
-    if len(vals) > 1:
-        variants.append(list(reversed(vals)))
-    for variant in variants:
-        val_to_set: Any = variant[0] if len(variant) == 1 else variant
-        for slice_idx in (0, 2, 3):
-            imgs = _make_mrd_volume(_volume(200), extra_meta=extra)
-            if extra.get("DiffusionBValue") == "":
-                for im in imgs:
-                    m = FakeMeta.deserialize(im.attribute_string)
-                    m.pop("DiffusionBValue", None)
-                    im.attribute_string = m.serialize()
-            if (
-                field
-                in (
-                    "SeriesDescription",
-                    "ImageType",
-                    "DiffusionBValue",
-                    "RescaleIntercept",
-                )
-                and len(vals) == 1
-            ):
-                # Apply single-valued case across all slices for clean series-level test,
-                # or test slice override when multi-valued.
-                _with_slice_overrides(
-                    imgs, {i: {field: val_to_set} for i in range(len(imgs))}
-                )
-            else:
-                _with_slice_overrides(imgs, {slice_idx: {field: val_to_set}})
-            conn = RecordingConnection(imgs)
-            mod.process(
-                conn,
-                {"parameters": {"scaninput": scaninput, "sendoriginal": False}},
-                None,
+    adapter, _ = _setup_runtime(monkeypatch, tmp_path)
+    low = np.full((6, 6, 4), 1000.0, dtype=np.float32)
+    high = np.full((6, 6, 4), 400.0, dtype=np.float32)
+    images = [*_make_volume_images(low, repetition=0, meta={"DiffusionBValue": "0"})]
+    for rep, vec in enumerate(directions, start=1):
+        images.extend(
+            _make_volume_images(
+                high,
+                repetition=rep,
+                meta={
+                    "DiffusionBValue": "1000",
+                    "DiffusionGradientDirection": vec,
+                },
             )
-            err = _errors(conn)
-            assert conn.closed and err, f"{case_id} (slice={slice_idx}) was not refused"
-            assert substr.lower() in err.lower(), f"{case_id}: {err!r}"
-            assert sum(len(b) for b in conn.batches) == len(imgs)
+        )
+    conn, _ = _run_adapter(adapter, images, monkeypatch=monkeypatch)
+    assert _errors(conn) != ""
+    assert sum(len(b) for b in conn.batches) == len(images)
 
 
-def test_refuse_multi_volume_without_bvals_and_single_directional_and_no_study_uid(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_f3_high_b_without_trace_or_gradients_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
-    mod, _ = _setup_openads_env(tmp_path, monkeypatch)
+    adapter, _ = _setup_runtime(monkeypatch, tmp_path)
+    vol = np.full((6, 6, 4), 800.0, dtype=np.float32)
+    images = [
+        *_make_volume_images(vol, repetition=0, meta={"DiffusionBValue": "0"}),
+        *_make_volume_images(vol * 0.5, repetition=1, meta={"DiffusionBValue": "1000"}),
+    ]
+    conn, _ = _run_adapter(adapter, images, monkeypatch=monkeypatch)
+    assert _errors(conn) != ""
+    assert sum(len(b) for b in conn.batches) == len(images)
 
-    # 1. Multi-volume series with NO b-values -> refused
-    imgs_no_b = [
-        *_make_mrd_volume(
-            _volume(500),
+
+@pytest.mark.parametrize("token", ["ADC", "FA", "EXP", "eADC", "COLFA", "TENSOR"])
+@pytest.mark.parametrize(
+    "field", ["ImageType", "ImageComments", "SeriesDescription", "ProtocolName"]
+)
+def test_f3_derived_maps_never_count_as_dwi_even_with_generic_image_type(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, token: str, field: str
+):
+    adapter, _ = _setup_runtime(monkeypatch, tmp_path)
+    vol = np.full((6, 6, 4), 800.0, dtype=np.float32)
+    meta_extra = {
+        field: rf"ORIGINAL\PRIMARY\M\{token}"
+        if field == "ImageType"
+        else f"ep2d_diff_{token}"
+    }
+    images = [
+        *_make_volume_images(
+            vol,
             repetition=0,
-            bvalue=None,
-            desc="ep2d_diff_3scan_trace_p2",
-            dicom_image_type="ORIGINAL\\PRIMARY\\M\\ND",
+            image_type_str=r"ORIGINAL\PRIMARY\M\ND",
+            meta={"DiffusionBValue": "0", **meta_extra},
         ),
-        *_make_mrd_volume(
-            _volume(200),
+        *_make_volume_images(
+            vol * 0.5,
             repetition=1,
-            bvalue=None,
-            desc="ep2d_diff_3scan_trace_p2",
-            dicom_image_type="ORIGINAL\\PRIMARY\\M\\ND",
+            image_type_str=r"ORIGINAL\PRIMARY\M\ND",
+            meta={
+                "DiffusionBValue": "1000",
+                "DiffusionDirectionality": "ISOTROPIC",
+                **meta_extra,
+            },
         ),
     ]
-    c1 = RecordingConnection(imgs_no_b)
-    mod.process(c1, {"parameters": {"scaninput": "auto", "sendoriginal": False}}, None)
-    assert c1.closed and "no b-value metadata" in _errors(c1).lower()
-    assert sum(len(b) for b in c1.batches) == len(imgs_no_b)
+    conn, _ = _run_adapter(adapter, images, monkeypatch=monkeypatch)
+    assert _errors(conn) != ""
+    assert sum(len(b) for b in conn.batches) == len(images)
 
-    # 2. Single directional volume (non-zero gradient direction, not TRACEW) -> refused
-    imgs_1dir = _make_mrd_volume(
-        _volume(200),
-        desc="ep2d_diff_mddw",
-        dicom_image_type="ORIGINAL\\PRIMARY\\M\\ND",
-        bvalue=1000.0,
-        extra_meta={"DiffusionGradientDirection": ["1", "0", "0"]},
-    )
-    c2 = RecordingConnection(imgs_1dir)
-    mod.process(c2, {"parameters": {"scaninput": "auto", "sendoriginal": False}}, None)
-    assert c2.closed and "single directional diffusion volume" in _errors(c2).lower()
-    assert sum(len(b) for b in c2.batches) == len(imgs_1dir)
 
-    # 3. Single-role scan without StudyInstanceUID -> refused
-    imgs_no_study = _make_mrd_volume(_volume(200), study_uid="")
-    c3 = RecordingConnection(imgs_no_study)
-    mod.process(c3, {"parameters": {"scaninput": "auto", "sendoriginal": False}}, None)
-    assert c3.closed and "no StudyInstanceUID" in _errors(c3)
-    assert sum(len(b) for b in c3.batches) == len(imgs_no_study)
+def test_s2_inline_derived_and_phase_are_skipped_and_returned_as_originals(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    adapter, ws = _setup_runtime(monkeypatch, tmp_path)
+    low = np.full((6, 6, 4), 1000.0, dtype=np.float32)
+    high = np.full((6, 6, 4), 450.0, dtype=np.float32)
+    adc_inline = np.full((6, 6, 4), 900.0, dtype=np.float32)
+    phase_inline = np.full((6, 6, 4), 2048.0, dtype=np.float32)
 
-    # 4. Duplicate role in one transaction (two DWI series) -> refused
-    imgs_dup = [
-        *_make_mrd_volume(_volume(200), series_index=2, series_uid="1.2.840.dup.2"),
-        *_make_mrd_volume(_volume(210), series_index=3, series_uid="1.2.840.dup.3"),
+    dwi_imgs = [
+        *_make_volume_images(
+            low, series_index=1, repetition=0, meta={"DiffusionBValue": "0"}
+        ),
+        *_make_volume_images(
+            high,
+            series_index=1,
+            repetition=1,
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={
+                "DiffusionBValue": "1000",
+                "DiffusionDirectionality": "ISOTROPIC",
+            },
+        ),
     ]
-    c4 = RecordingConnection(imgs_dup)
-    mod.process(c4, {"parameters": {"scaninput": "auto", "sendoriginal": False}}, None)
-    assert c4.closed and "multiple series matching role 'dwi'" in _errors(c4)
-    assert sum(len(b) for b in c4.batches) == len(imgs_dup)
-
-
-def test_explicit_scaninput_unknown_text_warns_never_silent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    pytest.importorskip("PIL")
-    mod, _ = _setup_openads_env(tmp_path, monkeypatch)
-    qc_reports = _capture_qc_reports(monkeypatch)
-    st = "1.2.840.warn.1"
-
-    dwi_imgs = _make_mrd_volume(
-        _volume(200),
-        study_uid=st,
-        series_uid=f"{st}.1",
-        desc="custom_scan_1",
-        protocol="brain_exam",
-        dicom_image_type="ORIGINAL\\PRIMARY\\M\\ND",
-        bvalue=None,
+    adc_imgs = _make_volume_images(
+        adc_inline,
+        series_index=2,
+        series_uid="1.2.826.0.1.3680043.9.7404.200",
+        description="ep2d_diff_3scan_trace_p2_ADC",
+        image_type_str=r"DERIVED\PRIMARY\M\ADC",
     )
-    c1 = RecordingConnection(dwi_imgs)
-    mod.process(c1, {"parameters": {"scaninput": "dwi"}}, None)
-    assert c1.closed and _errors(c1) == ""
-
-    adc_imgs = _make_mrd_volume(
-        _volume(800),
-        study_uid=st,
-        series_uid=f"{st}.2",
-        desc="custom_scan_2",
-        protocol="brain_exam",
-        dicom_image_type="ORIGINAL\\PRIMARY\\M\\ND",
-        bvalue=None,
+    phase_imgs = _make_volume_images(
+        phase_inline,
+        series_index=3,
+        series_uid="1.2.826.0.1.3680043.9.7404.300",
+        image_type_int=2,
+        description="ep2d_diff_3scan_trace_p2_phase",
+        image_type_str=r"ORIGINAL\PRIMARY\P\ND",
+        meta={"ComplexImageComponent": "PHASE"},
     )
-    c2 = RecordingConnection(adc_imgs)
-    mod.process(c2, {"parameters": {"scaninput": "adc"}}, None)
-    assert c2.closed and _errors(c2) == ""
-    warnings = qc_reports[-1].get("warnings", [])
-    assert len(warnings) == 2
-    assert any("role dwi" in w for w in warnings)
-    assert any("role adc" in w for w in warnings)
+    all_imgs = [*dwi_imgs, *adc_imgs, *phase_imgs]
+    conn, _ = _run_adapter(adapter, all_imgs, monkeypatch=monkeypatch)
+    assert _errors(conn) == ""
+    inv = json.loads((ws / "last_cli_invocation.json").read_text("utf-8"))
+    # Adapter computed ADC from b=0/1000 (~0.0007985), NOT from inline ADC (900).
+    np.testing.assert_allclose(
+        np.mean(inv["adc_values"]), np.log(1000.0 / 450.0) / 1000.0, rtol=1e-4
+    )
+    # Originals returned: 3 original series (dwi 8 + adc 4 + phase 4 = 16) + stroke 4 + brain 4 + qc 1 = 25
+    assert sum(len(b) for b in conn.batches[:3]) == len(all_imgs)
 
 
-def test_per_image_empty_xml_preserved_alongside_literal_none(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+# ---------------------------------------------------------------------------
+# F4 & F5: Conflicting evidence, multi-valued fields, empty vs "None"
+# ---------------------------------------------------------------------------
+
+
+def test_f4_conflicting_bvalues_across_metadata_sources_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
-    """Empty XML <value /> stays empty while literal 'None' on another slice stays 'None'."""
-    pytest.importorskip("PIL")
-    ismrmrd = pytest.importorskip("ismrmrd")
+    adapter, _ = _setup_runtime(monkeypatch, tmp_path)
+    low = np.full((6, 6, 4), 1000.0, dtype=np.float32)
+    high = np.full((6, 6, 4), 450.0, dtype=np.float32)
 
-    mod, _ = _setup_openads_env(tmp_path, monkeypatch)
-    monkeypatch.setattr(webapp, "ismrmrd", ismrmrd)
-
-    vol_b0 = np.full((6, 6, 5), 500, dtype=np.uint16)
-    vol_dwi = np.full((6, 6, 5), 200, dtype=np.uint16)
-    imgs = []
-    for rep, (vol, bval) in enumerate([(vol_b0, "0"), (vol_dwi, "1000")]):
-        for s in range(5):
-            arr = vol[:, :, s].T.reshape(1, 1, 6, 6)
-            im = ismrmrd.Image.from_array(arr, transpose=False)
-            head = im.getHead()
-            head.field_of_view[:] = (6.0, 6.0, 1.0)
-            head.position[:] = (0.0, 0.0, float(s))
-            head.read_dir[:] = (1.0, 0.0, 0.0)
-            head.phase_dir[:] = (0.0, 1.0, 0.0)
-            head.slice_dir[:] = (0.0, 0.0, 1.0)
-            head.image_type = ismrmrd.IMTYPE_MAGNITUDE
-            head.image_series_index = 2
-            head.repetition = rep
-            head.image_index = rep * 5 + s + 1
-            head.slice = s
-            im.setHead(head)
-            m = ismrmrd.Meta()
-            m["StudyInstanceUID"] = "1.2.840.xml.1"
-            m["SeriesInstanceUID"] = "1.2.840.xml.1.2"
-            m["SeriesDescription"] = "ep2d_diff_3scan_trace_p2_TRACEW"
-            m["ImageType"] = "DERIVED\\PRIMARY\\DIFFUSION\\TRACEW"
-            m["DiffusionBValue"] = bval
-            if s < 4:
-                m["PatientName"] = ""
-                m["ProtocolName"] = ""
-                m["ListMeta"] = ["A", ""]
-            else:
-                m["PatientName"] = "None"
-                m["ProtocolName"] = "None"
-                m["ListMeta"] = ["A", "None"]
-            im.attribute_string = m.serialize()
-            imgs.append(im)
-
-    conn = RecordingConnection(imgs)
-    mod.process(conn, {"parameters": {"scaninput": "auto", "sendoriginal": True}}, None)
-    assert conn.closed and _errors(conn) == "" and len(conn.batches) == 4
-    orig = conn.batches[0]
-    assert len(orig) == 10
-    for im in orig:
-        attr = im.attribute_string
-        assert mod.EVIDENCE_META_KEY not in attr
-        if int(im.getHead().slice) < 4:
-            assert "<name>PatientName</name><value>None</value>" not in attr
-            assert "<name>ProtocolName</name><value>None</value>" not in attr
-            assert (
-                "<name>ListMeta</name><value>A</value><value>None</value>" not in attr
-            )
-        else:
-            assert "<name>PatientName</name><value>None</value>" in attr
-            assert "<name>ProtocolName</name><value>None</value>" in attr
-            assert "<name>ListMeta</name><value>A</value><value>None</value>" in attr
-
-
-def test_cli_failure_returns_originals_and_no_derived(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    failing_cli = "import sys; sys.stderr.write('boom\\n'); sys.exit(2)\n"
-    mod, _ = _setup_openads_env(tmp_path, monkeypatch, cli_script=failing_cli)
-    imgs = [
-        *_make_mrd_volume(_volume(500), repetition=0, bvalue=0.0),
-        *_make_mrd_volume(_volume(200), repetition=1, bvalue=1000.0),
+    # Case 1: DiffusionBValue vs BValue disagree on the same image.
+    imgs1 = [
+        *_make_volume_images(low, repetition=0, meta={"DiffusionBValue": "0"}),
+        *_make_volume_images(
+            high,
+            repetition=1,
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": "1000", "BValue": "800"},
+        ),
     ]
-    conn = RecordingConnection(imgs)
-    mod.process(
-        conn, {"parameters": {"scaninput": "auto", "sendoriginal": False}}, None
+    conn1, _ = _run_adapter(adapter, imgs1, monkeypatch=monkeypatch)
+    assert "Conflicting b-values" in _errors(conn1)
+    assert sum(len(b) for b in conn1.batches) == len(imgs1)
+
+    # Case 2: BValue vs IceMiniHead B_value disagree.
+    imgs2 = [
+        *_make_volume_images(low, repetition=0, meta={"DiffusionBValue": "0"}),
+        *_make_volume_images(
+            high,
+            repetition=1,
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={
+                "DiffusionBValue": "1000",
+                "IceMiniHead": _encode_minihead(bvalue=500),
+            },
+        ),
+    ]
+    conn2, _ = _run_adapter(adapter, imgs2, monkeypatch=monkeypatch)
+    assert "Conflicting b-values" in _errors(conn2)
+
+    # Case 3: Multi-valued DiffusionBValue list with conflicting entries.
+    imgs3 = [
+        *_make_volume_images(low, repetition=0, meta={"DiffusionBValue": "0"}),
+        *_make_volume_images(
+            high,
+            repetition=1,
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": ["1000", "2000"]},
+        ),
+    ]
+    conn3, _ = _run_adapter(adapter, imgs3, monkeypatch=monkeypatch)
+    assert "Conflicting b-values" in _errors(conn3)
+
+    # Case 4: Image BValue vs MRD XML <diffusion> disagree.
+    xml = """<ismrmrdHeader><encoding><encodingLimits/>
+    <diffusionDimension>repetition</diffusionDimension>
+    <diffusion><bvalue>0</bvalue></diffusion>
+    <diffusion><bvalue>800</bvalue></diffusion>
+    </encoding></ismrmrdHeader>"""
+    imgs4 = [
+        *_make_volume_images(low, repetition=0, meta={"DiffusionBValue": "0"}),
+        *_make_volume_images(
+            high,
+            repetition=1,
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": "1000"},
+        ),
+    ]
+    conn4, _ = _run_adapter(
+        adapter, imgs4, metadata=_make_metadata(xml_text=xml), monkeypatch=monkeypatch
     )
-    assert conn.closed and "boom" in _errors(conn)
-    assert len(conn.batches) == 1 and len(conn.batches[0]) == len(imgs)
+    assert "Conflicting b-values" in _errors(conn4)
+
+
+@pytest.mark.parametrize(
+    "conflict_kwargs",
+    [
+        {"image_type_int": 1, "image_type_str": r"ORIGINAL\PRIMARY\P\ND"},
+        {"image_type_int": 2, "image_type_str": r"ORIGINAL\PRIMARY\M\ND"},
+        {"image_type_int": 1, "image_type_str": r"ORIGINAL\PRIMARY\M\P"},
+        {
+            "image_type_int": 1,
+            "image_type_str": r"ORIGINAL\PRIMARY\M\ND",
+            "meta": {"ComplexImageComponent": "PHASE"},
+        },
+        {
+            "image_type_int": 1,
+            "image_type_str": r"ORIGINAL\PRIMARY\M\ND",
+            "meta": {"ImageComments": "phase image"},
+        },
+    ],
+)
+def test_f4_magnitude_vs_phase_conflict_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    conflict_kwargs: dict[str, Any],
+):
+    adapter, _ = _setup_runtime(monkeypatch, tmp_path)
+    low = np.full((6, 6, 4), 1000.0, dtype=np.float32)
+    high = np.full((6, 6, 4), 450.0, dtype=np.float32)
+    extra_meta = dict(conflict_kwargs.pop("meta", {}))
+    images = [
+        *_make_volume_images(low, repetition=0, meta={"DiffusionBValue": "0"}),
+        *_make_volume_images(
+            high,
+            repetition=1,
+            meta={"DiffusionBValue": "1000", **extra_meta},
+            **conflict_kwargs,
+        ),
+    ]
+    conn, _ = _run_adapter(adapter, images, monkeypatch=monkeypatch)
+    assert _errors(conn) != ""
+    assert sum(len(b) for b in conn.batches) == len(images)
+
+
+def test_f4_multiple_patients_studies_or_frames_of_reference_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    adapter, _ = _setup_runtime(monkeypatch, tmp_path)
+    low = np.full((6, 6, 4), 1000.0, dtype=np.float32)
+    high = np.full((6, 6, 4), 450.0, dtype=np.float32)
+
+    # Exact case-sensitive PatientID mismatch ("PAT001" vs "pat001")
+    imgs_pat = [
+        *_make_volume_images(
+            low, repetition=0, patient_id="PAT001", meta={"DiffusionBValue": "0"}
+        ),
+        *_make_volume_images(
+            high,
+            repetition=1,
+            patient_id="pat001",
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": "1000"},
+        ),
+    ]
+    conn_pat, _ = _run_adapter(adapter, imgs_pat, monkeypatch=monkeypatch)
+    assert "PatientID" in _errors(conn_pat)
+
+    # Different StudyInstanceUID
+    imgs_study = [
+        *_make_volume_images(
+            low,
+            repetition=0,
+            study_uid="1.2.826.0.1.3680043.9.7404.1",
+            meta={"DiffusionBValue": "0"},
+        ),
+        *_make_volume_images(
+            high,
+            repetition=1,
+            study_uid="1.2.826.0.1.3680043.9.7404.2",
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": "1000"},
+        ),
+    ]
+    conn_study, _ = _run_adapter(adapter, imgs_study, monkeypatch=monkeypatch)
+    assert "StudyInstanceUID" in _errors(conn_study)
+
+    # Different FrameOfReferenceUID (multi-valued)
+    imgs_for = [
+        *_make_volume_images(
+            low,
+            repetition=0,
+            meta={
+                "DiffusionBValue": "0",
+                "FrameOfReferenceUID": [
+                    "1.2.826.0.1.3680043.9.7404.50",
+                    "1.2.826.0.1.3680043.9.7404.51",
+                ],
+            },
+        ),
+        *_make_volume_images(
+            high,
+            repetition=1,
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": "1000"},
+        ),
+    ]
+    conn_for, _ = _run_adapter(adapter, imgs_for, monkeypatch=monkeypatch)
+    assert "FrameOfReferenceUID" in _errors(conn_for)
+
+    # XmlDate tuple subclass is NOT split into 3 separate values
+    xml_date = _XmlDateTuple((1970, 1, 1))
+    imgs_date_ok = [
+        *_make_volume_images(
+            low, repetition=0, birth_date="1970-01-01", meta={"DiffusionBValue": "0"}
+        ),
+        *_make_volume_images(
+            high,
+            repetition=1,
+            birth_date="1970-01-01",
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": "1000"},
+        ),
+    ]
+    conn_ok, _ = _run_adapter(
+        adapter,
+        imgs_date_ok,
+        metadata=_make_metadata(birth_date=xml_date),
+        monkeypatch=monkeypatch,
+    )
+    assert _errors(conn_ok) == ""
+
+
+def test_f5_empty_and_literal_none_metadata_not_mixed_up(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    adapter, _ = _setup_runtime(monkeypatch, tmp_path)
+    low = np.full((6, 6, 4), 1000.0, dtype=np.float32)
+    high = np.full((6, 6, 4), 450.0, dtype=np.float32)
+    # Series 1 has empty PatientName ""; inline ADC series has literal "None".
+    # Empty must NOT become "None", and no metadata copying corrupts originals.
+    dwi_imgs = [
+        *_make_volume_images(
+            low,
+            series_index=1,
+            repetition=0,
+            patient_name="",
+            meta={"DiffusionBValue": "0", "ImageComments": ""},
+        ),
+        *_make_volume_images(
+            high,
+            series_index=1,
+            repetition=1,
+            patient_name="",
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": "1000", "ImageComments": ""},
+        ),
+    ]
+    adc_imgs = _make_volume_images(
+        low * 0.001,
+        series_index=2,
+        series_uid="1.2.826.0.1.3680043.9.7404.200",
+        patient_name="None",
+        description="ep2d_diff_ADC",
+        image_type_str=r"DERIVED\PRIMARY\M\ADC",
+    )
+    conn, _ = _run_adapter(
+        adapter,
+        [*dwi_imgs, *adc_imgs],
+        metadata=_make_metadata(patient_name=None),
+        monkeypatch=monkeypatch,
+    )
+    assert _errors(conn) == ""
+    orig_dwi_meta = MRD.Meta.deserialize(conn.batches[0][0].attribute_string)
+    orig_adc_meta = MRD.Meta.deserialize(conn.batches[1][0].attribute_string)
+    assert orig_dwi_meta.get("PatientName") != "None"
+    assert orig_adc_meta.get("PatientName") == "None"
+
+
+# ---------------------------------------------------------------------------
+# F6: Report contents (model predictions, MNI ICV, empty stroke sentence, b-values)
+# ---------------------------------------------------------------------------
+
+
+def test_f6_report_nonempty_and_empty_stroke_mask_wording(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    # 1) Non-empty stroke mask
+    adapter, _ = _setup_runtime(monkeypatch, tmp_path / "nonempty", empty_stroke=False)
+    low = np.full((6, 6, 4), 1000.0, dtype=np.float32)
+    high = np.full((6, 6, 4), 450.0, dtype=np.float32)
+    images = [
+        *_make_volume_images(low, repetition=0, meta={"DiffusionBValue": "0"}),
+        *_make_volume_images(
+            high,
+            repetition=1,
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": "1000"},
+        ),
+    ]
+    conn, reports = _run_adapter(adapter, images, monkeypatch=monkeypatch)
+    assert _errors(conn) == ""
+    assert len(reports) == 1
+    lines = "\n".join(webapp.grid_qc.report_lines(reports[0]))
+    assert "Research use only, not for diagnosis" in lines
+    assert "JHU Non-Profit Research Software License Agreement" in lines
+    assert "model prediction" in lines.lower() or "model predicted" in lines.lower()
+    assert "MNI" in lines and "ICV" in lines
+    assert "0" in lines and "1000" in lines
+
+    # 2) Empty stroke mask (completed run, zero lesion voxels)
+    adapter2, _ = _setup_runtime(monkeypatch, tmp_path / "empty", empty_stroke=True)
+    conn2, reports2 = _run_adapter(adapter2, images, monkeypatch=monkeypatch)
+    assert _errors(conn2) == ""
+    assert len(reports2) == 1
+    lines2 = "\n".join(webapp.grid_qc.report_lines(reports2[0]))
+    assert (
+        "Analysis completed. No stroke core was detected. "
+        "This does not exclude acute stroke."
+    ) in lines2
+
+
+# ---------------------------------------------------------------------------
+# Refusal & real abort cases (S2, F7)
+# ---------------------------------------------------------------------------
+
+
+def test_refusal_cases_return_originals_with_clear_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    adapter, _ = _setup_runtime(monkeypatch, tmp_path)
+    vol = np.full((6, 6, 4), 800.0, dtype=np.float32)
+
+    cases = {
+        "only_high_b": _make_volume_images(
+            vol,
+            repetition=0,
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": "1000"},
+        ),
+        "only_adc": _make_volume_images(
+            vol,
+            repetition=0,
+            description="ep2d_diff_ADC",
+            image_type_str=r"DERIVED\PRIMARY\M\ADC",
+        ),
+        "no_bvalues": [
+            *_make_volume_images(vol, repetition=0),
+            *_make_volume_images(
+                vol * 0.5, repetition=1, image_type_str=r"DERIVED\PRIMARY\M\TRACEW"
+            ),
+        ],
+        "phase_only": _make_volume_images(
+            vol,
+            repetition=0,
+            image_type_int=2,
+            image_type_str=r"ORIGINAL\PRIMARY\P\ND",
+            meta={"ComplexImageComponent": "PHASE", "DiffusionBValue": "1000"},
+        ),
+    }
+    for name, imgs in cases.items():
+        conn, _ = _run_adapter(adapter, imgs, monkeypatch=monkeypatch)
+        err = _errors(conn)
+        assert err != "", f"{name} should have been refused"
+        assert sum(len(b) for b in conn.batches) == len(imgs), name
+        # Verify original pixel values and geometry are preserved.
+        for sent, orig in zip([im for batch in conn.batches for im in batch], imgs):
+            np.testing.assert_array_equal(sent.data, orig.data)
+            np.testing.assert_allclose(sent.getHead().position, orig.getHead().position)
+
+
+def test_real_abort_connection_closed_mid_stream(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    adapter, ws = _setup_runtime(monkeypatch, tmp_path)
+    vol = np.full((6, 6, 4), 800.0, dtype=np.float32)
+    partial = _make_volume_images(vol, repetition=0, meta={"DiffusionBValue": "0"})[:2]
+
+    class AbortingConnection(RecordingConnection):
+        def __iter__(self):
+            for item in super().__iter__():
+                if item is None:
+                    break
+                yield item
+            raise ConnectionResetError("peer closed connection mid-stream")
+
+    conn = AbortingConnection(partial)
+    adapter.process(conn, {"parameters": {}}, _make_metadata())
+    assert conn.closed is True
+    assert "ConnectionResetError" in _errors(conn)
+    assert not ws.exists() or list(ws.iterdir()) == []
+
+
+def test_cli_failure_returns_originals_and_logs_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    adapter, _ = _setup_runtime(monkeypatch, tmp_path, fail_exit=2)
+    low = np.full((6, 6, 4), 1000.0, dtype=np.float32)
+    high = np.full((6, 6, 4), 450.0, dtype=np.float32)
+    images = [
+        *_make_volume_images(low, repetition=0, meta={"DiffusionBValue": "0"}),
+        *_make_volume_images(
+            high,
+            repetition=1,
+            image_type_str=r"DERIVED\PRIMARY\M\TRACEW",
+            meta={"DiffusionBValue": "1000"},
+        ),
+    ]
+    conn, _ = _run_adapter(adapter, images, monkeypatch=monkeypatch)
+    assert "exited with status 2" in _errors(conn)
+    assert sum(len(b) for b in conn.batches) == len(images)

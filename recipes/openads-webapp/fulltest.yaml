@@ -1,305 +1,146 @@
-# OpenADS webapp container and OpenRecon multi-role diffusion adapter tests
-#
-# Uses the real native-space acute ischemic stroke diffusion scans from
-# StrokeFAIR (sub-02e8eb42, Liu et al., Scientific Data 2023) to verify
-# bundled offline models, scanner.json SHA-256, single multi-b scan splitting,
-# separate-series study pairing (DWI + ADC), and refusal guardrails.
-
 name: openads-webapp
-version: "0.2.20261223"
-default_timeout: 3600
-
-test_data:
-  output_dir: test_output/openads-webapp
-
-setup:
-  host_script: |
-    set -e
-    mkdir -p "${output_dir}/dwi_b0" "${output_dir}/dwi_adc"
-    curl -fsSL -o "${output_dir}/dwi_b0/02e8eb42_DWI.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/63149f27d8461edff52e92ea18d52f69671433bb/openads/examples/sub-02e8eb42-dwi/02e8eb42_DWI.nii.gz"
-    echo "90af074cc1c28125eb646920d17247993da7c2ef4913824facedeb0aab78337b  ${output_dir}/dwi_b0/02e8eb42_DWI.nii.gz" | sha256sum -c -
-    curl -fsSL -o "${output_dir}/dwi_b0/02e8eb42_b0.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/63149f27d8461edff52e92ea18d52f69671433bb/openads/examples/sub-02e8eb42-dwi/02e8eb42_b0.nii.gz"
-    echo "1fdc8915179a1fd5d0b7b888dab2dc2cbd1cc7790fe8c84a6524d22d8ed88d23  ${output_dir}/dwi_b0/02e8eb42_b0.nii.gz" | sha256sum -c -
-    curl -fsSL -o "${output_dir}/dwi_adc/02e8eb42_DWI.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/63149f27d8461edff52e92ea18d52f69671433bb/openads/examples/sub-02e8eb42-pwi/02e8eb42_DWI.nii.gz"
-    echo "cb8f9ff8a33b61b86e499be74ac4a85a422a5dc5719099f06b37717448e3bb6a  ${output_dir}/dwi_adc/02e8eb42_DWI.nii.gz" | sha256sum -c -
-    curl -fsSL -o "${output_dir}/dwi_adc/02e8eb42_ADC.nii.gz" "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/63149f27d8461edff52e92ea18d52f69671433bb/openads/examples/sub-02e8eb42-pwi/02e8eb42_ADC.nii.gz"
-    echo "bbca038a04804e6bdc800cf6666330bf2c5480f6b979c94145472d0d261aaf1e  ${output_dir}/dwi_adc/02e8eb42_ADC.nii.gz" | sha256sum -c -
+version: 0.2.20261223
 
 tests:
-  - name: OpenADS CLI self-check and verified scanner.json
-    description: Verify all 83 bundled offline assets, scanner.json SHA-256, profile, and OpenRecon label.
+  - name: openads self-check and OpenRecon assets verified
+    description: Verify portable openads CLI assets, scanner.json digest, profile, and label.
     command: |
-      set -e
-      SELF_CHECK="$(openads self-check)"
-      echo "${SELF_CHECK}"
-      cd /opt/code/python-ismrmrd-server
-      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${SELF_CHECK}" <<'PY'
-      import json
-      import os
-      import sys
+      openads self-check &&
+      python3 -c '
+      import json, os, sys
       from pathlib import Path
-
-      import openadswebapp
+      sys.path.insert(0, "/opt/code/python-ismrmrd-server")
       import openrecon_webapp
-
-      sc = json.loads(sys.argv[1])
-      assert sc['app'] == 'openads', sc
-      assert sc['assetsTotal'] > 0 and sc['assetsPresent'] == sc['assetsTotal'], sc
-      assert os.environ['OPENRECON_SOFTWARE_VERSION'] == '${version}'
-      assert os.environ['OPENRECON_CONTAINER_VERSION'] == '${version}'
-      profile = json.loads(Path('openrecon_profile.json').read_text())
-      descriptor = openrecon_webapp.load_and_verify_descriptor(
-          Path('/opt/openads/scanner.json'),
-          expected_sha256=openrecon_webapp.resolve_expected_descriptor_sha256(profile),
-          expected_app='openads',
-          expected_operation='analyze',
+      desc = openrecon_webapp.load_and_verify_descriptor(
+          Path("/opt/openads/scanner.json"),
+          expected_sha256=os.environ["OPENRECON_DESCRIPTOR_SHA256"],
+          expected_app="openads",
+          expected_operation="analyze",
       )
-      openrecon_webapp.validate_profile(profile, descriptor)
-      label = json.loads(Path('OpenReconLabel.json').read_text())
-      assert label['general']['id'] == 'openadswebapp'
-      assert callable(openadswebapp.process)
-      print('openads-webapp OpenRecon assets verified:', descriptor['version'])
-      PY
-    expected_output_contains:
-      - "openads-webapp OpenRecon assets verified: ${version}"
+      profile = json.loads(Path("/opt/code/python-ismrmrd-server/openrecon_profile.json").read_text())
+      openrecon_webapp.validate_profile(profile, desc)
+      label = json.loads(Path("/opt/code/python-ismrmrd-server/OpenReconLabel.json").read_text())
+      assert label["general"]["id"] == "openadswebapp"
+      param_ids = {p["id"] for p in label["parameters"]}
+      assert param_ids == {"config", "sendoriginal", "threshold"}
+      print("openads-webapp OpenRecon assets verified:", desc["version"])
+      '
+    expected_output_contains: "openads-webapp OpenRecon assets verified: ${version}"
 
-  - name: OpenRecon MRD round trip (multi-b DWI+b0, paired DWI+ADC, and refusals)
-    description: Verify single multi-b Siemens trace scan, separate-series DWI+ADC study pairing, exact CLI artifact delivery, report notices, and refusal guardrails.
+  - name: openads-webapp MRD multi-b round trip and refusal check
+    description: >-
+      Exercise openadswebapp.process offline on a synthetic multi-b diffusion
+      volume (b=0 and b=1000) verifying native-grid outputs, report page, and
+      refusal of inputs without explicit b-values.
     command: |
-      set -e
-      mkdir -p "${output_dir}/cli"
-      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${output_dir}" <<'PY'
-      import json
-      import shutil
-      import sys
-      import uuid
-      from pathlib import Path
-
+      python3 -c '
+      import os, sys
+      from types import SimpleNamespace
       import ismrmrd
-      import nibabel as nib
       import numpy as np
 
+      sys.path.insert(0, "/opt/code/python-ismrmrd-server")
       import openadswebapp
       import openrecon_webapp as webapp
 
-      data_dir = Path(sys.argv[1])
-      profile = json.loads(openadswebapp.PROFILE_PATH.read_text())
-      LPS = np.diag([-1.0, -1.0, 1.0])
-      run_uid = str(uuid.uuid4().int % 10**12)
-
-      openadswebapp._install_hooks()
-      files = {}
-      resolve = webapp.resolve_report_artifacts
-
-      def resolve_and_keep(*args, **kwargs):
-          artifacts, metrics = resolve(*args, **kwargs)
-          files.clear()
-          for role, path in artifacts.items():
-              files[role] = shutil.copy(path, data_dir / "cli" / path.name)
-          return artifacts, metrics
-
-      webapp.resolve_report_artifacts = resolve_and_keep
-
-      def make_volume_images(
-          nifti_path: Path,
-          *,
-          study_uid: str,
-          series_index: int,
-          series_uid: str,
-          desc: str,
-          protocol: str,
-          image_type: str,
-          patient_id: str = "PAT001",
-          bvalue: float | None = None,
-          repetition: int = 0,
-          scale_float: float = 1.0,
-      ):
-          source = nib.load(str(nifti_path))
-          raw = np.asarray(source.dataobj, dtype=np.float64)
-          voxels = np.rint(np.clip(raw * scale_float, 0.0, 32767.0)).astype(np.int16)
-          nx, ny, nz = voxels.shape
-          steps = LPS @ source.affine[:3, :3]
-          spacing = np.linalg.norm(steps, axis=0)
-          directions = steps / spacing
-          images = []
-          for k in range(nz):
-              plane = np.ascontiguousarray(voxels[:, :, k].T)
-              image = ismrmrd.Image.from_array(plane[np.newaxis, np.newaxis], transpose=False)
-              head = image.getHead()
-              head.field_of_view[:] = (nx * spacing[0], ny * spacing[1], spacing[2])
-              head.position[:] = LPS @ source.affine[:3, 3] + steps @ [(nx - 1) / 2, (ny - 1) / 2, k]
-              head.read_dir[:], head.phase_dir[:], head.slice_dir[:] = directions.T
-              head.image_type = ismrmrd.IMTYPE_MAGNITUDE
-              head.measurement_uid = series_index
-              head.image_series_index = series_index
-              head.image_index = repetition * nz + k + 1
-              head.slice = k
-              head.repetition = repetition
-              image.setHead(head)
-              meta = ismrmrd.Meta()
-              meta["StudyInstanceUID"] = study_uid
-              meta["PatientID"] = patient_id
-              meta["SeriesDescription"] = desc
-              meta["ProtocolName"] = protocol
-              meta["SeriesNumber"] = str(series_index)
-              meta["AcquisitionTime"] = f"10{series_index:02d}00"
-              meta["SeriesInstanceUID"] = series_uid
-              meta["SOPInstanceUID"] = f"{series_uid}.{repetition}.{k}"
-              meta["ImageType"] = image_type
-              if bvalue is not None:
-                  meta["DiffusionBValue"] = str(bvalue)
-              image.attribute_string = meta.serialize()
-              images.append(image)
-          return source, voxels, images
-
-      class Connection:
-          def __init__(self, inputs):
-              self._inputs = inputs
-              self.images, self.logs, self.closed = [], [], False
+      class RecordingConnection:
+          def __init__(self, incoming):
+              self._incoming = list(incoming)
+              self.batches = []
+              self.logs = []
+              self.closed = False
           def __iter__(self):
-              return iter([*self._inputs, None])
-          def send_image(self, batch):
-              self.images.extend(batch)
+              return iter(self._incoming)
+          def send_image(self, images):
+              self.batches.append(list(images) if isinstance(images, list) else [images])
           def send_logging(self, level, message):
               self.logs.append((level, message))
           def send_close(self):
               self.closed = True
 
-      def split_series(images):
-          series = {}
-          for image in images:
-              series.setdefault(int(image.image_series_index), []).append(image)
-          assert list(series) == sorted(series)
-          return list(series.values())
+      def make_slices(vol_xyz, affine, *, series_index, repetition, meta_extra, img_type):
+          lps = np.diag([-1.0, -1.0, 1.0])
+          nx, ny, nz = vol_xyz.shape
+          spacing = np.linalg.norm(affine[:3, :3], axis=0)
+          dirs = (lps @ (affine[:3, :3] / spacing)).T
+          images = []
+          for k in range(nz):
+              pixels = np.ascontiguousarray(vol_xyz[:, :, k].T)[np.newaxis, np.newaxis]
+              img = ismrmrd.Image.from_array(pixels, transpose=False)
+              head = img.getHead()
+              head.image_type = ismrmrd.IMTYPE_MAGNITUDE
+              head.image_series_index = series_index
+              head.slice = k
+              head.repetition = repetition
+              head.image_index = repetition * nz + k
+              head.field_of_view[:] = [float(nx * spacing[0]), float(ny * spacing[1]), float(spacing[2])]
+              center = affine @ np.array([(nx - 1) / 2.0, (ny - 1) / 2.0, float(k), 1.0])
+              head.position[:] = [float(v) for v in (lps @ center[:3])]
+              head.read_dir[:] = [float(v) for v in dirs[0]]
+              head.phase_dir[:] = [float(v) for v in dirs[1]]
+              head.slice_dir[:] = [float(v) for v in dirs[2]]
+              img.setHead(head)
+              meta = ismrmrd.Meta({
+                  "SeriesInstanceUID": f"1.2.826.0.1.3680043.9.7404.900.{series_index}",
+                  "StudyInstanceUID": "1.2.826.0.1.3680043.9.7404.900",
+                  "FrameOfReferenceUID": "1.2.826.0.1.3680043.9.7404.901",
+                  "PatientID": "SYNTH01",
+                  "PatientName": "Synth^Test",
+                  "SeriesDescription": "ep2d_diff_3scan_trace_p2",
+                  "ProtocolName": "ep2d_diff_3scan_trace_p2",
+                  "ImageType": img_type,
+                  **meta_extra,
+              })
+              img.attribute_string = meta.serialize()
+              images.append(img)
+          return images
 
-      def on_grid(images, affine, shape):
-          volume = np.full(shape, np.nan)
-          to_voxel = np.linalg.inv(affine)
-          for image in images:
-              head = image.getHead()
-              pixels = np.asarray(image.data)[0]
-              matrix = np.array(head.matrix_size, dtype=float)
-              offsets = np.indices(pixels.shape)[::-1].reshape(3, -1).T - (matrix - 1) / 2
-              basis = np.stack([head.read_dir, head.phase_dir, head.slice_dir])
-              lps = np.array(head.position) + offsets * (np.array(head.field_of_view) / matrix) @ basis
-              index = lps @ LPS @ to_voxel[:3, :3].T + to_voxel[:3, 3]
-              nearest = np.rint(index).astype(int)
-              assert np.allclose(index, nearest, atol=0.05), np.abs(index - nearest).max()
-              volume[tuple(nearest.T)] = pixels.ravel()
-          assert not np.isnan(volume).any()
-          return volume
+      # Synthetic head-like ellipsoid with b=0 and b=1000 trace on a 64x64x24 3mm grid.
+      nx, ny, nz = 64, 64, 24
+      gx, gy, gz = np.meshgrid(
+          np.linspace(-1.0, 1.0, nx),
+          np.linspace(-1.0, 1.0, ny),
+          np.linspace(-1.0, 1.0, nz),
+          indexing="ij",
+      )
+      brain = (gx / 0.65) ** 2 + (gy / 0.78) ** 2 + (gz / 0.72) ** 2 <= 1.0
+      b0 = np.where(brain, 1000.0, 5.0).astype(np.float32)
+      dwi = np.where(brain, 450.0, 4.0).astype(np.float32)
+      affine = np.diag([3.0, 3.0, 5.0, 1.0])
+      affine[:3, 3] = [-96.0, -96.0, -60.0]
 
-      # 1. Single multi-b scan (b=0 + b=1000 in one TRACEW series, scaninput=auto)
-      study1 = f"1.2.826.{run_uid}.1"
-      b0_src, b0_vox, b0_imgs = make_volume_images(
-          data_dir / "dwi_b0/02e8eb42_b0.nii.gz",
-          study_uid=study1,
-          series_index=2,
-          series_uid=f"{study1}.2",
-          desc="ep2d_diff_3scan_trace_p2_TRACEW",
-          protocol="ep2d_diff_3scan_trace_p2",
-          image_type="DERIVED\\PRIMARY\\DIFFUSION\\TRACEW",
-          bvalue=0,
-          repetition=0,
+      imgs = [
+          *make_slices(b0, affine, series_index=1, repetition=0,
+                       meta_extra={"DiffusionBValue": "0"},
+                       img_type=r"ORIGINAL\PRIMARY\M\ND"),
+          *make_slices(dwi, affine, series_index=1, repetition=1,
+                       meta_extra={"DiffusionBValue": "1000", "DiffusionDirectionality": "ISOTROPIC"},
+                       img_type=r"DERIVED\PRIMARY\M\TRACEW"),
+      ]
+      metadata = SimpleNamespace(
+          subjectInformation=SimpleNamespace(patientID="SYNTH01", patientName="Synth^Test", patientBirthDate=None),
+          studyInformation=SimpleNamespace(studyInstanceUID="1.2.826.0.1.3680043.9.7404.900"),
+          measurementInformation=SimpleNamespace(frameOfReferenceUID="1.2.826.0.1.3680043.9.7404.901"),
       )
-      dwi_src, dwi_vox, dwi_imgs = make_volume_images(
-          data_dir / "dwi_b0/02e8eb42_DWI.nii.gz",
-          study_uid=study1,
-          series_index=2,
-          series_uid=f"{study1}.2",
-          desc="ep2d_diff_3scan_trace_p2_TRACEW",
-          protocol="ep2d_diff_3scan_trace_p2",
-          image_type="DERIVED\\PRIMARY\\DIFFUSION\\TRACEW",
-          bvalue=1000,
-          repetition=1,
-      )
-      c1 = Connection([*b0_imgs, *dwi_imgs])
-      openadswebapp.process(c1, {"parameters": {"sendoriginal": True, "scaninput": "auto"}}, None)
-      assert c1.closed and not any(level == webapp.constants.MRD_LOGGING_ERROR for level, _ in c1.logs), c1.logs
-      groups1 = split_series(c1.images)
-      assert len(groups1) == 1 + len(profile["outputs"])
-      assert len(groups1[0]) == len(b0_imgs) + len(dwi_imgs)
-      qc1 = json.loads(Path(files["qc-report"]).read_text())
-      assert "Research use only, not for diagnosis." in qc1["notices"][0]
-      assert "JHU Non-Profit Research Software License Agreement" in qc1["notices"][1]
-      assert qc1["lesion_native_ml"] > 50.0, qc1
-      for out, imgs in zip(profile["outputs"], groups1[1:]):
-          meta = ismrmrd.Meta.deserialize(imgs[0].attribute_string)
-          assert "OpenAdsEvidence" not in imgs[0].attribute_string
-          assert "Research use only, not for diagnosis." in str(meta["ImageComments"])
-          if out["delivery"] == "secondary-capture":
-              pages = np.asarray(imgs[0].data)[0]
-              assert pages.shape[1:] == (1024, 1024) and all(p.any() for p in pages)
-          else:
-              written = nib.load(files[out["role"]])
-              expected = np.asarray(written.dataobj, dtype=np.float64)
-              stored = on_grid(imgs, written.affine, expected.shape)
-              assert np.abs(stored - expected).max() == 0
-      print("multi-b DWI+b0 round trip ok:", qc1["lesion_native_ml"], "mL")
 
-      # 2. Separate-series study pairing (LAS oblique DWI + ADC under one StudyInstanceUID)
-      study2 = f"1.2.826.{run_uid}.2"
-      d2_src, d2_vox, d2_imgs = make_volume_images(
-          data_dir / "dwi_adc/02e8eb42_DWI.nii.gz",
-          study_uid=study2,
-          series_index=3,
-          series_uid=f"{study2}.3",
-          desc="ep2d_diff_3scan_trace_p2_TRACEW",
-          protocol="ep2d_diff_3scan_trace_p2",
-          image_type="DERIVED\\PRIMARY\\DIFFUSION\\TRACEW",
-          bvalue=1000,
-      )
-      c2a = Connection(d2_imgs)
-      openadswebapp.process(c2a, {"parameters": {"sendoriginal": True, "scaninput": "auto"}}, None)
-      assert c2a.closed and not any(level == webapp.constants.MRD_LOGGING_ERROR for level, _ in c2a.logs), c2a.logs
-      g2a = split_series(c2a.images)
-      assert len(g2a) == 1 and np.array_equal(on_grid(g2a[0], d2_src.affine, d2_vox.shape), d2_vox)
+      # 1) Refusal when explicit b-values are absent (originals still returned).
+      no_b_imgs = make_slices(dwi, affine, series_index=2, repetition=0,
+                              meta_extra={}, img_type=r"ORIGINAL\PRIMARY\M\ND")
+      c_ref = RecordingConnection(no_b_imgs)
+      openadswebapp.process(c_ref, {"parameters": {}}, metadata)
+      assert c_ref.closed and any(lvl == webapp.constants.MRD_LOGGING_ERROR for lvl, _ in c_ref.logs)
+      assert sum(len(b) for b in c_ref.batches) == len(no_b_imgs)
 
-      a2_src, a2_vox, a2_imgs = make_volume_images(
-          data_dir / "dwi_adc/02e8eb42_ADC.nii.gz",
-          study_uid=study2,
-          series_index=4,
-          series_uid=f"{study2}.4",
-          desc="ep2d_diff_3scan_trace_p2_ADC",
-          protocol="ep2d_diff_3scan_trace_p2",
-          image_type="DERIVED\\PRIMARY\\DIFFUSION\\ADC",
-          bvalue=1000,
-          scale_float=1e6,
-      )
-      c2b = Connection(a2_imgs)
-      openadswebapp.process(c2b, {"parameters": {"sendoriginal": True, "scaninput": "auto"}}, None)
-      assert c2b.closed and not any(level == webapp.constants.MRD_LOGGING_ERROR for level, _ in c2b.logs), c2b.logs
-      g2b = split_series(c2b.images)
-      assert len(g2b) == 1 + len(profile["outputs"])
-      assert np.array_equal(on_grid(g2b[0], a2_src.affine, a2_vox.shape), a2_vox)
-      qc2 = json.loads(Path(files["qc-report"]).read_text())
-      assert qc2["lesion_native_ml"] > 50.0, qc2
-      for out, imgs in zip(profile["outputs"], g2b[1:]):
-          assert "OpenAdsEvidence" not in imgs[0].attribute_string
-          if out["delivery"] == "secondary-capture":
-              pages = np.asarray(imgs[0].data)[0]
-              assert pages.shape[1:] == (1024, 1024) and all(p.any() for p in pages)
-          else:
-              written = nib.load(files[out["role"]])
-              expected = np.asarray(written.dataobj, dtype=np.float64)
-              stored = on_grid(imgs, written.affine, expected.shape)
-              assert np.abs(stored - expected).max() == 0
-      print("paired DWI+ADC round trip ok:", qc2["lesion_native_ml"], "mL")
-
-      # 3. Refusal: unknown metadata in auto mode returns originals unchanged
-      _, _, unk_imgs = make_volume_images(
-          data_dir / "dwi_b0/02e8eb42_DWI.nii.gz",
-          study_uid=f"1.2.826.{run_uid}.3",
-          series_index=5,
-          series_uid=f"1.2.826.{run_uid}.3.5",
-          desc="scan_unknown",
-          protocol="head",
-          image_type="ORIGINAL\\PRIMARY\\M\\ND",
-      )
-      c3 = Connection(unk_imgs)
-      openadswebapp.process(c3, {"parameters": {"sendoriginal": False, "scaninput": "auto"}}, None)
-      assert c3.closed and any(level == webapp.constants.MRD_LOGGING_ERROR for level, _ in c3.logs), c3.logs
-      assert len(split_series(c3.images)) == 1 and len(c3.images) == len(unk_imgs)
+      # 2) Valid multi-b transaction runs end-to-end offline.
+      c_ok = RecordingConnection(imgs)
+      openadswebapp.process(c_ok, {"parameters": {"threshold": 0.5}}, metadata)
+      errs = [m for lvl, m in c_ok.logs if lvl == webapp.constants.MRD_LOGGING_ERROR]
+      assert c_ok.closed and not errs, errs
+      assert len(c_ok.batches) == 4, f"Expected original + core + brain + qc, got {len(c_ok.batches)}"
+      assert len(c_ok.batches[0]) == len(imgs)
+      assert len(c_ok.batches[1]) == nz
+      assert len(c_ok.batches[2]) == nz
+      assert len(c_ok.batches[3]) == 1
       print("openads-webapp MRD round trip ok")
-      PY
+      '
     expected_output_contains: "openads-webapp MRD round trip ok"

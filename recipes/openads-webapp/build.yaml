@@ -171,8 +171,9 @@ readme: |-
   ```
 
   See `recipes/openads-webapp/OpenReconREADME.md` for Siemens OpenRecon
-  parameters, diffusion role detection rules, study pairing, and output
-  contracts.
+  parameters, single-transaction multi-b input rules, ADC calculation from
+  explicit b-values, output contracts, known numerical sensitivity, and which
+  citations appear in the README versus the report page.
 
   **Research use only, not for diagnosis.**
 

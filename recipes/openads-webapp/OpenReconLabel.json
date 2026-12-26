@@ -6,7 +6,7 @@
     "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
     "vendor": "neurodesk",
     "information": {
-      "en": "Research-only acute ischemic stroke core segmentation (DAGMNet) on diffusion MRI (DWI with b0 or ADC) with JHU-ICBM arterial territory and ASPECTS reporting (OpenADS). JHU Non-Profit Research Software License Agreement, non-commercial research use only."
+      "en": "Research-only acute ischemic stroke core segmentation (DAGMNet) on multi-b diffusion MRI with JHU-ICBM arterial territory and ASPECTS reporting (OpenADS). JHU Non-Profit Research Software License Agreement, non-commercial research use only."
     },
     "id": "openadswebapp",
     "regulatory_information": {
@@ -19,8 +19,8 @@
       "gtin": "00860000171212",
       "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
       "safety_advices": "Research use only, not for diagnosis. Non-commercial academic and non-profit research use only under the JHU Non-Profit Research Software License Agreement. Check the brain mask and stroke core mask against the original DWI and ADC images. An empty mask does not exclude acute stroke, and small, brainstem, or skull-base lesions can be missed.",
-      "special_operating_instructions": "Send either a single Siemens diffusion scan containing high-b DWI with b0 or inline ADC, or separate same-grid high-b DWI and b0/ADC series from the same study (with StudyInstanceUID). Leave 'This scan contains' on 'auto' when diffusion metadata identifies roles, or select 'dwi', 'b0', or 'adc' explicitly for single-volume scans.",
-      "additional_relevant_information": "Runs the Neurodesk webapps portable OpenADS CLI offline on CPU with bundled SynthStrip, ANTs WASM, DAGMNet DWI, and JHU-ICBM atlas/RF models. Returns original images unchanged (including on waiting, refusal, or error), then native-grid stroke core mask, brain mask, and a report page. Stored single-role scans wait up to 24 hours in /tmp/share and are consumed once paired."
+      "special_operating_instructions": "Send one diffusion MRI transaction carrying explicit numeric b-values with both a low-b volume (b <= 50 s/mm2) and a high-b volume (500 <= b <= 2000 s/mm2; explicit trace or >= 3 distinct non-collinear gradient directions). Inline ADC, FA, EXP, eADC, COLFA, TENSOR, and phase images are returned unchanged as originals and are not used as input.",
+      "additional_relevant_information": "Runs the Neurodesk webapps portable OpenADS CLI offline on CPU with bundled SynthStrip, ANTs WASM, DAGMNet DWI, and JHU-ICBM atlas/RF models. Returns original images (pixels and geometry preserved; series metadata restamped by the shared OpenRecon engine), then native-grid stroke core mask, brain mask, and a secondary-capture report page."
     }
   },
   "reconstruction": {
@@ -71,43 +71,6 @@
       }
     },
     {
-      "id": "scaninput",
-      "label": {
-        "en": "This scan contains"
-      },
-      "type": "choice",
-      "values": [
-        {
-          "id": "auto",
-          "name": {
-            "en": "Auto-detect from diffusion metadata (multi-b DWI, DWI+ADC, or separate series)"
-          }
-        },
-        {
-          "id": "dwi",
-          "name": {
-            "en": "High-b DWI trace only (pair with b0 or ADC in same study)"
-          }
-        },
-        {
-          "id": "b0",
-          "name": {
-            "en": "b=0 volume only (pair with high-b DWI in same study)"
-          }
-        },
-        {
-          "id": "adc",
-          "name": {
-            "en": "ADC map only (pair with high-b DWI in same study)"
-          }
-        }
-      ],
-      "default": "auto",
-      "information": {
-        "en": "Say what this scan contains. Images are kept for the other scans of this study until all inputs are there; the scan that completes the set returns the result."
-      }
-    },
-    {
       "id": "threshold",
       "label": {
         "en": "Lesion threshold"
@@ -119,17 +82,6 @@
       },
       "minimum": 0.1,
       "maximum": 0.9
-    },
-    {
-      "id": "runsyn",
-      "label": {
-        "en": "Nonlinear MNI152 SyN warp"
-      },
-      "type": "boolean",
-      "default": false,
-      "information": {
-        "en": "Run ANTs SyN deformable registration after affine MNI152 alignment for atlas reporting. Slower; does not alter the native stroke core mask."
-      }
     }
   ]
 }
