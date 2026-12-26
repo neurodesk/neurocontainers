@@ -35,7 +35,7 @@
     "can_use_gpu": false,
     "min_count_required_gpus": 0,
     "min_required_gpu_memory": 0,
-    "min_required_memory": 8192,
+    "min_required_memory": 16384,
     "min_count_required_cpu_cores": 4,
     "content_qualification_type": "RESEARCH"
   },

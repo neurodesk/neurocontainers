@@ -21,11 +21,14 @@ _NON_STRUCT_RE = re.compile(
 )
 _T1_FLAIR_RE = re.compile(r"(?:^|[^a-z0-9])(t1[-_ ]?(?:w[-_ ]?)?(?:ir[-_ ]?)?(?:flair|tirm)|(?:flair|tirm)[-_ ]?t1)(?:[^a-z0-9]|$)", re.IGNORECASE)
 _T2_FLAIR_RE = re.compile(r"(?:^|[^a-z0-9])(t2[-_ ]?(?:w[-_ ]?)?flair|flair|dark[-_ ]?fluid|da[-_ ]?fl|tirm|fluid[-_ ]?attenuat\w*)(?:[^a-z0-9]|$)", re.IGNORECASE)
-_T1_RE = re.compile(r"(?:^|[^a-z0-9])(t1(?:w|c|ce|gd|n)?|mprage|mp2rage|bravo|fspgr|spgr|tfe|vibe|flash)(?:[^a-z0-9]|$)", re.IGNORECASE)
+_T1_RE = re.compile(r"(?:^|[^a-z0-9])(t1(?:w|c|ce|gd|n)?|mp2?[-_ ]?rage|bravo|fspgr|spgr|tfe|vibe|flash)(?:[^a-z0-9]|$)", re.IGNORECASE)
 _CONV_T2_RE = re.compile(r"(?:^|[^a-z0-9])(t2(?:w|[-_ ]?(?:tse|fse|space|blade|propeller|haste|cube|vista|frfse|se))?)(?:[^a-z0-9]|$)", re.IGNORECASE)
 _NEG_RE = re.compile(
-    r"(?:(?:^|[^a-z0-9])(pre|vor|ohne|okm|no|non|w/o|wo|without|sin|sans|senza|frei|free|nativ|native|unenhanced|t1n)(?:[^a-z0-9]|$))"
-    r"|(?:(?:^|[^a-z0-9])o\.)|(?:(?:^|[^a-z0-9])c-(?:[^a-z0-9]|$))|(?:(?:^|\s)-c(?:\s|$))",
+    r"(?:(?:^|[^a-z0-9])(pre|vor|ohne|okm|no|non|w/o|wo|without|sin|sans|senza"
+    r"|frei|free|kein|keine|negativ|negative|minus|nativ|native|unenhanced|t1n)(?:[^a-z0-9]|$))"
+    r"|(?:(?:^|[^a-z0-9])o(?:\.|[-_ /]+(?:km|kontrast\w*|gd|gad)(?:[^a-z0-9]|$)))"
+    r"|(?:(?:^|[^a-z0-9])(?:c|km|gd|gad|ce)-(?:$|[^a-z0-9]))"
+    r"|(?:(?:^|\s)-(?:c|km|gd|gad|ce)(?:$|[^a-z0-9]))",
     re.IGNORECASE,
 )
 _EXPLICIT_POST_RE = re.compile(
@@ -114,18 +117,21 @@ def extract_patient_ids(images: list[Any], metadata: Any, mrd_mod: Any) -> dict[
     return found
 
 
-def compare_patient_ids(stored_list: list[dict[str, str]], incoming: dict[str, str]) -> list[str]:
-    unverified = False
-    for stored in stored_list:
-        common = set(stored) & set(incoming)
-        if not common:
-            unverified = True
-            continue
-        for field in common:
-            if stored[field] != incoming[field]:
-                raise ValueError("Patient details differ under this study; refusing to mix scans from different patients.")
-    if unverified:
-        return ["Patient identity could not be compared across stored scans (no common identifier present); verify all scans belong to the same patient."]
+def compare_all_role_patients(role_ids: dict[str, dict[str, str]]) -> list[str]:
+    """Compare each patient field across all roles; refuse conflicts, warn if incomparable."""
+    roles = list(role_ids)
+    for field in ("patient_id", "patient_name", "patient_birthdate"):
+        present = [(r, role_ids[r][field]) for r in roles if field in role_ids[r]]
+        if len({val for _, val in present}) > 1:
+            affected = ", ".join(r for r, _ in present)
+            raise ValueError(
+                f"Patient details differ across roles ({affected}); refusing to mix scans "
+                f"from different patients. Resend {affected} for the same patient."
+            )
+    for i, r1 in enumerate(roles):
+        for r2 in roles[i + 1 :]:
+            if not (set(role_ids[r1]) & set(role_ids[r2])):
+                return ["Patient identity could not be compared across all roles (no common identifier present); verify all scans belong to the same patient."]
     return []
 
 
@@ -168,7 +174,7 @@ def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_m
                 raise ValueError(f"{prefix}, but header metadata indicates a pre-contrast/native scan ({label}).")
             if has_neg and has_explicit_post:
                 warnings.append(f"Conflicting pre- and post-contrast indicators for role t1c ({label}); verify scan is contrast-enhanced T1w.")
-            elif not has_pos:
+            elif not (has_t1 and has_pos):
                 warnings.append(f"Metadata could not confirm post-contrast T1w for role t1c ({label}); verify scan is contrast-enhanced T1w.")
         else:
             if has_pos and not has_neg:

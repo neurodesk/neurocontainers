@@ -1307,6 +1307,7 @@ def _load_recipe_handler(recipe_name: str, module_name: str, monkeypatch):
     repo_root = Path(__file__).resolve().parents[2]
     monkeypatch.setitem(sys.modules, "openrecon_webapp", webapp)
     monkeypatch.setattr(webapp, "resolve_report_artifacts", webapp.resolve_report_artifacts)
+    monkeypatch.setattr(webapp.multi_input, "assemble", webapp.multi_input.assemble)
     monkeypatch.setattr(webapp, "ismrmrd", MRD)
     monkeypatch.delitem(sys.modules, "scan_metadata", raising=False)
     path = repo_root / "recipes" / recipe_name / f"{module_name}.py"
@@ -1397,6 +1398,22 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
     ("MP2RAGE", {}, SimpleNamespace(TE=3.0, TI=1600.0, TR=5000.0), {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
     ("MP2RAGE_nativ", {}, SimpleNamespace(TE=3.0, TI=1600.0, TR=5000.0), {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
     ("Unknown sequence", {"EchoTime": "3.0"}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    # --- Astra R4 cases (signed/negated contrast, MIP post, separator safety) ---
+    ("T1 KM-", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 Gd-", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 MPRAGE kein KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 MPRAGE keine Kontrastmittel", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 MPRAGE o_KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 SE -GD", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 SE -KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 SE KM negativ", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 negative contrast", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 minus KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("MIP post", {}, None, {"t1c": "warn", "t1n": "refuse"}),
+    ("t1_mprage_sag-KM_iso", {}, None, {"t1c": "accept", "t1n": "refuse"}),
+    ("T1-MPRAGE-post", {}, None, {"t1c": "accept", "t1n": "refuse"}),
+    ("t1_mprage_KM-tra", {}, None, {"t1c": "accept", "t1n": "refuse"}),
+    ("MP-RAGE_+C", {}, None, {"t1c": "accept", "t1n": "refuse"}),
     # --- Timing & ContrastBolusAgent edge cases ---
     ("scan_neutral", {}, SimpleNamespace(TI=2500.0, TR=9000.0), {"t1c": "warn", "t1n": "warn", "t2f": "warn", "t2w": "warn"}),
     ("scan_neutral", {}, SimpleNamespace(TI=2500.0, TR=9000.0, TE=85.0), {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"}),
@@ -1520,17 +1537,31 @@ def test_aurora_successful_zero_lesions_warnings_mixed_phase_and_cleanup(tmp_pat
     handler.process(conn_none, {"parameters": {"skullstrip": "none", "threshold": 0.7}}, None)
     assert conn_none.closed and _errors(conn_none) == "" and len(conn_none.batches) == 3
 
-    # 4. Mixed phase + magnitude: AURORA validates ONLY magnitude images (not phase!).
+    # 4. Mixed phase + magnitude: AURORA validates magnitude ONLY, and on refusal/failure returns ALL 6 received images!
     phase_t1c = _meta_images(_volume(100), description="T1_POST_+C", series_index=1, image_type=PHASE)
     mag_flair = _meta_images(_volume(220), description="AX_FLAIR", series_index=2, image_type=1)
     for sendorig in (True, False):
         c_mix_ref = RecordingConnection(phase_t1c + mag_flair)
         handler.process(c_mix_ref, {"parameters": {"sendoriginal": sendorig}}, None)
         assert c_mix_ref.closed and "FLAIR" in _errors(c_mix_ref)
-        _assert_exact_originals_only(c_mix_ref, _volume(220))  # Exact 3 magnitude slices for both settings!
+        flat = [im for b in c_mix_ref.batches for im in b]
+        assert len(flat) == 6
+        by_type = {}
+        for im in flat:
+            by_type.setdefault(int(im.getHead().image_type), []).append(im)
+        assert np.array_equal(_reconstruct_mrd_volume(by_type[PHASE]), _volume(100))
+        assert np.array_equal(_reconstruct_mrd_volume(by_type[1]), _volume(220))
 
+    # CLI failure on mixed series with sendoriginal=False also recovers ALL 6 received images!
     phase_flair = _meta_images(_volume(100), description="AX_FLAIR", series_index=1, image_type=PHASE)
     mag_t1c = _meta_images(_volume(250), description="T1_POST_+C", series_index=2, image_type=1)
+    monkeypatch.setenv("FAKE_CLI_FAIL_MSG", "Alignment failed")
+    c_mix_cli = RecordingConnection(phase_flair + mag_t1c)
+    handler.process(c_mix_cli, {"parameters": {"sendoriginal": False}}, None)
+    monkeypatch.delenv("FAKE_CLI_FAIL_MSG", raising=False)
+    assert c_mix_cli.closed and "Alignment failed" in _errors(c_mix_cli)
+    assert len([im for b in c_mix_cli.batches for im in b]) == 6
+
     c_mix_ok = RecordingConnection(phase_flair + mag_t1c)
     handler.process(c_mix_ok, {"parameters": {"sendoriginal": True}}, None)
     assert c_mix_ok.closed and _errors(c_mix_ok) == "" and len(c_mix_ok.batches) == 4
@@ -1630,6 +1661,79 @@ def test_gliomoda_24_orders_patient_checks_out_of_set_and_provenance(tmp_path: P
     by_role = {r["role"]: r for r in qc["scans_used"]}
     assert by_role["t2f"]["series"] == "FLAIR_new" and by_role["t2f"]["series_number"] == "4" and by_role["t2f"]["acq_time"] == "09:21:30" and by_role["t2f"]["acq_ref"].startswith("uid:")
     assert by_role["t1c"]["series"] == "t1_mprage_+C" and by_role["t1c"]["series_number"] == "5" and by_role["t1c"]["acq_ref"].startswith("uid:")
+
+    # 5. Astra R4 F1: cross-stored-role patient conflict (FLAIR ID=A, T2 ID=B, T1/T1c no ID, same Name) MUST REFUSE.
+    for role, seq, desc, meta in (
+        ("t2f", "t1c-t2f", "FLAIR_3D", {"PatientID": "ID-AAA", "PatientName": "Shared"}),
+        ("t2w", "t1c-t2w", "T2_TSE", {"PatientID": "ID-BBB", "PatientName": "Shared"}),
+        ("t1n", "t1c-t1n", "T1_nativ", {"PatientName": "Shared"}),
+    ):
+        send("1.2.840.r4.f1", role, sequences=seq, desc=desc, extra_meta=meta)
+    calls_before = cli_calls
+    c_f1 = send("1.2.840.r4.f1", "t1c", sequences="t1c-t2f-t1n-t2w", desc="T1_post_+C", sendorig=False, extra_meta={"PatientName": "Shared"})
+    assert cli_calls == calls_before
+    err_f1 = _errors(c_f1)
+    assert "Patient details differ across roles" in err_f1 and "t2f" in err_f1 and "t2w" in err_f1
+    assert "ID-AAA" not in err_f1 and "ID-BBB" not in err_f1 and "Shared" not in err_f1
+    _assert_exact_originals_only(c_f1, _volume(200))
+
+    # 6. Astra R4 F2: GlioMODA mixed phase (T1 POST) + magnitude (FLAIR) selected as t1c -> refuses & returns all 6!
+    phase_t1 = _meta_images(_volume(100), study="1.2.840.r4.f2", description="T1_POST_+C", series_index=1, image_type=PHASE)
+    mag_fl = _meta_images(_volume(220), study="1.2.840.r4.f2", description="AX_FLAIR", series_index=2, image_type=1)
+    for sendorig in (True, False):
+        calls_before = cli_calls
+        c_f2 = RecordingConnection(phase_t1 + mag_fl)
+        handler.process(c_f2, {"parameters": {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": sendorig}}, None)
+        assert c_f2.closed and cli_calls == calls_before and "FLAIR" in _errors(c_f2)
+        flat = [im for b in c_f2.batches for im in b]
+        assert len(flat) == 6
+        by_type = {}
+        for im in flat:
+            by_type.setdefault(int(im.getHead().image_type), []).append(im)
+        assert np.array_equal(_reconstruct_mrd_volume(by_type[PHASE]), _volume(100))
+        assert np.array_equal(_reconstruct_mrd_volume(by_type[1]), _volume(220))
+
+    # 7. Astra R4 F3: deterministic interleaving right before assemble sees the ACTUAL stored scan used!
+    send("1.2.840.r4.f3a", "t2f", sequences="t1c-t2f", desc="FLAIR_old", val=210, extra_meta={"PatientID": "PAT-A"})
+    store_cls = webapp.multi_input._StudyStore
+    orig_load = store_cls.load
+    injected_b = [False]
+
+    def interleave_b(self, roles, mrd_mod):
+        if not injected_b[0] and "t2f" in roles:
+            injected_b[0] = True
+            self.save("t2f", ["t2f"], _meta_images(_volume(260), study="1.2.840.r4.f3a", description="FLAIR_new_B", extra_meta={"PatientID": "PAT-B"}), {"description": "FLAIR_new_B"})
+        return orig_load(self, roles, mrd_mod)
+
+    monkeypatch.setattr(store_cls, "load", interleave_b)
+    calls_before = cli_calls
+    c_f3a = send("1.2.840.r4.f3a", "t1c", sequences="t1c-t2f", desc="T1_post_+C", sendorig=False, extra_meta={"PatientID": "PAT-A"})
+    monkeypatch.setattr(store_cls, "load", orig_load)
+    assert cli_calls == calls_before and "Patient details differ across roles" in _errors(c_f3a)
+    _assert_exact_originals_only(c_f3a, _volume(200))
+
+    # Interleaved same-patient replacement updates provenance to FLAIR_new_A (not stale FLAIR_old).
+    send("1.2.840.r4.f3b", "t2f", sequences="t1c-t2f", desc="FLAIR_old", val=210, extra_meta={"PatientID": "PAT-A"})
+    injected_a = [False]
+
+    def interleave_a(self, roles, mrd_mod):
+        if not injected_a[0] and "t2f" in roles:
+            injected_a[0] = True
+            self.save("t2f", ["t2f"], _meta_images(_volume(260), study="1.2.840.r4.f3b", description="FLAIR_new_A", extra_meta={"PatientID": "PAT-A"}), {"description": "FLAIR_new_A"})
+        return orig_load(self, roles, mrd_mod)
+
+    monkeypatch.setattr(store_cls, "load", interleave_a)
+    c_f3b = send("1.2.840.r4.f3b", "t1c", sequences="t1c-t2f", desc="T1_post_+C", extra_meta={"PatientID": "PAT-A"})
+    monkeypatch.setattr(store_cls, "load", orig_load)
+    assert _errors(c_f3b) == ""
+    by_role_f3b = {r["role"]: r for r in qc_reports[-1]["scans_used"]}
+    assert by_role_f3b["t2f"]["series"] == "FLAIR_new_A"
+
+    # 8. Astra R4 F4: stored unconfirmed FLAIR warning is preserved in the final QC report!
+    send("1.2.840.r4.f4", "t2f", sequences="t1c-t2f", desc="unknown", extra_meta={"PatientID": "PAT-W"})
+    c_f4 = send("1.2.840.r4.f4", "t1c", sequences="t1c-t2f", desc="T1_POST_+C", extra_meta={"PatientID": "PAT-W"})
+    assert _errors(c_f4) == ""
+    assert any("could not confirm T2-FLAIR" in w for w in qc_reports[-1]["warnings"])
 
 
 @pytest.mark.parametrize("sendoriginal", [True, False])

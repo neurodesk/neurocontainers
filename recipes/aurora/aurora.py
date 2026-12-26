@@ -86,7 +86,7 @@ def process(connection, config, metadata):
 
     all_images = [im for im in received if mrd is not None and isinstance(im, mrd.Image)]
     selected = [im for im in all_images if int(im.image_type) in (int(mrd.IMTYPE_MAGNITUDE), 0)]
-    originals = selected or all_images
+    originals = all_images
 
     try:
         _validate_options(config)

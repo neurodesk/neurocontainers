@@ -43,46 +43,67 @@ def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_m
     return warnings
 
 
-def _install_report_hook() -> None:
-    resolve = openrecon_webapp.resolve_report_artifacts
-    if getattr(resolve, "_gliomoda_report_hook", False):
-        return
+def _install_hooks() -> None:
+    assemble = openrecon_webapp.multi_input.assemble
+    if not getattr(assemble, "_gliomoda_assemble_hook", False):
 
-    def enriched_resolve(*args, **kwargs):
-        artifacts, metrics = resolve(*args, **kwargs)
-        state = getattr(_CTX, "gliomoda", None)
-        if kwargs.get("expected_app") == "gliomoda" and state is not None and "qc-report" in artifacts:
-            qc_path = artifacts["qc-report"]
-            payload = json.loads(qc_path.read_text(encoding="utf-8"))
-            enriched: dict[str, Any] = {"selected_scan_set": state["chosen_seq"], "scans_used": state["scans_used"], **payload}
-            warnings = list(enriched.get("warnings") or [])
-            for note in state["warnings"]:
+        def checked_assemble(images, metadata, profile, config, options, **kwargs):
+            result = assemble(images, metadata, profile, config, options, **kwargs)
+            state = getattr(_CTX, "gliomoda", None)
+            if profile.get("app") != "gliomoda" or state is None or result.waiting_for:
+                return result
+            mrd = kwargs.get("mrd_mod") or openrecon_webapp.ismrmrd
+            scans_used: list[dict[str, str]] = []
+            warnings: list[str] = []
+            role_patients: dict[str, dict[str, str]] = {}
+            for role in state["needed"]:
+                imgs = list(result.roles[role].reference.sources)
+                role_meta = state["metadata"] if role == state["scan_id"] else None
+                _, role_warnings = scan_metadata.validate_role_metadata(role, imgs, role_meta, mrd_mod=mrd)
+                for note in role_warnings:
+                    if note not in warnings:
+                        warnings.append(note)
+                role_patients[role] = scan_metadata.extract_patient_ids(imgs, role_meta, mrd)
+                prov = scan_metadata.scan_provenance(role, imgs, role_meta, mrd)
+                scans_used.append({k: prov[k] for k in ("role", "series", "series_number", "acq_time", "acq_ref")})
+            for note in scan_metadata.compare_all_role_patients(role_patients):
                 if note not in warnings:
                     warnings.append(note)
-            enriched["warnings"] = warnings
-            qc_path.write_text(f"{json.dumps(enriched, indent=2)}\n", encoding="utf-8")
-        return artifacts, metrics
+            state["scans_used"] = scans_used
+            state["warnings"] = warnings
+            return result
 
-    enriched_resolve._gliomoda_report_hook = True  # type: ignore[attr-defined]
-    openrecon_webapp.resolve_report_artifacts = enriched_resolve
+        checked_assemble._gliomoda_assemble_hook = True  # type: ignore[attr-defined]
+        openrecon_webapp.multi_input.assemble = checked_assemble
+
+    resolve = openrecon_webapp.resolve_report_artifacts
+    if not getattr(resolve, "_gliomoda_report_hook", False):
+
+        def enriched_resolve(*args, **kwargs):
+            artifacts, metrics = resolve(*args, **kwargs)
+            state = getattr(_CTX, "gliomoda", None)
+            if kwargs.get("expected_app") == "gliomoda" and state is not None and "qc-report" in artifacts:
+                qc_path = artifacts["qc-report"]
+                payload = json.loads(qc_path.read_text(encoding="utf-8"))
+                enriched: dict[str, Any] = {"selected_scan_set": state["chosen_seq"], "scans_used": state["scans_used"], **payload}
+                warnings = list(enriched.get("warnings") or [])
+                for note in state["warnings"]:
+                    if note not in warnings:
+                        warnings.append(note)
+                enriched["warnings"] = warnings
+                qc_path.write_text(f"{json.dumps(enriched, indent=2)}\n", encoding="utf-8")
+            return artifacts, metrics
+
+        enriched_resolve._gliomoda_report_hook = True  # type: ignore[attr-defined]
+        openrecon_webapp.resolve_report_artifacts = enriched_resolve
 
 
-def _read_stored_scans(profile: dict[str, Any], study_uid: str, other_roles: list[str], mrd: Any) -> dict[str, list[Any]]:
-    if not study_uid or not other_roles:
-        return {}
-    store = openrecon_webapp.multi_input._StudyStore(profile["input"], profile["app"], study_uid)
-    if not store.study_dir.is_dir() or store.study_dir.is_symlink():
-        return {}
-    by_role: dict[str, list[Any]] = {}
-    for head, imgs in store.load(other_roles, mrd):
-        for r in head.get("roles") or []:
-            if r in other_roles:
-                by_role[r] = imgs
-    return by_role
+def _install_report_hook() -> None:
+    _install_hooks()
 
 
 def process(connection, config, metadata):
-    _install_report_hook()
+    _install_hooks()
     mrd = openrecon_webapp.ismrmrd
     profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
     software_tag = str(profile.get("software_name") or "GlioMODA")
@@ -92,7 +113,9 @@ def process(connection, config, metadata):
         if item is None:
             break
         received.append(item)
-    selected = [im for im in received if mrd is not None and isinstance(im, mrd.Image)]
+    all_images = [im for im in received if mrd is not None and isinstance(im, mrd.Image)]
+    mag_types = openrecon_webapp.multi_input.IMAGE_TYPES["magnitude"]
+    selected = [im for im in all_images if int(im.image_type) in mag_types]
 
     try:
         scan_id = str(openrecon_webapp._config_raw_value(config, "scaninput", "unselected", "str")).strip()
@@ -105,10 +128,11 @@ def process(connection, config, metadata):
         if skull not in _SKULL_STRIP_CHOICES:
             raise ValueError(f"Unsupported skullstrip option {skull!r}; choose from {sorted(_SKULL_STRIP_CHOICES)}.")
         needed = list(SUPPORTED_SETS[chosen_seq])
-        warnings = validate_role_metadata(scan_id, selected, metadata, mrd_mod=mrd) if selected else []
-
+        if selected:
+            validate_role_metadata(scan_id, selected, metadata, mrd_mod=mrd)
+            scan_metadata.extract_patient_ids(selected, metadata, mrd)
         if scan_id not in needed:
-            scan_metadata.send_originals(connection, selected, software_tag, openrecon_webapp, mrd)
+            scan_metadata.send_originals(connection, all_images, software_tag, openrecon_webapp, mrd)
             connection.send_logging(
                 openrecon_webapp.constants.MRD_LOGGING_INFO,
                 f"{software_tag}: Returned original images unchanged. {_ROLE_LABELS[scan_id]} ({scan_id}) "
@@ -116,30 +140,17 @@ def process(connection, config, metadata):
             )
             connection.send_close()
             return
-
-        study_uid = openrecon_webapp.multi_input._uid(selected, metadata, "StudyInstanceUID", "studyInformation", openrecon_webapp, mrd) if selected else ""
-        incoming_ids = scan_metadata.extract_patient_ids(selected, metadata, mrd) if selected else {}
-        stored_by_role = _read_stored_scans(profile, study_uid, [r for r in needed if r != scan_id], mrd)
-        stored_ids = [scan_metadata.extract_patient_ids(imgs, None, mrd) for imgs in stored_by_role.values()]
-        warnings.extend(scan_metadata.compare_patient_ids(stored_ids, incoming_ids))
     except ValueError as exc:
-        scan_metadata.send_originals(connection, selected, software_tag, openrecon_webapp, mrd)
+        scan_metadata.send_originals(connection, all_images, software_tag, openrecon_webapp, mrd)
         connection.send_logging(openrecon_webapp.constants.MRD_LOGGING_ERROR, str(exc))
         connection.send_close()
         return
 
-    scans_used = [
-        {k: prov[k] for k in ("role", "series", "series_number", "acq_time", "acq_ref")}
-        for role in needed
-        for imgs in (selected if role == scan_id else stored_by_role.get(role, []),)
-        if imgs
-        for prov in (scan_metadata.scan_provenance(role, imgs, metadata if role == scan_id else None, mrd),)
-    ]
     replay = scan_metadata.ReplayConnection(
-        connection, received, selected, software_tag, openrecon_webapp, mrd,
+        connection, received, all_images, software_tag, openrecon_webapp, mrd,
         waiting_suffix=f"scan set: {_SET_LABELS[chosen_seq]} ({chosen_seq})",
     )
-    _CTX.gliomoda = {"chosen_seq": chosen_seq, "scans_used": scans_used, "warnings": warnings}
+    _CTX.gliomoda = {"chosen_seq": chosen_seq, "needed": needed, "scan_id": scan_id, "metadata": metadata, "scans_used": [], "warnings": []}
     try:
         return openrecon_webapp.process_profile(replay, config, metadata, PROFILE_PATH, adapter_file=__file__)
     finally:

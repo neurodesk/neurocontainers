@@ -96,7 +96,7 @@
     "safety_advices": "Research use only. Lesions can be missed or wrongly outlined, and an empty mask does not rule out metastases. Review the masks and measurements alongside the original images.",
     "special_operating_instructions": "OpenRecon AURORA on a single reconstructed post-contrast T1-weighted 3D brain series. Whole-head scans are skull-stripped and aligned automatically.",
     "additional_relevant_information": "Runs the Neurodesk webapps portable AURORA CLI on CPU and returns optional restamped originals, a metastasis segmentation (1 peritumoral oedema, 2 metastasis core), a brain mask when skull stripping runs, and a lesion volume report.",
-    "min_required_memory": 8192,
+    "min_required_memory": 16384,
     "min_count_required_cpu_cores": 4,
     "can_use_gpu": false
   }
