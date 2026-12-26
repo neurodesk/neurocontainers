@@ -7,7 +7,7 @@
 # guardrails, and 4-sequence OpenRecon study replay with unique study UIDs.
 
 name: gliomoda-webapp
-version: "0.2.20261219"
+version: "0.3.20261226"
 default_timeout: 3600
 
 test_data:
@@ -193,6 +193,8 @@ tests:
       qc1 = json.loads(Path(files['qc-report']).read_text())
       assert qc1['preprocessed'] is True and qc1['skull_strip_method'] == 'synthstrip'
       assert qc1['output_grid'] == 'native' and qc1['model'] == 't1c' and qc1['channels'] == ['t1c']
+      assert list(qc1.keys())[0] == 'notices' and qc1.get('notices') and qc1.get('warnings') == [], qc1
+      assert 'Only tissue inside the extracted brain is analysed.' in qc1['notices'][0], qc1
       groups = split_series(conn.images)
       assert len(groups) == 1 + len(profile['outputs'])
       assert np.array_equal(on_grid(groups[0], t1c_src.affine, t1c_vox.shape), t1c_vox)
@@ -200,6 +202,7 @@ tests:
       for out, imgs in zip(profile['outputs'], groups[1:]):
           meta = ismrmrd.Meta.deserialize(imgs[0].attribute_string)
           assert 't1c=T1c_MPRAGE_+C' in str(meta['ImageComments'])
+          assert 'Skull-base/small tumours can be missed. Not for diagnosis.' in str(meta['ImageComments'])
           if out['delivery'] == 'secondary-capture':
               pages = np.asarray(imgs[0].data)[0]
               assert pages.shape[1:] == (1024, 1024) and all(p.any() for p in pages)
@@ -249,6 +252,8 @@ tests:
       assert qc4['preprocessed'] is True and qc4['skull_strip_method'] == 'synthstrip'
       assert qc4['output_grid'] == 'native' and qc4['model'] == 't1c-t2f-t1n-t2w'
       assert qc4['channels'] == ['t1c', 't2f', 't1n', 't2w']
+      assert list(qc4.keys())[0] == 'notices' and qc4.get('notices') and qc4.get('warnings') == [], qc4
+      assert 'Only tissue inside the extracted brain is analysed.' in qc4['notices'][0], qc4
       groups4 = split_series(c4.images)
       assert len(groups4) == 1 + len(profile['outputs'])
       assert np.array_equal(on_grid(groups4[0], t2w_src.affine, t2w_vox.shape), t2w_vox), '4-sequence T2 originals altered'
@@ -256,6 +261,7 @@ tests:
       for out, imgs in zip(profile['outputs'], groups4[1:]):
           meta = ismrmrd.Meta.deserialize(imgs[0].attribute_string)
           comment = str(meta['ImageComments'])
+          assert 'Skull-base/small tumours can be missed. Not for diagnosis.' in comment, comment
           for token in ('t1c=T1c_post_+C', 't2f=FLAIR_3D', 't1n=T1_pre', 't2w=T2_SPACE'):
               assert token in comment, comment
           if out['delivery'] == 'secondary-capture':

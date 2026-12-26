@@ -1,5 +1,5 @@
 name: gliomoda-webapp
-version: "0.2.20261219"
+version: "0.3.20261226"
 
 copyright:
   - license: Apache-2.0
@@ -12,7 +12,7 @@ copyright:
     url: https://zenodo.org/records/15625233
   - license: CC-BY-SA-3.0
     url: https://github.com/CBICA/CaPTk/blob/cce88180d3159546a057b32ca9b4172d3ee2624d/data/sri24/LICENSE
-  - license: MIT
+  - license: CC-BY-4.0
     url: https://surfer.nmr.mgh.harvard.edu/docs/synthstrip/
   - license: MIT
     url: https://github.com/astewartau/QSM.rs/blob/main/LICENSE
@@ -29,8 +29,8 @@ variables:
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
   base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  gliomoda_version: "0.2.20261219"
-  gliomoda_descriptor_sha256: "b13edcb52a522de9b2d750535f5e98c7e0a12c84ff79538e489df38018d0e71d"
+  gliomoda_version: "0.3.20261226"
+  gliomoda_descriptor_sha256: "8f4777f1ab53308497c02af4712e493ae498be1cc7ef7eb2ae23ecf12f8d5160"
 
 auto_update:
   container_version: gliomoda
@@ -142,7 +142,7 @@ categories:
 files:
   - name: gliomoda_archive
     url: https://github.com/neurodesk/webapps/releases/download/gliomoda-v{{ context.gliomoda_version }}/gliomoda-{{ context.gliomoda_version }}-linux-x64.tar.gz
-    sha256: "eff70f1decec267a96a4363dfb99c5bb26233bc00c67f8712414f7ee32356a94"
+    sha256: "a48acc8664f8415ab4abb87a33d189ae1f1a5a2840073d257a2bd71f5d395a9f"
   - name: gliomodawebapp.py
     filename: gliomodawebapp.py
   - name: scan_metadata.py

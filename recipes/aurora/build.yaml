@@ -1,5 +1,5 @@
 name: aurora
-version: "0.1.20261126"
+version: "0.2.20261226"
 
 copyright:
   - license: Apache-2.0
@@ -12,7 +12,7 @@ copyright:
     url: https://zenodo.org/records/10557069
   - license: CC-BY-SA-3.0
     url: https://github.com/CBICA/CaPTk/blob/cce88180d3159546a057b32ca9b4172d3ee2624d/data/sri24/LICENSE
-  - license: MIT
+  - license: CC-BY-4.0
     url: https://surfer.nmr.mgh.harvard.edu/docs/synthstrip/
   - license: MIT
     url: https://github.com/astewartau/QSM.rs/blob/main/LICENSE
@@ -29,8 +29,8 @@ variables:
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
   base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  aurora_version: "0.1.20261126"
-  aurora_descriptor_sha256: "b943812fec0138f07ebd6621a55b9481d459308a8138e377897a9ec8fcaf470c"
+  aurora_version: "0.2.20261226"
+  aurora_descriptor_sha256: "91138b1f3f9e73060f4f6923e31b58458fa4059c0385beddee609a7c4b8130bd"
 
 auto_update:
   container_version: aurora
@@ -142,7 +142,7 @@ categories:
 files:
   - name: aurora_archive
     url: https://github.com/neurodesk/webapps/releases/download/aurora-v{{ context.aurora_version }}/aurora-{{ context.aurora_version }}-linux-x64.tar.gz
-    sha256: "f71b599d5ee18d179c5f503b08aabe3026e168114c7d9d9038cb82a3936f9624"
+    sha256: "ae6d95fdfa181f55976f4837eddf986492b8ccc79a6a0710b83fae5eb678a3ff"
   - name: aurora.py
     filename: aurora.py
   - name: scan_metadata.py

@@ -114,8 +114,13 @@ _T2_VOCAB = frozenset({"t2", "t2w", "se", "tse", "fse", "frfse", "haste", "turbo
 
 
 def meta_dict(image: Any, mrd_mod: Any) -> dict[str, Any]:
+    if mrd_mod is None:
+        return {}
+    direct = getattr(image, "meta", None)
+    if isinstance(direct, dict):
+        return dict(direct)
     raw = getattr(image, "attribute_string", "")
-    if not raw or mrd_mod is None:
+    if not raw:
         return {}
     try:
         meta = mrd_mod.Meta.deserialize(raw)
@@ -125,7 +130,14 @@ def meta_dict(image: Any, mrd_mod: Any) -> dict[str, Any]:
 
 
 def text(value: Any) -> str:
-    return str((value[0] if value else "") if isinstance(value, (list, tuple)) else (value or "")).strip()
+    val = (value[0] if value else None) if isinstance(value, (list, tuple)) else value
+    return "" if val is None else str(val).strip()
+
+
+def _clean_meta_val(value: Any) -> Any:
+    if isinstance(value, list):
+        return ["" if x is None else x for x in value]
+    return "" if value is None else value
 
 
 def first_float(*values: Any) -> float | None:
@@ -151,17 +163,20 @@ def xml_attr(node: Any, *names: str) -> Any:
     return node
 
 
-def _clone_with_meta(im: Any, attr_str: str, mrd_mod: Any) -> Any:
+def _clone_with_meta(im: Any, meta_obj: Any, mrd_mod: Any) -> Any:
     if mrd_mod is not None and hasattr(mrd_mod.Image, "from_array"):
         try:
             clone = mrd_mod.Image.from_array(np.array(im.data, copy=True), transpose=False)
             clone.setHead(im.getHead())
-            clone.attribute_string = attr_str
+            if hasattr(clone, "meta"):
+                clone.meta = meta_obj
+            else:
+                clone.attribute_string = meta_obj.serialize()
             return clone
         except Exception:
             pass
     clone = copy.copy(im)
-    clone.attribute_string = attr_str
+    clone.attribute_string = meta_obj.serialize()
     return clone
 
 
@@ -213,10 +228,17 @@ def attach_evidence_copies(items: list[Any], evidence_json: str, mrd_mod: Any) -
     out: list[Any] = []
     for item in items:
         if mrd_mod is not None and isinstance(item, mrd_mod.Image):
-            raw = getattr(item, "attribute_string", "")
-            meta = mrd_mod.Meta.deserialize(raw) if raw else mrd_mod.Meta()
+            direct = getattr(item, "meta", None)
+            if isinstance(direct, dict):
+                src = direct
+            else:
+                raw = getattr(item, "attribute_string", "")
+                src = mrd_mod.Meta.deserialize(raw) if raw else mrd_mod.Meta()
+            meta = mrd_mod.Meta()
+            for k in src.keys():
+                meta[k] = _clean_meta_val(src[k])
             meta[EVIDENCE_META_KEY] = evidence_json
-            out.append(_clone_with_meta(item, meta.serialize(), mrd_mod))
+            out.append(_clone_with_meta(item, meta, mrd_mod))
         else:
             out.append(item)
     return out
@@ -263,12 +285,13 @@ def strip_evidence_batch(
             stripped = None
             if mrd_mod is not None:
                 try:
-                    meta = mrd_mod.Meta.deserialize(raw)
+                    direct_meta = getattr(im, "meta", None)
+                    meta = direct_meta if isinstance(direct_meta, dict) else mrd_mod.Meta.deserialize(raw)
                     cleaned = mrd_mod.Meta()
                     for k in meta.keys():
                         if k != EVIDENCE_META_KEY:
-                            cleaned[k] = meta[k]
-                    candidate = _clone_with_meta(im, cleaned.serialize(), mrd_mod)
+                            cleaned[k] = _clean_meta_val(meta[k])
+                    candidate = _clone_with_meta(im, cleaned, mrd_mod)
                     if EVIDENCE_META_KEY not in (getattr(candidate, "attribute_string", "") or ""):
                         stripped = candidate
                 except Exception:

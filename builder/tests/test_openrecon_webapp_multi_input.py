@@ -3315,9 +3315,18 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(
     real_img = ismrmrd.Image.from_array(arr, transpose=False)
     m = ismrmrd.Meta()
     m["SeriesDescription"] = "T1_POST_+C"
+    m["EmptyTag"] = ""
     m["CustomKeep"] = "preserved"
-    real_img.attribute_string = m.serialize()
+    orig_wire_xml = m.serialize()
+    real_img.attribute_string = orig_wire_xml
     orig_attr = real_img.attribute_string
+    assert real_img.meta["EmptyTag"] is None  # ismrmrd deserializes <value /> as None
+    assert (
+        handler.scan_metadata.text(
+            handler.scan_metadata.meta_dict(real_img, ismrmrd).get("EmptyTag")
+        )
+        == ""
+    )
     ev_json = handler.scan_metadata.build_evidence_json(
         [real_img], xml_hdr(protocol="t1_mprage_+C", patient_id="REAL-PAT"), ismrmrd
     )
@@ -3327,6 +3336,7 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(
         and ev_key not in real_img.attribute_string
     )
     assert ev_key in copies[0].attribute_string
+    assert "<value>None</value>" not in copies[0].attribute_string
     monkeypatch.setattr(multi_input, "STORE_ROOT", str(tmp_path / "real_store"))
     store = multi_input._StudyStore({"store": {"hours": 1}}, "gliomoda", "1.2.3")
     store.save("t1c", ["t1c"], copies, {})
@@ -3336,6 +3346,8 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(
     }
     stripped = handler.scan_metadata.strip_evidence_batch(loaded, ismrmrd)
     assert ev_key not in stripped[0].attribute_string
+    assert "<value>None</value>" not in stripped[0].attribute_string
+    assert stripped[0].attribute_string == orig_wire_xml
     restored_meta = ismrmrd.Meta.deserialize(stripped[0].attribute_string)
     assert (
         restored_meta["SeriesDescription"] == "T1_POST_+C"

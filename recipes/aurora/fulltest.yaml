@@ -6,7 +6,7 @@
 # agreement, non-empty native brain mask, source provenance and report rendering.
 
 name: aurora
-version: "0.1.20261126"
+version: "0.2.20261226"
 default_timeout: 2100
 
 test_data:
@@ -151,6 +151,9 @@ tests:
       assert qc['output_grid'] == 'native', qc
       assert qc['model'] == 't1c-o_best', qc
       assert 't1c_mprage_+C' in qc.get('source_series', ''), qc
+      assert list(qc.keys())[0] == 'notices' and qc.get('notices'), qc
+      assert 'Only tissue inside the extracted brain is analysed.' in qc['notices'][0], qc
+      assert qc.get('warnings') == [], qc
 
       series = {}
       for image in connection.images:
@@ -183,6 +186,7 @@ tests:
       for output, images, group in zip(profile['outputs'], derived, metas[1:]):
           role, delivery, meta = output['role'], output['delivery'], group[0]
           assert str(meta['ImageType']).endswith(output['product']), meta['ImageType']
+          assert 'Skull-base/small tumours can be missed. Not for diagnosis.' in str(meta['ImageComments']), meta['ImageComments']
           if delivery == 'secondary-capture':
               pages = np.asarray(images[0].data)[0]
               assert pages.shape[1:] == (1024, 1024) and all(page.any() for page in pages)
