@@ -4,7 +4,7 @@
 # 10.6084/m9.figshare.14743452, CC BY 4.0).
 
 name: limbstack
-version: "0.2.20261223"
+version: "0.2.20261225"
 default_timeout: 900
 
 test_data:
