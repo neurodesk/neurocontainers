@@ -31,6 +31,7 @@ WORKFLOW_TOOLS = {
 }
 SHARED_INPUTS = {"requirements.txt", "pyproject.toml", "uv.lock", ".codespellrc"}
 INTEGRATION_ROOTS = ("builder/", "workflows/", "tools/", "macros/", ".github/")
+BUILDER_ROOTS = (*INTEGRATION_ROOTS, "cvmfs/")
 PYTHON_ROOTS = (*INTEGRATION_ROOTS, "dashboard/")
 GO_ROOTS = ("dashboard/", "builder/")
 GO_TRIGGER_FILES = {".github/workflows/test-builder.yml", "workflows/quality_checks.py"}
@@ -55,10 +56,11 @@ def integration_selection(paths: list[str]) -> dict[str, str]:
         path.startswith(INTEGRATION_ROOTS) or path in SHARED_INPUTS for path in paths
     )
     python = shared or any(path.startswith(PYTHON_ROOTS) for path in paths)
+    builder = shared or any(path.startswith(BUILDER_ROOTS) for path in paths)
     go = any(path.startswith(GO_ROOTS) or path in GO_TRIGGER_FILES for path in paths)
     return {
         "python": str(python).lower(),
-        "builder": str(shared).lower(),
+        "builder": str(builder).lower(),
         "go": str(go).lower(),
         "buildkit": str(shared).lower(),
         "recipes": str(shared or any(p.startswith("recipes/") for p in paths)).lower(),
@@ -72,7 +74,7 @@ def select(base: str | None, head: str, output: Path) -> None:
         base = ""
     else:
         changed = subprocess.check_output(
-            ["git", "diff", "--name-only", "-z", f"{base}...{head}"],
+            ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],
         )
         paths = [os.fsdecode(path) for path in changed.split(b"\0") if path]
         selection = integration_selection(paths)

@@ -112,6 +112,14 @@ def test_recipe_changes_select_generation_and_documentation_changes_skip_integra
         "recipes": "false",
         "all-recipes": "false",
     }
+    assert integration_selection(["cvmfs/fetch_catalog.py"]) == {
+        "python": "false",
+        "builder": "true",
+        "go": "false",
+        "buildkit": "false",
+        "recipes": "false",
+        "all-recipes": "false",
+    }
     assert integration_selection(["README.md"]) == {
         "python": "false",
         "builder": "false",
@@ -120,6 +128,30 @@ def test_recipe_changes_select_generation_and_documentation_changes_skip_integra
         "recipes": "false",
         "all-recipes": "false",
     }
+
+
+def test_git_selection_tracks_cross_directory_renames_out_of_builder(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    for setting, value in [("user.name", "Test"), ("user.email", "test@example.org")]:
+        subprocess.run(["git", "config", setting, value], check=True)
+    src = tmp_path / "builder" / "moved_helper.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("VALUE = 1\n" * 20)
+    subprocess.run(["git", "add", "."], check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], check=True)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    dst = tmp_path / "docs" / "moved_helper.py"
+    dst.parent.mkdir(parents=True)
+    src.rename(dst)
+    subprocess.run(["git", "add", "-A"], check=True)
+    subprocess.run(["git", "commit", "-qm", "rename"], check=True)
+    output = tmp_path / "outputs"
+    select(base, "HEAD", output)
+    assert "builder=true\n" in output.read_text()
+    assert "python=true\n" in output.read_text()
 
 
 def test_git_selection_preserves_spaces_newlines_and_shell_characters(
