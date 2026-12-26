@@ -416,3 +416,31 @@ def test_catalog_omits_citation_it_cannot_find(tmp_path, recipe_text, release) -
 
     assert "citation" not in entry
     assert entry["apps"] == {"demo 1.0.0": {"version": "20260101"}}
+
+
+@pytest.mark.parametrize(
+    "container,release",
+    [("demo", {}), ("demo_arm64", {"recipe": "demo", "variant": "arm64"})],
+)
+def test_catalog_keeps_text_of_retired_recipes(tmp_path, container, release) -> None:
+    write_catalog_source(tmp_path, "", container=container, release=release)
+    (tmp_path / "recipes" / "demo" / "build.yaml").unlink()
+    fields = {
+        "categories": ["workflows"],
+        "citation": "Doe J. Demo. 2020.",
+        "description": "Demo converts data.",
+    }
+    manifest = tmp_path / "workflows" / "retired_recipes.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text(
+        yaml.safe_dump(
+            {"retired": [{"recipe": "demo", "reason": "Old.", "catalog": fields}]}
+        )
+    )
+
+    entry = catalog_entry(tmp_path, container)
+
+    assert entry == {
+        "apps": {f"{container} 1.0.0": {"version": "20260101"}},
+        **fields,
+    }
