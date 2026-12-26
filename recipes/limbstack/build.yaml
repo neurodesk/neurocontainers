@@ -1,5 +1,5 @@
 name: limbstack
-version: "0.2.20261223"
+version: "0.2.20261225"
 
 copyright:
   - license: MIT
@@ -14,9 +14,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  limbstack_version: "0.2.20261223"
-  limbstack_descriptor_sha256: "47e68fd5991b91016295436c63f0728e407d93b34f8c37de7d991368ba1d6fdc"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  limbstack_version: "0.2.20261225"
+  limbstack_descriptor_sha256: "9bc68207f6a6a8073710661c665923fe10e031fbc3a5445a15455dce49d69781"
 
 auto_update:
   container_version: limbstack
@@ -125,8 +125,8 @@ categories:
 
 files:
   - name: limbstack_archive
-    url: https://github.com/neurodesk/webapps/releases/download/limbstack-v{{ context.limbstack_version }}/limbstack-{{ context.limbstack_version }}-linux-x64.tar.gz
-    sha256: 6d889bcf571626707afcd097a1a77d3baa930432feaddb560ea788ea37a620ca
+    url: "https://github.com/neurodesk/webapps/releases/download/limbstack-v0.2.20261225/limbstack-0.2.20261225-linux-x64.tar.gz"
+    sha256: "108ca6d211c9598929b6a20dc497ddc2ec2f79d61310eb721a85cc3176d42d60"
   - name: limbstack.py
     filename: limbstack.py
   - name: openrecon_profile.json
