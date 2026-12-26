@@ -1334,16 +1334,13 @@ def _setup_recipe_env(recipe_name: str, module_name: str, descriptor: dict, tmp_
         patched = copy.deepcopy(prof)
         patched["install_dir"] = f"/opt/{descriptor['app']}"
         patched["runtime"]["workspace_root"] = f"/tmp/share/{descriptor['app']}"
-        if patched.get("input", {}).get("store"):
-            patched["input"]["store"]["root"] = "/tmp/share/store"
         return orig_validate(patched, desc)
 
     monkeypatch.setattr(webapp, "validate_profile", validate_tmp)
+    monkeypatch.setattr(multi_input, "STORE_ROOT", str(tmp_path / "store"))
     monkeypatch.setattr(handler, "PROFILE_PATH", tmp_path / "openrecon_profile.json")
     profile["install_dir"] = str(install_dir)
     profile["runtime"]["workspace_root"] = str(tmp_path / "work")
-    if profile.get("input", {}).get("store"):
-        profile["input"]["store"]["root"] = str(tmp_path / "store")
     handler.PROFILE_PATH.write_text(json.dumps(profile), encoding="utf-8")
     return handler, profile
 
@@ -2120,7 +2117,8 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(tmp_
     copies = handler.scan_metadata.attach_evidence_copies([real_img], ev_json, ismrmrd)
     assert real_img.attribute_string == orig_attr and ev_key not in real_img.attribute_string
     assert ev_key in copies[0].attribute_string
-    store = multi_input._StudyStore({"store": {"hours": 1, "root": str(tmp_path / "real_store")}}, "gliomoda", "1.2.3")
+    monkeypatch.setattr(multi_input, "STORE_ROOT", str(tmp_path / "real_store"))
+    store = multi_input._StudyStore({"store": {"hours": 1}}, "gliomoda", "1.2.3")
     store.save("t1c", ["t1c"], copies, {})
     ((_, loaded),) = store.load(["t1c"], ismrmrd)
     assert handler.scan_metadata.extract_patient_ids(loaded, None, ismrmrd) == {"patient_id": "real-pat"}
