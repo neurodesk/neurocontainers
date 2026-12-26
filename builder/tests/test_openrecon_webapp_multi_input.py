@@ -2985,10 +2985,10 @@ def test_closed_vocabulary_property_over_generated_names(monkeypatch):
                     f"separator variant {variant!r} (from {desc!r}) role={role}: expected {expected!r}, got {got!r}"
                 )
 
-    # 5. Astra R7 cross-field cases: underscore-separated SeriesDescription against XML protocolName.
+    # 5. Astra R7/B2 cross-field cases: contradictory SeriesDescription vs XML protocolName refuses.
     for sdesc, proto, expected in (
         ("T1_ohne_Fatsat_ohne_KM", "T1_MPRAGE_KM", "refuse"),
-        ("T1_no_fat_sat_pre_contrast", "T1_POST", "warn"),
+        ("T1_no_fat_sat_pre_contrast", "T1_POST", "refuse"),
     ):
         imgs = _meta_images(
             _volume(200), description=sdesc, extra_meta={"SeriesDescription": sdesc}
@@ -3135,8 +3135,26 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(
             == "keep-t"
         )
 
-    # 2. Astra R5 F2b: stored T1c has image SeriesDescription="T1 POST" + XML protocolName="T1 native";
-    #    incoming FLAIR completes the set -> conflict warning MUST survive into qc-report.json!
+    # 2a. Astra R5 F2b / B2: stored T1c with SeriesDescription="T1 POST" + contradictory XML
+    #     protocolName="T1 native" is refused immediately before storage (originals returned).
+    c_f2b_refuse = RecordingConnection(
+        _meta_images(
+            _volume(200),
+            study="1.2.840.xml.f2b.refuse",
+            description="T1 POST",
+            extra_meta={"PatientID": "P-F2B"},
+        )
+    )
+    handler.process(
+        c_f2b_refuse,
+        {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}},
+        xml_hdr(protocol="T1 native"),
+    )
+    assert c_f2b_refuse.closed and "pre-contrast/native" in _errors(c_f2b_refuse)
+    _assert_exact_originals_only(c_f2b_refuse, _volume(200))
+
+    # 2b. Stored T1c with SeriesDescription="T1 POST" + ambiguous XML protocolName="T1 pre and post";
+    #     incoming FLAIR completes the set -> XML warning MUST survive storage into qc-report.json!
     c_f2b_1 = RecordingConnection(
         _meta_images(
             _volume(200),
@@ -3148,7 +3166,7 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(
     handler.process(
         c_f2b_1,
         {"parameters": {"scaninput": "t1c", "sequences": "t1c-t2f"}},
-        xml_hdr(protocol="T1 native"),
+        xml_hdr(protocol="T1 pre and post"),
     )
     assert c_f2b_1.closed and _errors(c_f2b_1) == ""
     c_f2b_2 = RecordingConnection(
@@ -3342,7 +3360,7 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(
     store.save("t1c", ["t1c"], copies, {})
     ((_, loaded),) = store.load(["t1c"], ismrmrd)
     assert handler.scan_metadata.extract_patient_ids(loaded, None, ismrmrd) == {
-        "patient_id": "real-pat"
+        "patient_id": ("real-pat",)
     }
     stripped = handler.scan_metadata.strip_evidence_batch(loaded, ismrmrd)
     assert ev_key not in stripped[0].attribute_string
@@ -3553,17 +3571,35 @@ def test_fixed_notice_on_normal_empty_and_warning_results(
             assert dmeta["ImageComment"] == dmeta["ImageComments"]
         return conn, qc_reports[-1]
 
-    # 1. Normal non-empty result with CLI-provided notices (including duplicates) -> uses CLI notice, deduplicated, 0 warnings.
-    cli_text = "CLI notice: check brain mask and skull base."
-    _, qc_norm = run_case(
-        "t1_mprage_sag_+C", nonzero=True, cli_notices=[cli_text, cli_text]
+    # 1. Normal non-empty result with the REAL shortened CLI notice (skullstrip=none / atlas bypass):
+    #    FIXED_NOTICE is always first, and the CLI's shortened variant is dropped so it never duplicates or replaces it.
+    short_cli_notice = fixed.replace(" Check the brain mask.", "")
+    _, qc_short = run_case(
+        "t1_mprage_sag_+C", nonzero=True, cli_notices=[short_cli_notice]
     )
-    assert list(qc_norm.keys())[0] == "notices"
-    assert qc_norm["notices"] == [cli_text]
-    assert qc_norm["warnings"] == []
-    lines_norm = webapp.grid_qc.report_lines(qc_norm)
-    assert lines_norm[0] == f"Notices: {cli_text}"
-    assert not any(line.startswith("Warnings:") for line in lines_norm)
+    assert list(qc_short.keys())[0] == "notices"
+    assert qc_short["notices"] == [fixed]
+    assert qc_short["warnings"] == []
+    lines_short = webapp.grid_qc.report_lines(qc_short)
+    assert lines_short[0] == f"Notices: {fixed}"
+    assert not any(line.startswith("Warnings:") for line in lines_short)
+
+    # 1b. Extra distinct CLI notices are preserved after FIXED_NOTICE (deduplicated), while exact/shortened variants are dropped.
+    extra_notice = "Atlas input bypass was used."
+    _, qc_extra = run_case(
+        "t1_mprage_sag_+C",
+        nonzero=True,
+        cli_notices=[short_cli_notice, extra_notice, fixed, extra_notice],
+    )
+    assert qc_extra["notices"] == [fixed, extra_notice]
+    assert qc_extra["warnings"] == []
+    assert (
+        webapp.grid_qc.report_lines(qc_extra)[0] == f"Notices: {fixed}, {extra_notice}"
+    )
+
+    # 1c. Non-list / empty / whitespace-only notices always normalize to [FIXED_NOTICE].
+    for bad_raw in (None, "", "   ", [], ["", "  "], 123, {"text": "x"}):
+        assert handler.scan_metadata.normalize_notices(bad_raw) == [fixed]
 
     # 2. Empty (zero-lesion) result with `notices` field missing -> falls back to FIXED_NOTICE, 0 warnings.
     conn_empty, qc_empty = run_case("t1_mprage_sag_+C", nonzero=False, cli_notices=None)
@@ -3597,3 +3633,464 @@ def test_fixed_notice_on_normal_empty_and_warning_results(
         (repo_root / "build.yaml").read_text(encoding="utf-8").split()
     )
     assert fixed in readme_text and fixed in build_text
+
+
+def test_multivalued_metadata_identity_study_and_sequence_both_apps(
+    tmp_path: Path, monkeypatch
+):
+    """Astra B2: multi-valued metadata for identity, study, and sequence/contrast in both apps."""
+    pytest.importorskip("PIL")
+    a_dir = tmp_path / "aurora"
+    g_dir = tmp_path / "gliomoda"
+    a_dir.mkdir()
+    g_dir.mkdir()
+    aurora, _ = _setup_recipe_env(
+        "aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch
+    )
+    aurora_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
+    glio, _ = _setup_recipe_env(
+        "gliomoda-webapp",
+        "gliomodawebapp",
+        _gliomoda_contract_descriptor(),
+        g_dir,
+        monkeypatch,
+    )
+    qc_reports = _capture_qc_reports(monkeypatch)
+
+    def classify_role(role: str, extra_meta: dict, xml_meta=None) -> tuple[str, str]:
+        imgs = _meta_images(_volume(210), description="x", extra_meta=extra_meta)
+        try:
+            g_res = glio.validate_role_metadata(role, imgs, xml_meta, mrd_mod=MRD)
+            g_out = "warn" if g_res else "accept"
+        except ValueError:
+            g_out = "refuse"
+        if role != "t1c":
+            return g_out, g_out
+        try:
+            _, a_w = aurora.validate_t1c_metadata(imgs, xml_meta, mrd_mod=MRD)
+            a_out = "warn" if a_w else "accept"
+        except ValueError:
+            a_out = "refuse"
+        return a_out, g_out
+
+    # 1. Contradictory multi-valued descriptions/protocols must REFUSE regardless of order or duplicates.
+    for role, extra in (
+        ("t1c", {"SeriesDescription": ["T1c", "T1_no_contrast"]}),
+        ("t1c", {"SeriesDescription": ["T1_no_contrast", "T1c"]}),
+        ("t1c", {"SeriesDescription": ["T1c", "T1c", "T1_no_contrast"]}),
+        ("t1c", {"SeriesDescription": ["T1c", "FLAIR"]}),
+        ("t1c", {"SeriesDescription": ["FLAIR", "T1c"]}),
+        (
+            "t1c",
+            {"SeriesDescription": "T1c", "ProtocolName": ["T1_MPRAGE_+C", "T2_TSE"]},
+        ),
+        (
+            "t1c",
+            {"SeriesDescription": "T1c", "SequenceDescription": ["T1c", "DWI_b1000"]},
+        ),
+        (
+            "t1c",
+            {
+                "SeriesDescription": "T1_MPRAGE",
+                "ContrastBolusAgent": ["Dotarem", "NONE"],
+            },
+        ),
+        ("t1c", {"SeriesDescription": "T1_MPRAGE_+C", "EchoTime": ["3.0", "95.0"]}),
+        ("t1n", {"SeriesDescription": ["T1_nativ", "T1c"]}),
+        ("t1n", {"SeriesDescription": ["T1c", "T1_nativ"]}),
+        ("t2f", {"SeriesDescription": ["T2_FLAIR", "T1_MPRAGE"]}),
+        ("t2f", {"SeriesDescription": ["T2_FLAIR", "T2_TSE"]}),
+        ("t2w", {"SeriesDescription": ["T2_TSE", "T2_FLAIR"]}),
+        ("t2w", {"SeriesDescription": ["T2_TSE", "T1_MPRAGE"]}),
+    ):
+        a_out, g_out = classify_role(role, extra)
+        assert a_out == "refuse" and g_out == "refuse", (
+            f"expected refuse for role={role} extra={extra!r}, got aurora={a_out}, glio={g_out}"
+        )
+
+    # Non-contradictory multi-valued sets (order & duplicates ignored) still accept silently.
+    for role, extra in (
+        ("t1c", {"SeriesDescription": ["t1_mprage_sag_+C", "t1_mprage_sag_+C"]}),
+        ("t1c", {"SeriesDescription": ["t1_mprage_sag", "+C"]}),
+        ("t1c", {"SeriesDescription": ["+C", "t1_mprage_sag"]}),
+        (
+            "t1c",
+            {"SeriesDescription": "MPRAGE_1mm", "ContrastBolusAgent": ["", "Dotarem"]},
+        ),
+        ("t1c", {"SeriesDescription": "t1_mprage_+C", "EchoTime": ["3.0", "3.0"]}),
+        ("t2f", {"SeriesDescription": ["t2_flair", "t2_space_da-fl"]}),
+        ("t2w", {"SeriesDescription": ["t2_tse", "t2_tse_tra"]}),
+    ):
+        a_out, g_out = classify_role(role, extra)
+        assert a_out == "accept" and g_out == "accept", (
+            f"expected accept for role={role} extra={extra!r}, got aurora={a_out}, glio={g_out}"
+        )
+
+    # Cross-slice contradiction (slice 0 T1c, slice 1 FLAIR or T1_no_contrast) refuses in both apps.
+    for bad_desc in ("T1_no_contrast", "FLAIR"):
+        imgs_a = _meta_images(
+            _volume(210),
+            description="t1_mprage_+C",
+            extra_meta={"SeriesDescription": "t1_mprage_+C"},
+        )
+        m_bad = FakeMeta.deserialize(imgs_a[1].attribute_string)
+        m_bad["SeriesDescription"] = bad_desc
+        imgs_a[1].attribute_string = m_bad.serialize()
+        with pytest.raises(ValueError):
+            aurora.validate_t1c_metadata(imgs_a, None, mrd_mod=MRD)
+        with pytest.raises(ValueError):
+            glio.validate_role_metadata("t1c", imgs_a, None, mrd_mod=MRD)
+
+    # 2. Multi-valued PatientID / PatientName / PatientBirthDate across roles in GlioMODA.
+    # Conflicting ["COMMON", "ID-A"] vs ["COMMON", "ID-B"] -> REFUSED.
+    st_conflict = "1.2.840.mv.conflict"
+    c1 = RecordingConnection(
+        _meta_images(
+            _volume(211),
+            study=st_conflict,
+            description="t2_space_da-fl_sag",
+            extra_meta={
+                "SeriesDescription": "t2_space_da-fl_sag",
+                "PatientID": ["COMMON", "ID-A"],
+            },
+        )
+    )
+    glio.process(
+        c1,
+        {
+            "parameters": {
+                "scaninput": "t2f",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    assert c1.closed and _errors(c1) == ""
+    c2 = RecordingConnection(
+        _meta_images(
+            _volume(212),
+            study=st_conflict,
+            description="t1_mprage_sag_+C",
+            extra_meta={
+                "SeriesDescription": "t1_mprage_sag_+C",
+                "PatientID": ["COMMON", "ID-B"],
+            },
+        )
+    )
+    glio.process(
+        c2,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    err2 = _errors(c2)
+    assert c2.closed and "Patient details differ across roles" in err2
+    assert "ID-A" not in err2 and "ID-B" not in err2 and "COMMON" not in err2
+    assert len(c2.batches) == 1  # originals returned once
+
+    # Equal sets in different order with duplicates (["COMMON", "ID-A"] vs ["ID-A", "COMMON", "COMMON"]) -> PASS without patient warning.
+    st_equal = "1.2.840.mv.equal"
+    c3 = RecordingConnection(
+        _meta_images(
+            _volume(213),
+            study=st_equal,
+            description="t2_space_da-fl_sag",
+            extra_meta={
+                "SeriesDescription": "t2_space_da-fl_sag",
+                "PatientID": ["COMMON", "ID-A"],
+                "PatientName": ["Doe^John", "Alias"],
+                "PatientBirthDate": ["19800101"],
+            },
+        )
+    )
+    glio.process(
+        c3,
+        {
+            "parameters": {
+                "scaninput": "t2f",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    c4 = RecordingConnection(
+        _meta_images(
+            _volume(214),
+            study=st_equal,
+            description="t1_mprage_sag_+C",
+            extra_meta={
+                "SeriesDescription": "t1_mprage_sag_+C",
+                "PatientID": ["ID-A", "COMMON", "COMMON"],
+                "PatientName": ["Alias", "Doe^John", "Alias"],
+                "PatientBirthDate": ["19800101", "19800101"],
+            },
+        )
+    )
+    glio.process(
+        c4,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    assert c4.closed and _errors(c4) == "" and len(c4.batches) == 3
+    assert qc_reports[-1]["warnings"] == []
+
+    # Genuinely missing patient ID on one role keeps the accepted warning.
+    st_missing = "1.2.840.mv.missing"
+    c5 = RecordingConnection(
+        _meta_images(
+            _volume(215),
+            study=st_missing,
+            description="t2_space_da-fl_sag",
+            extra_meta={
+                "SeriesDescription": "t2_space_da-fl_sag",
+                "PatientID": ["COMMON", "ID-A"],
+            },
+        )
+    )
+    glio.process(
+        c5,
+        {
+            "parameters": {
+                "scaninput": "t2f",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    c6 = RecordingConnection(
+        _meta_images(
+            _volume(216),
+            study=st_missing,
+            description="t1_mprage_sag_+C",
+            extra_meta={"SeriesDescription": "t1_mprage_sag_+C"},
+        )
+    )
+    glio.process(
+        c6,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "t1c-t2f",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    assert c6.closed and _errors(c6) == "" and len(c6.batches) == 3
+    assert any(
+        "Patient identity could not be compared" in w
+        for w in qc_reports[-1]["warnings"]
+    )
+
+    # 3. Within-scan conflicting multi-valued PatientID refuses in BOTH aurora and gliomoda-webapp.
+    imgs_pat_mix = _meta_images(
+        _volume(217),
+        study="1.2.840.mv.within",
+        description="t1_mprage_sag_+C",
+        extra_meta={
+            "SeriesDescription": "t1_mprage_sag_+C",
+            "PatientID": ["COMMON", "ID-A"],
+        },
+    )
+    m_s1 = FakeMeta.deserialize(imgs_pat_mix[1].attribute_string)
+    m_s1["PatientID"] = ["COMMON", "ID-B"]
+    imgs_pat_mix[1].attribute_string = m_s1.serialize()
+    for mod, params in (
+        (aurora, {"sendoriginal": False}),
+        (glio, {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": False}),
+    ):
+        conn = RecordingConnection(imgs_pat_mix)
+        mod.process(conn, {"parameters": params}, None)
+        assert conn.closed and "Patient details differ within this scan" in _errors(
+            conn
+        )
+        assert len(conn.batches) == 1
+
+    # 4. Multi-valued conflicting StudyInstanceUID refuses in BOTH aurora and gliomoda-webapp; duplicates pass.
+    imgs_st_bad = _meta_images(
+        _volume(218),
+        study="1.2.840.st.a",
+        description="t1_mprage_sag_+C",
+        extra_meta={
+            "SeriesDescription": "t1_mprage_sag_+C",
+            "StudyInstanceUID": ["1.2.840.st.a", "1.2.840.st.b"],
+        },
+    )
+    for mod, params in (
+        (aurora, {"sendoriginal": False}),
+        (glio, {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": False}),
+    ):
+        conn = RecordingConnection(imgs_st_bad)
+        mod.process(conn, {"parameters": params}, None)
+        assert conn.closed and "StudyInstanceUID differs" in _errors(conn)
+        assert len(conn.batches) == 1
+
+    imgs_st_dup = _meta_images(
+        _volume(219),
+        study="1.2.840.st.dup",
+        description="t1_mprage_sag_+C",
+        extra_meta={
+            "SeriesDescription": "t1_mprage_sag_+C",
+            "StudyInstanceUID": ["1.2.840.st.dup", "1.2.840.st.dup"],
+        },
+    )
+    conn_dup = RecordingConnection(imgs_st_dup)
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", aurora_sha)
+    aurora.process(conn_dup, {"parameters": {"sendoriginal": False}}, None)
+    assert conn_dup.closed and _errors(conn_dup) == "" and len(conn_dup.batches) == 3
+
+
+def test_empty_xml_meta_values_preserved_without_literal_none_both_apps(
+    tmp_path: Path, monkeypatch
+):
+    """Astra M1: empty XML <value /> tags must not turn into literal 'None' on returned originals,
+    while a user-typed literal 'None' stays 'None'."""
+    pytest.importorskip("PIL")
+    ismrmrd = pytest.importorskip("ismrmrd")
+
+    def make_real_images(study_uid: str, *, empty_series_desc: bool = False) -> list:
+        vol = _volume(220)
+        out = []
+        for s in range(vol.shape[2]):
+            arr = (
+                vol[:, :, s]
+                .T.reshape(1, 1, vol.shape[1], vol.shape[0])
+                .astype(np.uint16)
+            )
+            im = ismrmrd.Image.from_array(arr, transpose=False)
+            head = im.getHead()
+            head.field_of_view[:] = (float(vol.shape[0]), float(vol.shape[1]), 1.0)
+            head.position[:] = (0.0, 0.0, float(s))
+            head.read_dir[:] = (1.0, 0.0, 0.0)
+            head.phase_dir[:] = (0.0, 1.0, 0.0)
+            head.slice_dir[:] = (0.0, 0.0, 1.0)
+            head.image_type = ismrmrd.IMTYPE_MAGNITUDE
+            head.image_series_index = 2
+            head.image_index = s + 1
+            head.slice = s
+            im.setHead(head)
+            m = ismrmrd.Meta()
+            m["StudyInstanceUID"] = study_uid
+            m["SeriesDescription"] = "" if empty_series_desc else "t1_mprage_sag_+C"
+            m["PatientName"] = ""
+            m["ProtocolName"] = ""
+            m["MultiTag"] = ["A", ""]
+            m["LiteralNone"] = "None"
+            m["SeriesInstanceUID"] = f"{study_uid}.2.1"
+            m["ImageType"] = "ORIGINAL\\PRIMARY\\M\\ND"
+            # Simulate wire deserialization of XML <value /> (sets empty entries to None in im.meta)
+            im.attribute_string = m.serialize()
+            assert im.meta["PatientName"] is None
+            assert im.meta["ProtocolName"] is None
+            assert im.meta["MultiTag"] == ["A", None]
+            assert im.meta["LiteralNone"] == "None"
+            out.append(im)
+        return out
+
+    xml_proto = SimpleNamespace(
+        measurementInformation=SimpleNamespace(protocolName="t1_mprage_sag_+C"),
+        subjectInformation=SimpleNamespace(patientID="PAT-M1"),
+    )
+
+    for recipe_name, module_name, desc_fn, params in (
+        ("aurora", "aurora", _aurora_contract_descriptor, {"sendoriginal": True}),
+        (
+            "gliomoda-webapp",
+            "gliomodawebapp",
+            _gliomoda_contract_descriptor,
+            {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": True},
+        ),
+    ):
+        sub = tmp_path / recipe_name
+        sub.mkdir()
+        handler, _ = _setup_recipe_env(
+            recipe_name, module_name, desc_fn(), sub, monkeypatch
+        )
+        monkeypatch.setattr(webapp, "ismrmrd", ismrmrd)
+        imgs = make_real_images(f"1.2.840.m1.{recipe_name}", empty_series_desc=True)
+        conn = RecordingConnection(imgs)
+        handler.process(conn, {"parameters": params}, xml_proto)
+        assert conn.closed and _errors(conn) == "" and len(conn.batches) == 4
+        orig_out = conn.batches[0][0]
+        attr = orig_out.attribute_string
+        assert "<name>PatientName</name><value>None</value>" not in attr, (
+            f"{recipe_name}: PatientName became 'None': {attr}"
+        )
+        assert "<name>ProtocolName</name><value>None</value>" not in attr, (
+            f"{recipe_name}: ProtocolName became 'None': {attr}"
+        )
+        assert "<name>MultiTag</name><value>A</value><value>None</value>" not in attr, (
+            f"{recipe_name}: MultiTag list element became 'None': {attr}"
+        )
+        assert "<name>LiteralNone</name><value>None</value>" in attr, (
+            f"{recipe_name}: real user 'None' was altered: {attr}"
+        )
+        out_meta = ismrmrd.Meta.deserialize(attr)
+        assert not str(out_meta["SeriesDescription"]).startswith("None"), (
+            f"{recipe_name}: bad SeriesDescription {out_meta['SeriesDescription']!r}"
+        )
+
+
+def test_zero_contrast_decimal_multidigit_and_units_both_apps(monkeypatch):
+    """Astra M2: decimal/multi-digit/unit zero contrast warns like T1_Gd_0; non-zero 0.1 stays contrast."""
+    aurora = _load_recipe_handler("aurora", "aurora", monkeypatch)
+    glio = _load_recipe_handler("gliomoda-webapp", "gliomodawebapp", monkeypatch)
+
+    def classify(role: str, desc: str) -> tuple[str, str]:
+        imgs = _meta_images(
+            _volume(225), description=desc, extra_meta={"SeriesDescription": desc}
+        )
+        try:
+            gw = glio.validate_role_metadata(role, imgs, None, mrd_mod=MRD)
+            g_res = "warn" if gw else "accept"
+        except ValueError:
+            g_res = "refuse"
+        if role != "t1c":
+            return g_res, g_res
+        try:
+            _, aw = aurora.validate_t1c_metadata(imgs, None, mrd_mod=MRD)
+            a_res = "warn" if aw else "accept"
+        except ValueError:
+            a_res = "refuse"
+        return a_res, g_res
+
+    for zero_name in (
+        "T1_Gd_0",
+        "T1_Gd_0.0",
+        "T1_Gd_00",
+        "T1_Gd_0,0",
+        "T1_Gd_0.0ml",
+        "T1_Gd_0,0ml",
+        "T1_Gd_0.0_ml",
+        "T1_KM_00",
+        "T1_0.0ml_Gd",
+        "T1_0,0_KM",
+    ):
+        a_t1c, g_t1c = classify("t1c", zero_name)
+        assert a_t1c == "warn" and g_t1c == "warn", (
+            f"{zero_name} for t1c: aurora={a_t1c}, glio={g_t1c}"
+        )
+        _, g_t1n = classify("t1n", zero_name)
+        assert g_t1n == "warn", f"{zero_name} for t1n: expected warn, got {g_t1n}"
+
+    for pos_name in ("T1_Gd_0.1", "T1_Gd_0.05", "T1_Gd_10"):
+        a_t1c, g_t1c = classify("t1c", pos_name)
+        assert a_t1c == "accept" and g_t1c == "accept", (
+            f"{pos_name} for t1c: aurora={a_t1c}, glio={g_t1c}"
+        )
+        _, g_t1n = classify("t1n", pos_name)
+        assert g_t1n == "refuse", f"{pos_name} for t1n: expected refuse, got {g_t1n}"

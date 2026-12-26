@@ -129,6 +129,8 @@ def process(connection, config, metadata):
         if skull not in _SKULL_STRIP_CHOICES:
             raise ValueError(f"Unsupported skullstrip option {skull!r}; choose from {sorted(_SKULL_STRIP_CHOICES)}.")
         needed = list(SUPPORTED_SETS[chosen_seq])
+        if selected:
+            scan_metadata.extract_study_ids(selected, metadata, mrd)
         evidence_json = scan_metadata.build_evidence_json(selected, metadata, mrd) if selected else ""
         if selected:
             scan_metadata.validate_role_metadata(scan_id, selected, metadata, mrd_mod=mrd, use_evidence=False)

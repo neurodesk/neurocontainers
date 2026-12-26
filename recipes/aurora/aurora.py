@@ -92,6 +92,9 @@ def process(connection, config, metadata):
 
     try:
         _validate_options(config)
+        if selected:
+            scan_metadata.extract_study_ids(selected, metadata, mrd)
+            scan_metadata.extract_patient_ids(selected, metadata, mrd, use_evidence=False)
         source_label, warnings = validate_t1c_metadata(selected, metadata, mrd_mod=mrd) if selected else ("unknown", [])
     except ValueError as exc:
         scan_metadata.send_originals(connection, originals, software_tag, openrecon_webapp, mrd)
@@ -99,7 +102,8 @@ def process(connection, config, metadata):
         connection.send_close()
         return
 
-    replay = scan_metadata.ReplayConnection(connection, received, originals, software_tag, openrecon_webapp, mrd)
+    replay_items = scan_metadata.clean_empty_meta_copies(received, mrd)
+    replay = scan_metadata.ReplayConnection(connection, replay_items, originals, software_tag, openrecon_webapp, mrd)
     _CTX.aurora = {"source_series": source_label, "warnings": warnings}
     try:
         return openrecon_webapp.process_profile(replay, config, metadata, PROFILE_PATH, adapter_file=__file__)

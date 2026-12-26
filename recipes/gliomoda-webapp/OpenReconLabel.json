@@ -6,7 +6,7 @@
     "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
     "vendor": "neurodesk",
     "information": {
-      "en": "Research-only multi-sequence glioma segmentation (BraTS labels 1-3) with built-in brain extraction, atlas alignment and a volume report (GlioMODA)."
+      "en": "Research-only multi-sequence glioma segmentation (BraTS labels 1-3) with built-in SRI24 atlas alignment, brain extraction, refinement, and a volume report (GlioMODA)."
     },
     "id": "gliomodawebapp",
     "regulatory_information": {
@@ -20,7 +20,7 @@
       "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
       "safety_advices": "Only tissue inside the extracted brain is analysed. Tumours at the skull base or outside the brain, and very small tumours, can be missed. Check the brain mask. An empty result does not exclude disease. Research use only, not for diagnosis.",
       "special_operating_instructions": "Select the scan set in 'Scans to use' (same choice on every scan of the study) and select each scan's sequence in 'This scan contains' (unselected by default). Segmentation runs once when the exact chosen set has arrived.",
-      "additional_relevant_information": "Runs the Neurodesk webapps portable GlioMODA CLI on CPU. Scans outside the chosen set return originals unchanged without being stored or used. Conflicting scan-set choices, conflicting patient IDs under one study UID, and clear contrast contradictions are refused. Results return on the T1c slices with a brain mask and a report listing every used scan."
+      "additional_relevant_information": "Runs the Neurodesk webapps portable GlioMODA CLI on CPU. Scans outside the chosen set return originals unchanged without being stored or used. When 'Scans to use' changes within a study, the latest scan's choice applies; conflicting patient details under one study UID and clear contrast contradictions are refused. Results return on the T1c slices with a brain mask and a report listing every used scan."
     }
   },
   "reconstruction": {
@@ -170,7 +170,7 @@
       "type": "choice",
       "default": "synthstrip",
       "information": {
-        "en": "Brain extraction method run inside the GlioMODA pipeline before atlas alignment."
+        "en": "Brain extraction method run inside the GlioMODA pipeline on the atlas-aligned image (after initial SRI24 alignment and before refinement)."
       },
       "values": [
         {

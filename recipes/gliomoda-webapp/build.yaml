@@ -159,8 +159,9 @@ readme: |-
   ## gliomoda-webapp/{{ context.version }} ##
 
   Offline multi-sequence glioma segmentation (BraTS labels: 1 necrotic core,
-  2 oedema, 3 enhancing tumour) with built-in skull stripping and SRI24 atlas
-  alignment, packaged from the Neurodesk web app's portable command-line release
+  2 oedema, 3 enhancing tumour) with built-in SRI24 atlas alignment, brain
+  extraction on the aligned image, and refinement, packaged from the Neurodesk
+  web app's portable command-line release
   for standalone CLI use and inline Siemens OpenRecon execution via
   `macros/openrecon_webapp`. For the upstream Python package (which expects
   externally preprocessed atlas inputs), use the `gliomoda` container.

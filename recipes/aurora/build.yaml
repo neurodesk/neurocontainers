@@ -159,8 +159,9 @@ readme: |-
   ## aurora/{{ context.version }} ##
 
   Offline brain metastasis segmentation on post-contrast T1w MRI (BrainLes AURORA)
-  with built-in skull stripping and SRI24 atlas alignment, packaged from the
-  Neurodesk web app's portable command-line release for standalone CLI use and as
+  with built-in SRI24 atlas alignment, brain extraction on the aligned image, and
+  refinement, packaged from the Neurodesk web app's portable command-line release
+  for standalone CLI use and as
   an inline Siemens OpenRecon image-to-image container. For the original Python
   package (which expects externally preprocessed atlas inputs), use the
   `brainles-aurora` container.

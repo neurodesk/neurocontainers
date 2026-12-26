@@ -13,8 +13,9 @@ scan, explicitly select what it contains in `scaninput` (`This scan contains`,
 unselected by default so a scan cannot silently default to T1c).
 
 Scans may arrive in any order and may have different matrices, voxel sizes, and
-slice positions: `gliomoda` performs skull stripping, co-registration, and SRI24
-atlas alignment internally (`--preprocess auto`) and maps outputs back onto the
+slice positions: `gliomoda` performs initial SRI24 atlas alignment, brain
+extraction on the aligned image, alignment refinement, and multi-sequence
+co-registration internally (`--preprocess auto`) and maps outputs back onto the
 `t1c` input slices. Segmentation runs **once**, when every scan in the chosen
 set has arrived.
 
@@ -91,3 +92,8 @@ turnaround, matching the scanner descriptor default.
 Only tissue inside the extracted brain is analysed. Tumours at the skull base or
 outside the brain, and very small tumours, can be missed. Check the brain mask.
 An empty result does not exclude disease. Research use only, not for diagnosis.
+
+Very small coordinate rounding (such as `float32` image orientation headers
+during MRD-to-NIfTI conversion) can noticeably affect very small subregions
+(measured Dice `0.79`–`0.82` on a `~0.4 mL` necrotic core region, compared with
+`0.98`–`0.99` whole-tumour Dice on the same scan).

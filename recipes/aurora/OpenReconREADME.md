@@ -7,9 +7,10 @@ the shared `macros/openrecon_webapp` engine.
 ## Input
 
 A single reconstructed post-contrast T1-weighted (`T1c`) 3D brain MRI series.
-Whole-head scans from the scanner are skull-stripped and aligned to the SRI24
-atlas grid automatically inside the `aurora` command line (`--preprocess auto`),
-and output masks are resampled back onto the input T1c slices.
+Whole-head scans from the scanner are aligned to the SRI24 atlas grid,
+skull-stripped on the aligned image, and refined automatically inside the
+`aurora` command line (`--preprocess auto`), and output masks are resampled back
+onto the input T1c slices.
 
 Before running the CLI, the adapter inspects MRD/DICOM header metadata (protocol
 and series names, `TE`, `TR`, `TI`, and `ContrastBolusAgent`):
