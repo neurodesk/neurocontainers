@@ -61,12 +61,12 @@ The `sf-*` build commands pass the staged OCI context to Docker or BuildKit.
 For a direct buildx invocation, load its arguments after staging:
 
 ```bash
-python -m builder stage bidsappaa --recreate --download
-python -m builder staged-context-args build/bidsappaa > /tmp/image-context-args
+python -m builder stage <recipe> --recreate --download
+python -m builder staged-context-args build/<recipe> > /tmp/image-context-args
 mapfile -d '' -t image_context_args < /tmp/image-context-args
-docker buildx build build/bidsappaa --load \
-  --file build/bidsappaa/bidsappaa_0.3.0.Dockerfile \
-  --build-context neurocontainer-cache=build/bidsappaa/cache \
+docker buildx build build/<recipe> --load \
+  --file build/<recipe>/<recipe>_<version>.Dockerfile \
+  --build-context neurocontainer-cache=build/<recipe>/cache \
   "${image_context_args[@]}"
 ```
 

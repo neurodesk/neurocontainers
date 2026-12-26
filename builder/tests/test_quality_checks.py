@@ -11,16 +11,23 @@ from workflows.quality_checks import gate_errors, integration_selection, select
 
 
 def successful_checks(selected: str = "true") -> dict:
+    job_result = "success" if selected == "true" else "skipped"
     return {
         "detect-changes": {
             "result": "success",
-            "outputs": {"buildkit": selected, "recipes": selected},
+            "outputs": {
+                "python": selected,
+                "builder": selected,
+                "go": selected,
+                "buildkit": selected,
+                "recipes": selected,
+            },
         },
-        "python-quality": {"result": "success"},
-        "test-builder": {"result": "success"},
-        "test-go": {"result": "success"},
-        "buildkit": {"result": "success" if selected == "true" else "skipped"},
-        "recipes": {"result": "success" if selected == "true" else "skipped"},
+        "python-quality": {"result": job_result},
+        "test-builder": {"result": job_result},
+        "test-go": {"result": job_result},
+        "buildkit": {"result": job_result},
+        "recipes": {"result": job_result},
     }
 
 
@@ -37,7 +44,7 @@ def test_gate_rejects_incomplete_or_failed_selected_checks(job, result):
     assert gate_errors(needs)
 
 
-@pytest.mark.parametrize("flag", ["buildkit", "recipes"])
+@pytest.mark.parametrize("flag", ["python", "builder", "go", "buildkit", "recipes"])
 @pytest.mark.parametrize("value", [None, "", "maybe", True])
 def test_gate_rejects_missing_or_malformed_selection(flag, value):
     needs = successful_checks()
@@ -73,17 +80,78 @@ def test_gate_rejects_missing_job_results():
     ],
 )
 def test_shared_changes_select_both_integrations_and_all_recipes(path):
-    assert integration_selection([path]) == {
-        "buildkit": "true",
-        "recipes": "true",
-        "all-recipes": "true",
-    }
+    selection = integration_selection([path])
+    assert selection["python"] == "true"
+    assert selection["builder"] == "true"
+    assert selection["buildkit"] == "true"
+    assert selection["recipes"] == "true"
+    assert selection["all-recipes"] == "true"
+    expected_go = (
+        "true"
+        if path.startswith(("dashboard/", "builder/"))
+        or path in {".github/workflows/test-builder.yml", "workflows/quality_checks.py"}
+        else "false"
+    )
+    assert selection["go"] == expected_go
 
 
 def test_recipe_changes_select_generation_and_documentation_changes_skip_integrations():
-    assert integration_selection(["recipes/tool/build.yaml"])["recipes"] == "true"
-    assert integration_selection(["recipes/tool/build.yaml"])["buildkit"] == "false"
-    assert integration_selection(["README.md"])["recipes"] == "false"
+    assert integration_selection(["recipes/tool/build.yaml"]) == {
+        "python": "false",
+        "builder": "false",
+        "go": "false",
+        "buildkit": "false",
+        "recipes": "true",
+        "all-recipes": "false",
+    }
+    assert integration_selection(["dashboard/main.go"]) == {
+        "python": "true",
+        "builder": "false",
+        "go": "true",
+        "buildkit": "false",
+        "recipes": "false",
+        "all-recipes": "false",
+    }
+    assert integration_selection(["cvmfs/fetch_catalog.py"]) == {
+        "python": "false",
+        "builder": "true",
+        "go": "false",
+        "buildkit": "false",
+        "recipes": "false",
+        "all-recipes": "false",
+    }
+    assert integration_selection(["README.md"]) == {
+        "python": "false",
+        "builder": "false",
+        "go": "false",
+        "buildkit": "false",
+        "recipes": "false",
+        "all-recipes": "false",
+    }
+
+
+def test_git_selection_tracks_cross_directory_renames_out_of_builder(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    for setting, value in [("user.name", "Test"), ("user.email", "test@example.org")]:
+        subprocess.run(["git", "config", setting, value], check=True)
+    src = tmp_path / "builder" / "moved_helper.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("VALUE = 1\n" * 20)
+    subprocess.run(["git", "add", "."], check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], check=True)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    dst = tmp_path / "docs" / "moved_helper.py"
+    dst.parent.mkdir(parents=True)
+    src.rename(dst)
+    subprocess.run(["git", "add", "-A"], check=True)
+    subprocess.run(["git", "commit", "-qm", "rename"], check=True)
+    output = tmp_path / "outputs"
+    select(base, "HEAD", output)
+    assert "builder=true\n" in output.read_text()
+    assert "python=true\n" in output.read_text()
 
 
 def test_git_selection_preserves_spaces_newlines_and_shell_characters(

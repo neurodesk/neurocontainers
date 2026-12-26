@@ -504,6 +504,7 @@ jobs:
           path: |
             builder/test-results-${{ matrix.container.recipe }}.json
             builder/comment-${{ matrix.container.recipe }}.md
+          retention-days: 14
 
       - name: Post comment to tracking issue
         if: ${{ steps.classify.outputs.update_shared_comment != 'true' }}

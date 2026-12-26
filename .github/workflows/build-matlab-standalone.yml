@@ -109,6 +109,7 @@ jobs:
             ${{ env.NEURO_MATLAB_OUTPUT }}/SHA256SUMS
             ${{ env.NEURO_MATLAB_OUTPUT }}/runtime-smoke.log
           if-no-files-found: error
+          retention-days: 14
       - name: Retain diagnostics when compilation or runtime checks fail
         if: failure()
         uses: actions/upload-artifact@v7
@@ -118,6 +119,7 @@ jobs:
             ${{ env.NEURO_MATLAB_OUTPUT }}/runtime-smoke.log
             ${{ env.NEURO_MATLAB_OUTPUT }}/compiler-report.json
           if-no-files-found: ignore
+          retention-days: 14
 
   publish-candidate:
     needs: compile

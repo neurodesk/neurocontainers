@@ -9,14 +9,25 @@ import yaml
 WORKFLOW = (
     Path(__file__).resolve().parents[2] / ".github/workflows/update-webapps-json.yml"
 )
+APPS_WORKFLOW = (
+    Path(__file__).resolve().parents[2] / ".github/workflows/update-apps-json.yml"
+)
 
 
 def test_webapps_updates_request_the_single_downstream_queue(tmp_path: Path) -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text())
     triggers = workflow.get("on", workflow.get(True))
     assert set(triggers) == {"push", "workflow_dispatch"}
-    assert "releases/**/*.json" in triggers["push"]["paths"]
-    assert "recipes/**/build.yaml" in triggers["push"]["paths"]
+    # Release/recipe pushes flow through update-apps-json.yml (which pushes
+    # update-apps-json or falls back to webapps-update) so neurocommand's queue
+    # is triggered once per push instead of twice.
+    assert set(triggers["push"]["paths"]) == {
+        "tools/generate_webapps_json.py",
+        ".github/workflows/update-webapps-json.yml",
+    }
+    apps_text = APPS_WORKFLOW.read_text()
+    assert "repos/neurodesk/neurocommand/dispatches" in apps_text
+    assert "-f event_type=webapps-update" in apps_text
     calls = tmp_path / "calls.jsonl"
     gh = tmp_path / "gh"
     gh.write_text(

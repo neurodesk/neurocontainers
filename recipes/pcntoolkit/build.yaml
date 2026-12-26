@@ -140,7 +140,9 @@ readme: |-
   post-hoc and deviation-score prediction examples are installed in
   `/opt/pcntoolkit/tutorials`. Copy that directory to a
   writable project directory before editing notebooks or saving model outputs.
-  See its `README.md` for the original seven requested topics and remaining gaps.
+  See its `README.md` for how the original seven requested topics map to
+  PCNtoolkit 1.x (Gaussian process regression was removed upstream in 1.0 and
+  is out of scope).
 
   ```bash
   python /opt/pcntoolkit/tutorials/offline_blr.py ./pcn-example-output

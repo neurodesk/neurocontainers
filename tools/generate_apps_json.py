@@ -21,7 +21,7 @@ if str(SCRIPT_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPT_REPO_ROOT))
 
 from builder.recipe import CompiledRecipe, compile_recipe
-from builder.release_plan import literal_categories
+from builder.release_plan import RETIREMENT_MANIFEST, literal_categories
 
 
 VISIBILITY_FIELDS = ("show_in_menu", "show_in_applist")
@@ -137,10 +137,10 @@ def merge_container_releases(
     return {**merged_visibility, **container_data}
 
 
-def source_recipe(
-    container_name: str, release_files: list, recipes_dir: Path
-) -> tuple[Path, dict, dict] | None:
-    """Return the recipe directory, parsed build.yaml and newest release data.
+def source_recipe_name(
+    container_name: str, release_files: list
+) -> tuple[str, dict] | None:
+    """Return the source recipe name and newest release data.
 
     Named variants record their source recipe in release metadata. Never infer
     it by splitting container names, which may themselves contain underscores.
@@ -160,6 +160,30 @@ def source_recipe(
         or Path(source).name != source
     ):
         return None
+    return source, releases[-1]
+
+
+def retired_catalog_fields(repo_root: Path) -> dict[str, dict]:
+    """Return the catalog fields kept for recipes that left recipes/."""
+    path = repo_root / RETIREMENT_MANIFEST
+    if not path.is_file():
+        return {}
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return {
+        entry["recipe"]: entry["catalog"]
+        for entry in document.get("retired", [])
+        if "catalog" in entry
+    }
+
+
+def source_recipe(
+    container_name: str, release_files: list, recipes_dir: Path
+) -> tuple[Path, dict, dict] | None:
+    """Return the recipe directory, parsed build.yaml and newest release data."""
+    named = source_recipe_name(container_name, release_files)
+    if named is None:
+        return None
+    source, release = named
     path = recipes_dir / source / "build.yaml"
     if not path.is_file():
         return None
@@ -170,7 +194,7 @@ def source_recipe(
         return None
     if not isinstance(recipe, dict):
         return None
-    return path.parent, recipe, releases[-1]
+    return path.parent, recipe, release
 
 
 def compile_for_release(
@@ -346,6 +370,8 @@ def generate_apps_json(
         else Path(releases_dir).parent / "recipes"
     )
 
+    retired = retired_catalog_fields(recipe_root.parent)
+
     if not containers:
         print("No release files found!")
         return
@@ -377,6 +403,8 @@ def generate_apps_json(
             compiled = compile_for_release(container_name, recipe_dir, release)
             if compiled is not None:
                 container_data.update(recipe_text_fields(compiled))
+        elif (named := source_recipe_name(container_name, release_files)) is not None:
+            container_data.update(retired.get(named[0], {}))
         for app_name in container_data["apps"]:
             existing_owner = app_owners.get(app_name)
             if existing_owner is not None:
