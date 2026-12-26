@@ -1418,7 +1418,7 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
     ("T1 KM (-)", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
     ("T1 Gd (-)", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
     ("T1 contrast -", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
-    ("T1_-KM", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_-KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
     ("T1 - Gd", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
     ("T1 GD neg", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
     ("T1 Gd no fat sat", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
@@ -1440,6 +1440,14 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
     ("T1 post no fat sat", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
     ("T1 KM FS no", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
     ("T1_MPRAGE_fatsat_off_KM", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    # --- Astra R7 cases (underscores must not swallow negations; zero beside contrast warns) ---
+    ("T1_ohne_Fatsat_ohne_KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_no_fat_sat_pre_contrast", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_no_water_excitation_ohne_KM", {}, None, {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1 FS KM (0)", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_FS_KM_0", {}, None, {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_MPRAGE_KM_0.8mm", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
+    ("T1_MPRAGE_KM_01", {}, None, {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"}),
     # --- Timing & ContrastBolusAgent edge cases ---
     ("scan_neutral", {}, SimpleNamespace(TI=2500.0, TR=9000.0), {"t1c": "warn", "t1n": "warn", "t2f": "warn", "t2w": "warn"}),
     ("scan_neutral", {}, SimpleNamespace(TI=2500.0, TR=9000.0, TE=85.0), {"t1c": "refuse", "t1n": "refuse", "t2f": "accept", "t2w": "refuse"}),
@@ -1929,6 +1937,53 @@ def test_closed_vocabulary_property_over_generated_names(monkeypatch):
         assert classify("t1c", t1_name) == "warn", f"unknown-token T1 name {t1_name!r} should warn for t1c"
         assert classify("t1n", t1_name) == "warn", f"unknown-token T1 name {t1_name!r} should warn for t1n"
 
+    # 4. Separator invariance across the entire shared corpus (spaces, underscores, and mixed separators give identical results).
+    import re as _re
+
+    def _variants(name: str) -> tuple[str, str, str]:
+        # Split on whitespace/underscores while keeping w/o, [mno].km, decimal numbers, and +/- signs intact.
+        parts = [p for p in _re.split(r"[\s_]+", name.strip()) if p]
+        if len(parts) <= 1:
+            return (name, name, name)
+        as_spaces = " ".join(parts)
+        as_underscores = "_".join(parts)
+        mixed = "".join(
+            p + ("" if i == len(parts) - 1 else ("_" if i % 3 == 0 else ("/" if i % 3 == 1 else " ")))
+            for i, p in enumerate(parts)
+        )
+        return (as_spaces, as_underscores, mixed)
+
+    for desc, extra_meta, seq_params, expected_map in _SHARED_CLASSIFICATION_CORPUS:
+        if not desc:
+            continue
+        meta = SimpleNamespace(sequenceParameters=seq_params) if seq_params else None
+        for variant in _variants(desc):
+            imgs = _meta_images(_volume(200), description=variant, extra_meta={"SeriesDescription": variant, **extra_meta})
+            for role, expected in expected_map.items():
+                try:
+                    w = glio.validate_role_metadata(role, imgs, meta, mrd_mod=MRD)
+                    got = "warn" if w else "accept"
+                except ValueError:
+                    got = "refuse"
+                assert got == expected, f"separator variant {variant!r} (from {desc!r}) role={role}: expected {expected!r}, got {got!r}"
+
+    # 5. Astra R7 cross-field cases: underscore-separated SeriesDescription against XML protocolName.
+    for sdesc, proto, expected in (
+        ("T1_ohne_Fatsat_ohne_KM", "T1_MPRAGE_KM", "refuse"),
+        ("T1_no_fat_sat_pre_contrast", "T1_POST", "warn"),
+    ):
+        imgs = _meta_images(_volume(200), description=sdesc, extra_meta={"SeriesDescription": sdesc})
+        xml_meta = SimpleNamespace(measurementInformation=SimpleNamespace(protocolName=proto))
+        for label_fn, fn in (
+            ("gliomoda", lambda: glio.validate_role_metadata("t1c", imgs, xml_meta, mrd_mod=MRD)),
+            ("aurora", lambda: aurora.validate_t1c_metadata(imgs, xml_meta, mrd_mod=MRD)[1]),
+        ):
+            try:
+                got = "warn" if fn() else "accept"
+            except ValueError:
+                got = "refuse"
+            assert got == expected, f"{label_fn} cross-field ({sdesc!r} vs {proto!r}): expected {expected!r}, got {got!r}"
+
 
 def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(tmp_path: Path, monkeypatch):
     pytest.importorskip("PIL")
@@ -2133,3 +2188,34 @@ def test_aurora_ignores_incoming_gliomoda_evidence_and_stripping_fails_closed(tm
     # 2c. mrd_mod=None with tainted image and no fallback also fails closed.
     with pytest.raises(RuntimeError, match=ev_key):
         sm.strip_evidence_batch(tainted_derived, None)
+
+    # 2d. Astra R7: ambiguous fallback (identical blank slices sharing slice=0) MUST NOT guess on restamped copies.
+    blank_origs: list[StoredImage] = []
+    for idx in range(1, 5):
+        im = _meta_images(_volume(0, shape=(6, 5, 1)), description="T1_POST_+C", extra_meta={"IdxTag": str(idx)})[0]
+        h = im.getHead()
+        h.slice = 0
+        h.image_index = idx
+        im.setHead(h)
+        blank_origs.append(im)
+    tainted_direct = sm.attach_evidence_copies(blank_origs, spoof_ev, MRD)
+    # Restamped copies are fresh Image objects (not identical Python objects to tainted_direct).
+    restamped_tainted = []
+    for idx, src in enumerate(tainted_direct, start=10):
+        c = copy.copy(src)
+        h = copy.copy(src.getHead())
+        h.image_index = idx
+        c.setHead(h)
+        restamped_tainted.append(c)
+
+    inner_ambig = RecordingConnection([])
+    replay_ambig = sm.ReplayConnection(inner_ambig, tainted_direct, blank_origs, "GlioMODA", webapp, broken_mrd)
+    # Restamped copies with ambiguous fallback keys MUST raise instead of duplicating slice 4!
+    with pytest.raises(RuntimeError, match=ev_key):
+        replay_ambig.send_image(restamped_tainted)
+    assert len(inner_ambig.batches) == 0
+
+    # Direct copies (exact 1-to-1 object link from items -> originals) still recover each original cleanly!
+    replay_ambig.send_image(tainted_direct)
+    assert len(inner_ambig.batches) == 1
+    assert [FakeMeta.deserialize(im.attribute_string)["IdxTag"] for im in inner_ambig.batches[0]] == ["1", "2", "3", "4"]

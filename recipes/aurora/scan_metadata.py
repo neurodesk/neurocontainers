@@ -15,57 +15,72 @@ ROLE_LABELS: dict[str, str] = {"t1c": "T1c", "t2f": "FLAIR", "t1n": "T1", "t2w":
 EVIDENCE_META_KEY = "GliomodaEvidence"
 
 _UNICODE_DASH_RE = re.compile(r"[\u2010-\u2015\u2212]")
+_KEEP_OR_SEP_RE = re.compile(r"(?<![a-z0-9])(?:w/o|[mno]\.km)(?![a-z0-9])|\d+\.\d+|[./]+", re.IGNORECASE)
 _FAT_SAT_RE = re.compile(
     r"(?<![a-z0-9])("
-    r"(?:no|non|ohne|w/o|wo|without)[-_ /.]*(?:fat[-_ /.]*sat\w*|fatsat|fs|spir|spair|stir|water[-_ /.]*ex\w*|dixon)"
-    r"|(?:fat[-_ /.]*sat\w*|fatsat|fs)[-_ /.]*off"
+    r"(?:no|non|ohne|w/o|wo|without)[- ]*(?:fat[- ]*sat[a-z]*|fatsat|fs|spir|spair|stir|water[- ]*ex[a-z]*|dixon)"
+    r"|(?:fat[- ]*sat[a-z]*|fatsat|fs)[- ]*off"
     r")(?![a-z0-9])",
     re.IGNORECASE,
 )
 _NON_STRUCT_RE = re.compile(
-    r"(?<![a-z0-9])(t2\*|t2[-_ ]?star|t2s|t2[-_ ]?(?:gre|ffe|fl2d)|gre[-_ ]?t2|me2d|mffe|hemo"
-    r"|swi(?:3d|2d)?|susceptib\w*|swan|qsm|venous[-_ ]?bold|minip"
-    r"|dwi(?:3d|2d)?|diff\w*|ep2d[-_ ]?diff|adc|tracew?|b1000|dti"
-    r"|tof|angio|mra|localizer|scout|aahead[-_ ]?scout|survey|b0map|b1map"
-    r"|bold|fmri|perf\w*|dsc|dce|asl|mrs|spectro\w*|pdw?)(?![a-z0-9])",
+    r"(?<![a-z0-9])(t2\*|t2[- ]?star|t2s|t2[- ]?(?:gre|ffe|fl2d)|gre[- ]?t2|me2d|mffe|hemo"
+    r"|swi(?:3d|2d)?|susceptib[a-z]*|swan|qsm|venous[- ]?bold|minip"
+    r"|dwi(?:3d|2d)?|diff[a-z]*|ep2d[- ]?diff|adc|tracew?|b1000|dti"
+    r"|tof|angio|mra|localizer|scout|aahead[- ]?scout|survey|b0map|b1map"
+    r"|bold|fmri|perf[a-z]*|dsc|dce|asl|mrs|spectro[a-z]*|pdw?)(?![a-z0-9])",
     re.IGNORECASE,
 )
-_T1_FLAIR_RE = re.compile(r"(?<![a-z0-9])(t1[-_ ]?(?:w[-_ ]?)?(?:ir[-_ ]?)?(?:flair|tirm)|(?:flair|tirm)[-_ ]?t1)(?![a-z0-9])", re.IGNORECASE)
-_T2_FLAIR_RE = re.compile(r"(?<![a-z0-9])(t2[-_ ]?(?:w[-_ ]?)?flair|flair|dark[-_ ]?fluid|da[-_ ]?fl|tirm|fluid[-_ ]?attenuat\w*)(?![a-z0-9])", re.IGNORECASE)
-_T1_RE = re.compile(r"(?<![a-z0-9])(t1(?:w|c|ce|gd|n)?|st1w|mp2?[-_ ]?rage|bravo|fspgr|spgr|tfe|vibe|flash)(?![a-z0-9])", re.IGNORECASE)
-_CONV_T2_RE = re.compile(r"(?<![a-z0-9])(t2(?:w|[-_ ]?(?:tse|fse|space|blade|propeller|haste|cube|vista|frfse|se))?)(?![a-z0-9])", re.IGNORECASE)
+_T1_FLAIR_RE = re.compile(r"(?<![a-z0-9])(t1[- ]?(?:w[- ]?)?(?:ir[- ]?)?(?:flair|tirm)|(?:flair|tirm)[- ]?t1)(?![a-z0-9])", re.IGNORECASE)
+_T2_FLAIR_RE = re.compile(r"(?<![a-z0-9])(t2[- ]?(?:w[- ]?)?flair|flair|dark[- ]?fluid|da[- ]?fl|tirm|fluid[- ]?attenuat[a-z]*)(?![a-z0-9])", re.IGNORECASE)
+_T1_RE = re.compile(r"(?<![a-z0-9])(t1(?:w|c|ce|gd|n)?|st1w|mp2?[- ]?rage|bravo|fspgr|spgr|tfe|vibe|flash)(?![a-z0-9])", re.IGNORECASE)
+_CONV_T2_RE = re.compile(r"(?<![a-z0-9])(t2(?:w|[- ]?(?:tse|fse|space|blade|propeller|haste|cube|vista|frfse|se))?)(?![a-z0-9])", re.IGNORECASE)
 
 _EXPLICIT_NATIVE_RE = re.compile(
     r"(?:(?<![a-z0-9])("
-    r"pre[-_ /.]*(?:contrast|kontrast|km|gd|gad|gado\w*|ce|enhanc\w*)"
-    r"|vor[-_ /.]*(?:contrast|kontrast|km|gd|gad|gado\w*|ce)"
-    r"|(?:ohne|o\.|o_)[-_ /.]*(?:contrast|kontrast\w*|km|gd|gad|gado\w*)|okm"
-    r"|(?:no|non|w/o|wo|without)[-_ /.]*(?:contrast|kontrast\w*|enhanc\w*|km|gd|gad|gado\w*|ce|iv)"
-    r"|(?:kein|keine)[-_ /.]*(?:contrast|kontrast\w*|km|gd|gad|gado\w*)"
-    r"|(?:km|kontrast\w*|contrast|gad|gd)[-_ /.]*(?:frei|free|los|negativ|negative)"
-    r"|sin[-_ /.]*contraste?|sans[-_ /.]*(?:contraste?|injection|iv)|senza[-_ /.]*contrasto"
-    r"|nativ|native|unenhanced|t1n|pre(?![-_ /.]*op(?![a-z0-9]))"
+    r"pre[- ]*(?:contrast|kontrast|km|gd|gad|gado[a-z]*|ce|enhanc[a-z]*)"
+    r"|vor[- ]*(?:contrast|kontrast|km|gd|gad|gado[a-z]*|ce)"
+    r"|(?:ohne|o\.|o )[- ]*(?:contrast|kontrast[a-z]*|km|gd|gad|gado[a-z]*)|okm"
+    r"|(?:no|non|w/o|wo|without)[- ]*(?:contrast|kontrast[a-z]*|enhanc[a-z]*|km|gd|gad|gado[a-z]*|ce|iv)"
+    r"|(?:kein|keine)[- ]*(?:contrast|kontrast[a-z]*|km|gd|gad|gado[a-z]*)"
+    r"|(?:km|kontrast[a-z]*|contrast|gad|gd)[- ]*(?:frei|free|los|negativ|negative)"
+    r"|sin[- ]*contraste?|sans[- ]*(?:contraste?|injection|iv)|senza[- ]*contrasto"
+    r"|nativ|native|unenhanced|t1n|pre(?![- ]*op(?![a-z0-9]))"
     r")(?![a-z0-9]))"
     r"|(?:(?<![a-z0-9])(?:c|km|gd|gad)-(?:$|\s))"
     r"|(?:(?:^|\s)-(?:c|km|gd|gad)(?:$|\s))",
     re.IGNORECASE,
 )
 _EXPLICIT_POST_RE = re.compile(
-    r"(?:(?<![a-z0-9])(t1c|t1ce|t1gd|post|mkm|(?:mit|nach|m|n)\.?[-_ /.]*km|dotarem|gadovist|prohance|clariscan|clariview|elucirem|magnevist|multihance|omniscan)(?![a-z0-9]))"
-    r"|(?:\+[-_ /.]*(?:c|km|gd|gad|ce)(?![a-z0-9]))|(?:(?<![a-z0-9])(?:c|km|gd|gad)\+(?![a-z0-9]))",
+    r"(?:(?<![a-z0-9])(t1c|t1ce|t1gd|post|mkm|(?:mit|nach|m|n)\.?[- ]*km|dotarem|gadovist|prohance|clariscan|clariview|elucirem|magnevist|multihance|omniscan)(?![a-z0-9]))"
+    r"|(?:\+[- ]*(?:c|km|gd|gad|ce)(?![a-z0-9]))|(?:(?<![a-z0-9])(?:c|km|gd|gad)\+(?![a-z0-9]))",
     re.IGNORECASE,
 )
-_CONTRAST_NOUN_RE = re.compile(r"(?<![a-z0-9])(contrast|kontrast\w*|ce|gd|gad|gado\w*|km|enhanc\w*)(?![a-z0-9])", re.IGNORECASE)
+_CONTRAST_NOUN_RE = re.compile(r"(?<![a-z0-9])(contrast|kontrast[a-z]*|ce|gd|gad|gado[a-z]*|km|enhanc[a-z]*)(?![a-z0-9])", re.IGNORECASE)
 _SUSPICIOUS_MINUS_RE = re.compile(
-    r"(?:^|[\s_/,;(])-|-(?:$|[\s_/,;)])|\(\s*-\s*\)|\[\s*-\s*\]"
-    r"|-(?:c|km|gd|gad|ce|post|contrast|kontrast\w*)(?![a-z0-9])"
-    r"|(?<![a-z0-9])(?:c|km|gd|gad|ce|post|contrast|kontrast\w*)-",
+    r"(?:^|[\s,;(\[])-|-(?:$|[\s,;)\]])|\(\s*-\s*\)|\[\s*-\s*\]"
+    r"|-(?:c|km|gd|gad|ce|post|contrast|kontrast[a-z]*)(?![a-z0-9])"
+    r"|(?<![a-z0-9])(?:c|km|gd|gad|ce|post|contrast|kontrast[a-z]*)-",
+    re.IGNORECASE,
+)
+_CONTRAST_WORD = r"(?:contrast|kontrast[a-z]*|ce|gd|gad|gado[a-z]*|km|post|\+c|\+km|\+gd|\+gad|c\+|km\+|gd\+)"
+_CONTRAST_ZERO_RE = re.compile(
+    rf"(?:(?<![a-z0-9]){_CONTRAST_WORD}[\s(\[-]*0(?![a-z0-9.]))"
+    rf"|(?:(?<![a-z0-9.])0[\s)\]-]*{_CONTRAST_WORD}(?![a-z0-9]))",
     re.IGNORECASE,
 )
 _NO_AGENT = frozenset({"", "none", "no", "n/a", "na", "null", "0", "-", "false", "ohne", "native", "nativ"})
 _NUMERIC_RE = re.compile(r"^(?:\d+(?:\.\d+)?(?:mm|cm|ms|s|t|ch|deg|hz|iso|x\d+)?|[psr]\d+|v\d+)$")
 _TOKEN_RE = re.compile(r"(?:\+(?:c|km|gd|gad|ce)|(?:c|km|gd|gad)\+|[mno]\.km|w/o|[a-z0-9]+(?:\.[a-z0-9]+)?)", re.IGNORECASE)
-_HARMLESS_SEP_RE = re.compile(r"^[\s_.,;()-]*$")
+_HARMLESS_SEP_RE = re.compile(r"^[\s.,;()-]*$")
+
+
+def _normalize_name(raw: str) -> str:
+    s = _UNICODE_DASH_RE.sub("-", raw)
+    s = re.sub(r"(?<![a-z0-9])([mno])\.[_\s]*km(?![a-z0-9])", r"\1.km", s, flags=re.IGNORECASE)
+    s = s.replace("_", " ")
+    s = _KEEP_OR_SEP_RE.sub(lambda m: " " if m.group(0)[0] in "./" else m.group(0), s)
+    return re.sub(r"\s+", " ", s).strip()
 
 _COMMON_VOCAB = frozenset({
     "ax", "axial", "tra", "trans", "transverse", "sag", "sagittal", "cor", "coronal", "obl", "oblique",
@@ -208,15 +223,23 @@ def _fallback_key(im: Any) -> tuple[Any, ...]:
 def _clean_fallback_map(images: list[Any]) -> dict[tuple[Any, ...], Any]:
     out: dict[tuple[Any, ...], Any] = {}
     for im in images:
-        if EVIDENCE_META_KEY not in (getattr(im, "attribute_string", "") or ""):
-            try:
-                out[_fallback_key(im)] = im
-            except Exception:
-                pass
+        if EVIDENCE_META_KEY in (getattr(im, "attribute_string", "") or ""):
+            continue
+        try:
+            key = _fallback_key(im)
+        except Exception:
+            continue
+        out[key] = None if key in out else im
     return out
 
 
-def strip_evidence_batch(batch: list[Any], mrd_mod: Any, *, fallbacks: dict[tuple[Any, ...], Any] | None = None) -> list[Any]:
+def strip_evidence_batch(
+    batch: list[Any],
+    mrd_mod: Any,
+    *,
+    fallbacks: dict[tuple[Any, ...], Any] | None = None,
+    direct: dict[int, Any] | None = None,
+) -> list[Any]:
     out: list[Any] = []
     for im in batch:
         raw = getattr(im, "attribute_string", "") or ""
@@ -234,6 +257,8 @@ def strip_evidence_batch(batch: list[Any], mrd_mod: Any, *, fallbacks: dict[tupl
                         stripped = candidate
                 except Exception:
                     stripped = None
+            if stripped is None and direct:
+                stripped = direct.get(id(im))
             if stripped is None and fallbacks:
                 try:
                     stripped = fallbacks.get(_fallback_key(im))
@@ -316,8 +341,8 @@ def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_m
         text(meta.get("ProtocolName")) or text(ev.get("meta_protocol_name")),
         text(xml_attr(metadata, "measurementInformation", "protocolName")) or text(ev.get("protocol_name")),
     ]
-    combined = _UNICODE_DASH_RE.sub("-", " ".join(n for n in names if n))
-    clean = _FAT_SAT_RE.sub(" ", combined)
+    combined = _normalize_name(" ".join(n for n in names if n))
+    clean = re.sub(r"\s+", " ", _FAT_SAT_RE.sub(" ", combined)).strip()
     agent = text(meta.get("ContrastBolusAgent")) or text(ev.get("contrast_agent"))
     has_agent = agent.lower() not in _NO_AGENT
     te = first_float(xml_attr(metadata, "sequenceParameters", "TE"), meta.get("EchoTime"), ev.get("te"))
@@ -337,7 +362,8 @@ def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_m
     has_native = bool(_EXPLICIT_NATIVE_RE.search(clean))
     has_explicit_post = has_agent or bool(_EXPLICIT_POST_RE.search(clean))
     has_minus = bool(_SUSPICIOUS_MINUS_RE.search(clean))
-    has_pos = has_explicit_post or (bool(_CONTRAST_NOUN_RE.search(clean)) and not has_native and not has_minus)
+    has_ambig_sign = has_minus or bool(_CONTRAST_ZERO_RE.search(clean))
+    has_pos = has_explicit_post or (bool(_CONTRAST_NOUN_RE.search(clean)) and not has_native and not has_ambig_sign)
     flair_timing = ti is not None and tr is not None and te is not None and ti >= 1500.0 and tr >= 4000.0 and te >= 50.0
 
     warnings: list[str] = []
@@ -352,10 +378,10 @@ def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_m
             if has_native and not has_explicit_post:
                 raise ValueError(f"{prefix}, but header metadata indicates a pre-contrast/native scan ({label}).")
             allowed = _COMMON_VOCAB | _T1_SEQ_VOCAB | _POST_VOCAB | ({"flair", "tirm"} if has_t1_flair else set())
-            if not (has_t1 and has_pos and not has_native and not has_minus and _tokens_known(clean, allowed)):
+            if not (has_t1 and has_pos and not has_native and not has_ambig_sign and _tokens_known(clean, allowed)):
                 warnings.append(f"Metadata could not confirm post-contrast T1w for role t1c ({label}); verify scan is contrast-enhanced T1w.")
         else:
-            if has_pos and not has_native and not has_minus and _tokens_known(clean, _COMMON_VOCAB | _T1_SEQ_VOCAB | _POST_VOCAB | ({"flair", "tirm"} if has_t1_flair else set())):
+            if has_pos and not has_native and not has_ambig_sign and _tokens_known(clean, _COMMON_VOCAB | _T1_SEQ_VOCAB | _POST_VOCAB | ({"flair", "tirm"} if has_t1_flair else set())):
                 raise ValueError(f"{prefix}, but header metadata indicates post-contrast T1c ({label}).")
             allowed = _COMMON_VOCAB | _T1_SEQ_VOCAB | _NATIVE_VOCAB | ({"flair", "tirm"} if has_t1_flair else set())
             if not (has_t1 and has_native and not has_explicit_post and _tokens_known(clean, allowed)):
@@ -406,6 +432,12 @@ class ReplayConnection:
         self._inner, self._items, self._originals = inner, items, originals
         self._software_tag, self._webapp, self._mrd, self._waiting_suffix = software_tag, webapp_mod, mrd_mod, waiting_suffix
         self._fallbacks = _clean_fallback_map(originals)
+        item_imgs = [x for x in items if mrd_mod is not None and isinstance(x, mrd_mod.Image)]
+        self._direct = (
+            {id(c): o for c, o in zip(item_imgs, originals) if EVIDENCE_META_KEY not in (getattr(o, "attribute_string", "") or "")}
+            if len(item_imgs) == len(originals)
+            else {}
+        )
         self.any_sent = False
         self.transport_failed = False
 
@@ -414,7 +446,7 @@ class ReplayConnection:
         yield None
 
     def send_image(self, batch: Any) -> Any:
-        cleaned = strip_evidence_batch(list(batch), self._mrd, fallbacks=self._fallbacks)
+        cleaned = strip_evidence_batch(list(batch), self._mrd, fallbacks=self._fallbacks, direct=self._direct)
         try:
             res = self._inner.send_image(cleaned)
         except Exception:
