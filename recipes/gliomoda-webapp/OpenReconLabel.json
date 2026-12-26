@@ -121,7 +121,7 @@
       "type": "choice",
       "default": "t1c",
       "information": {
-        "en": "Exact scan set for this study. Use the same choice on every scan; segmentation runs once when all chosen scans have arrived."
+        "en": "Exact scan set for this study. Use the same choice on every scan; segmentation runs when all chosen scans have arrived, and sending a replacement scan starts another segmentation."
       },
       "values": [
         {

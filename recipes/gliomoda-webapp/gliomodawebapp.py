@@ -70,6 +70,17 @@ def _install_hooks() -> None:
                     warnings.append(note)
             state["scans_used"] = scans_used
             state["warnings"] = warnings
+            # F3: a T1c-only run supersedes any older stored T1c of the same study so a
+            # later multi-scan run waits for a fresh T1c rather than reusing the stale one.
+            if state["chosen_seq"] == "t1c" and profile.get("input", {}).get("store"):
+                study_uid = openrecon_webapp.multi_input._uid(
+                    images, metadata, "StudyInstanceUID", "studyInformation", openrecon_webapp, mrd
+                )
+                if study_uid:
+                    store = openrecon_webapp.multi_input._StudyStore(profile["input"], profile["app"], study_uid)
+                    if store.study_dir.exists():
+                        store.load(["t1c"], mrd)
+                        store.forget_loaded()
             return result
 
         checked_assemble._gliomoda_assemble_hook = True  # type: ignore[attr-defined]

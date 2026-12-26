@@ -42,34 +42,40 @@ _T1_FLAIR_RE = re.compile(r"(?<![a-z0-9])(t1[- ]?(?:w[- ]?)?(?:ir[- ]?)?(?:flair
 _T2_FLAIR_RE = re.compile(r"(?<![a-z0-9])(t2[- ]?(?:w[- ]?)?flair|flair|dark[- ]?fluid|da[- ]?fl|tirm|fluid[- ]?attenuat[a-z]*)(?![a-z0-9])", re.IGNORECASE)
 _T1_RE = re.compile(r"(?<![a-z0-9])(t1(?:w|c|ce|gd|n)?|st1w|mp2?[- ]?rage|bravo|fspgr|spgr|tfe|vibe|flash)(?![a-z0-9])", re.IGNORECASE)
 _CONV_T2_RE = re.compile(r"(?<![a-z0-9])(t2(?:w|[- ]?(?:tse|fse|space|blade|propeller|haste|cube|vista|frfse|se))?)(?![a-z0-9])", re.IGNORECASE)
-_EXPLICIT_NATIVE_RE = re.compile(
-    r"(?:(?<![a-z0-9])("
-    r"pre[- ]*(?:contrast|kontrast|km|gd|gad|gado[a-z]*|ce|enhanc[a-z]*)"
-    r"|vor[- ]*(?:contrast|kontrast|km|gd|gad|gado[a-z]*|ce)"
-    r"|(?:ohne|o\.|o )[- ]*(?:contrast|kontrast[a-z]*|km|gd|gad|gado[a-z]*)|okm"
-    r"|(?:no|non|w/o|wo|without)[- ]*(?:iv[- ]*)?(?:contrast|kontrast[a-z]*|enhanc[a-z]*|km|gd|gad|gado[a-z]*|ce|iv)"
-    r"|(?:kein|keine)[- ]*(?:contrast|kontrast[a-z]*|km|gd|gad|gado[a-z]*)"
-    r"|(?:km|kontrast[a-z]*|contrast|gad|gd)[- ]*(?:frei|free|los|negativ|negative)"
-    r"|sin[- ]*contraste?|sans[- ]*(?:contraste?|injection|iv)|senza[- ]*contrasto"
-    r"|nativ|native|unenhanced|t1n|pre(?![- ]*op(?![a-z0-9]))"
-    r")(?![a-z0-9]))"
-    r"|(?:(?<![a-z0-9])(?:c|km|gd|gad)-(?:$|\s|;))"
-    r"|(?:(?:^|\s|;)-(?:c|km|gd|gad)(?:$|\s|;))",
+_AGENT_BRAND = (
+    r"gadolinium|gadobutrol|gadoterate|gadoteridol|gadopiclenol|gadobenate|"
+    r"gadodiamide|gadopentetate|gadoxetate|gadoversetamide|gado[a-z]*|"
+    r"gadovist|gadavist|dotarem|clariscan|clariview|prohance|elucirem|vueway|"
+    r"magnevist|multihance|primovist|eovist|omniscan|optimark|artirem"
+)
+_CONTRAST_TERM = rf"(?:{_AGENT_BRAND}|contrast|kontrast[a-z]*|contraste|contrasto|enhanc[a-z]*|km|gd|gad|ce)"
+_NEG_CONTRAST_PHRASE_RE = re.compile(
+    rf"(?:(?<![a-z0-9])("
+    rf"(?:pre|vor|ohne|o\.|o |no|non|not|none|w/o|wo|without|kein|keine|sin|sans|senza)[- ]*(?:iv[- ]*)?(?:{_CONTRAST_TERM}|injection|administered|given|iv)"
+    rf"|okm"
+    rf"|(?:{_CONTRAST_TERM})[- ]*(?:frei|free|los|negativ|negative|none|no|not[- ]*(?:given|administered))"
+    rf")(?![a-z0-9]))"
+    rf"|(?:(?<![a-z0-9])(?:c|km|gd|gad)-(?:$|\s))"
+    rf"|(?:(?:^|\s)-(?:c|km|gd|gad)(?:$|\s))",
+    re.IGNORECASE,
+)
+_STANDALONE_NATIVE_RE = re.compile(
+    r"(?<![a-z0-9])(nativ|native|unenhanced|t1n|pre(?![- ]*op(?![a-z0-9])))(?![a-z0-9])",
     re.IGNORECASE,
 )
 _EXPLICIT_POST_RE = re.compile(
-    r"(?:(?<![a-z0-9])(t1c|t1ce|t1gd|post|mkm|(?:mit|nach|m|n)\.?[- ]*km|dotarem|gadovist|prohance|clariscan|clariview|elucirem|magnevist|multihance|omniscan)(?![a-z0-9]))"
+    rf"(?:(?<![a-z0-9])(t1c|t1ce|t1gd|post|mkm|(?:mit|nach|m|n)\.?[- ]*km|{_AGENT_BRAND})(?![a-z0-9]))"
     r"|(?:\+[- ]*(?:c|km|gd|gad|ce)(?![a-z0-9]))|(?:(?<![a-z0-9])(?:c|km|gd|gad)\+(?![a-z0-9]))",
     re.IGNORECASE,
 )
-_CONTRAST_NOUN_RE = re.compile(r"(?<![a-z0-9])(contrast|kontrast[a-z]*|ce|gd|gad|gado[a-z]*|km|enhanc[a-z]*)(?![a-z0-9])", re.IGNORECASE)
+_CONTRAST_NOUN_RE = re.compile(rf"(?<![a-z0-9])({_CONTRAST_TERM})(?![a-z0-9])", re.IGNORECASE)
 _SUSPICIOUS_MINUS_RE = re.compile(
     r"(?:^|[\s,;(\[])-|-(?:$|[\s,;)\]])|\(\s*-\s*\)|\[\s*-\s*\]"
     r"|-(?:c|km|gd|gad|ce|post|contrast|kontrast[a-z]*)(?![a-z0-9])"
     r"|(?<![a-z0-9])(?:c|km|gd|gad|ce|post|contrast|kontrast[a-z]*)-",
     re.IGNORECASE,
 )
-_CONTRAST_WORD = r"(?:contrast|kontrast[a-z]*|ce|gd|gad|gado[a-z]*|km|post|\+c|\+km|\+gd|\+gad|c\+|km\+|gd\+)"
+_CONTRAST_WORD = rf"(?:{_CONTRAST_TERM}|post|\+c|\+km|\+gd|\+gad|c\+|km\+|gd\+)"
 _ZERO_QTY = r"0+(?:[.,]0+)?(?:\s*(?:ml|cc|mmol|mg|g|l))?"
 _CONTRAST_ZERO_RE = re.compile(
     rf"(?:(?<![a-z0-9]){_CONTRAST_WORD}[\s(\[-]*{_ZERO_QTY}(?![a-z0-9]|[.,]\d))"
@@ -177,7 +183,8 @@ def meta_dict(image: Any, mrd_mod: Any) -> dict[str, Any]:
 
 
 def _norm_id(raw: str) -> str:
-    return re.sub(r"\s+", " ", raw).strip().lower()
+    """F5: PatientID is compared exactly after trimming outer spaces."""
+    return raw.strip()
 
 
 def _norm_person_name(raw: str) -> str:
@@ -296,18 +303,48 @@ def _clean_text(raw: str) -> str:
     return re.sub(r"\s+", " ", _FAT_SAT_RE.sub(" ", s)).strip()
 
 
-def _classify_agent(raw: str) -> str:
-    """R4: classify ContrastBolusAgent using the same negation and zero-quantity rules as names."""
-    norm = _clean_text(raw)
-    if not norm or norm.lower() in {"n/a", "na", "null", "-"}:
-        return "empty"
-    if _EXPLICIT_NATIVE_RE.search(norm):
-        return "native"
-    if _BARE_ZERO_RE.match(norm) or _CONTRAST_ZERO_RE.search(norm):
-        return "zero"
-    if _BARE_NEG_RE.match(norm) or _SUSPICIOUS_MINUS_RE.search(norm):
-        return "neg"
-    return "pos"
+def _analyze_contrast_text(raw: str, *, is_agent: bool) -> tuple[bool, bool, bool, bool, bool, str]:
+    """F1/F2/F4: per-text contrast extraction.
+    Returns (has_contrast, has_native, has_zero, has_minus, bare_neg, remainder).
+    1) Remove negated and zero-amount contrast phrases (recording native/zero).
+    2) Check what remains for positive contrast words and standalone native words.
+    """
+    clean = _clean_text(raw)
+    if not clean:
+        return False, False, False, False, False, ""
+    has_native = False
+    has_zero = False
+    bare_neg = False
+    rem = clean
+
+    if _NEG_CONTRAST_PHRASE_RE.search(rem):
+        has_native = True
+        rem = re.sub(r"\s+", " ", _NEG_CONTRAST_PHRASE_RE.sub(" ", rem)).strip()
+
+    if _CONTRAST_ZERO_RE.search(rem):
+        has_zero = True
+        if is_agent:
+            has_native = True
+        rem = re.sub(r"\s+", " ", _CONTRAST_ZERO_RE.sub(" ", rem)).strip()
+    elif is_agent and _BARE_ZERO_RE.match(rem):
+        has_zero = True
+        has_native = True
+        rem = ""
+
+    if is_agent and rem and _BARE_NEG_RE.match(rem):
+        bare_neg = True
+        rem = ""
+
+    has_minus = bool(_SUSPICIOUS_MINUS_RE.search(rem))
+    if _STANDALONE_NATIVE_RE.search(rem):
+        has_native = True
+        rem = re.sub(r"\s+", " ", _STANDALONE_NATIVE_RE.sub(" ", rem)).strip()
+
+    if is_agent:
+        has_contrast = bool(rem and not has_minus and (_EXPLICIT_POST_RE.search(rem) or _CONTRAST_NOUN_RE.search(rem)))
+    else:
+        has_contrast = bool(not has_minus and (_EXPLICIT_POST_RE.search(rem) or _CONTRAST_NOUN_RE.search(rem)))
+    return has_contrast, has_native, has_zero, has_minus, bare_neg, rem
 
 
 def _tokens_known(clean_text: str, allowed: frozenset[str]) -> bool:
@@ -352,7 +389,7 @@ def scan_provenance(role: str, images: list[Any], metadata: Any, mrd_mod: Any, *
 
 
 def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_mod: Any = None, app_label: str | None = None, use_evidence: bool = True) -> tuple[str, list[str]]:
-    """R3 & R4: join all sequence evidence across descriptions, protocols, and slices, then judge once."""
+    """Evaluate sequence words across all texts (specific over generic) and contrast/native per text."""
     if role not in ROLE_LABELS:
         raise ValueError(f"Unsupported MRI role: {role!r}")
     label = scan_provenance("unnamed series" if app_label == "AURORA" else role, images, metadata, mrd_mod, use_evidence=use_evidence)["label"]
@@ -368,8 +405,33 @@ def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_m
             ])
         )
     )
+    unique_agents = sorted(set(texts([*[m.get("ContrastBolusAgent") for m in metas], ev.get("contrast_agent")])))
     clean = " ; ".join(c for c in (_clean_text(n) for n in unique_names) if c)
-    agent_classes = {_classify_agent(a) for a in texts([*[m.get("ContrastBolusAgent") for m in metas], ev.get("contrast_agent")])}
+
+    # F1/F2/F4: evaluate every distinct text (descriptions, protocols, agents) separately, then take the union.
+    has_contrast = False
+    has_native = False
+    has_zero = False
+    has_minus = False
+    agent_bare_neg = False
+    name_remainders: list[str] = []
+    for n in unique_names:
+        c, nat, z, mi, _, rem = _analyze_contrast_text(n, is_agent=False)
+        has_contrast |= c
+        has_native |= nat
+        has_zero |= z
+        has_minus |= mi
+        if rem:
+            name_remainders.append(rem)
+    for a in unique_agents:
+        c, nat, z, mi, bneg, _ = _analyze_contrast_text(a, is_agent=True)
+        has_contrast |= c
+        has_native |= nat
+        has_zero |= z
+        has_minus |= mi
+        agent_bare_neg |= bneg
+    clean_rem = " ; ".join(name_remainders)
+
     tes = all_floats(xml_attrs(metadata, "sequenceParameters", "TE"), *[m.get("EchoTime") for m in metas], ev.get("te"))
     trs = all_floats(xml_attrs(metadata, "sequenceParameters", "TR"), *[m.get("RepetitionTime") for m in metas], ev.get("tr"))
     tis = all_floats(xml_attrs(metadata, "sequenceParameters", "TI"), *[m.get("InversionTime") for m in metas], ev.get("ti"))
@@ -380,6 +442,8 @@ def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_m
 
     if _NON_STRUCT_RE.search(clean):
         raise ValueError(f"{prefix}, but header metadata indicates a non-conventional/non-structural sequence ({label}).")
+    if has_contrast and (has_native or has_zero or agent_bare_neg):
+        raise ValueError(f"{prefix}, but header metadata contains conflicting pre-contrast/post-contrast evidence ({label}).")
 
     has_t1_flair = bool(_T1_FLAIR_RE.search(clean))
     no_t1_flair = _T1_FLAIR_RE.sub(" ", clean)
@@ -387,12 +451,7 @@ def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_m
     no_flair = _T2_FLAIR_RE.sub(" ", no_t1_flair)
     has_t1 = has_t1_flair or bool(_T1_RE.search(no_flair))
     has_conv_t2 = (not has_t2_flair) and bool(_CONV_T2_RE.search(no_flair))
-    has_native = bool(_EXPLICIT_NATIVE_RE.search(clean)) or ("native" in agent_classes)
-    agent_pos, agent_neg, agent_zero = "pos" in agent_classes, bool({"native", "neg"} & agent_classes), "zero" in agent_classes
-    has_explicit_post = agent_pos or bool(_EXPLICIT_POST_RE.search(clean))
-    has_minus = bool(_SUSPICIOUS_MINUS_RE.search(clean))
-    has_ambig_sign = has_minus or bool(_CONTRAST_ZERO_RE.search(clean)) or agent_zero
-    has_pos = has_explicit_post or (bool(_CONTRAST_NOUN_RE.search(clean)) and not has_native and not agent_neg and not has_ambig_sign)
+    has_ambig_sign = has_minus or has_zero
 
     warnings: list[str] = []
     if role in ("t1c", "t1n"):
@@ -402,19 +461,17 @@ def validate_role_metadata(role: str, images: list[Any], metadata: Any, *, mrd_m
             raise ValueError(f"{prefix}, but header metadata indicates T2w ({label}).")
         if long_te is not None:
             raise ValueError(f"{prefix}, but TE={long_te:g} ms indicates T2-weighted/long-TE contrast ({label}).")
-        if ((has_native or agent_neg) and (has_explicit_post or has_pos)) or (agent_pos and (agent_neg or agent_zero)):
-            raise ValueError(f"{prefix}, but header metadata contains conflicting pre-contrast/post-contrast evidence ({label}).")
         if role == "t1c":
             if has_native:
                 raise ValueError(f"{prefix}, but header metadata indicates a pre-contrast/native scan ({label}).")
             allowed = _COMMON_VOCAB | _T1_SEQ_VOCAB | _POST_VOCAB | ({"flair", "tirm"} if has_t1_flair else set())
-            if not (has_t1 and has_pos and not agent_neg and not has_ambig_sign and _tokens_known(clean, allowed)):
+            if not (has_t1 and has_contrast and not agent_bare_neg and not has_ambig_sign and _tokens_known(clean_rem, allowed)):
                 warnings.append(f"Metadata could not confirm post-contrast T1w for role t1c ({label}); verify scan is contrast-enhanced T1w.")
         else:
-            if has_pos and not agent_neg and not has_ambig_sign and _tokens_known(clean, _COMMON_VOCAB | _T1_SEQ_VOCAB | _POST_VOCAB | ({"flair", "tirm"} if has_t1_flair else set())):
+            if has_contrast and not agent_bare_neg and not has_ambig_sign and _tokens_known(clean_rem, _COMMON_VOCAB | _T1_SEQ_VOCAB | _POST_VOCAB | ({"flair", "tirm"} if has_t1_flair else set())):
                 raise ValueError(f"{prefix}, but header metadata indicates post-contrast T1c ({label}).")
             allowed = _COMMON_VOCAB | _T1_SEQ_VOCAB | _NATIVE_VOCAB | ({"flair", "tirm"} if has_t1_flair else set())
-            if not (has_t1 and has_native and not has_explicit_post and _tokens_known(clean, allowed)):
+            if not (has_t1 and has_native and not has_contrast and _tokens_known(clean_rem, allowed)):
                 warnings.append(f"Metadata could not confirm native pre-contrast T1w for role t1n ({label}); verify scan is native T1w.")
     elif role == "t2f":
         if has_t1_flair:

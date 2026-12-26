@@ -3367,7 +3367,7 @@ def test_gliomoda_xml_evidence_propagation_replacement_expiry_and_stripping(
     store.save("t1c", ["t1c"], copies, {})
     ((_, loaded),) = store.load(["t1c"], ismrmrd)
     assert handler.scan_metadata.extract_patient_ids(loaded, None, ismrmrd) == {
-        "patient_id": "real-pat"
+        "patient_id": "REAL-PAT"
     }
     stripped = handler.scan_metadata.strip_evidence_batch(loaded, ismrmrd)
     assert ev_key not in stripped[0].attribute_string
