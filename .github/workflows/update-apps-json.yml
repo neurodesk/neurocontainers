@@ -9,6 +9,7 @@ on:
     paths:
       - "releases/**/*.json"
       - "recipes/**/build.yaml"
+      - "workflows/retired_recipes.yaml"
   workflow_dispatch:
 
 # Serialize runs so quick release bursts force-push the branch in order; each

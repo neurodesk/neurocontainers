@@ -83,8 +83,28 @@ def parse_retirements(document: object) -> dict[str, str]:
         successor = entry.get("superseded_by", "")
         if not isinstance(successor, str):
             raise ValueError(f"'superseded_by' for {name} must be a recipe name")
+        validate_retired_catalog(name, entry.get("catalog", {}))
         retired[name] = successor
     return retired
+
+
+def validate_retired_catalog(name: str, catalog: object) -> None:
+    """Check the catalog fields that outlive a retired recipe."""
+    if not isinstance(catalog, Mapping):
+        raise ValueError(f"'catalog' for {name} must be a mapping")
+    for field, value in catalog.items():
+        if field in {"citation", "description"}:
+            valid = isinstance(value, str) and bool(value.strip())
+        elif field == "categories":
+            valid = (
+                isinstance(value, list)
+                and bool(value)
+                and all(isinstance(item, str) and item.strip() for item in value)
+            )
+        else:
+            raise ValueError(f"'catalog' for {name} has unknown field {field!r}")
+        if not valid:
+            raise ValueError(f"'catalog.{field}' for {name} is empty or malformed")
 
 
 def literal_categories(recipe: Mapping[str, object]) -> list[str] | None:

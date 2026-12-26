@@ -262,6 +262,18 @@ def test_retirement_manifest_requires_a_named_recipe_and_reason():
             },
             "twice",
         ),
+        (
+            {"retired": [{"recipe": "old", "reason": "x", "catalog": {"title": "a"}}]},
+            "unknown field 'title'",
+        ),
+        (
+            {
+                "retired": [
+                    {"recipe": "old", "reason": "x", "catalog": {"citation": ""}}
+                ]
+            },
+            "catalog.citation",
+        ),
     ):
         with pytest.raises(ValueError, match=message):
             parse_retirements(document)
