@@ -36,7 +36,7 @@ auto_update:
       method: http_digest
       url: https://icy.bioimageanalysis.org/download-file/?id=101809
       version_member: Icy/version.xml
-      version_regex: '<version>(?P<version>[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)</version>'
+      version_regex: '<name>ICY Kernel</name>\s*<version>(?P<version>[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)</version>'
       target:
         file: icy_archive
         variables:
