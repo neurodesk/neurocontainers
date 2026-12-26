@@ -5,12 +5,15 @@ Neurodesk webapps `sdc` CLI (PyHySCO) and the shared `macros/openrecon_webapp` e
 
 It needs two EPI scans with the same slices, echo spacing and matrix (at least 3 slices) but
 opposite phase encoding, for example A>>P and P>>A. Run this app on both, in any order, and
-set `scaninput` to `image1` for one and `image2` for the other. The first scan returns only
-its original images. The scan that completes the pair also returns both corrected volumes.
-Images wait for up to 24 hours in `/tmp/share`, which has to be a persistent host folder for
-this to work. A completed pair is then forgotten, so the next pair of the study needs both
-of its scans. If the second scan is refused, the first one keeps waiting and only the second
-is repeated.
+set `scaninput` to `image1` for one and `image2` for the other. With FIRE, the configuration
+that comes with the package says `image1`, so change it to `image2` for the opposite scan.
+Two scans with the same value never make a pair: the second replaces the first. The first
+scan returns only its original images. The scan that completes the pair returns both
+corrected volumes. Images can be paired for up to 24 hours. They wait in `/tmp/share`, which
+has to be a persistent host folder for this to work, and older ones are deleted when the
+next scan arrives. A completed pair is forgotten, so the next pair of the study needs
+both of its scans. If the second scan is refused, the first one keeps waiting and only the
+second is repeated.
 
 - Only **one volume** of each scan is used and corrected: the first with b=0 (up to 50
   s/mm²) if the scan carries b-values, otherwise the first one. The other volumes are not
