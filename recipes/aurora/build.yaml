@@ -1,0 +1,211 @@
+name: aurora
+version: "0.2.20261226"
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/neurodesk/webapps/blob/aurora-v{{ context.aurora_version }}/packages/aurora/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/BrainLesion/AURORA/blob/main/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/pyushkevich/greedy/blob/master/LICENSE
+  - license: CC-BY-4.0
+    url: https://zenodo.org/records/10557069
+  - license: CC-BY-SA-3.0
+    url: https://github.com/CBICA/CaPTk/blob/cce88180d3159546a057b32ca9b4172d3ee2624d/data/sri24/LICENSE
+  - license: CC-BY-4.0
+    url: https://surfer.nmr.mgh.harvard.edu/docs/synthstrip/
+  - license: MIT
+    url: https://github.com/astewartau/QSM.rs/blob/main/LICENSE
+  - license: MIT
+    url: https://github.com/neuroneural/brainchop-core/blob/main/LICENSE
+
+architectures:
+  - x86_64
+
+variables:
+  openrecon_ubuntu_version: "22.04"
+  openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
+  openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
+  openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
+  openrecon_ismrmrd_version: "1.15.0"
+  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
+  aurora_version: "0.2.20261226"
+  aurora_descriptor_sha256: "91138b1f3f9e73060f4f6923e31b58458fa4059c0385beddee609a7c4b8130bd"
+
+auto_update:
+  container_version: aurora
+  method: sources
+  local:
+  - macros/openrecon
+  - macros/openrecon_webapp
+  sources:
+  - id: aurora
+    method: github_release_asset
+    repo: neurodesk/webapps
+    asset: aurora-{version}-linux-x64.tar.gz
+    version_regex: 'aurora-v(?P<version>\d+\.\d+\.\d+)'
+    scanner_descriptor: true
+    target:
+      file: aurora_archive
+      variables:
+        aurora_version: version
+        aurora_descriptor_sha256: scanner_descriptor_sha256
+  - id: base_image
+    dependency: true
+    method: oci_digest
+    image: ubuntu
+    tag: "22.04"
+    target:
+      variable: base_image_digest
+  - id: openrecon_ismrmrd
+    dependency: true
+    method: github_release
+    repo: ismrmrd/ismrmrd
+    target:
+      variable: openrecon_ismrmrd_version
+      value: version
+  - id: openrecon_siemens
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/siemens_to_ismrmrd
+    ref: HEAD
+    target:
+      variable: openrecon_siemens_commit
+  - id: openrecon_python_tools
+    dependency: true
+    method: github_commit
+    repo: ismrmrd/ismrmrd-python-tools
+    ref: HEAD
+    target:
+      variable: openrecon_python_tools_commit
+  - id: openrecon_server
+    dependency: true
+    method: github_commit
+    repo: astewartau/python-ismrmrd-server
+    ref: fix/ismrmrd-compatibility
+    target:
+      variable: openrecon_server_commit
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:22.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - ca-certificates
+        - python3
+        - python3-pip
+        - python-is-python3
+
+    - include: macros/openrecon/neurodocker.yaml
+    - include: macros/openrecon_webapp/neurodocker.yaml
+
+    - environment:
+        OPENRECON_SOFTWARE_VERSION: "{{ context.aurora_version }}"
+        OPENRECON_CONTAINER_VERSION: "{{ context.version }}"
+        OPENRECON_DESCRIPTOR_SHA256: "{{ context.aurora_descriptor_sha256 }}"
+
+    - run:
+        - mkdir -p /opt/aurora
+        - tar -xzf {{ get_file("aurora_archive") }} -C /opt/aurora --strip-components=1
+        - ln -s /opt/aurora/aurora /usr/local/bin/aurora
+        - aurora self-check
+        - python3 -c "import sys; sys.path.insert(0, '/opt/code/python-ismrmrd-server'); import openrecon_webapp; from pathlib import Path; openrecon_webapp.load_and_verify_descriptor(Path('/opt/aurora/scanner.json'), expected_sha256='{{ context.aurora_descriptor_sha256 }}', expected_app='aurora', expected_operation='segment')"
+
+    - run:
+        - install -m 0755 {{ get_file("aurora.py") }} /opt/code/python-ismrmrd-server/aurora.py
+        - install -m 0644 {{ get_file("scan_metadata.py") }} /opt/code/python-ismrmrd-server/scan_metadata.py
+        - install -m 0644 {{ get_file("openrecon_profile.json") }} /opt/code/python-ismrmrd-server/openrecon_profile.json
+        - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
+        - install -m 0644 {{ get_file("OpenReconREADME.md") }} /opt/code/python-ismrmrd-server/OpenReconREADME.md
+        - mkdir -p /tmp/share/aurora
+        - chmod 1777 /tmp/share /tmp/share/aurora
+
+    - workdir: /opt
+
+deploy:
+  bins:
+    - aurora
+
+domains:
+  - neuroimaging
+
+categories:
+  - image segmentation
+  - quantitative imaging
+  - machine learning
+
+files:
+  - name: aurora_archive
+    url: https://github.com/neurodesk/webapps/releases/download/aurora-v{{ context.aurora_version }}/aurora-{{ context.aurora_version }}-linux-x64.tar.gz
+    sha256: "ae6d95fdfa181f55976f4837eddf986492b8ccc79a6a0710b83fae5eb678a3ff"
+  - name: aurora.py
+    filename: aurora.py
+  - name: scan_metadata.py
+    filename: scan_metadata.py
+  - name: openrecon_profile.json
+    filename: openrecon_profile.json
+  - name: OpenReconLabel.json
+    filename: OpenReconLabel.json
+  - name: OpenReconREADME.md
+    filename: OpenReconREADME.md
+
+readme: |-
+  ----------------------------------
+  ## aurora/{{ context.version }} ##
+
+  Offline brain metastasis segmentation on post-contrast T1w MRI (BrainLes AURORA)
+  with built-in SRI24 atlas alignment, brain extraction on the aligned image, and
+  refinement, packaged from the Neurodesk web app's portable command-line release
+  for standalone CLI use and as
+  an inline Siemens OpenRecon image-to-image container. For the original Python
+  package (which expects externally preprocessed atlas inputs), use the
+  `brainles-aurora` container.
+
+  Example (CLI):
+  ```bash
+  aurora t1c.nii.gz output_dir --offline --preprocess auto --skull-strip synthstrip
+  ```
+
+  Outputs are returned on the input T1c voxel grid: a two-region metastasis label
+  map (1 peritumoral oedema, 2 metastasis core), a brain mask on preprocessed
+  runs (including `skullstrip=none`), channel masks, and a lesion volume report. Zero lesions is a
+  valid outcome and produces an empty mask with a report.
+
+  See `recipes/aurora/OpenReconREADME.md` for the Siemens OpenRecon parameters
+  and output contract.
+
+  Only tissue inside the extracted brain is analysed. Tumours at the skull base
+  or outside the brain, and very small tumours, can be missed. Check the brain
+  mask. An empty result does not exclude disease. Research use only, not for
+  diagnosis.
+
+  Citation:
+  ```{% raw %}
+  @article{Buchner2023,
+    author = {Buchner, Josef A and Kofler, Florian and Etzel, Lucas and others},
+    title = {{Development and external validation of an MRI-based neural network for brain metastasis segmentation in the AURORA multicenter study}},
+    journal = {Radiotherapy and Oncology},
+    volume = {178},
+    pages = {109425},
+    year = {2023},
+    doi = {10.1016/j.radonc.2022.11.014}
+  }
+  @article{Buchner2023Core,
+    author = {Buchner, Josef A and Peeken, Jan C and Etzel, Lucas and others},
+    title = {{Identifying core MRI sequences for reliable automatic brain metastasis segmentation}},
+    journal = {Radiotherapy and Oncology},
+    volume = {188},
+    pages = {109901},
+    year = {2023},
+    doi = {10.1016/j.radonc.2023.109901}
+  }
+  {% endraw %}```
+
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzBmMTcyYSIvPjxwYXRoIGQ9Ik0xMiA0LjJjLTQuMSAwLTcuMiAyLjktNy4yIDYuNCAwIDEuNC40IDIuNSAxLjEgMy41LS4zLjctLjUgMS40LS41IDIuMiAwIDIuMyAxLjkgMy43IDQuMiAzLjdoNC44YzIuMyAwIDQuMi0xLjQgNC4yLTMuNyAwLS44LS4yLTEuNS0uNS0yLjIuNy0xIDEuMS0yLjEgMS4xLTMuNSAwLTMuNS0zLjEtNi40LTcuMi02LjR6IiBmaWxsPSIjNjQ3NDhiIi8+PGNpcmNsZSBjeD0iMTUiIGN5PSIxMCIgcj0iMi43IiBmaWxsPSIjMzhiZGY4IiBmaWxsLW9wYWNpdHk9IjAuNzUiLz48Y2lyY2xlIGN4PSIxNSIgY3k9IjEwIiByPSIxLjQiIGZpbGw9IiNmNDNmNWUiLz48Y2lyY2xlIGN4PSI5LjIiIGN5PSIxMy44IiByPSIxLjgiIGZpbGw9IiMzOGJkZjgiIGZpbGwtb3BhY2l0eT0iMC43NSIvPjxjaXJjbGUgY3g9IjkuMiIgY3k9IjEzLjgiIHI9IjAuOSIgZmlsbD0iI2Y0M2Y1ZSIvPjwvc3ZnPg==
