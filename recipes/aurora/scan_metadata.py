@@ -38,10 +38,10 @@ _BRANDS = frozenset({
 _AGENT_PLACEHOLDERS = frozenset({"", "n/a", "na", "n.a.", "n.a", "-", "--", "none", "unknown", "unbekannt", "keine angabe", "k.a.", "k.a", "null", "not specified", "unspecified"})
 _AGENT_COMPOUNDS = frozenset({"gd-dtpa", "gd-dtpa-bma", "gd-dota", "gd-bopta", "gd-hp-do3a", "gd-bt-do3a", "gddtpa", "gddota", "gdbopta"})
 # Single unified contrast-noun set used for standalone, negated/pre, post/mit/with, glued, and agent checks.
-_CONTRAST_NOUNS = _BRANDS | _AGENT_COMPOUNDS | frozenset({"km", "gd", "gad", "ce", "contrast", "kontrast", "kontrastmittel"})
-_AGENT_TOKENS = _CONTRAST_NOUNS | frozenset({"+c", "+km", "+gd", "+gad", "+ce"})
-_POS_STANDALONE = frozenset({"t1c", "t1ce", "t1gd", "post", "enhanced", "mkm", "nkm", "m.km", "n.km", "+c", "+km", "+gd", "+gad", "+ce", "c+", "km+", "gd+", "gad+", "ce+"})
-_NAT_STANDALONE = frozenset({"nativ", "native", "unenhanced", "nonenhanced", "t1n", "pre", "okm", "o.km"})
+_CONTRAST_NOUNS = _BRANDS | _AGENT_COMPOUNDS | frozenset({"km", "gd", "gad", "ce", "contrast", "kontrast", "kontrastmittel", "enhanced"})
+_AGENT_TOKENS = (_CONTRAST_NOUNS - {"enhanced"}) | frozenset({"+c", "+km", "+gd", "+gad", "+ce"})
+_POS_STANDALONE = frozenset({"t1c", "t1ce", "t1gd", "post", "mkm", "nkm", "m.km", "n.km", "+c", "+km", "+gd", "+gad", "+ce", "c+", "km+", "gd+", "gad+", "ce+"})
+_NAT_STANDALONE = frozenset({"nativ", "native", "unenhanced", "t1n", "pre", "okm", "o.km"})
 _POS_PREFIXES = frozenset({"post", "mit", "nach", "with", "m", "n"})
 _NEG_PREFIXES = frozenset({"pre", "vor", "ohne", "o", "no", "non", "not", "w/o", "wo", "without", "kein", "keine", "sin", "sans", "senza"})
 _NEG_SUFFIXES = frozenset({"frei", "free", "los", "negativ", "negative"})
@@ -408,7 +408,7 @@ def _classify_name(raw: str) -> tuple[set[str], str]:
         # 2. Strict CONTRAST phrase/token (prefix + unified noun, glued, unified noun, or standalone)
         span = 0
         if tok in _POS_PREFIXES:
-            p_span = _match_contrast_noun(toks, i + 1, frozenset({"enhanced"}))
+            p_span = _match_contrast_noun(toks, i + 1)
             if p_span:
                 span = 1 + p_span
         if not span and glued is not None and glued[0] == "CONTRAST":
