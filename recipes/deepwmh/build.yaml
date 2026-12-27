@@ -127,15 +127,17 @@ build:
         # DeepWMH's pipeline is deterministic only if ANTs is seeded.
         ANTS_RANDOM_SEED: "0"
 
-    # ROBEX performs skull stripping. NITRC serves the tarball directly once
-    # the i_agree parameter is set.
+    # ROBEX performs skull stripping. NITRC now gates download.php behind an
+    # Anubis proof-of-work anti-bot challenge, so fetch the verified BSD/Apache
+    # ROBEX v1.2 Linux x86_64 distribution bundled in jcreinhold/pyrobex v0.4.3.
     - file:
         name: robex_targz
-        url: https://www.nitrc.org/frs/download.php/5994/ROBEXv12.linux64.tar.gz?i_agree=1&download_now=1
+        url: https://github.com/jcreinhold/pyrobex/archive/refs/tags/v0.4.3.tar.gz
+        sha256: 839a2bdc4a90fd5e3e08ce97b61c5c49f73b234eb9b1399fa8356791e176e25c
 
     - run:
         - mkdir -p /opt/robex
-        - tar -xzf {{ get_file("robex_targz") }} -C /opt/robex --strip-components 1
+        - tar -xzf {{ get_file("robex_targz") }} -C /opt/robex --strip-components=3 pyrobex-0.4.3/pyrobex/ROBEX
         - test -f /opt/robex/runROBEX.sh
         - chmod +x /opt/robex/runROBEX.sh /opt/robex/ROBEX
 

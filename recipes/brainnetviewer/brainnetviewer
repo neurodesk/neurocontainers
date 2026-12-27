@@ -1,2 +1,2 @@
 #!/bin/bash
-exec /run_BrainNet.sh /opt/matlab-runtime "$@"
+exec /opt/brainnetviewer/bin/brainnet-viewer "$@"
