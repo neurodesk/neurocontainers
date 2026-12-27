@@ -58,7 +58,7 @@ _GLUED_PREFIXES: tuple[tuple[str, str], ...] = tuple(
 )
 
 _NOUN_ALT = "|".join(re.escape(n) for n in sorted(_CONTRAST_NOUNS, key=len, reverse=True))
-_FAT_SAT_TERM = r"(?:fat[- ]*sat(?:uration|urated)?|fett[- ]*saettigung|water[- ]*ex(?:cit(?:ation|ed)?)?|spair|spir|stir|dixon|fs)"
+_FAT_SAT_TERM = r"(?:fat[- ]*sat(?:uration|urated)?|fett[- ]*sae?ttigung|water[- ]*ex(?:cit(?:ation|ed)?)?|spair|spir|stir|dixon|fs)"
 _FAT_SAT_END = rf"(?=(?:{_NOUN_ALT})(?![a-z0-9])|\+|[^a-z0-9]|$)"
 _FAT_SAT_RE = re.compile(
     rf"[- ]*(?<![a-z0-9])(?:(?:no|non|ohne|w/o|wo|without)[- ]*{_FAT_SAT_TERM}|{_FAT_SAT_TERM}[- ]*off){_FAT_SAT_END}[- ]*",
@@ -102,12 +102,14 @@ _COMMON_VOCAB = frozenset({
     "brain", "hirn", "gehirn", "head", "kopf", "skull", "schaedel", "neuro", "cerebrum", "whole", "ganz", "gesamt",
     "ipat", "grappa", "sense", "cs", "caipi", "asset", "arc", "hyper", "smart", "speed", "fast", "hr",
     "mvxd", "blade", "propeller", "cube", "vista", "space", "view", "clear", "opt", "nav", "neuronav",
-    "te", "tr", "ti", "fa", "bw", "fs", "fatsat", "fatsaturated", "fatsaturation", "fettsaettigung",
-    "fat", "fett", "sat", "saettigung", "spir", "spair", "stir", "dixon", "water", "wasser", "waterex", "excitation", "we", "in", "out",
+    "te", "tr", "ti", "fa", "bw", "fs", "fatsat", "fatsaturated", "fatsaturation", "fettsaettigung", "fettsattigung",
+    "fat", "fett", "sat", "saettigung", "sattigung", "spir", "spair", "stir", "dixon", "water", "wasser", "waterex", "excitation", "we", "in", "out",
 })
 _T1_SEQ_VOCAB = frozenset({"t1", "t1w", "t1c", "t1ce", "t1gd", "st1w", "mprage", "mp2rage", "mp", "rage", "bravo", "fspgr", "spgr", "tfe", "vibe", "flash", "se", "tse", "fse", "fl2d", "fl3d", "ir"})
 _FLAIR_VOCAB = frozenset({"t2", "t2w", "t2flair", "flair", "tirm", "da", "fl", "dark", "fluid", "attenuated", "ir", "se", "tse", "fse"})
 _T2_VOCAB = frozenset({"t2", "t2w", "se", "tse", "fse", "frfse", "haste", "turbo", "spin", "echo"})
+_SCAN_VOCAB = _COMMON_VOCAB | _T1_SEQ_VOCAB | _FLAIR_VOCAB | _T2_VOCAB
+_CONTRAST_ADMIN_WORDS = frozenset({"injection", "inj", "bolus", "dose", "agent", "iv"})
 
 
 def normalize_notices(raw: Any) -> list[str]:
@@ -371,8 +373,33 @@ def _classify_agent(raw: str) -> str:
     return "UNCLEAR"
 
 
+def _is_bare_timing(toks: list[str], i: int) -> bool:
+    """True when a standalone timing token (pre/prae/post) is not qualifying an unknown treatment word."""
+    n = len(toks)
+    if i + 1 >= n:
+        return True
+    nxt = toks[i + 1]
+    if nxt in _SCAN_VOCAB or nxt in _CONTRAST_ADMIN_WORDS or _NUMERIC_RE.match(nxt):
+        return True
+    if (
+        nxt in _NAT_STANDALONE
+        or nxt in _POS_STANDALONE
+        or _match_contrast_noun(toks, i + 1) > 0
+        or _match_glued_contrast(toks, i + 1) is not None
+        or _is_frei_compound(nxt)
+    ):
+        return True
+    if nxt in _POS_PREFIXES and _match_contrast_noun(toks, i + 2) > 0:
+        return True
+    if nxt in _NEG_PREFIXES:
+        j = i + 3 if i + 2 < n and toks[i + 2] == "iv" else i + 2
+        if _match_contrast_noun(toks, j, frozenset({"contraste", "contrasto", "enhancement", "anreicherung"})) > 0:
+            return True
+    return nxt in {"and", "und"} and i + 2 < n and toks[i + 2] in {"pre", "prae", "post"}
+
+
 def _classify_name(raw: str) -> tuple[set[str], str]:
-    """C2/B1/B2/r6/r7: classify a folded ASCII description/protocol name using the single _CONTRAST_NOUNS set."""
+    """C2/B1/B2/r6/r7/r8: classify a folded ASCII description/protocol name using the single _CONTRAST_NOUNS set."""
     orig = _fold_text(raw)
     clean = _clean_text(raw)
     if not clean:
@@ -410,6 +437,14 @@ def _classify_name(raw: str) -> tuple[set[str], str]:
             tags.add("NATIVE")
             i += glued[1]
             continue
+        if tok in {"pre", "prae"}:
+            tags.add("NATIVE" if _is_bare_timing(toks, i) else "UNCLEAR")
+            i += 1
+            continue
+        if tok == "pra":
+            tags.add("UNCLEAR")
+            i += 1
+            continue
         if tok in _NAT_STANDALONE or _is_frei_compound(tok):
             tags.add("NATIVE")
             i += 1
@@ -424,6 +459,13 @@ def _classify_name(raw: str) -> tuple[set[str], str]:
             span = glued[1]
         if not span and noun_span:
             span = noun_span
+        if not span and tok == "post":
+            if _is_bare_timing(toks, i):
+                span = 1
+            else:
+                tags.add("UNCLEAR")
+                i += 1
+                continue
         if not span and tok in _POS_STANDALONE:
             span = 1
         if span:

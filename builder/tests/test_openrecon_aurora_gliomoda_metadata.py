@@ -3083,3 +3083,205 @@ def test_r7_umlaut_folding_german_counterparts_and_non_contrast_enhanced(
                 assert classify("t1n", desc) == exp_t1n, (
                     f"noun={noun!r} prefix={prefix!r} sep={sep!r} desc={desc!r}"
                 )
+
+
+@pytest.mark.parametrize(
+    ("desc", "proto", "agent", "expected"),
+    [
+        # Blocker: treatment timing with real contrast evidence -> warn as t1c (never refuse), refuse as t1n/t2f/t2w
+        (
+            "t1_mprage_sag_p2_iso_1mm_KM",
+            "Schädel prä-RT",
+            "Gadovist",
+            {"t1c": "warn", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE prä Biopsie nach KM",
+            "",
+            "Gadovist",
+            {"t1c": "warn", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 TSE tra nach KM",
+            "Kopf prä Bestrahlung",
+            "",
+            {"t1c": "warn", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE prä Chemo nach KM",
+            "",
+            "",
+            {"t1c": "warn", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE pre stroke KM",
+            "",
+            "",
+            {"t1c": "warn", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        # Same bare-timing rule for post: non-bare post -> UNCLEAR (warn as t1c, warn/not-refused as t1n)
+        (
+            "T1 MPRAGE post RT",
+            "",
+            "",
+            {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 post Biopsie",
+            "",
+            "",
+            {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE nativ",
+            "T1 MPRAGE post RT",
+            "",
+            {"t1c": "refuse", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE nativ",
+            "T1 post Biopsie",
+            "",
+            {"t1c": "refuse", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        # Bare timing words stay NATIVE / CONTRAST
+        (
+            "T1 pre",
+            "",
+            "",
+            {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1_pre_sag",
+            "",
+            "",
+            {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 post",
+            "",
+            "",
+            {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 post sag",
+            "",
+            "",
+            {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 pre injection",
+            "",
+            "",
+            {"t1c": "refuse", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 post bolus",
+            "",
+            "",
+            {"t1c": "warn", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE prä KM",
+            "",
+            "",
+            {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE pre Gd",
+            "",
+            "",
+            {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        # Bare timing words before another contrast phrase stay bare (preserving contradictions & confirmations)
+        (
+            "T1 MPRAGE prä nach KM",
+            "",
+            "",
+            {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE post ohne KM",
+            "",
+            "",
+            {"t1c": "refuse", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE prä ohne KM",
+            "",
+            "",
+            {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE post mit KM",
+            "",
+            "",
+            {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        # Existing _OP_RE behaviour preserved
+        (
+            "T1 MPRAGE prä-OP nach KM",
+            "",
+            "Gadovist",
+            {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        # Small point: ASCII fettsattigung / sattigung restored alongside fettsaettigung / saettigung
+        (
+            "T1 MPRAGE ohne Fettsattigung KM",
+            "",
+            "",
+            {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE Fettsattigung KM",
+            "",
+            "",
+            {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+        (
+            "T1 MPRAGE ohne Fett Sattigung KM",
+            "",
+            "",
+            {"t1c": "accept", "t1n": "refuse", "t2f": "refuse", "t2w": "refuse"},
+        ),
+    ],
+)
+def test_r8_bare_timing_and_fettsattigung_all_roles_both_apps(
+    desc: str,
+    proto: str,
+    agent: str,
+    expected: dict[str, str],
+    monkeypatch,
+):
+    """Parametrised TDD test for Astra r8 bare-timing rule and ASCII fettsattigung across all 4 roles & both apps."""
+    from builder.tests.test_openrecon_webapp_multi_input import _load_recipe_handler
+
+    aurora = _load_recipe_handler("aurora", "aurora", monkeypatch)
+    glio = _load_recipe_handler("gliomoda-webapp", "gliomodawebapp", monkeypatch)
+    extra: dict[str, Any] = {"SeriesDescription": desc}
+    if proto:
+        extra["ProtocolName"] = proto
+    if agent:
+        extra["ContrastBolusAgent"] = agent
+    imgs = _meta_images(_volume(200), description=desc, extra_meta=extra)
+
+    for role, exp in expected.items():
+        try:
+            gw = glio.validate_role_metadata(role, imgs, None, mrd_mod=MRD)
+            g_got = "warn" if gw else "accept"
+        except ValueError:
+            g_got = "refuse"
+        assert g_got == exp, (
+            f"gliomoda role={role} desc={desc!r} proto={proto!r} agent={agent!r}: "
+            f"expected {exp!r}, got {g_got!r}"
+        )
+        if role == "t1c":
+            try:
+                _, aw = aurora.validate_t1c_metadata(imgs, None, mrd_mod=MRD)
+                a_got = "warn" if aw else "accept"
+            except ValueError:
+                a_got = "refuse"
+            assert a_got == exp, (
+                f"aurora desc={desc!r} proto={proto!r} agent={agent!r}: "
+                f"expected {exp!r}, got {a_got!r}"
+            )
