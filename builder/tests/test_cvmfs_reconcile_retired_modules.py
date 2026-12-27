@@ -152,7 +152,9 @@ def test_prunes_retired_modules_and_empty_tool_dirs_while_preserving_active(tmp_
     assert set(refs) == {"afni_26.3.18_20261222"}
 
 
-def test_preserves_active_tool_version_bundles_failed_tools_and_custom_modules(tmp_path):
+def test_preserves_active_tool_version_bundles_failed_tools_and_custom_modules(
+    tmp_path,
+):
     repo_root = tmp_path / "cvmfs"
     _make_container(repo_root, "matlab_2022a_20231207")
     _make_container(repo_root, "matlab_2022a_20261218")
@@ -170,7 +172,10 @@ def test_preserves_active_tool_version_bundles_failed_tools_and_custom_modules(t
 
     for path, content in (
         (legacy_active_tcl, _tcl_module("matlab_2022a_20231207")),
-        (bundle_mod, "-- neurodesk-bundle-v1\n" + _lua_module("bidscoin_4.6.2_20260101")),
+        (
+            bundle_mod,
+            "-- neurodesk-bundle-v1\n" + _lua_module("bidscoin_4.6.2_20260101"),
+        ),
         (failed_mod, _lua_module("fsl_6.0.5_20220101")),
         (custom_mod, '-- -*- lua -*-\nprepend_path("PATH", "/opt/site/bin")\n'),
     ):
