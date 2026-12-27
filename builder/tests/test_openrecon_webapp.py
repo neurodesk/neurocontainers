@@ -530,6 +530,7 @@ def test_github_release_asset_scanner_descriptor_tracks_version_bump(monkeypatch
             self._json = json_data
             self._body = body
             self.url = url
+            self.headers = {}
 
         def raise_for_status(self):
             return None
