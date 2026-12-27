@@ -9,6 +9,11 @@ variables:
   upstream_version: 3.4.0
   source_commit: c20ff39423733864c1abfa483d2a76f91423ac21
 auto_update:
+  frozen: true
+  reason: >-
+    sibis-platform/cmtk has no release tag for 3.4.0, splits CMTK_VERSION_MAJOR/MINOR/PATCH
+    across separate CMake lines, and its core/CHANGELOG exceeds the 64 KiB version_file limit;
+    hold automatic commit bumps until a maintainer checks whether upstream changed the software version.
   method: sources
   container_version:
     variable: upstream_version

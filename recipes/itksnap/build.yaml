@@ -90,8 +90,8 @@ readme: |-
 
   ----------------------------------
 copyright:
-  - license: LGPL-3.0-only
-    url: https://github.com/pyushkevich/itksnap?tab=GPL-3.0-1-ov-file#readme
+  - license: GPL-3.0-or-later
+    url: https://github.com/pyushkevich/itksnap/blob/v4.6.0/COPYING
 
 
 # # Troubleshooting:

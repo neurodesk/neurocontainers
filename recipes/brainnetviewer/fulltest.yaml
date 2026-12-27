@@ -21,6 +21,11 @@ tests:
     command: command -v brainnetviewer && command -v brainnet-viewer && command -v brainnet-render
     expected_output_contains: "brainnet-render"
 
+  - name: Compatibility wrapper CLI help
+    description: Verify /usr/bin/brainnetviewer wrapper invokes brainnet-viewer and prints CLI options
+    command: brainnetviewer --help
+    expected_output_contains: "--scene"
+
   - name: Package version metadata
     description: Verify installed brainnet-viewer Python package matches container version
     command: /opt/brainnetviewer/bin/python -c "from importlib.metadata import version; print(version('brainnet-viewer'))"
@@ -31,10 +36,10 @@ tests:
     command: brainnet-render --help
     expected_output_contains: "Render a BrainNet Scene"
 
-  - name: Desktop Qt entrypoint imports cleanly
-    description: Verify PySide6 and BrainNet Viewer desktop module import without missing shared libraries
-    command: /opt/brainnetviewer/bin/python -c "import brainnet_viewer.desktop as d; print(d.__version__)"
-    expected_output_contains: "${version}"
+  - name: Desktop Qt initialization (offscreen)
+    description: Verify PySide6 QApplication initializes cleanly and brainnet_viewer.desktop imports
+    command: QT_QPA_PLATFORM=offscreen /opt/brainnetviewer/bin/python -c "from PySide6 import QtWidgets; import brainnet_viewer.desktop as d; app = QtWidgets.QApplication([]); print(app.platformName(), d.__version__)"
+    expected_output_contains: "offscreen ${version}"
 
   - name: Bundled surface templates and atlases exist
     description: Verify bundled surface templates, AAL90 atlas, and tutorial scene assets are installed

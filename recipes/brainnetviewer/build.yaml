@@ -64,7 +64,6 @@ build:
     - run:
         - python3 -m venv /opt/brainnetviewer
         - cp {{ get_file("brainnetviewer_whl") }} /tmp/brainnet_viewer-{{ context.upstream_version }}-py3-none-any.whl
-        - /opt/brainnetviewer/bin/pip install --no-cache-dir --upgrade pip
         - /opt/brainnetviewer/bin/pip install --no-cache-dir "brainnet-viewer[desktop] @ file:///tmp/brainnet_viewer-{{ context.upstream_version }}-py3-none-any.whl"
         - /opt/brainnetviewer/bin/pip check
         - rm -f /tmp/brainnet_viewer-{{ context.upstream_version }}-py3-none-any.whl
@@ -76,6 +75,8 @@ build:
     - environment:
         PATH: /opt/brainnetviewer/bin:$PATH
         QT_QPA_PLATFORM: xcb
+
+    - entrypoint: /usr/bin/brainnetviewer
 
 deploy:
   bins:

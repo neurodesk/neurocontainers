@@ -52,9 +52,36 @@ tests:
     expected_output_contains: "ashs_train: generate a new training set"
 
   - name: ASHS root environment
-    description: Verify ASHS_ROOT environment variable is set
-    command: echo $ASHS_ROOT
-    expected_output_contains: "/opt/ashs"
+    description: Verify ASHS_ROOT is a canonical path and versioned symlink matches upstream_version
+    command: bash -lc 'test "$(readlink -f "$ASHS_ROOT")" = "/opt/ashs" && test "$(readlink -f "/opt/ashs-${upstream_version}")" = "/opt/ashs" && echo "$ASHS_ROOT (/opt/ashs-${upstream_version})"'
+    expected_output_contains: "/opt/ashs-${upstream_version}"
+
+  - name: ASHS embedded version metadata
+    description: Verify ashs_main.sh -V runs cleanly with canonical ASHS_ROOT (upstream v2.0.0 intentionally keeps 1.0.0 in bin/ashs_version.sh for atlas compatibility)
+    command: |
+      bash -lc '
+        set -e
+        rm -rf ${output_dir}/ashs_ver_work
+        $ASHS_ROOT/bin/ashs_main.sh -V -w ${output_dir}/ashs_ver_work
+        cat ${output_dir}/ashs_ver_work/dump/ashs_main.o*
+      '
+    expected_output_contains: "ASHS version 1.0.0"
+
+  - name: ASHS QC grid and ImageMagick montage
+    description: Exercise ashs_grid.sh (bc, convert, identify) and montage required by stage-1/voting QC
+    command: |
+      bash -lc '
+        set -e
+        cd ${output_dir}
+        convert -size 64x64 xc:black qc_input.png
+        $ASHS_ROOT/bin/ashs_grid.sh -s 16,16 -c white qc_input.png qc_grid.png
+        montage qc_input.png qc_grid.png -tile 2x1 -geometry +2+2 qc_montage.png
+        identify -format "%wx%h\n" qc_montage.png
+      '
+    expected_output_contains: "136x68"
+    validate:
+      - output_exists: ${output_dir}/qc_grid.png
+      - output_exists: ${output_dir}/qc_montage.png
 
   # ==========================================================================
   # C3D (CONVERT3D) - IMAGE MANIPULATION TOOL
@@ -591,10 +618,10 @@ tests:
     command: $ASHS_ROOT/ext/Linux/bin/shrink_warp 2>&1 | head -10
     expected_output_contains: "shrink_warp"
 
-  - name: Qvoronoi help
-    description: Verify qvoronoi is available
-    command: $ASHS_ROOT/ext/Linux/bin/qvoronoi 2>&1 | head -5
-    expected_output_contains: "qvoronoi"
+  - name: Qvoronoi Voronoi computation
+    description: Verify native x86_64 qvoronoi computes valid 2D Voronoi vertices
+    command: printf '2\n5\n0 0\n2 0\n0 2\n2 2\n1 1\n' | $ASHS_ROOT/ext/Linux/bin/qvoronoi p
+    expected_output_contains: "1      2"
     expected_exit_code: 0
 
   # ==========================================================================

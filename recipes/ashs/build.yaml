@@ -31,8 +31,11 @@ build:
 
   directives:
     - install:
+        - bc
         - ca-certificates
         - curl
+        - fonts-dejavu-core
+        - imagemagick
         - unzip
         - libxt6
         - libxext6
@@ -46,12 +49,17 @@ build:
         - tcsh
 
     - run:
-        - mkdir -p /opt/ashs-{{ context.upstream_version }}
-        - tar -xzf {{ get_file("archive") }} -C /opt/ashs-{{ context.upstream_version }} --strip-components=1
+        # Install directly into /opt/ashs because ashs_main.sh verifies
+        # `$ASHS_ROOT == $(dereflink $ASHS_ROOT)` and rejects symlinks.
+        - mkdir -p /opt/ashs
+        - tar -xzf {{ get_file("archive") }} -C /opt/ashs --strip-components=1
+        # Note: upstream pyushkevich/ashs tag v2.0.0 retains ASHS_VERSION_FULL=1.0.0
+        # (20170915) in bin/ashs_version.sh for compatibility with published atlases
+        # (ASHS_OLDEST_COMPAT_DATE=20170810); preserve it verbatim.
         # pyushkevich/ashs v2.0.0 ships a 32-bit i386 qvoronoi binary; replace
         # it with the native x86_64 qhull-bin executable.
-        - ln -sf /usr/bin/qvoronoi /opt/ashs-{{ context.upstream_version }}/ext/Linux/bin/qvoronoi
-        - ln -s /opt/ashs-{{ context.upstream_version }} /opt/ashs
+        - ln -sf /usr/bin/qvoronoi /opt/ashs/ext/Linux/bin/qvoronoi
+        - ln -s /opt/ashs /opt/ashs-{{ context.upstream_version }}
     - environment:
         ASHS_ROOT: /opt/ashs
         PATH: "/opt/ashs/bin:$PATH"
