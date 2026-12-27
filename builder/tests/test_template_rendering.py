@@ -180,15 +180,25 @@ def test_fsl_template_installs_new_versions_without_a_url_table_entry(version) -
     directives = []
     apply_builtin_template("fsl", {"version": version}, "apt", directives.append)
     command = "\n".join(item.command for item in directives if isinstance(item, Run))
-    installer = next(line for line in command.splitlines() if "curl -fsSL" in line)
+    lines = command.splitlines()
+    download = next(line for line in lines if "curl -fsSL" in line)
+    invoke = next(line for line in lines if 'python3 "$fslinstaller"' in line)
 
-    assert shlex.split(installer) == [
+    assert shlex.split(download) == [
         "curl",
         "-fsSL",
+        "--retry",
+        "5",
+        "--retry-delay",
+        "5",
+        "--retry-connrefused",
+        "-o",
+        "$fslinstaller",
         "https://fsl.fmrib.ox.ac.uk/fsldownloads/fslconda/releases/fslinstaller.py",
-        "|",
+    ]
+    assert shlex.split(invoke) == [
         "python3",
-        "-",
+        "$fslinstaller",
         "-d",
         f"/opt/fsl-{version}",
         "-V",
@@ -209,7 +219,7 @@ def test_fsl_template_accepts_a_custom_installer_url() -> None:
     command = "\n".join(item.command for item in directives if isinstance(item, Run))
     installer = next(line for line in command.splitlines() if "curl -fsSL" in line)
 
-    assert shlex.split(installer)[2] == url
+    assert shlex.split(installer)[-1] == url
     assert f'"{url}"' in installer
 
 
@@ -223,7 +233,7 @@ def test_fsl_template_keeps_legacy_archive_installation() -> None:
     ) in command
     assert "tar -xz -C /opt/fsl-6.0.5.1 --strip-components 1" in command
     assert "bash /opt/fsl-6.0.5.1/etc/fslconf/fslpython_install.sh" in command
-    assert "python3 - -d" not in command
+    assert "fslinstaller.py" not in command
 
 
 def test_miniconda_template_bootstraps_python_and_pip_for_pip_install() -> None:

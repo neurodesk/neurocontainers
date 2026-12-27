@@ -223,11 +223,11 @@ files:
 - name: dsi_studio_x86_zip
   condition: arch == "x86_64"
   url: "https://github.com/frankyeh/DSI-Studio/releases/download/2026.7.25/dsi_studio_ubuntu2204_cpu.zip"
-  sha256: "c941ef2ef21d1996a11e9604422846ab467b61568dfa9b49664c53f876112206"
+  sha256: "0398763c29f0f004656888a87be53ca55507d9945d60b7472bbe57a0b4f77d73"
 - name: dsi_studio_arm_zip
   condition: arch == "aarch64"
   url: "https://github.com/frankyeh/DSI-Studio/releases/download/2026.7.25/dsi_studio_ubuntu2204_cpu_arm64.zip"
-  sha256: "a62a6a433a9b38543b024536e858231b0f2d2824a1960649ecdf126efd46d93b"
+  sha256: "4bca5aff1d30919083e57aeb240a978be28bacbd76bab3a9f32da5252b57b016"
 - name: niftyreg_tar
   condition: arch == "x86_64"
   url: https://github.com/KCL-BMEIS/niftyreg/archive/{{ context.niftyreg_revision }}.tar.gz

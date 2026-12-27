@@ -238,6 +238,12 @@ jobs:
           docker image inspect "${CANDIDATE_TAG}" --format 'Image size: {{.Size}} bytes'
           df -h . "$APPTAINER_TMPDIR"
           time docker save "${CANDIDATE_TAG}" --output "candidate/${CONTAINER}/${DOCKER_ARCHIVE}"
+          # Reclaim Docker daemon image and BuildKit cache space once the
+          # archive is saved; subsequent Apptainer and Dive steps read the
+          # saved tar directly, and large ARM64 images can otherwise fill
+          # rootless Docker overlayfs before Dive pulls its image.
+          docker rmi -f "${CANDIDATE_TAG}" || true
+          docker builder prune -af || true
           time apptainer build "candidate/${CONTAINER}/${SIF}" "docker-archive://candidate/${CONTAINER}/${DOCKER_ARCHIVE}"
           # Lock pre-test digests outside the candidate directory before any PR
           # test script executes, and mark the built artifacts read-only.
