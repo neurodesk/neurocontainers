@@ -596,9 +596,11 @@ fi
 # inventory. Both temp files are cleaned up on every exit path.
 CATALOG_TEMP=$(mktemp)
 LOG_TEMP=$(mktemp)
+KEEP_IMAGES_TEMP=""
+FAILED_TOOLS_TEMP=""
 CVMFS_SIGNATURE_STAGE=""
 cleanup_sync() {
-    rm -f "$CATALOG_TEMP" "$LOG_TEMP"
+    rm -f "$CATALOG_TEMP" "$LOG_TEMP" "$KEEP_IMAGES_TEMP" "$FAILED_TOOLS_TEMP"
     if [[ -n "$CVMFS_SIGNATURE_STAGE" ]]; then
         rm -rf -- "$CVMFS_SIGNATURE_STAGE"
     fi
@@ -848,6 +850,45 @@ if [[ $CLEANUP_ALLOWED -eq 1 ]] &&
     done <<< "$PUBLIC_PROTECTION"
 else
     echo "[ERROR] Cannot refresh public inventory; retirement skipped."
+    exit 2
+fi
+
+# Prune canonical and public module files that only reference retired containers
+# before scanning module references, so retired versions are neither exposed as
+# broken modules nor pinned forever on CVMFS with their .simg payloads.
+KEEP_IMAGES_TEMP=$(mktemp)
+FAILED_TOOLS_TEMP=$(mktemp)
+for IMAGE in "${!KEEP_IMAGES[@]}"; do
+    [[ -n "$IMAGE" ]] && printf '%s\n' "$IMAGE"
+done > "$KEEP_IMAGES_TEMP"
+for FAILED_TOOL in "${!FAILED_TOOLS[@]}"; do
+    [[ -n "$FAILED_TOOL" ]] && printf '%s\n' "$FAILED_TOOL"
+done > "$FAILED_TOOLS_TEMP"
+
+PRUNE_MODULES_STATUS=0
+python3 "$SCRIPT_DIR/reconcile_module_files.py" \
+    --repo-root /cvmfs/neurodesk.ardc.edu.au \
+    --prune-retired \
+    --keep-images-file "$KEEP_IMAGES_TEMP" \
+    --failed-tools-file "$FAILED_TOOLS_TEMP" \
+    --check || PRUNE_MODULES_STATUS=$?
+
+if [[ $PRUNE_MODULES_STATUS -eq 1 ]]; then
+    echo "[INFO] Pruning retired canonical and public module files."
+    open_cvmfs_transaction neurodesk.ardc.edu.au
+    if python3 "$SCRIPT_DIR/reconcile_module_files.py" \
+        --repo-root /cvmfs/neurodesk.ardc.edu.au \
+        --prune-retired \
+        --keep-images-file "$KEEP_IMAGES_TEMP" \
+        --failed-tools-file "$FAILED_TOOLS_TEMP"; then
+        publish_cvmfs_transaction neurodesk.ardc.edu.au "removed retired module files"
+    else
+        echo "[ERROR] Retired module cleanup failed. Aborting CVMFS transaction."
+        abort_cvmfs_transaction neurodesk.ardc.edu.au
+        exit 2
+    fi
+elif [[ $PRUNE_MODULES_STATUS -ne 0 ]]; then
+    echo "[ERROR] Retired module cleanup check failed."
     exit 2
 fi
 

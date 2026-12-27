@@ -766,8 +766,9 @@ def apply_changes(changes: list[PlannedChange]) -> None:
             ) from error
 
 
-def referenced_containers(repo_root: Path) -> dict[str, tuple[Path, ...]]:
-    containers_root = repo_root / "containers"
+def _installed_container_pattern(containers_root: Path) -> re.Pattern[str] | None:
+    if not containers_root.is_dir():
+        return None
     names = []
     for directory in containers_root.iterdir():
         try:
@@ -776,15 +777,129 @@ def referenced_containers(repo_root: Path) -> dict[str, tuple[Path, ...]]:
             continue
         if stat.S_ISREG(inventory.st_mode):
             names.append(directory.name)
-    pattern = (
-        re.compile(
-            r"(?<![A-Za-z0-9_.+\-])("
-            + "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
-            + r")(?:\.simg)?(?![A-Za-z0-9_.+\-])"
-        )
-        if names
-        else None
+    if not names:
+        return None
+    return re.compile(
+        r"(?<![A-Za-z0-9_.+\-])("
+        + "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+        + r")(?:\.simg)?(?![A-Za-z0-9_.+\-])"
     )
+
+
+def _read_name_list(path: Path) -> set[str]:
+    return {
+        line.strip()
+        for line in path.read_text().splitlines()
+        if line.strip()
+    }
+
+
+def plan_retired_module_cleanup(
+    repo_root: Path,
+    keep_images: set[str],
+    failed_tools: set[str] | frozenset[str] = frozenset(),
+) -> list[PlannedChange]:
+    """Plan deletions of canonical and public modules that only reference retired containers."""
+    normalized_keep = {image.strip() for image in keep_images if image.strip()}
+    if not normalized_keep:
+        raise ValueError(
+            "Refusing to prune retired modules with an empty keep-images set."
+        )
+    normalized_failed = {tool.strip() for tool in failed_tools if tool.strip()}
+
+    kept_tool_versions: set[tuple[str, str]] = set()
+    for image in normalized_keep:
+        try:
+            tool, version, _ = parse_image_name(image)
+        except ValueError:
+            continue
+        kept_tool_versions.add((tool, version))
+
+    containers_root = repo_root / "containers"
+    pattern = _installed_container_pattern(containers_root)
+    if pattern is None:
+        return []
+
+    canonical_modules_root = containers_root / "modules"
+    public_modules_root = repo_root / "neurodesk-modules"
+    changes: dict[Path, PlannedChange] = {}
+
+    for root, glob_pattern in (
+        (canonical_modules_root, "*/*"),
+        (public_modules_root, "*/*/*"),
+    ):
+        if not root.is_dir():
+            continue
+        for module_file in sorted(root.glob(glob_pattern)):
+            if (
+                module_file.name.startswith(".")
+                or module_file.is_symlink()
+                or not module_file.is_file()
+            ):
+                continue
+            snapshot = read_snapshot(module_file)
+            if snapshot is None:
+                continue
+            content = snapshot.content.decode()
+            if "neurodesk-bundle-v1" in content:
+                continue
+
+            tool = module_file.parent.name
+            version = (
+                module_file.stem
+                if module_file.suffix == ".lua"
+                else module_file.name
+            )
+            if (tool, version) in kept_tool_versions:
+                continue
+            if tool in normalized_failed or tool.split("_", 1)[0] in normalized_failed:
+                continue
+
+            refs = {match[1] for match in pattern.finditer(content)}
+            if not refs:
+                continue
+            if any(ref in normalized_keep for ref in refs):
+                continue
+            if any(ref.split("_", 1)[0] in normalized_failed for ref in refs):
+                continue
+
+            changes[module_file] = PlannedChange(
+                path=module_file,
+                content=None,
+                reason=(
+                    f"remove retired module {tool}/{version} referencing "
+                    + ", ".join(sorted(refs))
+                ),
+                before=snapshot,
+            )
+
+    return [changes[path] for path in sorted(changes)]
+
+
+def remove_empty_module_dirs(repo_root: Path, deleted_paths: list[Path]) -> None:
+    """Remove empty tool subdirectories left behind after pruning retired modules."""
+    canonical_modules_root = repo_root / "containers" / "modules"
+    public_modules_root = repo_root / "neurodesk-modules"
+    candidate_dirs = sorted(
+        {path.parent for path in deleted_paths}, key=lambda p: len(p.parts), reverse=True
+    )
+    for directory in candidate_dirs:
+        is_canonical_tool = directory.parent == canonical_modules_root
+        is_public_tool = (
+            directory.parent != public_modules_root
+            and directory.parent.parent == public_modules_root
+        )
+        if not (is_canonical_tool or is_public_tool):
+            continue
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+
+
+def referenced_containers(repo_root: Path) -> dict[str, tuple[Path, ...]]:
+    containers_root = repo_root / "containers"
+    pattern = _installed_container_pattern(containers_root)
     references: dict[str, list[Path]] = {}
 
     def scan(path: Path, ancestors: frozenset[tuple[int, int]]) -> None:
@@ -843,6 +958,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="List installed container basenames referenced by canonical or public modules.",
     )
+    parser.add_argument(
+        "--prune-retired",
+        action="store_true",
+        help="Remove canonical and public modules that only reference retired containers.",
+    )
+    parser.add_argument(
+        "--keep-images-file",
+        type=Path,
+        help="Newline-delimited list of kept container basenames (required with --prune-retired).",
+    )
+    parser.add_argument(
+        "--failed-tools-file",
+        type=Path,
+        help="Optional newline-delimited list of failed tool prefixes whose modules stay preserved.",
+    )
     return parser
 
 
@@ -861,6 +991,39 @@ def main(argv: list[str] | None = None) -> int:
                 f"[INFO] Keeping {name}, referenced by: {', '.join(map(str, paths))}",
                 file=sys.stderr,
             )
+        return 0
+    if args.prune_retired:
+        if args.keep_images_file is None:
+            parser.error("--keep-images-file is required with --prune-retired")
+        try:
+            keep_images = _read_name_list(args.keep_images_file)
+            failed_tools = (
+                _read_name_list(args.failed_tools_file)
+                if args.failed_tools_file is not None
+                else set()
+            )
+            changes = plan_retired_module_cleanup(
+                args.repo_root, keep_images, failed_tools
+            )
+        except (OSError, ValueError) as error:
+            print(f"[ERROR] {error}", file=sys.stderr)
+            return 2
+
+        for change in changes:
+            print(f"[INFO] {change.reason}: {change.path}")
+
+        if args.check:
+            if changes:
+                print(
+                    f"[INFO] Retired module cleanup would remove {len(changes)} file(s)."
+                )
+                return 1
+            print("[INFO] No retired module files to remove.")
+            return 0
+
+        apply_changes(changes)
+        remove_empty_module_dirs(args.repo_root, [change.path for change in changes])
+        print(f"[INFO] Retired module cleanup removed {len(changes)} file(s).")
         return 0
     if args.log is None:
         parser.error("--log is required for reconciliation")
