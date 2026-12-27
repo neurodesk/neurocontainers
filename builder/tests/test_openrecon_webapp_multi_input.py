@@ -1476,13 +1476,13 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
         "T1 C-",
         {},
         None,
-        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
     ),
     (
         "T1 -C",
         {},
         None,
-        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
     ),
     (
         "T1 o.KM",
@@ -1609,13 +1609,13 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
         "T1 KM-",
         {},
         None,
-        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
     ),
     (
         "T1 Gd-",
         {},
         None,
-        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
     ),
     (
         "T1 MPRAGE kein KM",
@@ -1639,13 +1639,13 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
         "T1 SE -GD",
         {},
         None,
-        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
     ),
     (
         "T1 SE -KM",
         {},
         None,
-        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
     ),
     (
         "T1 SE KM negativ",
@@ -1693,7 +1693,7 @@ _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = 
         "T1_-KM",
         {},
         None,
-        {"t1c": "refuse", "t1n": "accept", "t2f": "refuse", "t2w": "refuse"},
+        {"t1c": "warn", "t1n": "warn", "t2f": "refuse", "t2w": "refuse"},
     ),
     (
         "T1 - Gd",

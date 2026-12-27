@@ -19,18 +19,19 @@ FIXED_NOTICE = (
     "mask. An empty result does not exclude disease. Research use only, not for diagnosis."
 )
 _CLI_SHORT_NOTICE = FIXED_NOTICE.replace(" Check the brain mask.", "")
+CONTRAST_WARNING_SHORT = "Contrast not confirmed."
 _DASH_TRANS = str.maketrans({c: "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"})
 
 _KEEP_OR_SEP_RE = re.compile(r"(?<![a-z0-9])(?:w/o|[mno]\.km)(?![a-z0-9])|\d+[.,]\d+|[./]+", re.IGNORECASE)
 _DATE_RE = re.compile(r"^(\d{4})[-/.]?(\d{2})[-/.]?(\d{2})$")
 _OP_RE = re.compile(
-    r"(?<![a-z0-9])(?:pre|post|pr[aä]e?|nach|vor)[- ]*"
-    r"(?:op(?![a-z0-9])|operat(?:iv[a-z]*|ion|ed|ing)?|surg(?:ery|ical)?|resect(?:ion|ed)?|resekt[a-z]*)(?![a-z0-9])",
+    r"[- ]*(?<![a-z0-9])(?:pre|post|pr[aä]e?|nach|vor)[- ]*"
+    r"(?:op(?![a-z0-9])|operat(?:iv[a-z]*|ion|ed|ing)?|surg(?:ery|ical)?|resect(?:ion|ed)?|resekt[a-z]*)(?![a-z0-9])[- ]*",
     re.IGNORECASE,
 )
 _FAT_SAT_RE = re.compile(
-    r"(?<![a-z0-9])((?:no|non|ohne|w/o|wo|without)[- ]+(?:fat[- ]*sat[a-z]*|fatsat|fs|spir|spair|stir|water[- ]*ex[a-z]*|dixon)"
-    r"|(?:fat[- ]*sat[a-z]*|fatsat|fs)[- ]+off)(?![a-z0-9])",
+    r"[- ]*(?<![a-z0-9])((?:no|non|ohne|w/o|wo|without)[- ]*(?:fat[- ]*sat[a-z]*|fatsat|fs|spir|spair|stir|water[- ]*ex[a-z]*|dixon)"
+    r"|(?:fat[- ]*sat[a-z]*|fatsat|fs)[- ]*off)(?![a-z0-9])[- ]*",
     re.IGNORECASE,
 )
 _NON_STRUCT_RE = re.compile(
@@ -44,10 +45,12 @@ _T2_FLAIR_RE = re.compile(r"(?<![a-z0-9])(t2[- ]?(?:w[- ]?)?flair|flair|dark[- ]
 _T1_RE = re.compile(r"(?<![a-z0-9])(t1(?:w|c|ce|gd|n)?|st1w|mp2?[- ]?rage|bravo|fspgr|spgr|tfe|vibe|flash)(?![a-z0-9])", re.IGNORECASE)
 _CONV_T2_RE = re.compile(r"(?<![a-z0-9])(t2(?:w|[- ]?(?:tse|fse|space|blade|propeller|haste|cube|vista|frfse|se))?)(?![a-z0-9])", re.IGNORECASE)
 
-# C2: Broad stem check + strict token sets (everything ambiguous with a contrast stem -> UNCLEAR).
+# C2/B2: Broad stem check (names) + strict token sets; agent uses closed-world placeholder/strict/UNCLEAR.
 _CONTRAST_STEM_RE = re.compile(
-    r"gado|dotarem|clariscan|clariview|prohance|elucirem|vueway|magnevist|multihance|primovist|eovist|omniscan|optimark|artirem"
-    r"|kontrast|contrast|enhanc|nativ|unenhanc|subtrakt|subtract|(?<![a-z])(?:pre|post)"
+    r"gado|gadavist|gddtpa|gddota|gdbopta|dotarem|clariscan|clariview|prohance|elucirem|vueway|magnevist|multihance|primovist|eovist|omniscan|optimark|artirem"
+    r"|kontrast|contrast|enhanc|nativ|unenhanc|subtrakt|subtract|(?<![a-z])(?:pre|post)|(?<![a-z])ce[- ]?mr(?![a-z])"
+    r"|(?<![a-z])(?:ohne|kein|keine|mit|nach|vor|no|non|with|post|pre)[a-z]*(?:km|gd|gad|ce)(?![a-z])"
+    r"|(?<![a-z])(?:km|gd|gad)[0-9]+"
     r"|(?<![a-z0-9])(?:km|mkm|okm|nkm|gd|gad|ce|t1c|t1ce|t1gd|t1n|plain|sub|ohne|kein|keine|no|non|not|none|w/o|wo|without|vor|sin|sans|senza|frei|free|negativ|negative|neg|minus|nein|nicht)(?![a-z0-9])"
     r"|[+-]\s*(?:c|km|gd|gad|ce)(?![a-z0-9])|(?<![a-z0-9])(?:c|km|gd|gad|ce)\s*[+-]",
     re.IGNORECASE,
@@ -55,8 +58,7 @@ _CONTRAST_STEM_RE = re.compile(
 _DOSE_RE = re.compile(r"^(\d+(?:[.,]\d+)?)(?:\s*(?:ml|cc|l|mg|g|mmol)(?:/(?:ml|kg))?)?$", re.IGNORECASE)
 _NUMERIC_RE = re.compile(r"^(?:\d+(?:\.\d+)?(?:mm|cm|ms|s|t|ch|deg|hz|iso|x\d+)?|[psr]\d+|v\d+)$")
 _NAME_TOK_RE = re.compile(
-    r"(?:\+(?:c|km|gd|gad|ce)|(?:c|km|gd|gad)\+|(?<![a-z0-9])-(?:c|km|gd|gad)(?![a-z0-9])"
-    r"|(?<![a-z0-9])(?:c|km|gd|gad)-(?![a-z0-9])|[mno]\.km|w/o|[a-z0-9]+(?:[.,][a-z0-9]+)*)",
+    r"(?:\+(?:c|km|gd|gad|ce)|(?:c|km|gd|gad)\+|[mno]\.km|w/o|[a-z0-9]+(?:[.,][a-z0-9]+)*)",
     re.IGNORECASE,
 )
 
@@ -66,13 +68,14 @@ _BRANDS = frozenset({
     "gadovist", "gadavist", "dotarem", "clariscan", "clariview", "prohance", "elucirem", "vueway",
     "magnevist", "multihance", "primovist", "eovist", "omniscan", "optimark", "artirem",
 })
-_AGENT_COMPOUNDS = frozenset({"gd-dtpa", "gd-dtpa-bma", "gd-dota", "gd-bopta", "gd-hp-do3a", "gd-bt-do3a"})
+_AGENT_PLACEHOLDERS = frozenset({"", "n/a", "na", "n.a.", "n.a", "-", "--", "none", "unknown", "unbekannt", "keine angabe", "k.a.", "k.a", "null", "not specified", "unspecified"})
+_AGENT_COMPOUNDS = frozenset({"gd-dtpa", "gd-dtpa-bma", "gd-dota", "gd-bopta", "gd-hp-do3a", "gd-bt-do3a", "gddtpa", "gddota", "gdbopta"})
 _AGENT_TOKENS = _BRANDS | _AGENT_COMPOUNDS | {"gd", "gad", "km", "contrast", "kontrast", "kontrastmittel", "ce", "+c", "+km", "+gd"}
 _POS_NOUNS = _BRANDS | {"km", "gd", "gad", "ce", "contrast", "kontrast", "kontrastmittel", "enhanced"}
 _CONTRAST_NOUNS = _POS_NOUNS | {"contraste", "contrasto", "enhancement"}
-_POS_TOKENS = _BRANDS | {"t1c", "t1ce", "t1gd", "post", "mkm", "m.km", "n.km", "km", "gd", "gad", "ce", "contrast", "kontrast", "kontrastmittel", "enhanced", "+c", "+km", "+gd", "+gad", "+ce", "c+", "km+", "gd+", "gad+"}
+_POS_TOKENS = _BRANDS | _AGENT_COMPOUNDS | {"t1c", "t1ce", "t1gd", "post", "mkm", "nkm", "mitkm", "nachkm", "postkm", "mitgd", "nachgd", "postgd", "postgad", "m.km", "n.km", "km", "gd", "gad", "ce", "contrast", "kontrast", "kontrastmittel", "enhanced", "+c", "+km", "+gd", "+gad", "+ce", "c+", "km+", "gd+", "gad+"}
 _POS_PREFIXES = frozenset({"mit", "nach", "m", "n", "post"})
-_NAT_TOKENS = frozenset({"nativ", "native", "unenhanced", "t1n", "pre", "okm", "o.km", "c-", "km-", "gd-", "gad-", "-c", "-km", "-gd", "-gad"})
+_NAT_TOKENS = frozenset({"nativ", "native", "unenhanced", "nonenhanced", "t1n", "pre", "okm", "o.km", "ohnekm", "keinkm", "vorkm", "prekm", "nokm", "ohnegd", "keingd", "vorgd", "pregd", "nogd", "ohnegad", "pregad", "nogad", "nocontrast", "precontrast", "ohnekontrast", "keinkontrast"})
 _NEG_PREFIXES = frozenset({"pre", "vor", "ohne", "o", "no", "non", "not", "w/o", "wo", "without", "kein", "keine", "sin", "sans", "senza"})
 _NEG_SUFFIXES = frozenset({"frei", "free", "los", "negativ", "negative"})
 
@@ -282,11 +285,11 @@ def _is_frei_compound(tok: str) -> bool:
 
 
 def _classify_agent(raw: str) -> str:
-    """C2: classify a ContrastBolusAgent value as CONTRAST, NATIVE, UNCLEAR, or NOTHING."""
-    s = re.sub(r"\s+", " ", _OP_RE.sub(" ", raw.translate(_DASH_TRANS))).strip()
-    if not s:
-        return "NOTHING"
+    """B2: closed-world ContrastBolusAgent check: placeholder=NOTHING, strict=CONTRAST/NATIVE, else UNCLEAR."""
+    s = re.sub(r"\s+", " ", raw.translate(_DASH_TRANS)).strip()
     low = s.lower()
+    if low in _AGENT_PLACEHOLDERS:
+        return "NOTHING"
     parts = low.split()
     if low in _AGENT_TOKENS:
         return "CONTRAST"
@@ -297,7 +300,7 @@ def _classify_agent(raw: str) -> str:
             return "NATIVE" if dose == 0.0 else "CONTRAST"
         if rest.startswith(("(", "[")) and rest.endswith((")", "]")) and _parse_dose(rest[1:-1]) == 0.0:
             return "NATIVE"
-    if _parse_dose(low) == 0.0 or low in {"nativ", "native", "unenhanced", "plain", "pre"} or _is_frei_compound(low):
+    if _parse_dose(low) == 0.0 or low in (_NAT_TOKENS | {"plain"}) or _is_frei_compound(low):
         return "NATIVE"
     if len(parts) >= 2 and parts[-1] in _AGENT_TOKENS and _parse_dose(" ".join(parts[:-1])) == 0.0:
         return "NATIVE"
@@ -312,20 +315,19 @@ def _classify_agent(raw: str) -> str:
         tail = words[1:]
         if (len(tail) == 1 and tail[0] in _NEG_SUFFIXES) or tail in (["not", "given"], ["not", "administered"]):
             return "NATIVE"
-    if _CONTRAST_STEM_RE.search(s) or any(
-        w.startswith(("inject", "administ", "verabreich", "gegeben", "given", "bolus", "agent")) or _parse_dose(w) == 0.0
-        for w in re.findall(r"[a-z0-9.,]+", low)
-    ):
-        return "UNCLEAR"
-    return "NOTHING"
+    return "UNCLEAR"
 
 
 def _classify_name(raw: str) -> tuple[set[str], str]:
-    """C2: classify a description/protocol name into contrast tags ({CONTRAST, NATIVE, UNCLEAR} or empty) and remainder."""
+    """C2/B1/B2: classify a description/protocol name into contrast tags ({CONTRAST, NATIVE, UNCLEAR} or empty) and remainder."""
+    orig = raw.translate(_DASH_TRANS)
     clean = _clean_text(raw)
     if not clean:
         return set(), ""
-    sep = re.sub(r"(?<=[a-z0-9])-(?=[a-z0-9])", " ", clean, flags=re.IGNORECASE)
+    sep = re.sub(r"(?<=[a-z0-9])-(?=[a-z0-9+])", " ", clean, flags=re.IGNORECASE)
+    # B1: a minus after a blank/underscore directly before a word in the ORIGINAL text gives UNCLEAR.
+    if re.search(r"(?:^|[\s_])-[a-z]", orig, re.IGNORECASE):
+        return {"UNCLEAR"}, sep
     if not _CONTRAST_STEM_RE.search(sep):
         return set(), sep
     has_stray = bool(re.search(r"[-?!~:=()\[\]]", _NAME_TOK_RE.sub(" ", sep)))
@@ -663,12 +665,39 @@ def send_originals(connection: Any, images: list[Any], software_tag: str, webapp
         webapp_mod._send_images(connection, strip_evidence_batch(series, mrd_mod, fallbacks=fallbacks, empty_by_key=empty_by_key, empty_by_coord=empty_by_coord), "original")
 
 
+def has_contrast_warning(warnings: list[str]) -> bool:
+    return any("could not confirm post-contrast" in w or "could not confirm native pre-contrast" in w for w in warnings)
+
+
+def _tag_derived_comments(batch: list[Any], research_warning: str, mrd_mod: Any) -> list[Any]:
+    """M1: append short contrast warning to derived series ImageComments/ImageComment right after the fixed short notice."""
+    if not research_warning or mrd_mod is None:
+        return batch
+    out: list[Any] = []
+    for im in batch:
+        meta = meta_dict(im, mrd_mod)
+        ic = text(meta.get("ImageComments"))
+        itype = text(meta.get("ImageType"))
+        if itype.startswith("DERIVED") and ic.startswith(research_warning) and CONTRAST_WARNING_SHORT not in ic:
+            tagged = f"{research_warning} {CONTRAST_WARNING_SHORT}{ic[len(research_warning):]}"
+            updated = mrd_mod.Meta()
+            for k, v in meta.items():
+                if k == "ImageComments" or (k == "ImageComment" and text(v) == ic):
+                    updated[k] = tagged
+                else:
+                    updated[k] = v
+            im = _clone_with_meta(im, updated, mrd_mod)
+        out.append(im)
+    return out
+
+
 class ReplayConnection:
     """Replays pre-read MRD items, strips private evidence on send, recovers originals if nothing sent."""
 
-    def __init__(self, inner: Any, items: list[Any], originals: list[Any], software_tag: str, webapp_mod: Any, mrd_mod: Any, *, waiting_suffix: str = ""):
+    def __init__(self, inner: Any, items: list[Any], originals: list[Any], software_tag: str, webapp_mod: Any, mrd_mod: Any, *, waiting_suffix: str = "", research_warning: str = "", has_contrast_warning: Any = None):
         self._inner, self._items, self._originals = inner, items, originals
         self._software_tag, self._webapp, self._mrd, self._waiting_suffix = software_tag, webapp_mod, mrd_mod, waiting_suffix
+        self._research_warning, self._has_contrast_warning = research_warning, has_contrast_warning
         self._fallbacks, self._empty_by_key, self._empty_by_coord = _build_image_maps(originals, mrd_mod)
         item_imgs = [x for x in items if mrd_mod is not None and isinstance(x, mrd_mod.Image)]
         self._direct = {id(c): o for c, o in zip(item_imgs, originals) if EVIDENCE_META_KEY not in (getattr(o, "attribute_string", "") or "")} if len(item_imgs) == len(originals) else {}
@@ -681,6 +710,9 @@ class ReplayConnection:
 
     def send_image(self, batch: Any) -> Any:
         cleaned = strip_evidence_batch(list(batch), self._mrd, fallbacks=self._fallbacks, direct=self._direct, empty_by_key=self._empty_by_key, empty_by_coord=self._empty_by_coord)
+        warn_active = self._has_contrast_warning() if callable(self._has_contrast_warning) else bool(self._has_contrast_warning)
+        if warn_active and self._research_warning:
+            cleaned = _tag_derived_comments(cleaned, self._research_warning, self._mrd)
         try:
             res = self._inner.send_image(cleaned)
         except Exception:

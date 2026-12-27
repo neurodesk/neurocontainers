@@ -103,7 +103,16 @@ def process(connection, config, metadata):
         return
 
     replay_items = scan_metadata.clean_empty_meta_copies(received, mrd)
-    replay = scan_metadata.ReplayConnection(connection, replay_items, originals, software_tag, openrecon_webapp, mrd)
+    replay = scan_metadata.ReplayConnection(
+        connection,
+        replay_items,
+        originals,
+        software_tag,
+        openrecon_webapp,
+        mrd,
+        research_warning=str(profile.get("runtime", {}).get("research_warning") or ""),
+        has_contrast_warning=scan_metadata.has_contrast_warning(warnings),
+    )
     _CTX.aurora = {"source_series": source_label, "warnings": warnings}
     try:
         return openrecon_webapp.process_profile(replay, config, metadata, PROFILE_PATH, adapter_file=__file__)

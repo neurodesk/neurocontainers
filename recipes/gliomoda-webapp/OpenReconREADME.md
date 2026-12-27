@@ -43,15 +43,19 @@ Guardrails enforced by `gliomodawebapp.py`:
   passed to `gliomoda`, with a message naming the scan and chosen set.
 - **Latest scan set applies**: scans are kept in the private store for 24 hours;
   repeating a scan replaces the earlier copy, and the `sequences` choice on the
-  latest scan governs the study (named in waiting messages and the report).
+  latest scan governs the study (named in waiting messages and the report). A
+  `t1c`-only run removes any older stored T1c for the same study and matching
+  patient (logged immediately, including if the run later fails), so a fresh T1c
+  must be sent before running a multi-scan set.
 - **Patient identifier check**: `PatientID`, `PatientName`, and `PatientBirthDate`
   are compared directly from the stored and incoming images' metadata; any shared
   field that disagrees is refused (without printing values), while missing or
   disjoint identifiers proceed with a visible warning in the report.
 - **Header contrast checks**: strict known indicators for each role accept
   silently; clear contradictions (e.g., FLAIR, T2, T2\*, SWI, DWI, or pre-contrast
-  `vor KM`/`ohne KM`/`C-`/`nativ` sent as T1c) are refused; everything else
-  proceeds with a visible warning in the report.
+  `vor KM`/`ohne KM`/`nativ` sent as T1c) are refused; everything else
+  proceeds with a visible warning in the report (and `"Contrast not confirmed."`
+  in derived `ImageComments` after the short research notice).
 
 ## Scanner Parameters
 

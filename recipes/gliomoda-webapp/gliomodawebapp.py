@@ -189,11 +189,15 @@ def process(connection, config, metadata):
         return
 
     replay_items = scan_metadata.attach_evidence_copies(received, evidence_json, mrd) if evidence_json else received
+    state: dict[str, Any] = {"chosen_seq": chosen_seq, "needed": needed, "scans_used": [], "warnings": [], "software_tag": software_tag}
     replay = scan_metadata.ReplayConnection(
         connection, replay_items, all_images, software_tag, openrecon_webapp, mrd,
         waiting_suffix=f"scan set: {_SET_LABELS[chosen_seq]} ({chosen_seq})",
+        research_warning=str(profile.get("runtime", {}).get("research_warning") or ""),
+        has_contrast_warning=lambda: scan_metadata.has_contrast_warning(state["warnings"]),
     )
-    _CTX.gliomoda = {"chosen_seq": chosen_seq, "needed": needed, "scans_used": [], "warnings": [], "connection": replay, "software_tag": software_tag}
+    state["connection"] = replay
+    _CTX.gliomoda = state
     try:
         return openrecon_webapp.process_profile(replay, config, metadata, PROFILE_PATH, adapter_file=__file__)
     finally:

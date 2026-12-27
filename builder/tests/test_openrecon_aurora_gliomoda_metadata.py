@@ -12,6 +12,7 @@ import pytest
 
 from builder.tests.test_openrecon_webapp import RecordingConnection
 from builder.tests.test_openrecon_webapp_multi_input import (
+    MRD,
     _aurora_contract_descriptor,
     _capture_qc_reports,
     _errors,
@@ -1059,7 +1060,7 @@ def test_f1_f2_f3_f4_f5_astra_r3_regressions(tmp_path: Path, monkeypatch):
 
     # F1: Agent is positive ONLY for known contrast substances/products/words (neither negated nor zero).
     # Neutral agents ('N/A', unknown text) warn on neutral T1c and accept on native T1n.
-    for neutral_agent in ("N/A", "n/a", "UnknownHospitalCode"):
+    for neutral_agent in ("N/A", "n/a", "unknown", "keine Angabe"):
         imgs_t1 = _meta_images(
             _volume(200),
             study="1.2.840.f1.neut",
@@ -1418,7 +1419,7 @@ def test_generated_t1_contrast_agent_conflict_matrix_both_apps(
         ("positive", "Dotarem"),
         ("positive", "Gadobutrol"),
         ("neutral", "N/A"),
-        ("neutral", "CustomSiteTag"),
+        ("neutral", "keine Angabe"),
         ("negative", "Not administered"),
         ("negative", "No IV Contrast"),
         ("zero", "Dotarem 0 ml"),
@@ -2174,3 +2175,347 @@ def test_generated_matrix_real_process_and_random_stem_fuzz(
                     assert aw, f"fuzz name #{i} aurora silently accepted: {desc_cand!r}"
                 except ValueError:
                     pass
+
+
+def test_b1_b2_m1_astra_r5_regressions_and_properties(tmp_path: Path, monkeypatch):
+    """TDD regressions + property tests for Astra r5 findings B1, B2, and M1."""
+    pytest.importorskip("PIL")
+    a_dir, g_dir = tmp_path / "aurora", tmp_path / "gliomoda"
+    a_dir.mkdir()
+    g_dir.mkdir()
+    aurora, a_prof = _setup_recipe_env(
+        "aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch
+    )
+    aurora_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
+    glio, g_prof = _setup_recipe_env(
+        "gliomoda-webapp",
+        "gliomodawebapp",
+        _gliomoda_contract_descriptor(),
+        g_dir,
+        monkeypatch,
+    )
+    glio_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
+    qc_reports = _capture_qc_reports(monkeypatch)
+
+    def classify(role: str, desc: str, extra: dict[str, Any] | None = None) -> str:
+        imgs = _meta_images(
+            _volume(200),
+            description=desc,
+            extra_meta={"SeriesDescription": desc, **(extra or {})},
+        )
+        try:
+            gw = glio.validate_role_metadata(role, imgs, None)
+            gres = "warn" if gw else "accept"
+        except ValueError:
+            gres = "refuse"
+        if role == "t1c":
+            try:
+                _, aw = aurora.validate_t1c_metadata(imgs, None)
+                ares = "warn" if aw else "accept"
+            except ValueError:
+                ares = "refuse"
+            assert ares == gres, (
+                f"aurora/gliomoda mismatch on {desc!r} {extra}: {ares} vs {gres}"
+            )
+        return gres
+
+    # 1. B1: Astra compound.py cases — removing post-op / ohne-FS must never leave a dangling hyphen.
+    for name in (
+        "T1_mprage_sag_post-op-KM",
+        "T1_MPRAGE_KM-postOP",
+        "T1 MPRAGE post-op-Gd",
+        "T1 MPRAGE Gd-post-op",
+        "T1_MPRAGE_KM-ohne-FS",
+        "T1_MPRAGE_post-op-KM_tra",
+        "T1_MPRAGE_post-op-KM-tra",
+        "T1_MPRAGE_Gd-no-FS",
+    ):
+        assert classify("t1c", name) == "accept", f"B1 t1c failed on {name!r}"
+        assert classify("t1c", name, {"ContrastBolusAgent": "Gadovist"}) == "accept", (
+            f"B1 t1c+Gadovist failed on {name!r}"
+        )
+        assert classify("t1n", name) == "refuse", f"B1 t1n failed on {name!r}"
+
+    # B1 exception: blank + minus directly before word in ORIGINAL text -> UNCLEAR (warn, never native).
+    assert classify("t1c", "T1 -KM") == "warn"
+    assert classify("t1n", "T1 -KM") == "warn"
+
+    # 2. B1 property test: inserting operation & fat-sat phrases (with -, _, blank, glued)
+    #    at start, middle, and end of clear names keeps the EXACT SAME classification.
+    op_fs_phrases = (
+        "post-op",
+        "post_op",
+        "post op",
+        "postOP",
+        "pre-op",
+        "preop",
+        "postoperativ",
+        "nach-OP",
+        "vor_OP",
+        "ohne-FS",
+        "ohne_FS",
+        "ohne FS",
+        "ohneFS",
+        "no-FS",
+        "no_FS",
+        "no FS",
+        "noFS",
+        "no-fat-sat",
+        "w/o-FS",
+        "FS-off",
+        "FSoff",
+    )
+    clear_bases = (
+        ("t1c", ["T1", "MPRAGE", "sag", "KM"], "accept"),
+        ("t1c", ["T1", "MPRAGE", "Gd"], "accept"),
+        ("t1c", ["T1", "MPRAGE", "+C"], "accept"),
+        ("t1n", ["T1", "MPRAGE", "sag", "KM"], "refuse"),
+        ("t1n", ["T1", "MPRAGE", "sag", "nativ"], "accept"),
+        ("t1n", ["T1", "MPRAGE", "ohne_KM"], "accept"),
+        ("t1c", ["T1", "MPRAGE", "nativ"], "refuse"),
+        ("t2f", ["t2", "space", "dark-fluid", "sag"], "accept"),
+        ("t2w", ["t2", "tse", "tra", "p2"], "accept"),
+    )
+    for role, parts, base_exp in clear_bases:
+        for sep in ("-", "_", " "):
+            base_name = sep.join(parts)
+            assert classify(role, base_name) == base_exp
+            for phrase in op_fs_phrases:
+                for pos in range(len(parts) + 1):
+                    inserted = sep.join([*parts[:pos], phrase, *parts[pos:]])
+                    got = classify(role, inserted)
+                    assert got == base_exp, (
+                        f"B1 insertion changed result: role={role} base={base_name!r} "
+                        f"inserted={inserted!r}: expected {base_exp!r}, got {got!r}"
+                    )
+
+    # 3. B2: Agent closed-world rule (placeholder=NOTHING, strict=CONTRAST/NATIVE, everything else=UNCLEAR)
+    #    and glued contrast forms in names.
+    for pos_agent in ("Gadavist", "GdDTPA", "Gadavist 7.5 ml", "Gd-DTPA", "Gd-DOTA"):
+        assert (
+            classify("t1c", "t1_mprage_sag", {"ContrastBolusAgent": pos_agent})
+            == "accept"
+        )
+        assert (
+            classify("t1n", "T1_sag_nativ", {"ContrastBolusAgent": pos_agent})
+            == "refuse"
+        )
+    for nat_agent in (
+        "ohneKM",
+        "keinKM",
+        "oKM",
+        "O.KM",
+        "GADAVIST 0mL",
+        "GADAVIST 0.0mL",
+    ):
+        assert (
+            classify("t1c", "T1_mprage_sag_post", {"ContrastBolusAgent": nat_agent})
+            == "refuse"
+        )
+        assert (
+            classify("t1n", "T1_mprage_sag", {"ContrastBolusAgent": nat_agent})
+            == "accept"
+        )
+    for ph in ("", "N/A", "NA", "n.a.", "-", "none", "unknown", "keine Angabe"):
+        assert (
+            classify("t1c", "T1_mprage_sag_post", {"ContrastBolusAgent": ph})
+            == "accept"
+        )
+        assert (
+            classify("t1n", "T1_mprage_sag_nativ", {"ContrastBolusAgent": ph})
+            == "accept"
+        )
+
+    # B2 property test: EVERY nonempty agent outside strict & placeholder lists MUST warn (never silent accept).
+    non_strict_agents = (
+        "Gadavist allergy",
+        "Gadavist 10 mL IV",
+        "Gadovist 10 mL IV",
+        "Gadavist (gadobutrol)",
+        "GADAVIST 1 MMOL/ML SOLN",
+        "Gad10ml",
+        "Gadavist 10cc IV",
+        "Gadovist i.v.",
+        "Gadavist 10 mL (IV)",
+        "GADAVIST10ML",
+        "KM0",
+        "Gd0",
+        "KM-Allergie",
+        "CustomSiteTag",
+        "UnknownHospitalCode",
+        "SiteProtocol42",
+        "pending",
+        "maybe",
+        "bolus_v2",
+        "saline flush",
+        "dotarem_note",
+        "12345",
+        "XYZ",
+    )
+    for agent in non_strict_agents:
+        for role, desc in (
+            ("t1c", "T1_mprage_sag_+C"),
+            ("t1c", "T1_mprage_sag"),
+            ("t1n", "T1_mprage_sag_nativ"),
+            ("t1n", "T1_mprage_sag"),
+        ):
+            got = classify(role, desc, {"ContrastBolusAgent": agent})
+            assert got == "warn", (
+                f"B2 non-strict agent {agent!r} on ({role}, {desc!r}) expected 'warn', got {got!r}"
+            )
+
+    # B2 glued forms in names
+    for glued_nat in (
+        "T1_mprage_sag_ohneKM",
+        "T1_mprage_sag_keinKM",
+        "T1_mprage_sag_preGd",
+        "T1_mprage_sag_preKM",
+    ):
+        assert classify("t1c", glued_nat) == "refuse", glued_nat
+        assert classify("t1n", glued_nat) == "accept", glued_nat
+    for glued_pos in (
+        "T1_mprage_sag_mitKM",
+        "T1_mprage_sag_postKM",
+        "T1_mprage_sag_postGd",
+        "T1_mprage_sag_Gadavist",
+        "T1_mprage_sag_GdDTPA",
+    ):
+        assert classify("t1c", glued_pos) == "accept", glued_pos
+        assert classify("t1n", glued_pos) == "refuse", glued_pos
+    for glued_unclear in (
+        "T1_mprage_sag_withKM",
+        "T1_mprage_sag_CEMR",
+        "T1_mprage_sag_KM0",
+        "T1_mprage_sag_Gd0",
+        "T1_mprage_sag_Gad10ml",
+        "T1_mprage_sag_ohneKontrastAllergie",
+    ):
+        assert classify("t1c", glued_unclear) == "warn", glued_unclear
+        assert classify("t1n", glued_unclear) == "warn", glued_unclear
+    assert classify("t1c", "T1_mprage_sag_CE-MR") == "warn"
+    assert classify("t1n", "T1_mprage_sag_CE-MR") == "refuse"
+
+    # 4. M1: Derived ImageComments includes "Contrast not confirmed." right after fixed short notice
+    #    ONLY when a contrast warning is present (originals untouched, clean runs & patient-only warnings unchanged).
+    a_notice = a_prof["runtime"]["research_warning"]
+    g_notice = g_prof["runtime"]["research_warning"]
+
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", aurora_sha)
+    ca_warn = RecordingConnection(
+        _meta_images(
+            _volume(200),
+            study="1.2.840.m1.a.warn",
+            description="t1_mprage_sag_p2_iso",
+            extra_meta={
+                "SeriesDescription": "t1_mprage_sag_p2_iso",
+                "ContrastBolusAgent": "KM: nein",
+                "PatientID": "P01",
+            },
+        )
+    )
+    aurora.process(ca_warn, {"parameters": {"sendoriginal": True}}, None)
+    assert ca_warn.closed and _errors(ca_warn) == "" and len(ca_warn.batches) == 4
+    orig_ic = MRD.Meta.deserialize(ca_warn.batches[0][0].attribute_string).get(
+        "ImageComments", ""
+    )
+    assert "Contrast not confirmed." not in str(orig_ic)
+    for derived in ca_warn.batches[1:]:
+        dmeta = MRD.Meta.deserialize(derived[0].attribute_string)
+        ic = dmeta["ImageComments"]
+        assert ic.startswith(f"{a_notice} Contrast not confirmed."), ic
+        assert dmeta["ImageComment"] == ic
+
+    ca_ok = RecordingConnection(
+        _meta_images(
+            _volume(201),
+            study="1.2.840.m1.a.ok",
+            description="t1_mprage_sag_p2_iso_+C",
+            extra_meta={
+                "SeriesDescription": "t1_mprage_sag_p2_iso_+C",
+                "PatientID": "P01",
+            },
+        )
+    )
+    aurora.process(ca_ok, {"parameters": {"sendoriginal": False}}, None)
+    assert ca_ok.closed and _errors(ca_ok) == "" and len(ca_ok.batches) == 3
+    for derived in ca_ok.batches:
+        dmeta = MRD.Meta.deserialize(derived[0].attribute_string)
+        ic = dmeta["ImageComments"]
+        assert ic.startswith(a_notice) and "Contrast not confirmed." not in ic, ic
+        assert dmeta["ImageComment"] == ic
+
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", glio_sha)
+    cg_warn = RecordingConnection(
+        _meta_images(
+            _volume(202),
+            study="1.2.840.m1.g.warn",
+            description="t1_mprage_sag_p2_iso",
+            extra_meta={
+                "SeriesDescription": "t1_mprage_sag_p2_iso",
+                "ContrastBolusAgent": "KM: nein",
+                "PatientID": "P01",
+            },
+        )
+    )
+    glio.process(
+        cg_warn,
+        {"parameters": {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": True}},
+        None,
+    )
+    assert cg_warn.closed and _errors(cg_warn) == "" and len(cg_warn.batches) == 4
+    orig_ic_g = MRD.Meta.deserialize(cg_warn.batches[0][0].attribute_string).get(
+        "ImageComments", ""
+    )
+    assert "Contrast not confirmed." not in str(orig_ic_g)
+    for derived in cg_warn.batches[1:]:
+        dmeta = MRD.Meta.deserialize(derived[0].attribute_string)
+        ic = dmeta["ImageComments"]
+        assert ic.startswith(f"{g_notice} Contrast not confirmed."), ic
+        assert dmeta["ImageComment"] == ic
+
+    st_pid_only = "1.2.840.m1.g.pidonly"
+    cg_p1 = RecordingConnection(
+        _meta_images(
+            _volume(203),
+            study=st_pid_only,
+            description="t1_mprage_sag_+C",
+            extra_meta={"SeriesDescription": "t1_mprage_sag_+C", "PatientID": "P01"},
+        )
+    )
+    glio.process(
+        cg_p1,
+        {
+            "parameters": {
+                "scaninput": "t1c",
+                "sequences": "t1c-t1n",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    cg_p2 = RecordingConnection(
+        _meta_images(
+            _volume(204),
+            study=st_pid_only,
+            description="t1_mprage_sag_nativ",
+            extra_meta={"SeriesDescription": "t1_mprage_sag_nativ", "PatientID": ""},
+        )
+    )
+    glio.process(
+        cg_p2,
+        {
+            "parameters": {
+                "scaninput": "t1n",
+                "sequences": "t1c-t1n",
+                "sendoriginal": False,
+            }
+        },
+        None,
+    )
+    assert cg_p2.closed and _errors(cg_p2) == "" and len(cg_p2.batches) == 3
+    assert qc_reports[-1]["warnings"]
+    for derived in cg_p2.batches:
+        dmeta = MRD.Meta.deserialize(derived[0].attribute_string)
+        ic = dmeta["ImageComments"]
+        assert ic.startswith(g_notice) and "Contrast not confirmed." not in ic, ic
+        assert dmeta["ImageComment"] == ic
