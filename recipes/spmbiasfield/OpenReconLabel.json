@@ -1,0 +1,122 @@
+{
+  "general": {
+    "name": {
+      "en": "SPM Bias Field Correction"
+    },
+    "version": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+    "vendor": "neurodesk",
+    "information": {
+      "en": "Removes the B1 intensity bias (e.g. 7T B1+ inhomogeneity) from reconstructed magnitude images with SPM unified segmentation (compiled SPM standalone, MATLAB Runtime). Returns the original images, the bias field corrected images (SPM_BICO) and optionally the tissue probability maps c1-c5 (grey matter, white matter, CSF, bone, soft tissue; scaled 0-1000). Needs a single-plane 3D volume or contiguous multi-slice stack covering the head. Research use only."
+    },
+    "id": "spmbiasfield",
+    "regulatory_information": {
+      "device_trade_name": "SPM Bias Field Correction",
+      "production_identifier": "VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "manufacturer_address": "Erlangen, Germany",
+      "made_in": "DE",
+      "manufacture_date": "2026/12/27",
+      "material_number": "spmbiasfield_VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "gtin": "00860000171212",
+      "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
+      "safety_advices": "",
+      "special_operating_instructions": "Research SPM bias field correction",
+      "additional_relevant_information": ""
+    }
+  },
+  "reconstruction": {
+    "transfer_protocol": {
+      "protocol": "ISMRMRD",
+      "version": "1.4.1"
+    },
+    "port": 9002,
+    "emitter": "image",
+    "injector": "image",
+    "can_process_adjustment_data": false,
+    "can_use_gpu": false,
+    "min_count_required_gpus": 0,
+    "min_required_gpu_memory": 0,
+    "min_required_memory": 8192,
+    "min_count_required_cpu_cores": 4,
+    "content_qualification_type": "RESEARCH"
+  },
+  "parameters": [
+    {
+      "id": "config",
+      "label": {
+        "en": "Configuration"
+      },
+      "type": "choice",
+      "values": [
+        {
+          "id": "spmbiasfield",
+          "name": {
+            "en": "SPM Bias Field Correction"
+          }
+        }
+      ],
+      "default": "spmbiasfield",
+      "information": {
+        "en": "Define the config to be executed by MRD server"
+      }
+    },
+    {
+      "id": "sendoriginal",
+      "label": {
+        "en": "Send original images"
+      },
+      "type": "boolean",
+      "default": true,
+      "information": {
+        "en": "Also return the uncorrected original images"
+      }
+    },
+    {
+      "id": "sendsegmentation",
+      "label": {
+        "en": "Send tissue maps c1-c5"
+      },
+      "type": "boolean",
+      "default": false,
+      "information": {
+        "en": "Also return the SPM tissue probability maps c1-c5 (grey matter, white matter, CSF, bone, soft tissue), probability x 1000"
+      }
+    },
+    {
+      "id": "biasfwhm",
+      "label": {
+        "en": "Bias FWHM"
+      },
+      "type": "double",
+      "default": 20,
+      "minimum": 20,
+      "maximum": 150,
+      "unit": {
+        "en": "mm"
+      },
+      "information": {
+        "en": "Smoothness of the estimated bias field; 20 mm follows strong 7T B1+ variations"
+      }
+    },
+    {
+      "id": "biasreg",
+      "label": {
+        "en": "Bias regularisation"
+      },
+      "type": "choice",
+      "values": [
+        { "id": "0", "name": { "en": "none (0)" } },
+        { "id": "0.000001", "name": { "en": "extremely light (0.000001)" } },
+        { "id": "0.00001", "name": { "en": "very light (0.00001)" } },
+        { "id": "0.0001", "name": { "en": "light (0.0001, SPM default)" } },
+        { "id": "0.001", "name": { "en": "medium (0.001)" } },
+        { "id": "0.01", "name": { "en": "heavy (0.01)" } },
+        { "id": "0.1", "name": { "en": "very heavy (0.1)" } },
+        { "id": "1", "name": { "en": "extremely heavy (1)" } }
+      ],
+      "default": "0.001",
+      "information": {
+        "en": "SPM bias regularisation; 0.001 together with a 20 mm FWHM is the tuned setting for 7T"
+      }
+    }
+  ]
+}
