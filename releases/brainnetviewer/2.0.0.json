@@ -1,0 +1,18 @@
+{
+  "apps": {
+    "brainnetviewer 2.0.0": {
+      "version": "20261227",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "BrainNetViewer-brainnetviewer 2.0.0": {
+      "version": "20261227",
+      "exec": "brainnetviewer",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "functional imaging",
+    "visualization"
+  ]
+}
