@@ -20,7 +20,8 @@ and series names, `TE`, `TR`, `TI`, and `ContrastBolusAgent`):
   originals are still returned.
 - Ambiguous or missing contrast metadata (for example an ordinary T1w scan whose
   name has no contrast marker) proceeds normally and adds a visible warning to
-  the rendered report.
+  the rendered report (and `"Contrast not confirmed."` in derived `ImageComments`
+  after the short research notice).
 
 ## Scanner Parameters
 

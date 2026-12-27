@@ -120,18 +120,20 @@ def _install_hooks() -> None:
         def enriched_resolve(*args, **kwargs):
             artifacts, metrics = resolve(*args, **kwargs)
             state = getattr(_CTX, "gliomoda", None)
-            if kwargs.get("expected_app") == "gliomoda" and state is not None and "qc-report" in artifacts:
-                qc_path = artifacts["qc-report"]
-                payload = json.loads(qc_path.read_text(encoding="utf-8"))
-                notices = scan_metadata.normalize_notices(payload.get("notices"))
-                body = {k: v for k, v in payload.items() if k != "notices"}
-                enriched: dict[str, Any] = {"notices": notices, "selected_scan_set": state["chosen_seq"], "scans_used": state["scans_used"], **body}
-                warnings = list(enriched.get("warnings") or [])
-                for note in state["warnings"]:
-                    if note not in warnings:
-                        warnings.append(note)
-                enriched["warnings"] = warnings
-                qc_path.write_text(f"{json.dumps(enriched, indent=2)}\n", encoding="utf-8")
+            if kwargs.get("expected_app") == "gliomoda" and state is not None:
+                state["connection"].tag_derived = scan_metadata.has_contrast_warning(state["warnings"])
+                if "qc-report" in artifacts:
+                    qc_path = artifacts["qc-report"]
+                    payload = json.loads(qc_path.read_text(encoding="utf-8"))
+                    notices = scan_metadata.normalize_notices(payload.get("notices"))
+                    body = {k: v for k, v in payload.items() if k != "notices"}
+                    enriched: dict[str, Any] = {"notices": notices, "selected_scan_set": state["chosen_seq"], "scans_used": state["scans_used"], **body}
+                    warnings = list(enriched.get("warnings") or [])
+                    for note in state["warnings"]:
+                        if note not in warnings:
+                            warnings.append(note)
+                    enriched["warnings"] = warnings
+                    qc_path.write_text(f"{json.dumps(enriched, indent=2)}\n", encoding="utf-8")
             return artifacts, metrics
 
         enriched_resolve._gliomoda_report_hook = True  # type: ignore[attr-defined]
@@ -189,16 +191,15 @@ def process(connection, config, metadata):
         return
 
     replay_items = scan_metadata.attach_evidence_copies(received, evidence_json, mrd) if evidence_json else received
-    state: dict[str, Any] = {"chosen_seq": chosen_seq, "needed": needed, "scans_used": [], "warnings": [], "software_tag": software_tag}
     replay = scan_metadata.ReplayConnection(
         connection, replay_items, all_images, software_tag, openrecon_webapp, mrd,
         waiting_suffix=f"scan set: {_SET_LABELS[chosen_seq]} ({chosen_seq})",
         research_warning=str(profile.get("runtime", {}).get("research_warning") or ""),
-        has_contrast_warning=lambda: scan_metadata.has_contrast_warning(state["warnings"]),
     )
-    state["connection"] = replay
+    state: dict[str, Any] = {"chosen_seq": chosen_seq, "needed": needed, "scans_used": [], "warnings": [], "software_tag": software_tag, "connection": replay}
     _CTX.gliomoda = state
     try:
         return openrecon_webapp.process_profile(replay, config, metadata, PROFILE_PATH, adapter_file=__file__)
     finally:
         _CTX.gliomoda = None
+        state.clear()

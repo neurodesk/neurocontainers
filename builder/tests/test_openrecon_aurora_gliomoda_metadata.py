@@ -2375,6 +2375,7 @@ def test_b1_b2_m1_astra_r5_regressions_and_properties(tmp_path: Path, monkeypatc
         assert classify("t1n", glued_nat) == "accept", glued_nat
     for glued_pos in (
         "T1_mprage_sag_mitKM",
+        "T1_mprage_sag_withKM",
         "T1_mprage_sag_postKM",
         "T1_mprage_sag_postGd",
         "T1_mprage_sag_Gadavist",
@@ -2383,7 +2384,6 @@ def test_b1_b2_m1_astra_r5_regressions_and_properties(tmp_path: Path, monkeypatc
         assert classify("t1c", glued_pos) == "accept", glued_pos
         assert classify("t1n", glued_pos) == "refuse", glued_pos
     for glued_unclear in (
-        "T1_mprage_sag_withKM",
         "T1_mprage_sag_CEMR",
         "T1_mprage_sag_KM0",
         "T1_mprage_sag_Gd0",
@@ -2519,3 +2519,270 @@ def test_b1_b2_m1_astra_r5_regressions_and_properties(tmp_path: Path, monkeypatc
         ic = dmeta["ImageComments"]
         assert ic.startswith(g_notice) and "Contrast not confirmed." not in ic, ic
         assert dmeta["ImageComment"] == ic
+
+
+def test_r6_single_noun_set_fatsat_replay_and_cycle(tmp_path: Path, monkeypatch):
+    """TDD regression & exhaustive property tests for Astra r6 findings (1-4)."""
+    import gc
+    import weakref
+
+    pytest.importorskip("PIL")
+    a_dir, g_dir = tmp_path / "aurora_r6", tmp_path / "glio_r6"
+    a_dir.mkdir()
+    g_dir.mkdir()
+    aurora, a_prof = _setup_recipe_env(
+        "aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch
+    )
+    aurora_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
+    glio, g_prof = _setup_recipe_env(
+        "gliomoda-webapp",
+        "gliomodawebapp",
+        _gliomoda_contract_descriptor(),
+        g_dir,
+        monkeypatch,
+    )
+    glio_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
+    sm = aurora.scan_metadata
+
+    def classify(role: str, desc: str, extra: dict[str, Any] | None = None) -> str:
+        imgs = _meta_images(
+            _volume(200),
+            description=desc,
+            extra_meta={"SeriesDescription": desc, **(extra or {})},
+        )
+        try:
+            gw = glio.validate_role_metadata(role, imgs, None)
+            g_res = "warn" if gw else "accept"
+        except ValueError:
+            g_res = "refuse"
+        if role == "t1c":
+            try:
+                _, aw = aurora.validate_t1c_metadata(imgs, None)
+                a_res = "warn" if aw else "accept"
+            except ValueError:
+                a_res = "refuse"
+            assert a_res == g_res, (desc, extra, a_res, g_res)
+        return g_res
+
+    # 1. Astra r6 concrete cases from more.log / morea.log
+    for nat_name in (
+        "T1_MPRAGE_sag_pre_GdDTPA",
+        "T1_MPRAGE_pre-GdDOTA",
+        "T1 MPRAGE pre GdBOPTA",
+        "T1_MPRAGE_pre-Gd-DTPA",
+        "T1_MPRAGE_vor_GdDTPA",
+        "T1_MPRAGE_without_GdDTPA",
+        "T1_MPRAGE_no_GdDTPA",
+        "T1_MPRAGE_preGd",
+        "T1_MPRAGE_pre_Gadavist",
+        "T1_MPRAGE_pre_Gad",
+        "T1_MPRAGE_pre_Gd",
+    ):
+        assert classify("t1c", nat_name) == "refuse", nat_name
+        assert classify("t1n", nat_name) == "accept", nat_name
+
+    for pos_name in ("T1_MPRAGE_sag_post_GdDTPA", "T1_MPRAGE_+CE"):
+        assert classify("t1c", pos_name) == "accept", pos_name
+        assert classify("t1n", pos_name) == "refuse", pos_name
+
+    for fatsat_km in ("T1_MPRAGE_noFatSatKM", "T1_TSE_tra_ohneFatSatKM"):
+        assert classify("t1c", fatsat_km) == "accept", fatsat_km
+        assert classify("t1n", fatsat_km) == "refuse", fatsat_km
+        assert (
+            classify("t1n", fatsat_km, {"ProtocolName": "T1_mprage_sag_nativ"})
+            == "refuse"
+        ), fatsat_km
+        assert (
+            classify("t1c", fatsat_km, {"ProtocolName": "T1_mprage_sag_nativ"})
+            == "refuse"
+        ), fatsat_km
+    assert (
+        classify(
+            "t1n",
+            "T1_MPRAGE_nativ_noFatSatKM",
+            {"ProtocolName": "T1_mprage_sag_nativ"},
+        )
+        == "refuse"
+    )
+    assert classify("t1c", "T1_MPRAGE_nativ_noFatSatKM") == "refuse"
+
+    # 2. Exhaustive table over the single noun set:
+    #    EVERY noun x {standalone, pre, ohne, kein, no, without, post, mit, with} x {_, -, blank, glued}
+    nouns = sorted(sm._CONTRAST_NOUNS)
+    assert {
+        "gddtpa",
+        "gddota",
+        "gdbopta",
+        "gd-dtpa",
+        "gadavist",
+        "km",
+        "gd",
+        "ce",
+    } <= set(nouns)
+    neg_prefixes = ("pre", "ohne", "kein", "no", "without")
+    pos_prefixes = ("", "post", "mit", "with")
+    for noun in nouns:
+        for prefix in (*pos_prefixes, *neg_prefixes):
+            is_nat = prefix in neg_prefixes
+            exp_t1c = "refuse" if is_nat else "accept"
+            exp_t1n = "accept" if is_nat else "refuse"
+            seps = ("_", "-", " ", "") if prefix else ("_",)
+            for sep in seps:
+                phrase = f"{prefix}{sep}{noun}" if prefix else noun
+                desc = f"T1_MPRAGE_sag_{phrase}"
+                assert classify("t1c", desc) == exp_t1c, (
+                    f"noun={noun!r} prefix={prefix!r} sep={sep!r} desc={desc!r}"
+                )
+                assert classify("t1n", desc) == exp_t1n, (
+                    f"noun={noun!r} prefix={prefix!r} sep={sep!r} desc={desc!r}"
+                )
+
+    # 3. Exhaustive fat-saturation spelling glued to EVERY noun -> noun MUST still be found.
+    fs_spellings = (
+        "fatsat",
+        "fat sat",
+        "fatsaturated",
+        "fatsaturation",
+        "Fettsättigung",
+        "FS",
+        "SPIR",
+        "SPAIR",
+        "STIR",
+        "DIXON",
+        "waterex",
+        "water excitation",
+    )
+    fs_forms = [
+        *[f"no{sp}" for sp in fs_spellings],
+        *[f"ohne{sp}" for sp in fs_spellings],
+        *[f"no_{sp}" for sp in fs_spellings],
+        *[f"{sp} off" for sp in ("fatsat", "FS", "fatsaturation")],
+        *fs_spellings,
+    ]
+    for fs_form in fs_forms:
+        for noun in nouns:
+            desc = f"T1_MPRAGE_{fs_form}{noun}"
+            assert classify("t1c", desc) == "accept", (fs_form, noun, desc)
+            assert classify("t1n", desc) == "refuse", (fs_form, noun, desc)
+            assert (
+                classify("t1n", desc, {"ProtocolName": "T1_mprage_sag_nativ"})
+                == "refuse"
+            ), (fs_form, noun, desc)
+
+    # 4. Point 3: replaying an AURORA derived result as input with sendoriginal=True
+    #    must NOT add "Contrast not confirmed." to the returned original batch.
+    a_notice = a_prof["runtime"]["research_warning"]
+    g_notice = g_prof["runtime"]["research_warning"]
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", aurora_sha)
+    c1 = RecordingConnection(
+        _meta_images(
+            _volume(200),
+            study="1.2.840.r6.replay.1",
+            description="T1_MPRAGE_post",
+            extra_meta={"SeriesDescription": "T1_MPRAGE_post", "PatientID": "P01"},
+        )
+    )
+    aurora.process(c1, {"parameters": {"sendoriginal": True}}, None)
+    assert c1.closed and _errors(c1) == "" and len(c1.batches) == 4
+    prior_derived = c1.batches[1]
+    prior_ic = MRD.Meta.deserialize(prior_derived[0].attribute_string)["ImageComments"]
+    assert prior_ic.startswith(a_notice) and "Contrast not confirmed." not in prior_ic
+
+    c2 = RecordingConnection(prior_derived)
+    aurora.process(c2, {"parameters": {"sendoriginal": True}}, None)
+    assert c2.closed and _errors(c2) == "" and len(c2.batches) == 4
+    returned_orig_meta = MRD.Meta.deserialize(c2.batches[0][0].attribute_string)
+    assert returned_orig_meta["ImageComments"] == prior_ic
+    assert "Contrast not confirmed." not in returned_orig_meta["ImageComments"]
+    assert "Contrast not confirmed." not in returned_orig_meta["ImageComment"]
+    for derived in c2.batches[1:]:
+        dmeta = MRD.Meta.deserialize(derived[0].attribute_string)
+        assert dmeta["ImageComments"].startswith(f"{a_notice} Contrast not confirmed.")
+        assert dmeta["ImageComment"] == dmeta["ImageComments"]
+
+    monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", glio_sha)
+    cg2 = RecordingConnection(prior_derived)
+    glio.process(
+        cg2,
+        {"parameters": {"scaninput": "t1c", "sequences": "t1c", "sendoriginal": True}},
+        None,
+    )
+    assert cg2.closed and _errors(cg2) == "" and len(cg2.batches) == 4
+    returned_orig_g = MRD.Meta.deserialize(cg2.batches[0][0].attribute_string)
+    assert returned_orig_g["ImageComments"] == prior_ic
+    assert "Contrast not confirmed." not in returned_orig_g["ImageComments"]
+    for derived in cg2.batches[1:]:
+        dmeta = MRD.Meta.deserialize(derived[0].attribute_string)
+        assert dmeta["ImageComments"].startswith(f"{g_notice} Contrast not confirmed.")
+        assert dmeta["ImageComment"] == dmeta["ImageComments"]
+
+    # 5. Point 4: no reference cycle keeping connection alive after process() returns.
+    gc.collect()
+    gc.disable()
+    try:
+        conn_wait = RecordingConnection(
+            _meta_images(
+                _volume(201),
+                study="1.2.840.r6.gc.wait",
+                description="T1_MPRAGE_KM",
+                extra_meta={"SeriesDescription": "T1_MPRAGE_KM", "PatientID": "P01"},
+            )
+        )
+        glio.process(
+            conn_wait,
+            {
+                "parameters": {
+                    "scaninput": "t1c",
+                    "sequences": "t1c-t1n",
+                    "sendoriginal": True,
+                }
+            },
+            None,
+        )
+        ref_wait = weakref.ref(conn_wait)
+        del conn_wait
+        assert ref_wait() is None, (
+            "gliomoda wait kept connection alive in reference cycle"
+        )
+
+        conn_run = RecordingConnection(
+            _meta_images(
+                _volume(202),
+                study="1.2.840.r6.gc.run",
+                description="T1_MPRAGE_KM",
+                extra_meta={"SeriesDescription": "T1_MPRAGE_KM", "PatientID": "P01"},
+            )
+        )
+        glio.process(
+            conn_run,
+            {
+                "parameters": {
+                    "scaninput": "t1c",
+                    "sequences": "t1c",
+                    "sendoriginal": True,
+                }
+            },
+            None,
+        )
+        ref_run = weakref.ref(conn_run)
+        del conn_run
+        assert ref_run() is None, (
+            "gliomoda run kept connection alive in reference cycle"
+        )
+
+        monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", aurora_sha)
+        conn_a = RecordingConnection(
+            _meta_images(
+                _volume(203),
+                study="1.2.840.r6.gc.aurora",
+                description="T1_MPRAGE_KM",
+                extra_meta={"SeriesDescription": "T1_MPRAGE_KM", "PatientID": "P01"},
+            )
+        )
+        aurora.process(conn_a, {"parameters": {"sendoriginal": True}}, None)
+        ref_a = weakref.ref(conn_a)
+        del conn_a
+        assert ref_a() is None, "aurora run kept connection alive in reference cycle"
+    finally:
+        gc.enable()
+        gc.collect()

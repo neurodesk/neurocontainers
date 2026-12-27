@@ -29,9 +29,39 @@ _OP_RE = re.compile(
     r"(?:op(?![a-z0-9])|operat(?:iv[a-z]*|ion|ed|ing)?|surg(?:ery|ical)?|resect(?:ion|ed)?|resekt[a-z]*)(?![a-z0-9])[- ]*",
     re.IGNORECASE,
 )
+_BRANDS = frozenset({
+    "gadolinium", "gadobutrol", "gadoterate", "gadoteridol", "gadopiclenol", "gadobenate",
+    "gadodiamide", "gadopentetate", "gadoxetate", "gadoversetamide",
+    "gadovist", "gadavist", "dotarem", "clariscan", "clariview", "prohance", "elucirem", "vueway",
+    "magnevist", "multihance", "primovist", "eovist", "omniscan", "optimark", "artirem",
+})
+_AGENT_PLACEHOLDERS = frozenset({"", "n/a", "na", "n.a.", "n.a", "-", "--", "none", "unknown", "unbekannt", "keine angabe", "k.a.", "k.a", "null", "not specified", "unspecified"})
+_AGENT_COMPOUNDS = frozenset({"gd-dtpa", "gd-dtpa-bma", "gd-dota", "gd-bopta", "gd-hp-do3a", "gd-bt-do3a", "gddtpa", "gddota", "gdbopta"})
+# Single unified contrast-noun set used for standalone, negated/pre, post/mit/with, glued, and agent checks.
+_CONTRAST_NOUNS = _BRANDS | _AGENT_COMPOUNDS | frozenset({"km", "gd", "gad", "ce", "contrast", "kontrast", "kontrastmittel"})
+_AGENT_TOKENS = _CONTRAST_NOUNS | frozenset({"+c", "+km", "+gd", "+gad", "+ce"})
+_POS_STANDALONE = frozenset({"t1c", "t1ce", "t1gd", "post", "enhanced", "mkm", "nkm", "m.km", "n.km", "+c", "+km", "+gd", "+gad", "+ce", "c+", "km+", "gd+", "gad+", "ce+"})
+_NAT_STANDALONE = frozenset({"nativ", "native", "unenhanced", "nonenhanced", "t1n", "pre", "okm", "o.km"})
+_POS_PREFIXES = frozenset({"post", "mit", "nach", "with", "m", "n"})
+_NEG_PREFIXES = frozenset({"pre", "vor", "ohne", "o", "no", "non", "not", "w/o", "wo", "without", "kein", "keine", "sin", "sans", "senza"})
+_NEG_SUFFIXES = frozenset({"frei", "free", "los", "negativ", "negative"})
+_GLUED_PREFIXES: tuple[tuple[str, str], ...] = tuple(
+    sorted(
+        [(p, "NATIVE") for p in ("without", "keine", "ohne", "kein", "pre", "vor", "non", "no")]
+        + [(p, "CONTRAST") for p in ("post", "nach", "with", "mit")],
+        key=lambda item: -len(item[0]),
+    )
+)
+
+_NOUN_ALT = "|".join(re.escape(n) for n in sorted(_CONTRAST_NOUNS, key=len, reverse=True))
+_FAT_SAT_TERM = r"(?:fat[- ]*sat(?:uration|urated)?|fett[- ]*s(?:[aä]|ae)ttigung|water[- ]*ex(?:cit(?:ation|ed)?)?|spair|spir|stir|dixon|fs)"
+_FAT_SAT_END = rf"(?=(?:{_NOUN_ALT})(?![a-zäöüß0-9])|\+|[^a-zäöüß0-9]|$)"
 _FAT_SAT_RE = re.compile(
-    r"[- ]*(?<![a-z0-9])((?:no|non|ohne|w/o|wo|without)[- ]*(?:fat[- ]*sat[a-z]*|fatsat|fs|spir|spair|stir|water[- ]*ex[a-z]*|dixon)"
-    r"|(?:fat[- ]*sat[a-z]*|fatsat|fs)[- ]*off)(?![a-z0-9])[- ]*",
+    rf"[- ]*(?<![a-zäöüß0-9])(?:(?:no|non|ohne|w/o|wo|without)[- ]*{_FAT_SAT_TERM}|{_FAT_SAT_TERM}[- ]*off){_FAT_SAT_END}[- ]*",
+    re.IGNORECASE,
+)
+_FAT_SAT_GLUED_RE = re.compile(
+    rf"(?<![a-zäöüß0-9])({_FAT_SAT_TERM})(?=(?:{_NOUN_ALT})(?![a-zäöüß0-9])|\+)",
     re.IGNORECASE,
 )
 _NON_STRUCT_RE = re.compile(
@@ -49,35 +79,18 @@ _CONV_T2_RE = re.compile(r"(?<![a-z0-9])(t2(?:w|[- ]?(?:tse|fse|space|blade|prop
 _CONTRAST_STEM_RE = re.compile(
     r"gado|gadavist|gddtpa|gddota|gdbopta|dotarem|clariscan|clariview|prohance|elucirem|vueway|magnevist|multihance|primovist|eovist|omniscan|optimark|artirem"
     r"|kontrast|contrast|enhanc|nativ|unenhanc|subtrakt|subtract|(?<![a-z])(?:pre|post)|(?<![a-z])ce[- ]?mr(?![a-z])"
-    r"|(?<![a-z])(?:ohne|kein|keine|mit|nach|vor|no|non|with|post|pre)[a-z]*(?:km|gd|gad|ce)(?![a-z])"
+    r"|(?<![a-z])(?:ohne|kein|keine|mit|nach|vor|no|non|without|with|post|pre)[a-z]*(?:km|gd|gad|ce)(?![a-z])"
     r"|(?<![a-z])(?:km|gd|gad)[0-9]+"
     r"|(?<![a-z0-9])(?:km|mkm|okm|nkm|gd|gad|ce|t1c|t1ce|t1gd|t1n|plain|sub|ohne|kein|keine|no|non|not|none|w/o|wo|without|vor|sin|sans|senza|frei|free|negativ|negative|neg|minus|nein|nicht)(?![a-z0-9])"
-    r"|[+-]\s*(?:c|km|gd|gad|ce)(?![a-z0-9])|(?<![a-z0-9])(?:c|km|gd|gad|ce)\s*[+-]",
+    r"|[+-]\s*(?:ce|km|gad|gd|c)(?![a-z0-9])|(?<![a-z0-9])(?:ce|km|gad|gd|c)\s*[+-]",
     re.IGNORECASE,
 )
 _DOSE_RE = re.compile(r"^(\d+(?:[.,]\d+)?)(?:\s*(?:ml|cc|l|mg|g|mmol)(?:/(?:ml|kg))?)?$", re.IGNORECASE)
 _NUMERIC_RE = re.compile(r"^(?:\d+(?:\.\d+)?(?:mm|cm|ms|s|t|ch|deg|hz|iso|x\d+)?|[psr]\d+|v\d+)$")
 _NAME_TOK_RE = re.compile(
-    r"(?:\+(?:c|km|gd|gad|ce)|(?:c|km|gd|gad)\+|[mno]\.km|w/o|[a-z0-9]+(?:[.,][a-z0-9]+)*)",
+    r"(?:\+(?:ce|km|gad|gd|c)|(?:ce|km|gad|gd|c)\+|[mno]\.km|w/o|[a-zäöüß0-9]+(?:[.,][a-zäöüß0-9]+)*)",
     re.IGNORECASE,
 )
-
-_BRANDS = frozenset({
-    "gadolinium", "gadobutrol", "gadoterate", "gadoteridol", "gadopiclenol", "gadobenate",
-    "gadodiamide", "gadopentetate", "gadoxetate", "gadoversetamide",
-    "gadovist", "gadavist", "dotarem", "clariscan", "clariview", "prohance", "elucirem", "vueway",
-    "magnevist", "multihance", "primovist", "eovist", "omniscan", "optimark", "artirem",
-})
-_AGENT_PLACEHOLDERS = frozenset({"", "n/a", "na", "n.a.", "n.a", "-", "--", "none", "unknown", "unbekannt", "keine angabe", "k.a.", "k.a", "null", "not specified", "unspecified"})
-_AGENT_COMPOUNDS = frozenset({"gd-dtpa", "gd-dtpa-bma", "gd-dota", "gd-bopta", "gd-hp-do3a", "gd-bt-do3a", "gddtpa", "gddota", "gdbopta"})
-_AGENT_TOKENS = _BRANDS | _AGENT_COMPOUNDS | {"gd", "gad", "km", "contrast", "kontrast", "kontrastmittel", "ce", "+c", "+km", "+gd"}
-_POS_NOUNS = _BRANDS | {"km", "gd", "gad", "ce", "contrast", "kontrast", "kontrastmittel", "enhanced"}
-_CONTRAST_NOUNS = _POS_NOUNS | {"contraste", "contrasto", "enhancement"}
-_POS_TOKENS = _BRANDS | _AGENT_COMPOUNDS | {"t1c", "t1ce", "t1gd", "post", "mkm", "nkm", "mitkm", "nachkm", "postkm", "mitgd", "nachgd", "postgd", "postgad", "m.km", "n.km", "km", "gd", "gad", "ce", "contrast", "kontrast", "kontrastmittel", "enhanced", "+c", "+km", "+gd", "+gad", "+ce", "c+", "km+", "gd+", "gad+"}
-_POS_PREFIXES = frozenset({"mit", "nach", "m", "n", "post"})
-_NAT_TOKENS = frozenset({"nativ", "native", "unenhanced", "nonenhanced", "t1n", "pre", "okm", "o.km", "ohnekm", "keinkm", "vorkm", "prekm", "nokm", "ohnegd", "keingd", "vorgd", "pregd", "nogd", "ohnegad", "pregad", "nogad", "nocontrast", "precontrast", "ohnekontrast", "keinkontrast"})
-_NEG_PREFIXES = frozenset({"pre", "vor", "ohne", "o", "no", "non", "not", "w/o", "wo", "without", "kein", "keine", "sin", "sans", "senza"})
-_NEG_SUFFIXES = frozenset({"frei", "free", "los", "negativ", "negative"})
 
 _COMMON_VOCAB = frozenset({
     "ax", "axial", "tra", "trans", "transverse", "sag", "sagittal", "cor", "coronal", "obl", "oblique",
@@ -85,7 +98,8 @@ _COMMON_VOCAB = frozenset({
     "brain", "head", "kopf", "schaedel", "neuro", "cerebrum", "skull", "whole", "hirn",
     "ipat", "grappa", "sense", "cs", "caipi", "asset", "arc", "hyper", "smart", "speed", "fast", "hr",
     "mvxd", "blade", "propeller", "cube", "vista", "space", "view", "clear", "opt", "nav", "neuronav",
-    "te", "tr", "ti", "fa", "bw", "fs", "fatsat", "fat", "sat", "spir", "spair", "dixon", "water", "we", "in", "out",
+    "te", "tr", "ti", "fa", "bw", "fs", "fatsat", "fatsaturated", "fatsaturation", "fettsättigung",
+    "fettsaettigung", "fat", "sat", "spir", "spair", "stir", "dixon", "water", "waterex", "excitation", "we", "in", "out",
 })
 _T1_SEQ_VOCAB = frozenset({"t1", "t1w", "t1c", "t1ce", "t1gd", "st1w", "mprage", "mp2rage", "mp", "rage", "bravo", "fspgr", "spgr", "tfe", "vibe", "flash", "se", "tse", "fse", "fl2d", "fl3d", "ir"})
 _FLAIR_VOCAB = frozenset({"t2", "t2w", "t2flair", "flair", "tirm", "da", "fl", "dark", "fluid", "attenuated", "ir", "se", "tse", "fse"})
@@ -272,6 +286,7 @@ def _clean_text(raw: str) -> str:
     s = re.sub(r"(?<![a-z0-9])([mno])\.[_\s]*km(?![a-z0-9])", r"\1.km", s, flags=re.IGNORECASE).replace("_", " ")
     s = _KEEP_OR_SEP_RE.sub(lambda m: " " if m.group(0)[0] in "./" else m.group(0), s)
     s = _FAT_SAT_RE.sub(" ", _OP_RE.sub(" ", re.sub(r"\s+", " ", s).strip()))
+    s = _FAT_SAT_GLUED_RE.sub(r"\1 ", s)
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -282,6 +297,29 @@ def _parse_dose(raw: str) -> float | None:
 
 def _is_frei_compound(tok: str) -> bool:
     return any(tok.endswith(suf) and tok[: -len(suf)] in _CONTRAST_NOUNS for suf in ("frei", "free"))
+
+
+def _match_contrast_noun(toks: list[str], i: int, extra: frozenset[str] = frozenset()) -> int:
+    """Match a single- or hyphen-split multi-token contrast noun from _CONTRAST_NOUNS starting at i."""
+    n = len(toks)
+    if i >= n:
+        return 0
+    if i + 2 < n and f"{toks[i]}-{toks[i + 1]}-{toks[i + 2]}" in _CONTRAST_NOUNS:
+        return 3
+    if i + 1 < n and f"{toks[i]}-{toks[i + 1]}" in _CONTRAST_NOUNS:
+        return 2
+    return 1 if (toks[i] in _CONTRAST_NOUNS or toks[i] in extra) else 0
+
+
+def _match_glued_contrast(toks: list[str], i: int) -> tuple[str, int] | None:
+    """Match a glued prefix + contrast noun from _CONTRAST_NOUNS starting at i."""
+    tok = toks[i]
+    for prefix, tag in _GLUED_PREFIXES:
+        if tok.startswith(prefix) and len(tok) > len(prefix):
+            span = _match_contrast_noun([tok[len(prefix) :], *toks[i + 1 : i + 3]], 0)
+            if span:
+                return tag, span
+    return None
 
 
 def _classify_agent(raw: str) -> str:
@@ -300,31 +338,37 @@ def _classify_agent(raw: str) -> str:
             return "NATIVE" if dose == 0.0 else "CONTRAST"
         if rest.startswith(("(", "[")) and rest.endswith((")", "]")) and _parse_dose(rest[1:-1]) == 0.0:
             return "NATIVE"
-    if _parse_dose(low) == 0.0 or low in (_NAT_TOKENS | {"plain"}) or _is_frei_compound(low):
+    if _parse_dose(low) == 0.0 or low in (_NAT_STANDALONE | {"plain"}) or _is_frei_compound(low):
         return "NATIVE"
     if len(parts) >= 2 and parts[-1] in _AGENT_TOKENS and _parse_dose(" ".join(parts[:-1])) == 0.0:
         return "NATIVE"
     words = re.sub(r"[- ]+", " ", low).split()
+    if len(words) == 1 or (len(words) <= 3 and "-" in low):
+        glued = _match_glued_contrast(words, 0)
+        if glued is not None and glued[1] == len(words):
+            return glued[0]
     if len(words) >= 2 and words[0] in (_NEG_PREFIXES | {"none"}):
         idx = 2 if len(words) > 2 and words[1] == "iv" else 1
-        if idx < len(words) and words[idx] in (_CONTRAST_NOUNS | {"injection", "administered", "given", "iv"}):
-            tail = words[idx + 1 :]
+        noun_span = _match_contrast_noun(words, idx, frozenset({"contraste", "contrasto", "enhancement", "injection", "administered", "given", "iv"}))
+        if noun_span:
+            tail = words[idx + noun_span :]
             if not tail or (len(tail) == 1 and tail[0] in {"given", "administered", "agent"}):
                 return "NATIVE"
-    if len(words) >= 2 and words[0] in _CONTRAST_NOUNS:
-        tail = words[1:]
+    noun_span = _match_contrast_noun(words, 0)
+    if noun_span and len(words) > noun_span:
+        tail = words[noun_span:]
         if (len(tail) == 1 and tail[0] in _NEG_SUFFIXES) or tail in (["not", "given"], ["not", "administered"]):
             return "NATIVE"
     return "UNCLEAR"
 
 
 def _classify_name(raw: str) -> tuple[set[str], str]:
-    """C2/B1/B2: classify a description/protocol name into contrast tags ({CONTRAST, NATIVE, UNCLEAR} or empty) and remainder."""
+    """C2/B1/B2/r6: classify a description/protocol name using the single _CONTRAST_NOUNS set."""
     orig = raw.translate(_DASH_TRANS)
     clean = _clean_text(raw)
     if not clean:
         return set(), ""
-    sep = re.sub(r"(?<=[a-z0-9])-(?=[a-z0-9+])", " ", clean, flags=re.IGNORECASE)
+    sep = re.sub(r"(?<=[a-zäöüß0-9])-(?=[a-zäöüß0-9+])", " ", clean, flags=re.IGNORECASE)
     # B1: a minus after a blank/underscore directly before a word in the ORIGINAL text gives UNCLEAR.
     if re.search(r"(?:^|[\s_])-[a-z]", orig, re.IGNORECASE):
         return {"UNCLEAR"}, sep
@@ -338,28 +382,40 @@ def _classify_name(raw: str) -> tuple[set[str], str]:
     i, n = 0, len(toks)
     while i < n:
         tok = toks[i]
-        # 1. Strict NATIVE phrase/token
+        # 1. Strict NATIVE phrase/token (prefix + unified noun, noun + suffix, glued, or standalone)
         if tok in _NEG_PREFIXES:
             j = i + 2 if i + 1 < n and toks[i + 1] == "iv" else i + 1
-            if j < n and toks[j] in _CONTRAST_NOUNS:
+            noun_span = _match_contrast_noun(toks, j, frozenset({"contraste", "contrasto", "enhancement"}))
+            if noun_span:
                 tags.add("NATIVE")
-                i = j + 2 if j + 1 < n and toks[j + 1] == "enhancement" else j + 1
+                end = j + noun_span
+                i = end + 1 if end < n and toks[end] == "enhancement" else end
                 continue
-        if tok in _CONTRAST_NOUNS and i + 1 < n and toks[i + 1] in _NEG_SUFFIXES:
+        noun_span = _match_contrast_noun(toks, i)
+        if noun_span and i + noun_span < n and toks[i + noun_span] in _NEG_SUFFIXES:
             tags.add("NATIVE")
-            i += 2
+            i += noun_span + 1
             continue
-        if tok in _NAT_TOKENS or _is_frei_compound(tok):
+        glued = _match_glued_contrast(toks, i)
+        if glued is not None and glued[0] == "NATIVE":
+            tags.add("NATIVE")
+            i += glued[1]
+            continue
+        if tok in _NAT_STANDALONE or _is_frei_compound(tok):
             tags.add("NATIVE")
             i += 1
             continue
-        # 2. Strict CONTRAST phrase/token (check adjacent zero dose -> UNCLEAR)
+        # 2. Strict CONTRAST phrase/token (prefix + unified noun, glued, unified noun, or standalone)
         span = 0
-        if tok in _POS_PREFIXES and i + 1 < n and toks[i + 1] in _POS_NOUNS:
-            span = 2
-        elif tok == "gd" and i + 1 < n and f"gd-{toks[i + 1]}" in _AGENT_COMPOUNDS:
-            span = 3 if i + 2 < n and toks[i + 2] == "bma" else 2
-        elif tok in _POS_TOKENS:
+        if tok in _POS_PREFIXES:
+            p_span = _match_contrast_noun(toks, i + 1, frozenset({"enhanced"}))
+            if p_span:
+                span = 1 + p_span
+        if not span and glued is not None and glued[0] == "CONTRAST":
+            span = glued[1]
+        if not span and noun_span:
+            span = noun_span
+        if not span and tok in _POS_STANDALONE:
             span = 1
         if span:
             if (i > 0 and _parse_dose(toks[i - 1]) == 0.0) or (i + span < n and _parse_dose(toks[i + span]) == 0.0):
@@ -378,10 +434,10 @@ def _classify_name(raw: str) -> tuple[set[str], str]:
 
 
 def _tokens_known(text_val: str, allowed: frozenset[str], *, allow_empty: bool = False) -> bool:
-    norm = re.sub(r"(?<=[a-z0-9])-(?=[a-z0-9])", " ", text_val, flags=re.IGNORECASE)
-    if not re.match(r"^[\s.,;()]*$", re.sub(r"[a-z0-9]+(?:\.[a-z0-9]+)?", " ", norm, flags=re.IGNORECASE)):
+    norm = re.sub(r"(?<=[a-zäöüß0-9])-(?=[a-zäöüß0-9])", " ", text_val, flags=re.IGNORECASE)
+    if not re.match(r"^[\s.,;()]*$", re.sub(r"[a-zäöüß0-9]+(?:\.[a-zäöüß0-9]+)?", " ", norm, flags=re.IGNORECASE)):
         return False
-    tokens = [t.lower() for t in re.findall(r"[a-z0-9]+(?:\.[a-z0-9]+)?", norm, flags=re.IGNORECASE)]
+    tokens = [t.lower() for t in re.findall(r"[a-zäöüß0-9]+(?:\.[a-zäöüß0-9]+)?", norm, flags=re.IGNORECASE)]
     return allow_empty if not tokens else all(tok in allowed or bool(_NUMERIC_RE.match(tok)) for tok in tokens)
 
 
@@ -670,15 +726,14 @@ def has_contrast_warning(warnings: list[str]) -> bool:
 
 
 def _tag_derived_comments(batch: list[Any], research_warning: str, mrd_mod: Any) -> list[Any]:
-    """M1: append short contrast warning to derived series ImageComments/ImageComment right after the fixed short notice."""
+    """M1/r6: append short contrast warning to derived images created in this run right after the fixed short notice."""
     if not research_warning or mrd_mod is None:
         return batch
     out: list[Any] = []
     for im in batch:
         meta = meta_dict(im, mrd_mod)
         ic = text(meta.get("ImageComments"))
-        itype = text(meta.get("ImageType"))
-        if itype.startswith("DERIVED") and ic.startswith(research_warning) and CONTRAST_WARNING_SHORT not in ic:
+        if ic.startswith(research_warning) and CONTRAST_WARNING_SHORT not in ic:
             tagged = f"{research_warning} {CONTRAST_WARNING_SHORT}{ic[len(research_warning):]}"
             updated = mrd_mod.Meta()
             for k, v in meta.items():
@@ -694,10 +749,11 @@ def _tag_derived_comments(batch: list[Any], research_warning: str, mrd_mod: Any)
 class ReplayConnection:
     """Replays pre-read MRD items, strips private evidence on send, recovers originals if nothing sent."""
 
-    def __init__(self, inner: Any, items: list[Any], originals: list[Any], software_tag: str, webapp_mod: Any, mrd_mod: Any, *, waiting_suffix: str = "", research_warning: str = "", has_contrast_warning: Any = None):
+    def __init__(self, inner: Any, items: list[Any], originals: list[Any], software_tag: str, webapp_mod: Any, mrd_mod: Any, *, waiting_suffix: str = "", research_warning: str = ""):
         self._inner, self._items, self._originals = inner, items, originals
         self._software_tag, self._webapp, self._mrd, self._waiting_suffix = software_tag, webapp_mod, mrd_mod, waiting_suffix
-        self._research_warning, self._has_contrast_warning = research_warning, has_contrast_warning
+        self._research_warning = research_warning
+        self.tag_derived = False
         self._fallbacks, self._empty_by_key, self._empty_by_coord = _build_image_maps(originals, mrd_mod)
         item_imgs = [x for x in items if mrd_mod is not None and isinstance(x, mrd_mod.Image)]
         self._direct = {id(c): o for c, o in zip(item_imgs, originals) if EVIDENCE_META_KEY not in (getattr(o, "attribute_string", "") or "")} if len(item_imgs) == len(originals) else {}
@@ -710,8 +766,7 @@ class ReplayConnection:
 
     def send_image(self, batch: Any) -> Any:
         cleaned = strip_evidence_batch(list(batch), self._mrd, fallbacks=self._fallbacks, direct=self._direct, empty_by_key=self._empty_by_key, empty_by_coord=self._empty_by_coord)
-        warn_active = self._has_contrast_warning() if callable(self._has_contrast_warning) else bool(self._has_contrast_warning)
-        if warn_active and self._research_warning:
+        if self.tag_derived and self._research_warning:
             cleaned = _tag_derived_comments(cleaned, self._research_warning, self._mrd)
         try:
             res = self._inner.send_image(cleaned)

@@ -43,18 +43,20 @@ def _install_report_hook() -> None:
     def enriched_resolve(*args, **kwargs):
         artifacts, metrics = resolve(*args, **kwargs)
         state = getattr(_CTX, "aurora", None)
-        if kwargs.get("expected_app") == "aurora" and state is not None and "qc-report" in artifacts:
-            qc_path = artifacts["qc-report"]
-            payload = json.loads(qc_path.read_text(encoding="utf-8"))
-            notices = scan_metadata.normalize_notices(payload.get("notices"))
-            body = {k: v for k, v in payload.items() if k != "notices"}
-            enriched: dict[str, Any] = {"notices": notices, "source_series": state["source_series"], **body}
-            warnings = list(enriched.get("warnings") or [])
-            for note in state["warnings"]:
-                if note not in warnings:
-                    warnings.append(note)
-            enriched["warnings"] = warnings
-            qc_path.write_text(f"{json.dumps(enriched, indent=2)}\n", encoding="utf-8")
+        if kwargs.get("expected_app") == "aurora" and state is not None:
+            state["replay"].tag_derived = scan_metadata.has_contrast_warning(state["warnings"])
+            if "qc-report" in artifacts:
+                qc_path = artifacts["qc-report"]
+                payload = json.loads(qc_path.read_text(encoding="utf-8"))
+                notices = scan_metadata.normalize_notices(payload.get("notices"))
+                body = {k: v for k, v in payload.items() if k != "notices"}
+                enriched: dict[str, Any] = {"notices": notices, "source_series": state["source_series"], **body}
+                warnings = list(enriched.get("warnings") or [])
+                for note in state["warnings"]:
+                    if note not in warnings:
+                        warnings.append(note)
+                enriched["warnings"] = warnings
+                qc_path.write_text(f"{json.dumps(enriched, indent=2)}\n", encoding="utf-8")
         return artifacts, metrics
 
     enriched_resolve._aurora_report_hook = True  # type: ignore[attr-defined]
@@ -111,10 +113,11 @@ def process(connection, config, metadata):
         openrecon_webapp,
         mrd,
         research_warning=str(profile.get("runtime", {}).get("research_warning") or ""),
-        has_contrast_warning=scan_metadata.has_contrast_warning(warnings),
     )
-    _CTX.aurora = {"source_series": source_label, "warnings": warnings}
+    state: dict[str, Any] = {"source_series": source_label, "warnings": warnings, "replay": replay}
+    _CTX.aurora = state
     try:
         return openrecon_webapp.process_profile(replay, config, metadata, PROFILE_PATH, adapter_file=__file__)
     finally:
         _CTX.aurora = None
+        state.clear()
