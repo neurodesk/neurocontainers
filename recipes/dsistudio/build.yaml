@@ -100,4 +100,4 @@ gui_apps:
 files:
   - name: dsi_studio_ubuntu2204_cpu_zip
     url: "https://github.com/frankyeh/DSI-Studio/releases/download/2026.7.25/dsi_studio_ubuntu2204_cpu.zip"
-    sha256: "b68f1e597a37fbd2efbee1310db4e4de9209403be8f16295b66120e62b948b22"
+    sha256: "0398763c29f0f004656888a87be53ca55507d9945d60b7472bbe57a0b4f77d73"

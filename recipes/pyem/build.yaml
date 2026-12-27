@@ -12,6 +12,7 @@ variables:
   scipy_version: 1.14.1
   numba_version: 0.61.2
   starfile_version: 0.5.13
+  six_version: 1.17.0
 auto_update:
   method: sources
   container_version: pyem
@@ -55,6 +56,12 @@ auto_update:
       dependency: true
       target:
         variable: starfile_version
+    - id: six
+      method: pypi
+      package: six
+      dependency: true
+      target:
+        variable: six_version
 build:
   kind: neurodocker
   base-image: ubuntu:24.04
@@ -70,7 +77,7 @@ build:
         - python3 -m venv /opt/pyem-venv
         - /opt/pyem-venv/bin/pip install --no-cache-dir numpy=={{ context.numpy_version }} pandas=={{ context.pandas_version
           }} scipy=={{ context.scipy_version }} numba=={{ context.numba_version }} starfile=={{ context.starfile_version
-          }} /opt/pyem
+          }} six=={{ context.six_version }} /opt/pyem
         - /opt/pyem-venv/bin/pip check
     - run:
         - install -m 755 {{ get_file("launch.sh") }} /opt/pyem-launch
