@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "gliomoda-webapp 0.3.20261226": {
+      "version": "20261227",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "quantitative imaging",
+    "machine learning"
+  ]
+}
