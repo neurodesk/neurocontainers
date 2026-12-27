@@ -286,6 +286,7 @@ def test_update_bundles_zip_member_size_enforced() -> None:
 
     class FakeResponse:
         url = "https://example.com/archive.zip"
+        headers = {}
 
         def __enter__(self):
             return self

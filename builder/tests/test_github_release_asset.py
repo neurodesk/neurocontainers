@@ -28,6 +28,7 @@ class Response:
         self.document = document
         self.data = data
         self.url = url
+        self.headers = {}
         self.links = {}
 
     def raise_for_status(self):

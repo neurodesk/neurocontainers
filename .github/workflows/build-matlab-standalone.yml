@@ -6,14 +6,14 @@ on:
       software:
         description: Upstream with a verified compilation entrypoint
         type: choice
-        options: [fieldtrip, physio]
+        options: [fieldtrip, physio, conn]
         required: true
       source_ref:
-        description: Full commit SHA of the official FieldTrip or PhysIO source tag
+        description: Full commit SHA of the official source tag
         type: string
         required: true
       source_version:
-        description: Exact source tag (FieldTrip YYYYMMDD or PhysIO vX.Y.Z)
+        description: Exact source tag (FieldTrip YYYYMMDD, PhysIO vX.Y.Z, or CONN v25b)
         type: string
         required: true
       runtime_release:
@@ -22,7 +22,7 @@ on:
         default: R2023b
         required: true
       spm_ref:
-        description: Full spm/spm12 commit SHA (required only for PhysIO)
+        description: Full spm/spm12 commit SHA (required for PhysIO and CONN)
         type: string
         default: ''
       publish_candidate:
@@ -71,7 +71,7 @@ jobs:
           path: _matlab_source
           persist-credentials: false
       - name: Checkout the exact SPM12 source
-        if: inputs.software == 'physio'
+        if: inputs.software == 'physio' || inputs.software == 'conn'
         uses: actions/checkout@v7
         with:
           repository: spm/spm12

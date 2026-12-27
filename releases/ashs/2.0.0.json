@@ -1,11 +1,12 @@
 {
   "apps": {
     "ashs 2.0.0": {
-      "version": "20210105",
-      "exec": ""
+      "version": "20261227",
+      "exec": "",
+      "apptainer_args": []
     }
   },
   "categories": [
-    "hippocampus"
+    "image segmentation"
   ]
 }

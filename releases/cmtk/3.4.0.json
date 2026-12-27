@@ -1,7 +1,7 @@
 {
   "apps": {
     "cmtk 3.4.0": {
-      "version": "20261003",
+      "version": "20261227",
       "exec": "",
       "apptainer_args": []
     }
