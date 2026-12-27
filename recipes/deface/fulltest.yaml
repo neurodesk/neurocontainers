@@ -203,4 +203,6 @@ tests:
       assert np.array_equal(result[brain], head[brain])
       print("mindgrab8: the eyes are gone and the brain is unchanged")
       PY
-    expected_output_contains: "mindgrab8: the eyes are gone and the brain is unchanged"
+    expected_output_contains:
+      - '"brainOverlap":0.9'
+      - "mindgrab8: the eyes are gone and the brain is unchanged"

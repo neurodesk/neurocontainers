@@ -33,7 +33,7 @@
             "name": "Keep only the brain"
           }
         ],
-        "information": "How to remove the face. The template method keeps most of the head. The others keep the brain, found by a neural network, and are slower."
+        "information": "How to remove the face. The template method keeps most of the head. The others keep the brain, found by a neural network. All take about the same time."
       }
     }
   },

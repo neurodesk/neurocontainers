@@ -16,8 +16,7 @@ not removed. Look at every defaced series before you share it.
 
 The last column is the median over 14 T1w, T2w and PD-weighted heads of the IXI dataset. The
 part of the eye region that is left is mostly behind the eyes, next to the brain. The largest
-loss of brain was 0.1 ml. The neural network of the `mindgrab` methods takes 7 to 8 minutes
-on four CPU cores.
+loss of brain was 0.1 ml. All methods take about the same time, see below.
 
 The `robustfov` methods of the CLI and the web app crop slices of the neck. They would not
 fit the slices of the scan and are not available on the scanner.
@@ -44,13 +43,15 @@ result before it writes it:
 - At most 25 % of each eye may be left, and 10 % of the rest of the face from the forehead to
   the bottom of the nose. The check does not cover the mouth and the chin.
 
-If one of them fails, the scan returns its original images and an error that starts with
-`Not defaced`, and no `_defaced` series. With `sendoriginal` off it then returns no images.
+If one of them fails, the scan returns its original images and an error with the words
+`Not defaced` and the reason, and no `_defaced` series. With `sendoriginal` off it then returns no images.
 The check needs the neural network for every method, so a run takes about 9 minutes on four CPU
-cores.
+cores. The network is stopped after 15 minutes. On a much slower computer every scan would
+therefore end with an error and without a `_defaced` series.
 
-The check is an estimate. An eye that moved by about 1 cm during the scan can still be left in
-part, so look at every series. It may also refuse a good result, for example from a thin block of
+The check is an estimate, so look at every series. An eye that moved by about 1 cm during the
+scan can still be left in part. Strong movement, also of 2 cm, can leave a ghost of both eyes
+over the front of the brain. Do not share such a series. The check may also refuse a good result, for example from a thin block of
 slices, an image with strong wraparound or movement ghosts, a very dark face, or a patient with
 strong atrophy or fluid around the brain. Then use another scan.
 
