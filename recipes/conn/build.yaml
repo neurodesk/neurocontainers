@@ -9,6 +9,14 @@ architectures:
   - x86_64
 
 auto_update:
+  frozen: true
+  reason: >-
+    Precompiled CONN Linux x86_64 standalone binaries (conn*_glnxa64.zip) are
+    distributed exclusively on NITRC, which now gates both /frs/ listings and
+    download.php behind Anubis proof-of-work anti-bot challenges. The official
+    GitHub repository (alfnie/conn) publishes MATLAB source only; resume once
+    an official non-NITRC standalone distribution or licensed MATLAB Compiler
+    build pipeline is available.
   container_version: "standalone"
   method: sources
   sources:
