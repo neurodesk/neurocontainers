@@ -48,7 +48,7 @@
   ],
   "runtime": {
     "send_original_default": true,
-    "timeout_seconds": 1200,
+    "timeout_seconds": 2400,
     "workspace_root": "/tmp/share/deface",
     "threads": 4,
     "research_warning": "RESEARCH ONLY - NOT FOR DIAGNOSTIC USE; CHECK THAT THE FACE IS GONE AND THE BRAIN IS COMPLETE"
