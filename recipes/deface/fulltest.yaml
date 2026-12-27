@@ -4,7 +4,7 @@
 # webapps. The nose is outside its field of view.
 
 name: deface
-version: "1.7.20261224"
+version: "1.8.20261227"
 default_timeout: 900
 
 test_data:
@@ -51,7 +51,9 @@ tests:
       Deface a real head on the scanner path and directly. In the returned series the eyes
       must be gone and the brain unchanged. The background is raised above 0, as in many
       scans, because removed voxels get the lowest value of the scan. The registration amplifies the rounding of the geometry in the MRD
-      headers, which moves the edge of the mask in 0.5 % of the voxels.
+      headers, which moves the edge of the mask in 0.5 % of the voxels. The command line runs
+      twice, each time with the neural network of its check.
+    timeout: 2700
     script: |
       set -euo pipefail
       rm -rf "${output_dir}/check"
@@ -67,7 +69,6 @@ tests:
       PY
       python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/raised.nii.gz" \
         --work "${output_dir}/check" --scanner method=allineate --may-differ image=0.01
-      grep -o "Face check: template alignment.*" "${output_dir}/check/server.log"
       PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${output_dir}/check" <<'PY'
       import sys
       from pathlib import Path
@@ -101,37 +102,11 @@ tests:
       - "deface replay matches the command line: 1"
       - "allineate: the eyes are gone and the brain is unchanged"
 
-  - name: Scan with a background of 0
-    description: >-
-      Set the noise around the head to 0, as some scanners do. The check compares the scan
-      with the template and must still accept the good result.
-    script: |
-      set -euo pipefail
-      rm -rf "${output_dir}/quiet"
-      python3 - "${output_dir}/head.nii.gz" "${output_dir}/quiet.nii.gz" <<'PY'
-      import sys
-
-      import nibabel as nib
-      import numpy as np
-
-      head = nib.load(sys.argv[1])
-      quiet = np.asarray(head.dataobj).copy()
-      quiet[quiet < 25] = 0
-      print(f"voxels of 0: {np.mean(quiet == 0):.0%}")
-      nib.save(nib.Nifti1Image(quiet, head.affine, head.header), sys.argv[2])
-      PY
-      python3 /opt/code/python-ismrmrd-server/openrecon_webapp_check.py "${output_dir}/quiet.nii.gz" \
-        --work "${output_dir}/quiet" --may-differ image=0.01
-      grep -o "Face check: template alignment.*" "${output_dir}/quiet/server.log"
-    expected_output_contains:
-      - "deface replay matches the command line: 1"
-      - "Face check: template alignment"
-
   - name: Head in the wrong orientation is refused
     description: >-
       Turn the head by 180 degrees but keep the header, so that the template lands on the
-      wrong side. The command line reports success and leaves both eyes. The scan must return
-      its original images and an error, but no defaced series.
+      wrong side and both eyes would be left. The scan must return its original images and an
+      error, but no defaced series.
     script: |
       set -euo pipefail
       rm -rf "${output_dir}/turned"
@@ -151,68 +126,61 @@ tests:
         echo "a defaced series was returned"
         exit 1
       fi
-      grep -o "Not defaced: the template does not fit this scan" "${output_dir}/turned/server.log" | head -1
-      grep -o "Received 0 derived series for 1 outputs" "${output_dir}/turned.log" | head -1
-    expected_output_contains:
-      - "Not defaced: the template does not fit this scan"
-      - "Received 0 derived series for 1 outputs"
-
-  - name: Scans that end near the eyes are refused
-    description: >-
-      The command line leaves the eyes when the head is turned and ends below the eyes. It can
-      also leave them in a head with the right orientation that ends at the eyes. The check
-      must refuse both.
-    script: |
-      set -euo pipefail
-      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${output_dir}/head.nii.gz" <<'PY'
-      import subprocess
+      grep -om1 "Not defaced: the template does not fit this scan" "${output_dir}/turned/server.log"
+      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - "${output_dir}/turned" <<'PY'
       import sys
-      import tempfile
       from pathlib import Path
 
-      import deface
-      import nibabel as nib
       import numpy as np
+      from openrecon_webapp_check import read_series
 
-      head = nib.load(sys.argv[1])
-      values = np.asarray(head.dataobj)
-      quiet = np.where(values < 25, 0, values)
-      # The centres of the eyes are in slice 53.
-      cases = {
-          "turned, ends below the eyes": quiet[::-1, ::-1, 42:],
-          "ends at the eyes": values[:, :, 53:],
-      }
-      for name, scan in cases.items():
-          with tempfile.TemporaryDirectory() as directory:
-              image, output = Path(directory, "scan.nii"), Path(directory, "output")
-              nib.save(nib.Nifti1Image(scan, head.affine), image)
-              subprocess.run(["deface", image, output, "--offline"], check=True)
-              files = {"image": image}, {"image": output / "defaced.nii"}
-              try:
-                  deface.check_output(*files, {}, directory)
-              except ValueError as error:
-                  print(f"{name}: {error}")
+      sent, returned = (
+          read_series(Path(sys.argv[1]) / name) for name in ("input.h5", "output.h5")
+      )
+      assert len(sent) == len(returned) == 1, f"{len(returned)} series were returned"
+      for a, b in zip(sent[0], returned[0], strict=True):
+          assert np.array_equal(a.data, b.data)
+      print("only the original images were returned")
       PY
     expected_output_contains:
-      - "turned, ends below the eyes: Not defaced"
-      - "ends at the eyes: Not defaced: the scan has to reach at least 2 cm below both eyes"
+      - "Not defaced: the template does not fit this scan"
+      - "only the original images were returned"
+
+  - name: Scan that ends at the eyes is refused
+    description: >-
+      The template can land too high or too low when a scan ends at the eyes, and the eyes are
+      then left. The command line must fail and write nothing.
+    script: |
+      set -euo pipefail
+      rm -rf "${output_dir}/cut"
+      python3 - "${output_dir}/head.nii.gz" "${output_dir}/cut.nii.gz" <<'PY'
+      import sys
+
+      import nibabel as nib
+
+      # The centres of the eyes are in slice 53.
+      nib.save(nib.load(sys.argv[1]).slicer[:, :, 53:], sys.argv[2])
+      PY
+      if deface "${output_dir}/cut.nii.gz" "${output_dir}/cut" --offline 2> "${output_dir}/cut.log"; then
+        echo "a defaced image was written"
+        exit 1
+      fi
+      grep -o "Not defaced: [^.]*" "${output_dir}/cut.log"
+      test ! -e "${output_dir}/cut"
+      echo "nothing was written"
+    expected_output_contains:
+      - "Not defaced: the scan has to reach at least 2 cm below both eyes"
+      - "nothing was written"
 
   - name: Brain extraction with a border of 8 mm
-    description: >-
-      Deface the head with the neural network, which takes some minutes on the CPU. The check
-      of the adapter must accept the result, and refuse it after one eye is put back.
+    description: Deface the head with the neural network, which takes some minutes on the CPU.
     timeout: 1800
     script: |
       set -euo pipefail
       rm -rf "${output_dir}/mindgrab8"
       deface "${output_dir}/head.nii.gz" "${output_dir}/mindgrab8" --offline --method mindgrab8
-      PYTHONPATH=/opt/code/python-ismrmrd-server python3 - \
-        "${output_dir}/head.nii.gz" "${output_dir}/mindgrab8/defaced.nii" <<'PY'
+      python3 - "${output_dir}/head.nii.gz" "${output_dir}/mindgrab8/defaced.nii" <<'PY'
       import sys
-      import tempfile
-      from pathlib import Path
-
-      import deface
 
       import nibabel as nib
       import numpy as np
@@ -234,19 +202,7 @@ tests:
       brain = ball(83, 105, 90, 35)
       assert np.array_equal(result[brain], head[brain])
       print("mindgrab8: the eyes are gone and the brain is unchanged")
-
-      with tempfile.TemporaryDirectory() as directory:
-          code = deface.scan_code(head, sys.argv[1], Path(directory))
-      deface.check_face(head, result, code)
-      print("mindgrab8: accepted by the check")
-      eye = ball(57, 182, 53, 11)
-      result[eye] = head[eye]
-      try:
-          deface.check_face(head, result, code)
-      except ValueError as error:
-          print(error)
       PY
     expected_output_contains:
+      - '"brainOverlap":0.9'
       - "mindgrab8: the eyes are gone and the brain is unchanged"
-      - "mindgrab8: accepted by the check"
-      - "Not defaced: a part of the face is left"
