@@ -10,12 +10,16 @@ import pytest
 from builder import matlab_standalone as standalone
 
 
+CONN_NOTICE = "MIT/X Consortium License\nPermission is hereby granted, free of charge\n"
+
+
 def request(software="fieldtrip"):
+    tags = {"fieldtrip": "20250825", "physio": "v9.1.0", "conn": "v25b"}
     return {
         "software": software,
         "source_ref": "a" * 40,
-        "source_version": "20250825" if software == "fieldtrip" else "v9.1.0",
-        "spm_ref": "b" * 40 if software == "physio" else "",
+        "source_version": tags[software],
+        "spm_ref": "b" * 40 if software in ("physio", "conn") else "",
         "runtime_release": "R2023b",
     }
 
@@ -25,15 +29,18 @@ def compiled_fixture(tmp_path, software="fieldtrip", *, exit_code=0, marker=True
     workspace = tmp_path / "workspace"
     source = workspace / "_matlab_source"
     source.mkdir(parents=True)
-    (source / "LICENSE").write_text("Source license\n")
-    if software == "physio":
+    if software == "conn":
+        (source / "readme.txt").write_text(CONN_NOTICE)
+    else:
+        (source / "LICENSE").write_text("Source license\n")
+    if software in ("physio", "conn"):
         spm = workspace / "_matlab_spm"
         spm.mkdir()
         (spm / "LICENCE.txt").write_text("SPM license\n")
     output = tmp_path / "output"
     compiled = output / "compiled"
     compiled.mkdir(parents=True)
-    executable = "fieldtrip" if software == "fieldtrip" else "spm12"
+    executable = "spm12" if software == "physio" else software
     header = bytearray(20)
     header[:6] = b"\x7fELF\x02\x01"
     header[18:20] = b"\x3e\x00"
@@ -42,10 +49,21 @@ def compiled_fixture(tmp_path, software="fieldtrip", *, exit_code=0, marker=True
     message = (
         standalone.MARKERS[software]
         if marker
-        else "runtime did not reach its assertion"
+        else f"failed before printing {standalone.MARKERS[software]}"
     )
+    launcher = "#!/bin/bash\nset -eu\n"
+    if software == "conn":
+        launcher += """\
+[[ "$#" == 3 && "$1" == "$(dirname "$PWD")/matlab" ]]
+[[ "$2" == batch && -f "$3" ]]
+grep -Fq "strcmp(conn('ver'),'25.b')" "$3"
+grep -Fq "strcmp(spm('ver'),'SPM12')" "$3"
+grep -Fq "GLNXA64" "$3"
+grep -Fq "atlas.nii" "$3"
+grep -Fq "disp('NEURO_CONN_SMOKE_OK')" "$3"
+"""
     (compiled / f"run_{executable}.sh").write_text(
-        f"#!/bin/bash\nprintf '%s\\n' '{message}'\nexit {exit_code}\n"
+        launcher + f"printf '%s\\n' '{message}'\nexit {exit_code}\n"
     )
     (compiled / "readme.txt").write_text("MATLAB Runtime R2023b is required.\n")
     if software == "physio":
@@ -81,10 +99,49 @@ def test_request_rejects_unreviewed_source_and_runtime_identifiers(field, value)
         standalone.validate_request({**request(), field: value})
 
 
-def test_physio_requires_both_official_source_revisions():
-    assert standalone.validate_request(request("physio"))["spm_ref"] == "b" * 40
+@pytest.mark.parametrize("software", ["physio", "conn"])
+def test_spm_targets_require_both_official_source_revisions(software):
+    assert standalone.validate_request(request(software))["spm_ref"] == "b" * 40
     with pytest.raises(ValueError, match="SPM12"):
-        standalone.validate_request({**request("physio"), "spm_ref": ""})
+        standalone.validate_request({**request(software), "spm_ref": ""})
+
+
+@pytest.mark.parametrize("tag", ["25b", "v25.b", "v24.07.29", "v25b\n", "master"])
+def test_conn_requires_release_tag(tag):
+    with pytest.raises(ValueError, match="source_version"):
+        standalone.validate_request({**request("conn"), "source_version": tag})
+
+
+def test_conn_prepares_official_compiler_and_spm_inputs(tmp_path, monkeypatch):
+    value, workspace, _ = compiled_fixture(tmp_path, "conn")
+    source = workspace / "_matlab_source"
+    spm = workspace / "_matlab_spm"
+    calls = []
+    monkeypatch.setattr(standalone, "verify_checkout", lambda *args: calls.append(args))
+    for path in (
+        source / "conn.m",
+        source / "conn_batch.m",
+        source / "conn_grid.m",
+        source / "conn_remotely.m",
+        source / "conn_premakestandalone.m",
+        source / "standalone/conn_makestandalone.m",
+        source / "rois/atlas.nii",
+        spm / "spm.m",
+        spm / "spm_jobman.m",
+        spm / "Contents.m",
+    ):
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+    standalone.prepare(value, workspace)
+    assert calls == [
+        (source, "alfnie/conn", "a" * 40, "v25b"),
+        (spm, "spm/spm12", "b" * 40),
+    ]
+    for path in (source / "standalone/conn_makestandalone.m", spm / "Contents.m"):
+        path.unlink()
+        with pytest.raises(ValueError, match=path.name):
+            standalone.prepare(value, workspace)
+        path.touch()
 
 
 @pytest.mark.parametrize("annotated", [False, True])
@@ -149,11 +206,12 @@ def test_compiled_inputs_must_match_the_runtime_and_linux_abi(tmp_path, defect):
 
 
 @pytest.mark.parametrize("exit_code,marker", [(1, True), (0, False)])
+@pytest.mark.parametrize("software", ["fieldtrip", "conn"])
 def test_runtime_check_requires_exit_success_and_completed_assertions(
-    tmp_path, exit_code, marker
+    tmp_path, exit_code, marker, software
 ):
     value, workspace, output = compiled_fixture(
-        tmp_path, exit_code=exit_code, marker=marker
+        tmp_path, software, exit_code=exit_code, marker=marker
     )
     with pytest.raises(ValueError, match="runtime smoke"):
         standalone.package(value, workspace, output)
@@ -162,7 +220,7 @@ def test_runtime_check_requires_exit_success_and_completed_assertions(
     assert not list(output.glob("*.tar.gz"))
 
 
-@pytest.mark.parametrize("software", ["fieldtrip", "physio"])
+@pytest.mark.parametrize("software", ["fieldtrip", "physio", "conn"])
 def test_package_hashes_real_bytes_preserves_layout_and_is_rerunnable(
     tmp_path, software
 ):
@@ -173,10 +231,23 @@ def test_package_hashes_real_bytes_preserves_layout_and_is_rerunnable(
     assert first["swift_object"].startswith(
         f"matlab-candidates/{software}/{'a' * 40}/2023b/"
     )
-    prefix = "fieldtrip" if software == "fieldtrip" else "spm12"
+    prefix = "spm12" if software == "physio" else software
     with tarfile.open(archive) as bundle:
-        license_file = bundle.extractfile(f"{prefix}/LICENSES/source-LICENSE")
-        assert license_file.read() == b"Source license\n"
+        if software == "conn":
+            assert first["archive"] == "conn-v25b-spm12-bbbbbbbbbbbb_mcr2023b.tar.gz"
+            assert first["source_repository"] == "alfnie/conn"
+            assert first["spm_ref"] == value["spm_ref"]
+            assert first["runtime_smoke"]["marker"] == "NEURO_CONN_SMOKE_OK"
+            notice = bundle.extractfile("conn/LICENSES/source-readme.txt")
+            assert notice.read() == CONN_NOTICE.encode()
+            assert b"R2023b" in bundle.extractfile("conn/readme.txt").read()
+            assert bundle.getmember("conn/run_conn.sh").isfile()
+        else:
+            license_file = bundle.extractfile(f"{prefix}/LICENSES/source-LICENSE")
+            assert license_file.read() == b"Source license\n"
+        if software in ("physio", "conn"):
+            spm = bundle.extractfile(f"{prefix}/LICENSES/spm12-LICENCE.txt")
+            assert spm.read() == b"SPM license\n"
         assert bundle.getmember(f"{prefix}/{prefix}").mode & 0o111
         assert all(member.uid == member.gid == member.mtime == 0 for member in bundle)
     for path in (output / "compiled").rglob("*"):
@@ -227,7 +298,9 @@ def test_publisher_rejects_changed_bytes_provenance_and_release_destinations(
     elif defect == "smoke":
         manifest["runtime_smoke"]["passed"] = False
     elif defect == "log":
-        (output / "runtime-smoke.log").write_text("not completed")
+        (output / "runtime-smoke.log").write_text(
+            "error at disp('NEURO_FIELDTRIP_SMOKE_OK')"
+        )
     else:
         (output / "SHA256SUMS").write_text("wrong checksum")
     (output / "manifest.json").write_text(json.dumps(manifest))
@@ -235,9 +308,18 @@ def test_publisher_rejects_changed_bytes_provenance_and_release_destinations(
         standalone.verify_candidate(output)
 
 
-def test_package_requires_both_physio_and_spm_license_files(tmp_path):
-    value, workspace, output = compiled_fixture(tmp_path, "physio")
+@pytest.mark.parametrize("software", ["physio", "conn"])
+def test_package_requires_spm_license_file(tmp_path, software):
+    value, workspace, output = compiled_fixture(tmp_path, software)
     (workspace / "_matlab_spm/LICENCE.txt").unlink()
     with pytest.raises(ValueError, match="spm12 has no"):
+        standalone.package(value, workspace, output)
+    assert not (output / "manifest.json").exists()
+
+
+def test_conn_rejects_missing_source_notice(tmp_path):
+    value, workspace, output = compiled_fixture(tmp_path, "conn")
+    (workspace / "_matlab_source/readme.txt").write_text("Installation only")
+    with pytest.raises(ValueError, match="license notice"):
         standalone.package(value, workspace, output)
     assert not (output / "manifest.json").exists()
