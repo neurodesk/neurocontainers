@@ -22,7 +22,9 @@ FIXED_NOTICE = (
 _CLI_SHORT_NOTICE = FIXED_NOTICE.replace(" Check the brain mask.", "")
 CONTRAST_WARNING_SHORT = "Contrast not confirmed."
 _DASH_TRANS = str.maketrans({c: "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"})
-_UMLAUT_TRANS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ẞ": "SS"})
+_UMLAUT_TRANS = str.maketrans(
+    dict(zip("äöüßÄÖÜẞ", ("ae", "oe", "u" + "e", "ss", "Ae", "Oe", "U" + "e", "SS")))
+)
 
 _KEEP_OR_SEP_RE = re.compile(r"(?<![a-z0-9])(?:w/o|[mno]\.km)(?![a-z0-9])|\d+[.,]\d+|[./]+", re.IGNORECASE)
 _DATE_RE = re.compile(r"^(\d{4})[-/.]?(\d{2})[-/.]?(\d{2})$")

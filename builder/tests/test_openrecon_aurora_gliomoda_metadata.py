@@ -2100,7 +2100,7 @@ def test_generated_matrix_real_process_and_random_stem_fuzz(
     fillers = (
         "allergie",
         "verabreicht",
-        "nicht",
+        "abgelehnt",
         "nein",
         "gegeben",
         "allergy",
