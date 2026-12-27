@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import re
+import unicodedata
 from typing import Any
 
 import numpy as np
@@ -21,11 +22,12 @@ FIXED_NOTICE = (
 _CLI_SHORT_NOTICE = FIXED_NOTICE.replace(" Check the brain mask.", "")
 CONTRAST_WARNING_SHORT = "Contrast not confirmed."
 _DASH_TRANS = str.maketrans({c: "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"})
+_UMLAUT_TRANS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ẞ": "SS"})
 
 _KEEP_OR_SEP_RE = re.compile(r"(?<![a-z0-9])(?:w/o|[mno]\.km)(?![a-z0-9])|\d+[.,]\d+|[./]+", re.IGNORECASE)
 _DATE_RE = re.compile(r"^(\d{4})[-/.]?(\d{2})[-/.]?(\d{2})$")
 _OP_RE = re.compile(
-    r"[- ]*(?<![a-z0-9])(?:pre|post|pr[aä]e?|nach|vor)[- ]*"
+    r"[- ]*(?<![a-z0-9])(?:pre|post|prae|pra|nach|vor)[- ]*"
     r"(?:op(?![a-z0-9])|operat(?:iv[a-z]*|ion|ed|ing)?|surg(?:ery|ical)?|resect(?:ion|ed)?|resekt[a-z]*)(?![a-z0-9])[- ]*",
     re.IGNORECASE,
 )
@@ -37,31 +39,31 @@ _BRANDS = frozenset({
 })
 _AGENT_PLACEHOLDERS = frozenset({"", "n/a", "na", "n.a.", "n.a", "-", "--", "none", "unknown", "unbekannt", "keine angabe", "k.a.", "k.a", "null", "not specified", "unspecified"})
 _AGENT_COMPOUNDS = frozenset({"gd-dtpa", "gd-dtpa-bma", "gd-dota", "gd-bopta", "gd-hp-do3a", "gd-bt-do3a", "gddtpa", "gddota", "gdbopta"})
-# Single unified contrast-noun set used for standalone, negated/pre, post/mit/with, glued, and agent checks.
-_CONTRAST_NOUNS = _BRANDS | _AGENT_COMPOUNDS | frozenset({"km", "gd", "gad", "ce", "contrast", "kontrast", "kontrastmittel", "enhanced"})
-_AGENT_TOKENS = (_CONTRAST_NOUNS - {"enhanced"}) | frozenset({"+c", "+km", "+gd", "+gad", "+ce"})
+# Single unified ASCII contrast-noun set used for standalone, negated/pre, post/mit/with, glued, and agent checks.
+_CONTRAST_NOUNS = _BRANDS | _AGENT_COMPOUNDS | frozenset({"km", "gd", "gad", "ce", "contrast", "kontrast", "kontrastmittel", "enhanced", "angereichert"})
+_AGENT_TOKENS = (_CONTRAST_NOUNS - {"enhanced", "angereichert"}) | frozenset({"+c", "+km", "+gd", "+gad", "+ce"})
 _POS_STANDALONE = frozenset({"t1c", "t1ce", "t1gd", "post", "mkm", "nkm", "m.km", "n.km", "+c", "+km", "+gd", "+gad", "+ce", "c+", "km+", "gd+", "gad+", "ce+"})
-_NAT_STANDALONE = frozenset({"nativ", "native", "unenhanced", "t1n", "pre", "okm", "o.km"})
+_NAT_STANDALONE = frozenset({"nativ", "native", "unenhanced", "t1n", "pre", "prae", "plain", "leer", "okm", "o.km"})
 _POS_PREFIXES = frozenset({"post", "mit", "nach", "with", "m", "n"})
-_NEG_PREFIXES = frozenset({"pre", "vor", "ohne", "o", "no", "non", "not", "w/o", "wo", "without", "kein", "keine", "sin", "sans", "senza"})
+_NEG_PREFIXES = frozenset({"pre", "prae", "pra", "vor", "ohne", "o", "no", "non", "not", "w/o", "wo", "without", "kein", "keine", "nicht", "sin", "sans", "senza"})
 _NEG_SUFFIXES = frozenset({"frei", "free", "los", "negativ", "negative"})
 _GLUED_PREFIXES: tuple[tuple[str, str], ...] = tuple(
     sorted(
-        [(p, "NATIVE") for p in ("without", "keine", "ohne", "kein", "pre", "vor", "non", "no")]
+        [(p, "NATIVE") for p in ("without", "keine", "nicht", "ohne", "kein", "prae", "pre", "pra", "vor", "non", "no")]
         + [(p, "CONTRAST") for p in ("post", "nach", "with", "mit")],
         key=lambda item: -len(item[0]),
     )
 )
 
 _NOUN_ALT = "|".join(re.escape(n) for n in sorted(_CONTRAST_NOUNS, key=len, reverse=True))
-_FAT_SAT_TERM = r"(?:fat[- ]*sat(?:uration|urated)?|fett[- ]*s(?:[aä]|ae)ttigung|water[- ]*ex(?:cit(?:ation|ed)?)?|spair|spir|stir|dixon|fs)"
-_FAT_SAT_END = rf"(?=(?:{_NOUN_ALT})(?![a-zäöüß0-9])|\+|[^a-zäöüß0-9]|$)"
+_FAT_SAT_TERM = r"(?:fat[- ]*sat(?:uration|urated)?|fett[- ]*saettigung|water[- ]*ex(?:cit(?:ation|ed)?)?|spair|spir|stir|dixon|fs)"
+_FAT_SAT_END = rf"(?=(?:{_NOUN_ALT})(?![a-z0-9])|\+|[^a-z0-9]|$)"
 _FAT_SAT_RE = re.compile(
-    rf"[- ]*(?<![a-zäöüß0-9])(?:(?:no|non|ohne|w/o|wo|without)[- ]*{_FAT_SAT_TERM}|{_FAT_SAT_TERM}[- ]*off){_FAT_SAT_END}[- ]*",
+    rf"[- ]*(?<![a-z0-9])(?:(?:no|non|ohne|w/o|wo|without)[- ]*{_FAT_SAT_TERM}|{_FAT_SAT_TERM}[- ]*off){_FAT_SAT_END}[- ]*",
     re.IGNORECASE,
 )
 _FAT_SAT_GLUED_RE = re.compile(
-    rf"(?<![a-zäöüß0-9])({_FAT_SAT_TERM})(?=(?:{_NOUN_ALT})(?![a-zäöüß0-9])|\+)",
+    rf"(?<![a-z0-9])({_FAT_SAT_TERM})(?=(?:{_NOUN_ALT})(?![a-z0-9])|\+)",
     re.IGNORECASE,
 )
 _NON_STRUCT_RE = re.compile(
@@ -75,31 +77,31 @@ _T2_FLAIR_RE = re.compile(r"(?<![a-z0-9])(t2[- ]?(?:w[- ]?)?flair|flair|dark[- ]
 _T1_RE = re.compile(r"(?<![a-z0-9])(t1(?:w|c|ce|gd|n)?|st1w|mp2?[- ]?rage|bravo|fspgr|spgr|tfe|vibe|flash)(?![a-z0-9])", re.IGNORECASE)
 _CONV_T2_RE = re.compile(r"(?<![a-z0-9])(t2(?:w|[- ]?(?:tse|fse|space|blade|propeller|haste|cube|vista|frfse|se))?)(?![a-z0-9])", re.IGNORECASE)
 
-# C2/B2: Broad stem check (names) + strict token sets; agent uses closed-world placeholder/strict/UNCLEAR.
+# C2/B2/r7: Broad ASCII stem check (names) + strict ASCII token sets; agent uses closed-world placeholder/strict/UNCLEAR.
 _CONTRAST_STEM_RE = re.compile(
     r"gado|gadavist|gddtpa|gddota|gdbopta|dotarem|clariscan|clariview|prohance|elucirem|vueway|magnevist|multihance|primovist|eovist|omniscan|optimark|artirem"
-    r"|kontrast|contrast|enhanc|nativ|unenhanc|subtrakt|subtract|(?<![a-z])(?:pre|post)|(?<![a-z])ce[- ]?mr(?![a-z])"
-    r"|(?<![a-z])(?:ohne|kein|keine|mit|nach|vor|no|non|without|with|post|pre)[a-z]*(?:km|gd|gad|ce)(?![a-z])"
+    r"|kontrast|contrast|enhanc|angereichert|anreicherung|nativ|unenhanc|subtrakt|subtract|(?<![a-z])(?:pre|prae|post)|(?<![a-z])ce[- ]?mr(?![a-z])"
+    r"|(?<![a-z])(?:ohne|kein|keine|nicht|mit|nach|vor|no|non|without|with|post|prae|pre|pra)[a-z]*(?:km|gd|gad|ce)(?![a-z])"
     r"|(?<![a-z])(?:km|gd|gad)[0-9]+"
-    r"|(?<![a-z0-9])(?:km|mkm|okm|nkm|gd|gad|ce|t1c|t1ce|t1gd|t1n|plain|sub|ohne|kein|keine|no|non|not|none|w/o|wo|without|vor|sin|sans|senza|frei|free|negativ|negative|neg|minus|nein|nicht)(?![a-z0-9])"
+    r"|(?<![a-z0-9])(?:km|mkm|okm|nkm|gd|gad|ce|t1c|t1ce|t1gd|t1n|plain|leer|sub|ohne|kein|keine|no|non|not|none|w/o|wo|without|vor|sin|sans|senza|frei|free|negativ|negative|neg|minus|nein|nicht)(?![a-z0-9])"
     r"|[+-]\s*(?:ce|km|gad|gd|c)(?![a-z0-9])|(?<![a-z0-9])(?:ce|km|gad|gd|c)\s*[+-]",
     re.IGNORECASE,
 )
 _DOSE_RE = re.compile(r"^(\d+(?:[.,]\d+)?)(?:\s*(?:ml|cc|l|mg|g|mmol)(?:/(?:ml|kg))?)?$", re.IGNORECASE)
 _NUMERIC_RE = re.compile(r"^(?:\d+(?:\.\d+)?(?:mm|cm|ms|s|t|ch|deg|hz|iso|x\d+)?|[psr]\d+|v\d+)$")
 _NAME_TOK_RE = re.compile(
-    r"(?:\+(?:ce|km|gad|gd|c)|(?:ce|km|gad|gd|c)\+|[mno]\.km|w/o|[a-zäöüß0-9]+(?:[.,][a-zäöüß0-9]+)*)",
+    r"(?:\+(?:ce|km|gad|gd|c)|(?:ce|km|gad|gd|c)\+|[mno]\.km|w/o|[a-z0-9]+(?:[.,][a-z0-9]+)*)",
     re.IGNORECASE,
 )
 
 _COMMON_VOCAB = frozenset({
-    "ax", "axial", "tra", "trans", "transverse", "sag", "sagittal", "cor", "coronal", "obl", "oblique",
-    "iso", "isotropic", "3d", "2d", "mpr", "orig", "nd", "dis2d", "dis3d", "fil", "norm", "fov",
-    "brain", "head", "kopf", "schaedel", "neuro", "cerebrum", "skull", "whole", "hirn",
+    "ax", "axial", "tra", "trans", "transverse", "transversal", "sag", "sagittal", "cor", "coronal", "kor", "koronal", "obl", "oblique", "schraeg",
+    "iso", "isotropic", "isotrop", "3d", "2d", "mpr", "orig", "nd", "dis2d", "dis3d", "fil", "norm", "fov",
+    "brain", "hirn", "gehirn", "head", "kopf", "skull", "schaedel", "neuro", "cerebrum", "whole", "ganz", "gesamt",
     "ipat", "grappa", "sense", "cs", "caipi", "asset", "arc", "hyper", "smart", "speed", "fast", "hr",
     "mvxd", "blade", "propeller", "cube", "vista", "space", "view", "clear", "opt", "nav", "neuronav",
-    "te", "tr", "ti", "fa", "bw", "fs", "fatsat", "fatsaturated", "fatsaturation", "fettsättigung",
-    "fettsaettigung", "fat", "sat", "spir", "spair", "stir", "dixon", "water", "waterex", "excitation", "we", "in", "out",
+    "te", "tr", "ti", "fa", "bw", "fs", "fatsat", "fatsaturated", "fatsaturation", "fettsaettigung",
+    "fat", "fett", "sat", "saettigung", "spir", "spair", "stir", "dixon", "water", "wasser", "waterex", "excitation", "we", "in", "out",
 })
 _T1_SEQ_VOCAB = frozenset({"t1", "t1w", "t1c", "t1ce", "t1gd", "st1w", "mprage", "mp2rage", "mp", "rage", "bravo", "fspgr", "spgr", "tfe", "vibe", "flash", "se", "tse", "fse", "fl2d", "fl3d", "ir"})
 _FLAIR_VOCAB = frozenset({"t2", "t2w", "t2flair", "flair", "tirm", "da", "fl", "dark", "fluid", "attenuated", "ir", "se", "tse", "fse"})
@@ -281,8 +283,13 @@ def build_evidence_json(images: list[Any], metadata: Any, mrd_mod: Any) -> str:
     return json.dumps(ev, separators=(",", ":"), sort_keys=True)
 
 
+def _fold_text(raw: str) -> str:
+    """Fold Unicode (NFC) German umlauts/eszett and dashes to ASCII once at classification entry."""
+    return unicodedata.normalize("NFC", raw).translate(_DASH_TRANS).translate(_UMLAUT_TRANS)
+
+
 def _clean_text(raw: str) -> str:
-    s = raw.translate(_DASH_TRANS)
+    s = _fold_text(raw)
     s = re.sub(r"(?<![a-z0-9])([mno])\.[_\s]*km(?![a-z0-9])", r"\1.km", s, flags=re.IGNORECASE).replace("_", " ")
     s = _KEEP_OR_SEP_RE.sub(lambda m: " " if m.group(0)[0] in "./" else m.group(0), s)
     s = _FAT_SAT_RE.sub(" ", _OP_RE.sub(" ", re.sub(r"\s+", " ", s).strip()))
@@ -323,8 +330,8 @@ def _match_glued_contrast(toks: list[str], i: int) -> tuple[str, int] | None:
 
 
 def _classify_agent(raw: str) -> str:
-    """B2: closed-world ContrastBolusAgent check: placeholder=NOTHING, strict=CONTRAST/NATIVE, else UNCLEAR."""
-    s = re.sub(r"\s+", " ", raw.translate(_DASH_TRANS)).strip()
+    """B2/r7: closed-world ContrastBolusAgent check: placeholder=NOTHING, strict=CONTRAST/NATIVE, else UNCLEAR."""
+    s = re.sub(r"\s+", " ", _fold_text(raw)).strip()
     low = s.lower()
     if low in _AGENT_PLACEHOLDERS:
         return "NOTHING"
@@ -338,7 +345,7 @@ def _classify_agent(raw: str) -> str:
             return "NATIVE" if dose == 0.0 else "CONTRAST"
         if rest.startswith(("(", "[")) and rest.endswith((")", "]")) and _parse_dose(rest[1:-1]) == 0.0:
             return "NATIVE"
-    if _parse_dose(low) == 0.0 or low in (_NAT_STANDALONE | {"plain"}) or _is_frei_compound(low):
+    if _parse_dose(low) == 0.0 or low in _NAT_STANDALONE or _is_frei_compound(low):
         return "NATIVE"
     if len(parts) >= 2 and parts[-1] in _AGENT_TOKENS and _parse_dose(" ".join(parts[:-1])) == 0.0:
         return "NATIVE"
@@ -349,10 +356,10 @@ def _classify_agent(raw: str) -> str:
             return glued[0]
     if len(words) >= 2 and words[0] in (_NEG_PREFIXES | {"none"}):
         idx = 2 if len(words) > 2 and words[1] == "iv" else 1
-        noun_span = _match_contrast_noun(words, idx, frozenset({"contraste", "contrasto", "enhancement", "injection", "administered", "given", "iv"}))
+        noun_span = _match_contrast_noun(words, idx, frozenset({"contraste", "contrasto", "enhancement", "anreicherung", "injection", "administered", "given", "iv"}))
         if noun_span:
             tail = words[idx + noun_span :]
-            if not tail or (len(tail) == 1 and tail[0] in {"given", "administered", "agent"}):
+            if not tail or (len(tail) == 1 and tail[0] in {"given", "administered", "agent", "enhanced", "enhancement", "angereichert", "anreicherung"}):
                 return "NATIVE"
     noun_span = _match_contrast_noun(words, 0)
     if noun_span and len(words) > noun_span:
@@ -363,12 +370,12 @@ def _classify_agent(raw: str) -> str:
 
 
 def _classify_name(raw: str) -> tuple[set[str], str]:
-    """C2/B1/B2/r6: classify a description/protocol name using the single _CONTRAST_NOUNS set."""
-    orig = raw.translate(_DASH_TRANS)
+    """C2/B1/B2/r6/r7: classify a folded ASCII description/protocol name using the single _CONTRAST_NOUNS set."""
+    orig = _fold_text(raw)
     clean = _clean_text(raw)
     if not clean:
         return set(), ""
-    sep = re.sub(r"(?<=[a-zäöüß0-9])-(?=[a-zäöüß0-9+])", " ", clean, flags=re.IGNORECASE)
+    sep = re.sub(r"(?<=[a-z0-9])-(?=[a-z0-9+])", " ", clean, flags=re.IGNORECASE)
     # B1: a minus after a blank/underscore directly before a word in the ORIGINAL text gives UNCLEAR.
     if re.search(r"(?:^|[\s_])-[a-z]", orig, re.IGNORECASE):
         return {"UNCLEAR"}, sep
@@ -385,11 +392,11 @@ def _classify_name(raw: str) -> tuple[set[str], str]:
         # 1. Strict NATIVE phrase/token (prefix + unified noun, noun + suffix, glued, or standalone)
         if tok in _NEG_PREFIXES:
             j = i + 2 if i + 1 < n and toks[i + 1] == "iv" else i + 1
-            noun_span = _match_contrast_noun(toks, j, frozenset({"contraste", "contrasto", "enhancement"}))
+            noun_span = _match_contrast_noun(toks, j, frozenset({"contraste", "contrasto", "enhancement", "anreicherung"}))
             if noun_span:
                 tags.add("NATIVE")
                 end = j + noun_span
-                i = end + 1 if end < n and toks[end] == "enhancement" else end
+                i = end + 1 if end < n and toks[end] in {"enhancement", "enhanced", "angereichert", "anreicherung"} else end
                 continue
         noun_span = _match_contrast_noun(toks, i)
         if noun_span and i + noun_span < n and toks[i + noun_span] in _NEG_SUFFIXES:
@@ -434,10 +441,10 @@ def _classify_name(raw: str) -> tuple[set[str], str]:
 
 
 def _tokens_known(text_val: str, allowed: frozenset[str], *, allow_empty: bool = False) -> bool:
-    norm = re.sub(r"(?<=[a-zäöüß0-9])-(?=[a-zäöüß0-9])", " ", text_val, flags=re.IGNORECASE)
-    if not re.match(r"^[\s.,;()]*$", re.sub(r"[a-zäöüß0-9]+(?:\.[a-zäöüß0-9]+)?", " ", norm, flags=re.IGNORECASE)):
+    norm = re.sub(r"(?<=[a-z0-9])-(?=[a-z0-9])", " ", text_val, flags=re.IGNORECASE)
+    if not re.match(r"^[\s.,;()]*$", re.sub(r"[a-z0-9]+(?:\.[a-z0-9]+)?", " ", norm, flags=re.IGNORECASE)):
         return False
-    tokens = [t.lower() for t in re.findall(r"[a-zäöüß0-9]+(?:\.[a-zäöüß0-9]+)?", norm, flags=re.IGNORECASE)]
+    tokens = [t.lower() for t in re.findall(r"[a-z0-9]+(?:\.[a-z0-9]+)?", norm, flags=re.IGNORECASE)]
     return allow_empty if not tokens else all(tok in allowed or bool(_NUMERIC_RE.match(tok)) for tok in tokens)
 
 

@@ -2786,3 +2786,300 @@ def test_r6_single_noun_set_fatsat_replay_and_cycle(tmp_path: Path, monkeypatch)
     finally:
         gc.enable()
         gc.collect()
+
+
+def test_r7_umlaut_folding_german_counterparts_and_non_contrast_enhanced(
+    tmp_path: Path, monkeypatch
+):
+    """TDD regression & table tests for Astra r7 (umlaut folding, prae/pra/vor, non-contrast-enhanced, DE/EN counterparts)."""
+    pytest.importorskip("PIL")
+    a_dir, g_dir = tmp_path / "aurora_r7", tmp_path / "glio_r7"
+    a_dir.mkdir()
+    g_dir.mkdir()
+    aurora, _ = _setup_recipe_env(
+        "aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch
+    )
+    aurora_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
+    glio, _ = _setup_recipe_env(
+        "gliomoda-webapp",
+        "gliomodawebapp",
+        _gliomoda_contract_descriptor(),
+        g_dir,
+        monkeypatch,
+    )
+    glio_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
+    qc_reports = _capture_qc_reports(monkeypatch)
+    sm = aurora.scan_metadata
+
+    def classify(role: str, desc: str, extra: dict[str, Any] | None = None) -> str:
+        imgs = _meta_images(
+            _volume(200),
+            description=desc,
+            extra_meta={"SeriesDescription": desc, **(extra or {})},
+        )
+        try:
+            gw = glio.validate_role_metadata(role, imgs, None)
+            g_res = "warn" if gw else "accept"
+        except ValueError:
+            g_res = "refuse"
+        if role == "t1c":
+            try:
+                _, aw = aurora.validate_t1c_metadata(imgs, None)
+                a_res = "warn" if aw else "accept"
+            except ValueError:
+                a_res = "refuse"
+            assert a_res == g_res, (desc, extra, a_res, g_res)
+        return g_res
+
+    # 1. Astra r7 cases through REAL handlers:
+    #    - AURORA refuses every native scan as t1c
+    #    - GlioMODA accepts every native scan as t1n BOTH arriving FIRST (WAIT -> T1c finishes cleanly)
+    #      AND arriving SECOND after a stored T1c (finishes cleanly with zero warnings).
+    nfd_prae = "pra\u0308"
+    nfd_schaedel = "Scha\u0308del"
+    r7_native_cases: list[tuple[str, str]] = [
+        ("t1_mprage_sag_p2_iso_1mm_prä_KM", ""),
+        (f"t1_mprage_sag_p2_iso_1mm_{nfd_prae}_KM", ""),
+        ("T1 TSE tra prä-KM", ""),
+        ("T1 MPRAGE prae KM", ""),
+        ("T1 MPRAGE prae-KM", ""),
+        ("T1 MPRAGE pra KM", ""),
+        ("T1 MPRAGE pra-KM", ""),
+        ("T1 MPRAGE prä Kontrastmittel", ""),
+        ("T1 MPRAGE non contrast enhanced", ""),
+        ("T1 MPRAGE non-contrast-enhanced", ""),
+        ("T1 MPRAGE not enhanced", ""),
+        ("T1 MPRAGE unenhanced", ""),
+        ("T1 MPRAGE prä-KM", "T1 MPRAGE nativ"),
+        ("t1_mprage_sag_p2_iso_1mm_nativ", "T1 MPRAGE prä KM"),
+        ("T1 MPRAGE prä KM", "T1 MPRAGE"),
+    ]
+    for idx, (desc, proto) in enumerate(r7_native_cases):
+        extra = {"SeriesDescription": desc, "PatientID": "P01"}
+        if proto:
+            extra["ProtocolName"] = proto
+
+        # AURORA refuses as t1c
+        monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", aurora_sha)
+        ca = RecordingConnection(
+            _meta_images(
+                _volume(200),
+                study=f"1.2.840.r7.a.{idx}",
+                description=desc,
+                extra_meta=extra,
+            )
+        )
+        aurora.process(ca, {"parameters": {"sendoriginal": False}}, None)
+        assert ca.closed and _errors(ca) != "", (
+            f"aurora failed to refuse native {desc!r} (proto={proto!r})"
+        )
+
+        # GlioMODA: t1n arrives FIRST (WAIT) -> T1c arrives SECOND (complete, 0 warnings)
+        monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", glio_sha)
+        st_first = f"1.2.840.r7.g.first.{idx}"
+        cg1 = RecordingConnection(
+            _meta_images(
+                _volume(201), study=st_first, description=desc, extra_meta=extra
+            )
+        )
+        glio.process(
+            cg1,
+            {
+                "parameters": {
+                    "scaninput": "t1n",
+                    "sequences": "t1c-t1n",
+                    "sendoriginal": False,
+                }
+            },
+            None,
+        )
+        assert cg1.closed and _errors(cg1) == "", (
+            f"gliomoda t1n-first refused {desc!r} (proto={proto!r}): {_errors(cg1)}"
+        )
+        assert len(cg1.batches) == 1
+        cg2 = RecordingConnection(
+            _meta_images(
+                _volume(202),
+                study=st_first,
+                description="T1_MPRAGE_sag_KM",
+                extra_meta={
+                    "SeriesDescription": "T1_MPRAGE_sag_KM",
+                    "PatientID": "P01",
+                },
+            )
+        )
+        glio.process(
+            cg2,
+            {
+                "parameters": {
+                    "scaninput": "t1c",
+                    "sequences": "t1c-t1n",
+                    "sendoriginal": False,
+                }
+            },
+            None,
+        )
+        assert cg2.closed and _errors(cg2) == "" and len(cg2.batches) == 3, (
+            f"gliomoda t1n-first follow-up failed for {desc!r}: {_errors(cg2)}"
+        )
+        assert qc_reports[-1]["warnings"] == [], (
+            desc,
+            proto,
+            qc_reports[-1]["warnings"],
+        )
+
+        # GlioMODA: T1c arrives FIRST (WAIT) -> t1n arrives SECOND (complete, 0 warnings)
+        st_second = f"1.2.840.r7.g.second.{idx}"
+        cg3 = RecordingConnection(
+            _meta_images(
+                _volume(203),
+                study=st_second,
+                description="T1_MPRAGE_sag_KM",
+                extra_meta={
+                    "SeriesDescription": "T1_MPRAGE_sag_KM",
+                    "PatientID": "P01",
+                },
+            )
+        )
+        glio.process(
+            cg3,
+            {
+                "parameters": {
+                    "scaninput": "t1c",
+                    "sequences": "t1c-t1n",
+                    "sendoriginal": False,
+                }
+            },
+            None,
+        )
+        assert cg3.closed and _errors(cg3) == "" and len(cg3.batches) == 1
+        cg4 = RecordingConnection(
+            _meta_images(
+                _volume(204), study=st_second, description=desc, extra_meta=extra
+            )
+        )
+        glio.process(
+            cg4,
+            {
+                "parameters": {
+                    "scaninput": "t1n",
+                    "sequences": "t1c-t1n",
+                    "sendoriginal": False,
+                }
+            },
+            None,
+        )
+        assert cg4.closed and _errors(cg4) == "" and len(cg4.batches) == 3, (
+            f"gliomoda t1n-second failed for {desc!r}: {_errors(cg4)}"
+        )
+        assert qc_reports[-1]["warnings"] == [], (
+            desc,
+            proto,
+            qc_reports[-1]["warnings"],
+        )
+
+    # Point 3: "T1 MPRAGE Schädel nach KM" (NFC & NFD) silently accepted as t1c, refused as t1n
+    for schaedel_name in (
+        "T1 MPRAGE Schädel nach KM",
+        f"T1 MPRAGE {nfd_schaedel} nach KM",
+        "T1 MPRAGE Schaedel nach KM",
+    ):
+        monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", aurora_sha)
+        ca_s = RecordingConnection(
+            _meta_images(
+                _volume(205),
+                study=f"1.2.840.r7.schaedel.{abs(hash(schaedel_name)) % 10**6}",
+                description=schaedel_name,
+                extra_meta={"SeriesDescription": schaedel_name, "PatientID": "P01"},
+            )
+        )
+        aurora.process(ca_s, {"parameters": {"sendoriginal": False}}, None)
+        assert (
+            ca_s.closed and _errors(ca_s) == "" and qc_reports[-1]["warnings"] == []
+        ), (
+            schaedel_name,
+            _errors(ca_s),
+            qc_reports[-1]["warnings"],
+        )
+        assert classify("t1n", schaedel_name) == "refuse"
+
+    # Standalone "pra" (dropped dots without a following contrast noun) must warn, NEVER silently accept as native.
+    assert classify("t1c", "T1 MPRAGE pra") == "warn"
+    assert classify("t1n", "T1 MPRAGE pra") == "warn"
+
+    # 2. English <-> German counterpart table (prefixes, negations, operations, anatomy, orientation, fat-sat, adjectives)
+    en_de_counterparts: list[tuple[str, str, str, str]] = [
+        # (English, German, expected_t1c, expected_t1n)
+        ("T1 MPRAGE pre contrast", "T1 MPRAGE prä KM", "refuse", "accept"),
+        ("T1 MPRAGE pre contrast", "T1 MPRAGE prae KM", "refuse", "accept"),
+        ("T1 MPRAGE pre contrast", "T1 MPRAGE pra KM", "refuse", "accept"),
+        ("T1 MPRAGE pre contrast", "T1 MPRAGE vor KM", "refuse", "accept"),
+        ("T1 MPRAGE post contrast", "T1 MPRAGE nach KM", "accept", "refuse"),
+        ("T1 MPRAGE without contrast", "T1 MPRAGE ohne KM", "refuse", "accept"),
+        ("T1 MPRAGE no contrast", "T1 MPRAGE kein KM", "refuse", "accept"),
+        ("T1 MPRAGE no contrast", "T1 MPRAGE keine Kontrastmittel", "refuse", "accept"),
+        ("T1 MPRAGE not enhanced", "T1 MPRAGE nicht angereichert", "refuse", "accept"),
+        ("T1 MPRAGE with contrast", "T1 MPRAGE mit KM", "accept", "refuse"),
+        ("T1 MPRAGE native", "T1 MPRAGE nativ", "refuse", "accept"),
+        ("T1 MPRAGE plain", "T1 MPRAGE leer", "refuse", "accept"),
+        ("T1 MPRAGE enhanced", "T1 MPRAGE angereichert", "accept", "refuse"),
+        ("T1 MPRAGE skull post", "T1 MPRAGE Schädel nach KM", "accept", "refuse"),
+        ("T1 MPRAGE head post", "T1 MPRAGE Kopf nach KM", "accept", "refuse"),
+        ("T1 MPRAGE brain post", "T1 MPRAGE Hirn nach KM", "accept", "refuse"),
+        ("T1 MPRAGE brain post", "T1 MPRAGE Gehirn nach KM", "accept", "refuse"),
+        ("T1 MPRAGE coronal post", "T1 MPRAGE koronal nach KM", "accept", "refuse"),
+        ("T1 MPRAGE oblique post", "T1 MPRAGE schräg nach KM", "accept", "refuse"),
+        (
+            "T1 MPRAGE fatsat post",
+            "T1 MPRAGE Fettsättigung nach KM",
+            "accept",
+            "refuse",
+        ),
+        ("T1 MPRAGE pre-op post", "T1 MPRAGE prä-OP nach KM", "accept", "refuse"),
+        ("T1 MPRAGE pre-op native", "T1 MPRAGE vor-OP nativ", "refuse", "accept"),
+        ("T1 MPRAGE post-op native", "T1 MPRAGE nach-OP nativ", "refuse", "accept"),
+        (
+            "T1 MPRAGE non-contrast-enhanced",
+            "T1 MPRAGE nicht-kontrast-angereichert",
+            "refuse",
+            "accept",
+        ),
+    ]
+    for en_name, de_name, exp_t1c, exp_t1n in en_de_counterparts:
+        assert classify("t1c", en_name) == exp_t1c, (en_name, exp_t1c)
+        assert classify("t1n", en_name) == exp_t1n, (en_name, exp_t1n)
+        assert classify("t1c", de_name) == exp_t1c, (de_name, exp_t1c)
+        assert classify("t1n", de_name) == exp_t1n, (de_name, exp_t1n)
+
+    # 3. Exhaustive prefix x noun table extended with German prefixes (umlaut NFC, NFD, ae, dropped-dots, vor, nach, ohne, kein, keine, nicht, mit)
+    nouns = sorted(sm._CONTRAST_NOUNS)
+    neg_prefixes = (
+        "pre",
+        "prä",
+        nfd_prae,
+        "prae",
+        "pra",
+        "vor",
+        "ohne",
+        "kein",
+        "keine",
+        "no",
+        "without",
+        "nicht",
+    )
+    pos_prefixes = ("", "post", "nach", "mit", "with")
+    for noun in nouns:
+        for prefix in (*pos_prefixes, *neg_prefixes):
+            is_nat = prefix in neg_prefixes
+            exp_t1c = "refuse" if is_nat else "accept"
+            exp_t1n = "accept" if is_nat else "refuse"
+            seps = ("_", "-", " ", "") if prefix else ("_",)
+            for sep in seps:
+                phrase = f"{prefix}{sep}{noun}" if prefix else noun
+                desc = f"T1_MPRAGE_sag_{phrase}"
+                assert classify("t1c", desc) == exp_t1c, (
+                    f"noun={noun!r} prefix={prefix!r} sep={sep!r} desc={desc!r}"
+                )
+                assert classify("t1n", desc) == exp_t1n, (
+                    f"noun={noun!r} prefix={prefix!r} sep={sep!r} desc={desc!r}"
+                )
