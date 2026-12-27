@@ -14,6 +14,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .http_challenge import PREFIX_SIZE, AntiBotChallenge, reject_challenge
+
 DEFAULT_USER_AGENT = (
     "NeuroContainers-builder (+https://github.com/neurodesk/neurocontainers)"
 )
@@ -318,6 +320,13 @@ class HttpCache:
                                 if etag and re.fullmatch(r'"[^"\r\n]*"', etag)
                                 else None
                             )
+                        try:
+                            reject_challenge(response.headers)
+                            prefix = response.read(PREFIX_SIZE)
+                            reject_challenge(response.headers, prefix)
+                        except AntiBotChallenge as exc:
+                            raise DownloadError(f"{exc} for {label}") from exc
+                        handle.write(prefix)
                         shutil.copyfileobj(response, handle)
                         received = handle.tell() - offset
                         if length is not None and received != length:

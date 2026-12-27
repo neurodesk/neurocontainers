@@ -12,6 +12,7 @@ from urllib.parse import quote
 import requests
 from packaging.version import InvalidVersion, Version
 
+from .http_challenge import checked_chunks, reject_challenge
 from .update_sources import (
     configure_read_retries,
     latest_version,
@@ -171,7 +172,8 @@ def _download(
         _https_url(response.url, "bundle download response URL")
         sha256, sha512 = hashlib.sha256(), hashlib.sha512()
         size = 0
-        for chunk in response.iter_content(1024 * 1024):
+        chunks = response.iter_content(1024 * 1024)
+        for chunk in checked_chunks(response.headers, chunks):
             if chunk:
                 sha256.update(chunk)
                 sha512.update(chunk)
@@ -296,7 +298,8 @@ def _model(session: requests.Session, raw_url: str) -> tuple[str, str]:
     # Raw GitHub responses contain either the actual model or an annex symlink.
     with session.get(raw_url, stream=True, timeout=60) as response:
         response.raise_for_status()
-        first = next(response.iter_content(1024), b"")
+        chunks = response.iter_content(1024)
+        first = next(checked_chunks(response.headers, chunks), b"")
     if not first.startswith(b"../.git/annex/objects/"):
         digest, _ = _download(session, raw_url)
         return raw_url, digest
@@ -478,6 +481,7 @@ def _libreoffice(session: requests.Session):
     response = session.get(source_url, timeout=30)
     response.raise_for_status()
     _https_url(response.url, "LibreOffice source listing response URL")
+    reject_challenge(response.headers, response.text)
     pattern = (
         r"href=[\"']libreoffice-("
         + re.escape(release.version)
@@ -494,6 +498,7 @@ def _libreoffice(session: requests.Session):
         result = session.get(url + ".sha256", timeout=30)
         result.raise_for_status()
         _https_url(result.url, "LibreOffice checksum response URL")
+        reject_challenge(result.headers, result.text)
         filename = url.rsplit("/", 1)[1]
         match = re.fullmatch(
             r"([a-fA-F0-9]{64})[ \t]+\*?" + re.escape(filename) + r"\s*",
@@ -557,7 +562,8 @@ def read_archive_member(
         with session.get(url, stream=True, timeout=60) as response:
             response.raise_for_status()
             final_url = _https_url(response.url, "archive response URL")
-            for chunk in response.iter_content(1024 * 1024):
+            chunks = response.iter_content(1024 * 1024)
+            for chunk in checked_chunks(response.headers, chunks):
                 if chunk:
                     archive.write(chunk)
                     digest.update(chunk)

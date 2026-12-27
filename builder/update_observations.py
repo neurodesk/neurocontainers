@@ -17,6 +17,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 import requests
 from packaging.version import InvalidVersion, Version
 
+from .http_challenge import reject_challenge
 from .image_fingerprint import (
     DEFAULT_REGISTRY,
     DOCKER_HUB_API,
@@ -623,6 +624,7 @@ def _artifact_listing(config: dict, session: requests.Session) -> SourceObservat
         getattr(listing_response, "url", config["url"]) or config["url"],
         "artifact listing response URL",
     )
+    reject_challenge(listing_response.headers, listing_response.content)
     pattern = re.compile(config["version_regex"])
     scheme = config.get("version_scheme", "numeric")
     candidates: list[tuple[object, str, str, dict[str, str], str]] = []

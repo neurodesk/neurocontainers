@@ -15,6 +15,7 @@ class Response:
     def __init__(self, data=b"", url="https://example.org/artifact"):
         self.data = data
         self.url = url
+        self.headers = {}
 
     def raise_for_status(self):
         pass

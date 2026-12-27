@@ -8,10 +8,13 @@ import os
 import re
 import tempfile
 import uuid
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import requests
+
+from .http_challenge import checked_chunks
 
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -133,18 +136,18 @@ def stream_sha256(session: requests.Session, url: str) -> tuple[str, int, str]:
     request_options: dict[str, object] = {"stream": True, "timeout": 60}
     if headers:
         request_options["headers"] = headers
-    response = session.get(canonical_url, **request_options)
-    status = getattr(response, "status_code", 200)
-    if status == 304:
-        if cached is None or not headers:
-            raise ValueError("server returned 304 without a validated cache entry")
-        return str(cached["sha256"]), int(cached["size"]), canonical_url
-    response.raise_for_status()
-    _safe_https_url(getattr(response, "url", canonical_url) or canonical_url)
-    digest = hashlib.sha256()
-    size = 0
-    for chunk in response.iter_content(chunk_size=1024 * 1024):
-        if chunk:
+    with closing(session.get(canonical_url, **request_options)) as response:
+        status = getattr(response, "status_code", 200)
+        if status == 304:
+            if cached is None or not headers:
+                raise ValueError("server returned 304 without a validated cache entry")
+            return str(cached["sha256"]), int(cached["size"]), canonical_url
+        response.raise_for_status()
+        _safe_https_url(getattr(response, "url", canonical_url) or canonical_url)
+        digest = hashlib.sha256()
+        size = 0
+        chunks = response.iter_content(chunk_size=1024 * 1024)
+        for chunk in checked_chunks(response.headers, chunks):
             digest.update(chunk)
             size += len(chunk)
     checksum = digest.hexdigest()

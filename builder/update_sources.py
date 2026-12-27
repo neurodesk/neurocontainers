@@ -11,6 +11,8 @@ from packaging.version import InvalidVersion, Version
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from .http_challenge import reject_challenge
+
 
 @dataclass(frozen=True)
 class UpstreamRelease:
@@ -403,15 +405,17 @@ def _webpage_latest(
     url = config["url"]
     response = session.get(url, timeout=30)
     response.raise_for_status()
+    text = response.text
+    reject_challenge(response.headers, text)
     releases = []
-    for match in pattern.finditer(response.text):
+    for match in pattern.finditer(text):
         tag = match.group("version")
         if tag is None:
             continue
         if (
             config.get("version_scheme", "numeric") == "numeric"
             and not config.get("include_prereleases", False)
-            and _has_prerelease_suffix(response.text[match.end("version") :])
+            and _has_prerelease_suffix(text[match.end("version") :])
         ):
             continue
         release = parse_release_tag(
