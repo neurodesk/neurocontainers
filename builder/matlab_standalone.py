@@ -17,10 +17,17 @@ import tarfile
 REPOSITORIES = {
     "fieldtrip": "fieldtrip/fieldtrip",
     "physio": "ComputationalPsychiatry/PhysIO",
+    "conn": "alfnie/conn",
 }
+TAG_PATTERNS = {
+    "fieldtrip": r"\d{8}",
+    "physio": r"v\d+(?:\.\d+)+",
+    "conn": r"v[0-9]{2}[a-z]",
+}
+SPM_TARGETS = {"physio", "conn"}
 SHA = re.compile(r"[0-9a-f]{40}")
 RELEASE = re.compile(r"R20\d{2}[ab]")
-MARKERS = {"fieldtrip": "NEURO_FIELDTRIP_SMOKE_OK", "physio": "NEURO_PHYSIO_SMOKE_OK"}
+MARKERS = {name: f"NEURO_{name.upper()}_SMOKE_OK" for name in REPOSITORIES}
 
 
 def validate_request(value: dict) -> dict:
@@ -37,19 +44,15 @@ def validate_request(value: dict) -> dict:
     software = value["software"]
     if software not in REPOSITORIES:
         raise ValueError(
-            "only FieldTrip and PhysIO/SPM have verified upstream compile entrypoints; "
-            "SamSrfX is unsupported"
+            "only FieldTrip, PhysIO/SPM12 and CONN/SPM12 have supported compile entrypoints"
         )
     if not isinstance(value["source_ref"], str) or not SHA.fullmatch(
         value["source_ref"]
     ):
         raise ValueError("source_ref must be a full lowercase commit SHA")
-    pattern = r"\d{8}" if software == "fieldtrip" else r"v\d+(?:\.\d+)+"
-    if not isinstance(value["source_version"], str) or not re.fullmatch(
-        pattern, value["source_version"]
-    ):
+    if not re.fullmatch(TAG_PATTERNS[software], value["source_version"]):
         raise ValueError(
-            "source_version must be an exact official FieldTrip date tag or PhysIO vX.Y.Z tag"
+            "source_version must be a FieldTrip date, PhysIO vX.Y.Z or CONN v25b-style tag"
         )
     release = value["runtime_release"]
     if (
@@ -60,11 +63,11 @@ def validate_request(value: dict) -> dict:
         raise ValueError(
             "runtime_release must be R2021a or newer for matlab-actions v3"
         )
-    if software == "physio":
-        if not isinstance(value["spm_ref"], str) or not SHA.fullmatch(value["spm_ref"]):
-            raise ValueError("PhysIO requires an exact SPM12 commit SHA")
+    if software in SPM_TARGETS:
+        if not SHA.fullmatch(value["spm_ref"]):
+            raise ValueError(f"{software} requires an exact SPM12 commit SHA")
     elif value["spm_ref"]:
-        raise ValueError("spm_ref only applies to PhysIO")
+        raise ValueError("spm_ref only applies to PhysIO and CONN")
     return value
 
 
@@ -108,20 +111,35 @@ def verify_checkout(
 
 def prepare(request: dict, workspace: Path) -> None:
     source = workspace / "_matlab_source"
+    spm = workspace / "_matlab_spm"
+    software = request["software"]
     verify_checkout(
         source,
-        REPOSITORIES[request["software"]],
+        REPOSITORIES[software],
         request["source_ref"],
         request["source_version"],
     )
-    if request["software"] == "fieldtrip":
+    if software in SPM_TARGETS:
+        verify_checkout(spm, "spm/spm12", request["spm_ref"])
+    if software == "fieldtrip":
         required = [
             source / "utilities/ft_compile_standalone.m",
             source / "utilities/ft_standalone.m",
         ]
+    elif software == "conn":
+        required = [
+            source / "conn.m",
+            source / "conn_batch.m",
+            source / "conn_grid.m",
+            source / "conn_remotely.m",
+            source / "conn_premakestandalone.m",
+            source / "standalone/conn_makestandalone.m",
+            source / "rois/atlas.nii",
+            spm / "spm.m",
+            spm / "spm_jobman.m",
+            spm / "Contents.m",
+        ]
     else:
-        spm = workspace / "_matlab_spm"
-        verify_checkout(spm, "spm/spm12", request["spm_ref"])
         required = [
             source / name
             for name in (
@@ -139,7 +157,7 @@ def prepare(request: dict, workspace: Path) -> None:
 
 
 def validate_compiled(directory: Path, request: dict) -> str:
-    executable = "fieldtrip" if request["software"] == "fieldtrip" else "spm12"
+    executable = "spm12" if request["software"] == "physio" else request["software"]
     required = [executable, f"run_{executable}.sh", "readme.txt"]
     if executable == "spm12":
         required.append("spm12.ctf")
@@ -182,6 +200,18 @@ def run_smoke(directory: Path, request: dict, matlab_root: Path, output: Path) -
             f"disp('{marker}');\n"
         )
         arguments = [str(script)]
+    elif request["software"] == "conn":
+        tag = request["source_version"]
+        version = f"{tag[1:3]}.{tag[3:]}"
+        script = output / "conn-smoke.m"
+        script.write_text(
+            f"assert(strcmp(conn('ver'),'{version}'));\n"
+            "assert(strcmp(spm('ver'),'SPM12'));\n"
+            "assert(strcmp(computer,'GLNXA64'));\n"
+            "assert(isfile(fullfile(fileparts(which('conn')),'rois','atlas.nii')));\n"
+            f"disp('{marker}');\n"
+        )
+        arguments = ["batch", str(script)]
     else:
         arguments = [
             "eval",
@@ -209,17 +239,29 @@ def run_smoke(directory: Path, request: dict, matlab_root: Path, output: Path) -
         timeout=600,
     )
     (output / "runtime-smoke.log").write_text(completed.stdout)
-    if completed.returncode != 0 or marker not in completed.stdout:
+    if completed.returncode != 0 or marker not in completed.stdout.splitlines():
         raise ValueError("compiled runtime smoke check failed; see runtime-smoke.log")
     return {"passed": True, "marker": marker, "exit_code": completed.returncode}
 
 
 def _copy_licenses(workspace: Path, destination: Path, software: str) -> None:
     sources = [("source", workspace / "_matlab_source")]
-    if software == "physio":
+    if software in SPM_TARGETS:
         sources.append(("spm12", workspace / "_matlab_spm"))
     destination.mkdir(exist_ok=True)
     for prefix, root in sources:
+        if software == "conn" and prefix == "source":
+            # CONN distributes its MIT notice in the source readme.
+            notice = root / "readme.txt"
+            grant = "Permission is hereby granted, free of charge"
+            if (
+                not notice.is_file()
+                or notice.is_symlink()
+                or grant not in notice.read_text(encoding="utf-8")
+            ):
+                raise ValueError("CONN source readme is missing its license notice")
+            shutil.copyfile(notice, destination / "source-readme.txt")
+            continue
         found = [
             path
             for path in root.iterdir()
@@ -277,7 +319,8 @@ def archive_name(request: dict) -> str:
     runtime = request["runtime_release"][1:]
     if request["software"] == "fieldtrip":
         return f"fieldtrip{version}_mcr{runtime}.tar.gz"
-    return f"physio-{version}-spm12-{request['spm_ref'][:12]}_mcr{runtime}.tar.gz"
+    spm_revision = request["spm_ref"][:12]
+    return f"{request['software']}-{version}-spm12-{spm_revision}_mcr{runtime}.tar.gz"
 
 
 def candidate_object(request: dict, digest: str) -> str:
@@ -320,7 +363,7 @@ def verify_candidate(output: Path) -> dict:
         "exit_code": 0,
     }:
         raise ValueError("candidate has no successful compiled runtime smoke check")
-    if marker not in (output / "runtime-smoke.log").read_text():
+    if marker not in (output / "runtime-smoke.log").read_text().splitlines():
         raise ValueError("candidate runtime log lacks its success marker")
     return manifest
 

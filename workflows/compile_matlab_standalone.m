@@ -23,6 +23,21 @@ switch request.software
         ft_defaults;
         ft_compile_standalone(source);
         copyfile(fullfile(source, 'bin', '*'), compiled);
+    case 'conn'
+        spmroot = fullfile(workspace, '_matlab_spm');
+        addpath(spmroot);
+        addpath(source);
+        assert(strcmp(spm('Ver'), 'SPM12'), 'CONN candidate must use SPM12');
+        assert(strcmp(['v' strrep(conn('ver'), '.', '')], request.source_version), ...
+            'CONN version disagrees with its source tag');
+        assert(exist(fullfile(matlabroot, 'toolbox', 'signal'), 'dir') == 7, ...
+            'conn_makestandalone requires Signal Processing Toolbox');
+        % Run in the same directory as make_linux.m, without its release ZIP step.
+        standalone = fullfile(source, 'standalone');
+        run(fullfile(standalone, 'conn_makestandalone.m'));
+        for name = {'conn', 'run_conn.sh', 'readme.txt'}
+            copyfile(fullfile(standalone, name{1}), compiled);
+        end
     case 'physio'
         spmroot = fullfile(workspace, '_matlab_spm');
         physio = fullfile(spmroot, 'toolbox', 'PhysIO');
