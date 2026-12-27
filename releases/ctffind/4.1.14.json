@@ -1,7 +1,7 @@
 {
   "apps": {
     "ctffind 4.1.14": {
-      "version": "20261012",
+      "version": "20261226",
       "exec": "",
       "apptainer_args": []
     }

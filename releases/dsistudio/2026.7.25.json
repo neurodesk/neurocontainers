@@ -1,17 +1,18 @@
 {
   "apps": {
     "dsistudio 2026.7.25": {
-      "version": "20260928",
+      "version": "20261226",
       "exec": "",
       "apptainer_args": []
     },
     "dsistudioGUI-dsistudio 2026.7.25": {
-      "version": "20260928",
+      "version": "20261226",
       "exec": "dsi_studio",
       "apptainer_args": []
     }
   },
   "categories": [
+    "preclinical imaging",
     "diffusion imaging"
   ]
 }
