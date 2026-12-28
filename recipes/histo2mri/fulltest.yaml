@@ -2,7 +2,7 @@ name: histo2mri
 version: 0.2.0
 upstream_version: "0.2.0"
 synthseg_model_sha256: "94412cd4ece229cee1ec21ac05d9aa6f084ea7b600303d2e598707d86a9a9b13"
-torch_x86_64_version: "2.15.0"
+torch_x86_64_version: "2.13.0"
 torch_aarch64_version: "2.15.0"
 
 tests:
@@ -62,9 +62,9 @@ tests:
 
       arch = platform.machine()
       if arch == "x86_64":
-          expected_ver = "${torch_x86_64_version}+cu132"
+          expected_ver = "${torch_x86_64_version}+cu129"
           assert torch.__version__ == expected_ver, (torch.__version__, expected_ver)
-          assert torch.version.cuda is not None, f"expected CUDA torch on x86_64, got {torch.__version__}"
+          assert torch.version.cuda == "12.9", f"expected CUDA 12.9 torch on x86_64, got {torch.__version__} ({torch.version.cuda})"
       elif arch == "aarch64":
           expected_ver = "${torch_aarch64_version}+cpu"
           assert torch.__version__ == expected_ver, (torch.__version__, expected_ver)
@@ -73,6 +73,44 @@ tests:
             f"onnxruntime={onnxruntime.__version__} nibabel={nibabel.__version__}")
       PY
     expected_output_contains: "imports ok:"
+
+  - name: native JIT disabled in launcher environment
+    description: Verify the histo2mri launcher sees TORCH_DISABLE_NATIVE_JIT=1
+      and that PyTorch registers no native Triton op overrides (which would
+      require a C compiler at run time on CUDA builds).
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      cat > "$tmpdir/sitecustomize.py" <<'PY'
+      import os
+      import sys
+
+      try:
+          val = os.environ.get("TORCH_DISABLE_NATIVE_JIT")
+          if val != "1":
+              raise RuntimeError(f"expected TORCH_DISABLE_NATIVE_JIT=1, got {val!r}")
+          import torch
+
+          triton_ops = []
+          if torch.backends.cuda.is_built():
+              from torch._native.common_utils import check_native_jit_disabled
+              from torch._native.registry import get_dsl_operations
+
+              if not check_native_jit_disabled():
+                  raise RuntimeError("torch native JIT is not disabled")
+              triton_ops = get_dsl_operations("triton")
+              if triton_ops:
+                  raise RuntimeError(f"unexpected native Triton overrides: {triton_ops}")
+
+          with open(os.environ["PROBE_OK_FILE"], "w", encoding="utf-8") as fh:
+              fh.write(f"ok cuda_built={torch.backends.cuda.is_built()} triton_ops={triton_ops}\n")
+      except Exception as exc:
+          sys.exit(f"native JIT launcher probe failed: {exc}")
+      PY
+      env -u PYTHONOPTIMIZE PROBE_OK_FILE="$tmpdir/probe.ok" PYTHONPATH="$tmpdir${PYTHONPATH:+:$PYTHONPATH}" histo2mri --version
+      cat "$tmpdir/probe.ok"
+    expected_output_contains: "ok cuda_built="
 
   - name: end-to-end synthetic register with cleanslide and unwritable home or TMPDIR
     description: Run histo2mri register --cleanslide on CPU against a small
