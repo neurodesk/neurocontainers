@@ -13,13 +13,16 @@ import sys
 from typing import Optional
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from retirement import notice
+
 # transparent-singularity is maintained in the neurocommand checkout.
 TRANSPARENT_SINGULARITY_DIR = (
     Path(os.environ.get("NEUROCOMMAND_DIR", Path.home() / "neurocommand"))
     / "neurodesk/transparent-singularity"
 )
 sys.path.insert(0, str(TRANSPARENT_SINGULARITY_DIR))
-from artifact_renderer import (
+from artifact_renderer import (  # noqa: E402
     ContainerSpec,
     read_container_inventory,
     render_module,
@@ -787,11 +790,108 @@ def _installed_container_pattern(containers_root: Path) -> re.Pattern[str] | Non
 
 
 def _read_name_list(path: Path) -> set[str]:
-    return {
-        line.strip()
-        for line in path.read_text().splitlines()
-        if line.strip()
-    }
+    return {line.strip() for line in path.read_text().splitlines() if line.strip()}
+
+
+# A dot-prefixed target keeps retired versions out of "module avail" and
+# default selection, even on Lmod 6.6 where hide-version affects listing only.
+NOTICE_HEADER = "#%Module1.0\n# neurodesk-retirement-v1\n"
+NOTICE_PREFIX = ".retired-"
+
+
+def plan_retirement_notices(
+    repo_root: Path,
+    kept: set[tuple[str, str]],
+    failed: set[str],
+    protected: set[str],
+    changes: dict[Path, PlannedChange],
+) -> None:
+    """Backfill pruned versions, including containers with no command wrappers."""
+    containers = repo_root / "containers"
+    canonical = containers / "modules"
+    public = repo_root / "neurodesk-modules"
+    retired: dict[str, dict[str, str]] = {}
+    for directory in containers.iterdir():
+        if directory.is_symlink() or not (directory / "commands.txt").is_file():
+            continue
+        try:
+            tool, version, _ = parse_image_name(directory.name)
+        except ValueError:
+            continue
+        # Only emit literal module-version arguments, never arbitrary Tcl.
+        if (
+            not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", tool)
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", version)
+            or version in {"default", "latest"}
+        ):
+            continue
+        if tool in failed or tool.split("_", 1)[0] in failed:
+            continue
+        versions = retired.setdefault(tool, {})
+        if (tool, version) not in kept and directory.name not in protected:
+            # The module name has no date. Use its most recent known build.
+            versions[version] = max(versions.get(version, ""), directory.name)
+
+    public_dirs: dict[str, list[Path]] = {}
+    for directory in public.glob("*/*"):
+        if directory.is_dir() and not directory.parent.is_symlink():
+            public_dirs.setdefault(directory.name, []).append(directory)
+    for tool, versions in sorted(retired.items()):
+        for directory in [
+            canonical / tool,
+            *public_dirs.get(tool, [public / "other" / tool]),
+        ]:
+            if directory.is_symlink() or directory.parent.is_symlink():
+                continue
+            rc = directory / ".modulerc"
+            if rc.is_symlink() or (directory / ".modulerc.lua").exists():
+                continue
+            if rc.exists() and not rc.read_text().startswith(NOTICE_HEADER):
+                continue  # A site-maintained modulerc owns this directory.
+            aliases = []
+            wanted = set()
+            for version, image in sorted(versions.items()):
+                # Do not shadow a preserved bundle, site module or symlink.
+                if any(
+                    path not in changes and (path.exists() or path.is_symlink())
+                    for path in (directory / version, directory / f"{version}.lua")
+                ):
+                    continue
+                hidden = NOTICE_PREFIX + version
+                target = directory / hidden
+                if target.is_symlink() or (
+                    target.exists() and not target.read_text().startswith(NOTICE_HEADER)
+                ):
+                    continue
+                message = tcl_render_quoted(notice(image))
+                content = (
+                    NOTICE_HEADER
+                    + f"set message {message}\n"
+                    + "proc ModulesHelp {} { puts stderr $::message }\n"
+                    + "if {[module-info mode load]} { error $message }\n"
+                )
+                add_change(
+                    changes, target, content, f"explain retirement of {tool}/{version}"
+                )
+                aliases.append(f"module-version {tool}/{hidden} {version}\n")
+                wanted.add(target)
+            if aliases:
+                add_change(
+                    changes,
+                    rc,
+                    NOTICE_HEADER + "".join(aliases),
+                    f"route retired versions of {tool}",
+                )
+            elif rc.exists():
+                add_delete(changes, rc, "remove obsolete retirement aliases")
+            for path in directory.glob(f"{NOTICE_PREFIX}*"):
+                if (
+                    path not in wanted
+                    and not path.is_symlink()
+                    and path.is_file()
+                    and path.read_text().startswith(NOTICE_HEADER)
+                ):
+                    add_delete(changes, path, "remove obsolete retirement notice")
 
 
 def plan_retired_module_cleanup(
@@ -799,7 +899,7 @@ def plan_retired_module_cleanup(
     keep_images: set[str],
     failed_tools: set[str] | frozenset[str] = frozenset(),
 ) -> list[PlannedChange]:
-    """Plan deletions of canonical and public modules that only reference retired containers."""
+    """Replace retired modules with hidden, version-specific download notices."""
     normalized_keep = {image.strip() for image in keep_images if image.strip()}
     if not normalized_keep:
         raise ValueError(
@@ -823,6 +923,7 @@ def plan_retired_module_cleanup(
     canonical_modules_root = containers_root / "modules"
     public_modules_root = repo_root / "neurodesk-modules"
     changes: dict[Path, PlannedChange] = {}
+    protected: set[str] = set()
 
     for root, glob_pattern in (
         (canonical_modules_root, "*/*"),
@@ -841,26 +942,22 @@ def plan_retired_module_cleanup(
             if snapshot is None:
                 continue
             content = snapshot.content.decode()
-            if "neurodesk-bundle-v1" in content:
-                continue
-
-            tool = module_file.parent.name
-            version = (
-                module_file.stem
-                if module_file.suffix == ".lua"
-                else module_file.name
-            )
-            if (tool, version) in kept_tool_versions:
-                continue
-            if tool in normalized_failed or tool.split("_", 1)[0] in normalized_failed:
-                continue
-
             refs = {match[1] for match in pattern.finditer(content)}
             if not refs:
                 continue
-            if any(ref in normalized_keep for ref in refs):
-                continue
-            if any(ref.split("_", 1)[0] in normalized_failed for ref in refs):
+            tool = module_file.parent.name
+            version = (
+                module_file.stem if module_file.suffix == ".lua" else module_file.name
+            )
+            if (
+                "neurodesk-bundle-v1" in content
+                or (tool, version) in kept_tool_versions
+                or tool in normalized_failed
+                or tool.split("_", 1)[0] in normalized_failed
+                or refs & normalized_keep
+                or any(ref.split("_", 1)[0] in normalized_failed for ref in refs)
+            ):
+                protected.update(refs)
                 continue
 
             changes[module_file] = PlannedChange(
@@ -873,6 +970,9 @@ def plan_retired_module_cleanup(
                 before=snapshot,
             )
 
+    plan_retirement_notices(
+        repo_root, kept_tool_versions, normalized_failed, protected, changes
+    )
     return [changes[path] for path in sorted(changes)]
 
 
@@ -881,7 +981,9 @@ def remove_empty_module_dirs(repo_root: Path, deleted_paths: list[Path]) -> None
     canonical_modules_root = repo_root / "containers" / "modules"
     public_modules_root = repo_root / "neurodesk-modules"
     candidate_dirs = sorted(
-        {path.parent for path in deleted_paths}, key=lambda p: len(p.parts), reverse=True
+        {path.parent for path in deleted_paths},
+        key=lambda p: len(p.parts),
+        reverse=True,
     )
     for directory in candidate_dirs:
         is_canonical_tool = directory.parent == canonical_modules_root
@@ -961,7 +1063,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--prune-retired",
         action="store_true",
-        help="Remove canonical and public modules that only reference retired containers.",
+        help="Replace retired modules with hidden download notices.",
     )
     parser.add_argument(
         "--keep-images-file",
@@ -1015,15 +1117,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.check:
             if changes:
                 print(
-                    f"[INFO] Retired module cleanup would remove {len(changes)} file(s)."
+                    f"[INFO] Retired module cleanup would change {len(changes)} file(s)."
                 )
                 return 1
-            print("[INFO] No retired module files to remove.")
+            print("[INFO] Retirement notices are up to date.")
             return 0
 
         apply_changes(changes)
-        remove_empty_module_dirs(args.repo_root, [change.path for change in changes])
-        print(f"[INFO] Retired module cleanup removed {len(changes)} file(s).")
+        remove_empty_module_dirs(
+            args.repo_root,
+            [change.path for change in changes if change.content is None],
+        )
+        print(f"[INFO] Retired module cleanup changed {len(changes)} file(s).")
         return 0
     if args.log is None:
         parser.error("--log is required for reconciliation")
