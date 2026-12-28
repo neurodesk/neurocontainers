@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "spmbiasfield 26.10.01": {
+      "version": "20261228",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image reconstruction",
+    "structural imaging"
+  ]
+}
