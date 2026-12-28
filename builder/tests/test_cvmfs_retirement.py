@@ -108,3 +108,18 @@ def test_sync_preserves_protected_images_and_converges(tmp_path):
             assert (directory / "demo").read_bytes() == retirement.wrapper(image)
         else:
             assert (directory / "demo").read_text() == "command"
+
+
+def test_missing_docker_hub_tag_uses_the_exact_alternate_build():
+    for ref in retirement.GHCR_BUILDS:
+        image = ref.replace(":", "_")
+        command = f"apptainer pull docker://ghcr.io/neurodesk/{ref}"
+        assert command in retirement.notice(image)
+        assert command.encode() in retirement.wrapper(image)
+        assert "Docker Hub" not in retirement.notice(image)
+    for filename in retirement.RETIRED_S3_FILES:
+        image = filename.removesuffix(".simg")
+        command = f"https://neurocontainers.s3.us-east-2.amazonaws.com/{filename}"
+        assert command in retirement.notice(image)
+        assert command.encode() in retirement.wrapper(image)
+        assert "Docker Hub" not in retirement.notice(image)

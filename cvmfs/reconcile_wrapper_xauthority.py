@@ -17,6 +17,8 @@ TRANSPARENT_SINGULARITY_DIR = (
     / "neurodesk/transparent-singularity"
 )
 sys.path.insert(0, str(TRANSPARENT_SINGULARITY_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from retirement import WRAPPER_HEADER, wrapper as retired_wrapper
 from artifact_renderer import render_wrapper, write_artifact
 from wrapper_legacy import classify_relocated_wrapper
 from wrapper_legacy import (
@@ -178,6 +180,12 @@ def _read_regular_file(path: Path) -> FileSnapshot:
 def _classify_wrapper(
     container_dir: Path, command: str, content: bytes
 ) -> tuple[WrapperState, bytes | None]:
+    # Historical recognition in Neurocommand requires a Docker Hub hint.
+    # Also accept our exact generated notices for other download sources.
+    if content.startswith(WRAPPER_HEADER) and content == retired_wrapper(
+        container_dir.name
+    ):
+        return WrapperState.DISABLED, None
     if content in (
         render_wrapper(container_dir.name + ".simg", command),
         render_wrapper(container_dir.name + ".simg", command, legacy=True),

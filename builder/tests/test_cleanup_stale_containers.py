@@ -625,3 +625,23 @@ def test_source_without_any_release_stops(tmp_path: Path, monkeypatch) -> None:
 
     with pytest.raises(SystemExit, match="have no releases"):
         run_cleanup(monkeypatch, tmp_path, "--apply", *options)
+
+
+def test_s3_download_named_in_retirement_notice_is_kept(
+    tmp_path: Path, monkeypatch, capsys, public_inventory
+) -> None:
+    options = one_source(monkeypatch, tmp_path)
+    monkeypatch.setattr(cleanup, "list_nectar_objects", lambda _: [])
+    monkeypatch.setattr(cleanup, "RETIRED_S3_FILES", {"retired_1.0_20240101.simg"})
+    monkeypatch.setattr(
+        cleanup,
+        "list_s3_objects",
+        lambda _: [
+            {"Key": f"retired_1.0_{date}.simg", "LastModified": "2024-01-02T00:00:00Z"}
+            for date in ["20240101", "20240102"]
+        ],
+    )
+    run_cleanup(monkeypatch, tmp_path, *options)
+    output = capsys.readouterr().out
+    assert "retired_1.0_20240101.simg" not in output
+    assert "retired_1.0_20240102.simg" in output

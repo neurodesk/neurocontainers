@@ -11,6 +11,18 @@ import stat
 import sys
 
 WRAPPER_HEADER = b"#!/usr/bin/env bash\n# neurodesk-retired-v1\n"
+# These exact tags are missing on Docker Hub. Keep the advertised original
+# SIF in object storage when neither registry carries the build.
+GHCR_BUILDS = frozenset(
+    {
+        "afni_26.3.12:20261119",
+        "brainvisa_6.0.36:20260613",
+        "qsmxt_9.16.0:20260907",
+        "spinalcordtoolbox_gpu_7.3.3:20260904",
+    }
+)
+RETIRED_S3_FILES = frozenset({"aslprep_0.7.2_20240917.simg"})
+
 REASONS = {
     "superseded": "A newer release superseded this build.",
     "broken-wrappers": "This build generated incorrect command wrappers.",
@@ -44,9 +56,22 @@ def notice(image: str) -> str:
     message = f"Neurodesk retired {ref} from CVMFS."
     if reason:
         message += f" {reason}"
+    message += " Use a supported version if possible.\n"
+    if f"{image}.simg" in RETIRED_S3_FILES:
+        return (
+            message
+            + "For reproducibility, download the original Apptainer image from\n"
+            f"https://neurocontainers.s3.us-east-2.amazonaws.com/{image}.simg"
+        )
+    if ref in GHCR_BUILDS:
+        return (
+            message
+            + "For reproducibility, download this build from GitHub Container Registry with\n"
+            f"apptainer pull docker://ghcr.io/neurodesk/{ref}"
+        )
     return (
-        message + " Use a supported version if possible.\n"
-        "For reproducibility, try downloading this build from Docker Hub with\n"
+        message
+        + "For reproducibility, try downloading this build from Docker Hub with\n"
         f"apptainer pull docker://vnmd/{ref}"
     )
 

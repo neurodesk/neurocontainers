@@ -23,6 +23,7 @@ from cvmfs.check_publication import (  # noqa: E402
     inspect_published_containers,
     inventory_ids,
 )
+from cvmfs.retirement import RETIRED_S3_FILES  # noqa: E402
 
 # Repositories whose releases must stay protected. The catalog has to name
 # exactly these, so a source it loses by mistake stops the cleanup.
@@ -494,7 +495,7 @@ def main() -> None:
     aws_to_delete = []
     for obj in list_s3_objects(args.s3_bucket):
         key = obj.get("Key", "")
-        if not key.endswith(".simg") or key in expected_keys:
+        if not key.endswith(".simg") or key in expected_keys or key in RETIRED_S3_FILES:
             continue
 
         last_modified = parse_iso8601(obj.get("LastModified", ""))
