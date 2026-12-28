@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import subprocess
 import sys
 import types
 
@@ -21,7 +22,12 @@ def _load_reconcile_module():
     fake_renderer.read_container_inventory = lambda *a, **kw: None
     fake_renderer.render_module = lambda *a, **kw: b""
     fake_renderer.managed_module_content = lambda *a, **kw: None
-    fake_renderer.write_artifact = lambda path, data: path.write_bytes(data)
+
+    def write_artifact(path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    fake_renderer.write_artifact = write_artifact
 
     prev = sys.modules.get("artifact_renderer")
     sys.modules["artifact_renderer"] = fake_renderer
@@ -71,7 +77,7 @@ def _tcl_module(image: str) -> str:
     )
 
 
-def test_prunes_retired_modules_and_empty_tool_dirs_while_preserving_active(tmp_path):
+def test_replaces_retired_modules_with_hidden_notices_while_preserving_active(tmp_path):
     repo_root = tmp_path / "cvmfs"
     _make_container(repo_root, "afni_26.3.18_20261222", with_simg=True)
     _make_container(repo_root, "afni_22.1.14_20220713", with_simg=False)
@@ -115,7 +121,7 @@ def test_prunes_retired_modules_and_empty_tool_dirs_while_preserving_active(tmp_
     assert rc == 1
     assert broken_can.exists() and stale_can.exists()
 
-    # Apply prunes retired modules and empty uhcfire dirs, keeps afni 26.3.18
+    # Only explicit requests for retired versions should hit notices.
     rc = rmf.main(
         [
             "--repo-root",
@@ -129,8 +135,13 @@ def test_prunes_retired_modules_and_empty_tool_dirs_while_preserving_active(tmp_
     assert active_can.exists() and active_pub.exists()
     assert not broken_can.exists() and not broken_pub.exists()
     assert not stale_can.exists() and not stale_pub.exists()
-    assert not (repo_root / "containers/modules/uhcfire").exists()
-    assert not (repo_root / "neurodesk-modules/image_reconstruction/uhcfire").exists()
+    for old in [broken_can, broken_pub, stale_can, stale_pub]:
+        version = old.name.removesuffix(".lua")
+        message = old.parent / f".retired-{version}"
+        assert "apptainer pull docker://vnmd/" in message.read_text()
+        assert (
+            f"/.retired-{version} {version}" in (old.parent / ".modulerc").read_text()
+        )
     # Category root itself is never deleted
     assert (repo_root / "neurodesk-modules/image_reconstruction").is_dir()
 
@@ -217,3 +228,65 @@ def test_sync_script_prunes_retired_modules_before_scanning_references():
     assert prune_pos < ref_pos
     assert "--keep-images-file" in script
     assert "--failed-tools-file" in script
+
+
+def test_backfill_without_commands_and_reactivation(tmp_path):
+    image = "gouhfi_0.0.1_20260527"
+    old = _make_container(tmp_path, image, with_simg=False)
+    (old / "commands.txt").write_text("")
+    active = "gouhfi_2.0.1_20261201"
+    _make_container(tmp_path, active)
+    rmf.apply_changes(rmf.plan_retired_module_cleanup(tmp_path, {active}))
+    for base in ["containers/modules", "neurodesk-modules/other"]:
+        directory = tmp_path / base / "gouhfi"
+        text = (directory / ".retired-0.0.1").read_text()
+        assert "no command wrappers" in text
+        assert "apptainer pull docker://vnmd/gouhfi_0.0.1:20260527" in text
+    assert rmf.referenced_containers(tmp_path) == {}
+    rmf.apply_changes(rmf.plan_retired_module_cleanup(tmp_path, {active, image}))
+    assert not list(tmp_path.rglob(".retired-*"))
+    assert not list(tmp_path.rglob(".modulerc"))
+
+
+def test_site_aliases_and_active_rebuild_are_preserved(tmp_path):
+    _make_container(tmp_path, "demo_1.0_20230101", with_simg=False)
+    _make_container(tmp_path, "demo_2.0_20230101", with_simg=False)
+    rc = tmp_path / "containers/modules/demo/.modulerc"
+    rc.parent.mkdir(parents=True)
+    rc.write_text("#%Module1.0\nmodule-version demo/1.0 default\n")
+    changes = rmf.plan_retired_module_cleanup(tmp_path, {"demo_1.0_20250101"})
+    assert all(c.path.parent != rc.parent for c in changes)
+    assert not any("demo_1.0" in c.content for c in changes)
+
+
+def test_module_load_fails_with_download_and_default_still_works(tmp_path):
+    init = Path("/usr/share/lmod/lmod/init/bash")
+    if not init.exists():
+        pytest.skip("Lmod is not installed")
+    _make_container(tmp_path, "demo_9.0_20240101", with_simg=False)
+    _make_container(tmp_path, "demo_9.0_20240202", with_simg=False)
+    modules = tmp_path / "containers/modules"
+    (modules / "demo").mkdir(parents=True)
+    (modules / "demo/1.0.lua").write_text('setenv("DEMO", "active")\n')
+    rmf.apply_changes(rmf.plan_retired_module_cleanup(tmp_path, {"demo_1.0_20250101"}))
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            """
+        source "$1"
+        export MODULEPATH="$2"
+        module -t avail 2>&1 || exit 1
+        if module load demo/9.0; then exit 2; fi
+        module load demo && test "$DEMO" = active
+        """,
+            "test",
+            init,
+            modules,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "demo/9.0" not in result.stdout
+    assert "apptainer pull docker://vnmd/demo_9.0:20240202" in result.stderr

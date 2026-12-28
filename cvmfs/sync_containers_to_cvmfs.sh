@@ -881,7 +881,7 @@ if [[ $PRUNE_MODULES_STATUS -eq 1 ]]; then
         --prune-retired \
         --keep-images-file "$KEEP_IMAGES_TEMP" \
         --failed-tools-file "$FAILED_TOOLS_TEMP"; then
-        publish_cvmfs_transaction neurodesk.ardc.edu.au "removed retired module files"
+        publish_cvmfs_transaction neurodesk.ardc.edu.au "reconciled retired modules and download notices"
     else
         echo "[ERROR] Retired module cleanup failed. Aborting CVMFS transaction."
         abort_cvmfs_transaction neurodesk.ardc.edu.au
@@ -901,7 +901,7 @@ for CONTAINER_PATH in "$CONTAINERS_ROOT"/*; do
     CONTAINER_NAME="$(basename "$CONTAINER_PATH")"
 
     # Only manage unpacked container directories (skip folders like modules/).
-    if [[ ! -f "$CONTAINER_PATH/commands.txt" ]]; then
+    if [[ -L "$CONTAINER_PATH" || ! -f "$CONTAINER_PATH/commands.txt" ]]; then
         continue
     fi
 
@@ -923,9 +923,8 @@ else
         [[ -n "$REFERENCED_IMAGE" ]] || continue
         REFERENCED_CONTAINERS["$REFERENCED_IMAGE"]=1
     done <<< "$REFERENCED_CONTAINER_NAMES"
-    STALE_CHANGES_MADE=0
-    TRANSACTION_OPEN=0
-
+    RETIRED_DIRS=()
+    STALE_PAYLOADS=()
     for STALE_IMAGE in "${STALE_IMAGES[@]}"; do
         if [[ -n "${REFERENCED_CONTAINERS[$STALE_IMAGE]+x}" ]]; then
             echo "[INFO] Preserving stale container referenced by a module: $STALE_IMAGE"
@@ -935,83 +934,34 @@ else
             echo "[INFO] Preserving stale container while a newer build failed to install: $STALE_IMAGE"
             continue
         fi
-        STALE_CONTAINER_PATH="$CONTAINERS_ROOT/$STALE_IMAGE"
-        STALE_CONTAINER_IMAGE="$STALE_CONTAINER_PATH/$STALE_IMAGE.simg"
-        DOCKER_IMAGE_REF="${STALE_IMAGE%_*}:${STALE_IMAGE##*_}"
-        CONTAINER_CHANGES_MADE=0
-        DISABLED_WRAPPER="$SCRIPT_DIR/write_disabled_wrapper.sh"
-
-        # If the stale image payload was already removed in an earlier run and
-        # every wrapper is already in the current disabled form, skip the
-        # per-wrapper loop. Wrappers disabled before they exited non-zero are
-        # rewritten even though their image is gone.
-        if [[ ! -e "$STALE_CONTAINER_IMAGE" ]]; then
-            OUTDATED_WRAPPER=0
-            while IFS= read -r EXECUTABLE_NAME; do
-                EXECUTABLE_PATH="$STALE_CONTAINER_PATH/$EXECUTABLE_NAME"
-                if [[ -n "$EXECUTABLE_NAME" && -f "$EXECUTABLE_PATH" && -x "$EXECUTABLE_PATH" ]] && \
-                   ! "$DISABLED_WRAPPER" --check "$EXECUTABLE_PATH"; then
-                    OUTDATED_WRAPPER=1
-                    break
-                fi
-            done < "$STALE_CONTAINER_PATH/commands.txt"
-            if [[ $OUTDATED_WRAPPER -eq 0 ]]; then
-                continue
-            fi
-        fi
-
-        while IFS= read -r EXECUTABLE_NAME; do
-            [[ -n "$EXECUTABLE_NAME" ]] || continue
-            # Reject traversal, path separators, or option-like names from commands.txt.
-            if [[ "$EXECUTABLE_NAME" == */* || "$EXECUTABLE_NAME" == "." || "$EXECUTABLE_NAME" == ".." || "$EXECUTABLE_NAME" == -* ]]; then
-                echo "[WARNING] Skipping unsafe command name in commands.txt: $EXECUTABLE_NAME"
-                continue
-            fi
-            EXECUTABLE_PATH="$STALE_CONTAINER_PATH/$EXECUTABLE_NAME"
-
-            # Only disable regular, non-symlink top-level command wrappers generated from commands.txt.
-            if [[ -L "$EXECUTABLE_PATH" || ! -f "$EXECUTABLE_PATH" || ! -x "$EXECUTABLE_PATH" ]]; then
-                continue
-            fi
-
-            if "$DISABLED_WRAPPER" --check "$EXECUTABLE_PATH" 2>/dev/null; then
-                continue
-            fi
-
-            if [[ $TRANSACTION_OPEN -eq 0 ]]; then
-                open_cvmfs_transaction neurodesk.ardc.edu.au
-                TRANSACTION_OPEN=1
-            fi
-
-            if [[ ! -w "$EXECUTABLE_PATH" ]]; then
-                echo "[WARNING] Unable to disable non-writable wrapper: $EXECUTABLE_PATH"
-                continue
-            fi
-
-            if [[ $CONTAINER_CHANGES_MADE -eq 0 ]]; then
-                echo "[INFO] Disabling executables in stale container directory: $STALE_CONTAINER_PATH"
-            fi
-
-            "$DISABLED_WRAPPER" "$EXECUTABLE_PATH" "$DOCKER_IMAGE_REF"
-            CONTAINER_CHANGES_MADE=1
-            STALE_CHANGES_MADE=1
-        done < "$STALE_CONTAINER_PATH/commands.txt"
-
+        RETIRED_DIRS+=("$CONTAINERS_ROOT/$STALE_IMAGE")
+        STALE_CONTAINER_IMAGE="$CONTAINERS_ROOT/$STALE_IMAGE/$STALE_IMAGE.simg"
         if [[ -e "$STALE_CONTAINER_IMAGE" ]]; then
-            if [[ $TRANSACTION_OPEN -eq 0 ]]; then
-                open_cvmfs_transaction neurodesk.ardc.edu.au
-                TRANSACTION_OPEN=1
-            fi
-            echo "[INFO] Deleting stale container image: $STALE_CONTAINER_IMAGE"
-            sudo rm -rf "$STALE_CONTAINER_IMAGE"
-            CONTAINER_CHANGES_MADE=1
-            STALE_CHANGES_MADE=1
+            STALE_PAYLOADS+=("$STALE_CONTAINER_IMAGE")
         fi
-
     done
 
-    if [[ $STALE_CHANGES_MADE -eq 1 ]]; then
-        publish_cvmfs_transaction neurodesk.ardc.edu.au "disabled stale containers removed from the catalog and removed stale .simg files"
+    WRAPPER_STATUS=0
+    if [[ ${#RETIRED_DIRS[@]} -gt 0 ]]; then
+        python3 "$SCRIPT_DIR/retirement.py" --check "${RETIRED_DIRS[@]}" || WRAPPER_STATUS=$?
+        if [[ $WRAPPER_STATUS -gt 1 ]]; then
+            exit 2
+        fi
+    fi
+    if [[ $WRAPPER_STATUS -eq 1 || ${#STALE_PAYLOADS[@]} -gt 0 ]]; then
+        open_cvmfs_transaction neurodesk.ardc.edu.au
+        if ! python3 "$SCRIPT_DIR/retirement.py" "${RETIRED_DIRS[@]}"; then
+            abort_cvmfs_transaction neurodesk.ardc.edu.au
+            exit 2
+        fi
+        for STALE_CONTAINER_IMAGE in "${STALE_PAYLOADS[@]}"; do
+            echo "[INFO] Deleting stale container image: $STALE_CONTAINER_IMAGE"
+            if ! sudo rm -rf -- "$STALE_CONTAINER_IMAGE"; then
+                abort_cvmfs_transaction neurodesk.ardc.edu.au
+                exit 2
+            fi
+        done
+        publish_cvmfs_transaction neurodesk.ardc.edu.au "updated retired command notices and removed stale .simg files"
     else
         echo "[INFO] No stale container changes detected; skipping publish."
     fi
