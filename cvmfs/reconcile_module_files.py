@@ -799,6 +799,16 @@ NOTICE_HEADER = "#%Module1.0\n# neurodesk-retirement-v1\n"
 NOTICE_PREFIX = ".retired-"
 
 
+def render_retirement_module(image: str) -> str:
+    message = tcl_render_quoted(notice(image))
+    return (
+        NOTICE_HEADER
+        + f"set message {message}\n"
+        + "proc ModulesHelp {} { puts stderr $::message }\n"
+        + "if {[module-info mode load]} { error $message }\n"
+    )
+
+
 def plan_retirement_notices(
     repo_root: Path,
     kept: set[tuple[str, str]],
@@ -863,13 +873,7 @@ def plan_retirement_notices(
                     target.exists() and not target.read_text().startswith(NOTICE_HEADER)
                 ):
                     continue
-                message = tcl_render_quoted(notice(image))
-                content = (
-                    NOTICE_HEADER
-                    + f"set message {message}\n"
-                    + "proc ModulesHelp {} { puts stderr $::message }\n"
-                    + "if {[module-info mode load]} { error $message }\n"
-                )
+                content = render_retirement_module(image)
                 add_change(
                     changes, target, content, f"explain retirement of {tool}/{version}"
                 )
@@ -1016,6 +1020,12 @@ def referenced_containers(repo_root: Path) -> dict[str, tuple[Path, ...]]:
             content = path.read_text()
             if pattern is not None:
                 for name in sorted({match[1] for match in pattern.finditer(content)}):
+                    # A download URL can contain the exact local .simg basename.
+                    # Keep scanning customized modules, even those with our header.
+                    if path.name.startswith(
+                        NOTICE_PREFIX
+                    ) and content == render_retirement_module(name):
+                        continue
                     references.setdefault(name, []).append(path)
         else:
             raise ValueError(f"Unsupported module file: {path}")

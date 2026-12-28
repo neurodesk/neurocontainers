@@ -290,3 +290,19 @@ def test_module_load_fails_with_download_and_default_still_works(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "demo/9.0" not in result.stdout
     assert "apptainer pull docker://vnmd/demo_9.0:20240202" in result.stderr
+
+
+def test_retired_sif_download_is_not_a_local_reference(tmp_path):
+    image = "aslprep_0.7.2_20240917"
+    _make_container(tmp_path, image, with_simg=False)
+    rmf.apply_changes(
+        rmf.plan_retired_module_cleanup(tmp_path, {"aslprep_0.7.3_20250101"})
+    )
+    module = tmp_path / "containers/modules/aslprep/.retired-0.7.2"
+    assert f"/{image}.simg" in module.read_text()
+    assert rmf.referenced_containers(tmp_path) == {}
+
+    # A customized file may reference a real local image even with the same
+    # marker and filename. Only an exact generated notice can be ignored.
+    module.write_text(module.read_text() + _tcl_module(image))
+    assert rmf.referenced_containers(tmp_path) == {image: (module,)}
