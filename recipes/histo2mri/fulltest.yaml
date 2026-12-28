@@ -88,7 +88,8 @@ tests:
 
       try:
           val = os.environ.get("TORCH_DISABLE_NATIVE_JIT")
-          assert val == "1", f"expected TORCH_DISABLE_NATIVE_JIT=1, got {val!r}"
+          if val != "1":
+              raise RuntimeError(f"expected TORCH_DISABLE_NATIVE_JIT=1, got {val!r}")
           import torch
 
           triton_ops = []
@@ -96,16 +97,18 @@ tests:
               from torch._native.common_utils import check_native_jit_disabled
               from torch._native.registry import get_dsl_operations
 
-              assert check_native_jit_disabled(), "torch native JIT is not disabled"
+              if not check_native_jit_disabled():
+                  raise RuntimeError("torch native JIT is not disabled")
               triton_ops = get_dsl_operations("triton")
-              assert triton_ops == [], f"unexpected native Triton overrides: {triton_ops}"
+              if triton_ops:
+                  raise RuntimeError(f"unexpected native Triton overrides: {triton_ops}")
 
           with open(os.environ["PROBE_OK_FILE"], "w", encoding="utf-8") as fh:
               fh.write(f"ok cuda_built={torch.backends.cuda.is_built()} triton_ops={triton_ops}\n")
       except Exception as exc:
           sys.exit(f"native JIT launcher probe failed: {exc}")
       PY
-      PROBE_OK_FILE="$tmpdir/probe.ok" PYTHONPATH="$tmpdir${PYTHONPATH:+:$PYTHONPATH}" histo2mri --version
+      env -u PYTHONOPTIMIZE PROBE_OK_FILE="$tmpdir/probe.ok" PYTHONPATH="$tmpdir${PYTHONPATH:+:$PYTHONPATH}" histo2mri --version
       cat "$tmpdir/probe.ok"
     expected_output_contains: "ok cuda_built="
 

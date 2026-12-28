@@ -37,9 +37,10 @@ structured_readme:
     mapping. Works on single images or a BIDS dataset. The container also
     includes cleanslide, so raw histology can be cleaned before registration
     with --cleanslide. Runs on CPU; on x86_64, CUDA 12.9 PyTorch is included
-    so GPU acceleration is used when started with NVIDIA support and a CUDA 12
-    driver (525 or newer; tested on driver 535), falling back to CPU otherwise;
-    aarch64 uses CPU PyTorch. A raw T1w head scan can be prepared for registration with the
+    so GPU acceleration is used when started with NVIDIA support on a
+    supported GPU (sm_75 / Turing or newer) and a CUDA 12 Linux driver
+    (525.60.13 or newer; tested on driver 535), falling back to CPU when CUDA
+    is unavailable; aarch64 uses CPU PyTorch. A raw T1w head scan can be prepared for registration with the
     preprocess-mri subcommand or the --preprocess-mri flag: N4 bias
     correction, a SynthSeg 2.0 brain mask (ONNX Runtime on CPU), masking,
     crop and, for anisotropic voxels, isotropic resampling. The SynthSeg 2.0
@@ -83,8 +84,9 @@ auto_update:
       target:
         variable: upstream_version
         fulltest_variable: upstream_version
-    # Follow the cu129 index so x86_64 stays on CUDA 12 (driver 525+) with
-    # sm_75..sm_120 coverage instead of moving to CUDA 13 (driver 580+).
+    # Follow the cu129 index so x86_64 stays on CUDA 12 (driver 525.60.13+) with
+    # sm_75, sm_80, sm_86, sm_90, sm_100, sm_120 coverage instead of moving to
+    # CUDA 13 (driver 580+).
     - id: torch_x86_64
       dependency: true
       method: webpage
@@ -250,9 +252,10 @@ build:
 
     # Pin torch explicitly per architecture and constrain the app install to
     # the same build suffix: x86_64 uses CUDA 12.9 (torch 2.13.0+cu129,
-    # covering sm_75..sm_120 for CUDA 12 drivers 525 or newer, tested on
-    # driver 535, with automatic CPU fallback) and aarch64 uses CPU wheels
-    # instead of pulling CUDA libraries from PyPI.
+    # compiled for sm_75, sm_80, sm_86, sm_90, sm_100, sm_120 and supporting
+    # CUDA 12 Linux drivers 525.60.13 or newer, tested on driver 535, with
+    # automatic CPU fallback when CUDA is unavailable) and aarch64 uses CPU
+    # wheels instead of pulling CUDA libraries from PyPI.
     # The [cleanslide] extra pulls the cleanslide tag histo2mri pins in its
     # pyproject.toml, so both CLIs come from one tested pair of versions.
     # The [mri] extra (onnxruntime, nibabel) runs the optional MRI
