@@ -27,15 +27,16 @@ the head, because SPM registers the volume to its tissue probability maps.
 
 The original images are sent first, so they arrive even if SPM fails. Derived
 series are `DERIVED\PRIMARY\M\<suffix>` images with new series and instance UIDs and
-keep the source slice geometry (`Keep_image_geometry=1`). Further volumes in the
-same connection use series numbers +10, +20, ...
+keep the source slice geometry (`Keep_image_geometry=1`). Each additional volume advances the
+corrected series and tissue maps by 10. Additional original series use 206, 216,
+226, and so on. Each output gets a fresh series UID, even on repeat runs.
 
 ## Parameters
 
-`biasfwhm` (default 20 mm) and `biasreg` (default 0.001, SPM's "medium") are the SPM
-bias settings. The 20 mm FWHM is shorter than SPM's 30-150 mm menu (SPM accepts it in
-a batch) so that the field follows the strong spatial B1+ variation at 7T. The
-remaining settings match the bias field batch the protocol was tuned
+`biasfwhm` defaults to 60 mm and `biasreg` to 0.001. The optional 20 mm
+setting follows finer spatial variation at 7T. It can take over an hour per
+volume on a CPU. Processing time grows with the number of input volumes.
+The remaining settings match the bias field batch the protocol was tuned
 with: tissue probability maps `TPM.nii` with 1, 1, 2, 3, 4, 2 Gaussians, MRF 1, no
 clean-up, warping regularisation `[0 0.001 0.5 0.05 0.2]`, MNI affine
 regularisation, smoothness 0 and sampling distance 3 mm.
@@ -43,10 +44,13 @@ regularisation, smoothness 0 and sampling distance 3 mm.
 ## Command line
 
 ```sh
-spmbiasfield T1w.nii output_folder --tissues --biasfwhm 20 --biasreg 0.001
+spmbiasfield T1w.nii output_folder --tissues --biasfwhm 60 --biasreg 0.001
 ```
 
-writes `mT1w.nii` and, with `--tissues`, `c1T1w.nii` ... `c5T1w.nii`.
+This command writes `mT1w.nii` and, with `--tissues`, `c1T1w.nii` ... `c5T1w.nii`.
+
+The CLI accepts a single 3D NIfTI file. Split 4D inputs before using the CLI.
+The scanner interface processes multi-volume series directly.
 
 ## Offline scanner simulation
 

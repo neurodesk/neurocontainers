@@ -14,6 +14,8 @@ files:
     filename: spmbiasfield.py
   - name: enhanceddicom2mrd.py
     filename: enhanceddicom2mrd.py
+  - name: mrd2dicom.patch
+    filename: mrd2dicom.patch
   - name: OpenReconLabel.json
     filename: OpenReconLabel.json
   - name: OpenReconREADME.md
@@ -31,7 +33,6 @@ files:
 variables:
   upstream_version: "26.10.01"
   spm_major: "26"
-  matlab_runtime: R2026a
   openrecon_ubuntu_version: "24.04"
   openrecon_server_commit: 33362f2139701fbf5ea855808a325eb59b7db2ae
   openrecon_python_tools_commit: 17fe6fbf1bb645112e2ad0023eb4f42afb36421e
@@ -48,7 +49,7 @@ auto_update:
     - id: spm
       method: oci
       url: https://ghcr.io/v2/spm/spm-docker/tags/list
-      version_regex: 'docker-matlab-(?P<version>\d+\.\d+(?:\.\d+)?)'
+      version_regex: 'docker-matlab-(?P<version>26\.\d+(?:\.\d+)?)'
       target:
         variable: upstream_version
         fulltest_variable: upstream_version
@@ -98,13 +99,17 @@ build:
         DEBIAN_FRONTEND: noninteractive
         MCR_CACHE_ROOT: /tmp/mcr_cache
         SPMBIASFIELD_SPM: /opt/spm/run_spm{{ context.spm_major }}.sh
-        SPMBIASFIELD_MCR: /usr/local/MATLAB/MATLAB_Runtime/{{ context.matlab_runtime }}
     - install: bzip2 ca-certificates git build-essential python3-pip python-is-python3
 
     - include: macros/openrecon/neurodocker.yaml
     - include: macros/openrecon_i2i/helpers.yaml
 
     - run:
+        - test -x "$SPMBIASFIELD_SPM"
+        - set -- /usr/local/MATLAB/MATLAB_Runtime/R*
+        - test "$#" = 1 && test -d "$1/runtime/glnxa64"
+        - ln -s "$1" /opt/spmbiasfield-runtime
+        - git -C /opt/code/python-ismrmrd-server apply {{ get_file("mrd2dicom.patch") }}
         - install -m 0644 {{ get_file("spmbiasfield.py") }} /opt/code/python-ismrmrd-server/spmbiasfield.py
         - install -m 0644 {{ get_file("enhanceddicom2mrd.py") }} /opt/code/python-ismrmrd-server/enhanceddicom2mrd.py
         - install -m 0644 {{ get_file("OpenReconLabel.json") }} /opt/code/python-ismrmrd-server/OpenReconLabel.json
@@ -113,6 +118,9 @@ build:
         - install -m 0755 {{ get_file("spmbiasfield-entrypoint") }} /usr/local/bin/spmbiasfield-entrypoint
         - mkdir -p /tmp/share/debug /tmp/mcr_cache
         - chmod 1777 /tmp/share /tmp/share/debug /tmp/mcr_cache
+    - environment:
+        PATH: ${PATH}:/opt/spm
+        SPMBIASFIELD_MCR: /opt/spmbiasfield-runtime
     - workdir: /opt/code/python-ismrmrd-server
     - entrypoint: /usr/local/bin/spmbiasfield-entrypoint
 
@@ -131,16 +139,16 @@ readme: |-
   ----------------------------------
   ## spmbiasfield/{{ context.version }} ##
 
-  OpenRecon image-to-image app that removes the receive/transmit (B1) intensity bias from reconstructed magnitude images with SPM{{ context.spm_major }} unified segmentation. It is intended for 7T, where B1+ inhomogeneity leaves bright and dark regions (for example left-right asymmetric clinical DWI and T1-weighted images). It runs the official compiled SPM standalone on the free MATLAB Runtime {{ context.matlab_runtime }}, so no MATLAB licence is required.
+  OpenRecon image-to-image app that removes the receive/transmit (B1) intensity bias from reconstructed magnitude images with SPM{{ context.spm_major }} unified segmentation. It is intended for 7T, where B1+ inhomogeneity leaves bright and dark regions (for example left-right asymmetric clinical DWI and T1-weighted images). It runs the official compiled SPM standalone on the free MATLAB Runtime, so no MATLAB licence is required.
 
   Scanner outputs (OpenRecon config `spmbiasfield`):
   - original images (`sendoriginal`, default on)
   - bias field corrected images, series suffix `SPM_BICO`
   - optional tissue probability maps c1-c5 (grey matter, white matter, CSF, bone, soft tissue) scaled 0-1000 (`sendsegmentation`, default off)
 
-  Settings: bias regularisation 0.001 and bias FWHM 20 mm by default (UI parameters `biasreg` and `biasfwhm`). See OpenReconREADME.md for details.
+  Settings: bias regularisation 0.001 and bias FWHM 60 mm by default (UI parameters `biasreg` and `biasfwhm`). See OpenReconREADME.md for details.
 
-  Command line (NIfTI input, writes m*.nii and with `--tissues` c1-c5):
+  Command line (one 3D NIfTI input, writes m*.nii and with `--tissues` c1-c5):
   ```bash
   spmbiasfield T1w.nii output_folder --tissues
   ```

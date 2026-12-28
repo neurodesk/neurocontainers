@@ -1,0 +1,52 @@
+--- a/mrd2dicom.py
++++ b/mrd2dicom.py
+@@ -127,5 +127,7 @@
+                 dicomDset.file_meta.TransferSyntaxUID          = pydicom.uid.ExplicitVRLittleEndian
+                 dicomDset.file_meta.MediaStorageSOPClassUID    = pydicom.uid.MRImageStorage
+-                dicomDset.file_meta.MediaStorageSOPInstanceUID = pydicom.uid.generate_uid()
++                dicomDset.SOPClassUID = dicomDset.file_meta.MediaStorageSOPClassUID
++                dicomDset.SOPInstanceUID = meta.get("SOPInstanceUID") or pydicom.uid.generate_uid()
++                dicomDset.file_meta.MediaStorageSOPInstanceUID = dicomDset.SOPInstanceUID
+                 pydicom.dataset.validate_file_meta(dicomDset.file_meta)
+                 # FileMetaInformationGroupLength is still missing?
+@@ -183,4 +185,8 @@
+                 except:
+                     print("Error setting header information from MRD header's acquisitionSystemInformation section")
++
++                for field in ("StudyInstanceUID", "FrameOfReferenceUID", "SeriesInstanceUID"):
++                    if meta.get(field):
++                        setattr(dicomDset, field, meta[field])
+
+                 # Set mrdImg pixel data from MRD mrdImg
+@@ -231,15 +237,15 @@
+                 # ----- Update DICOM header from MRD ImageHeader -----
+                 dicomDset.ImageType[2]               = imtype_map[mrdImg.image_type]
+-                dicomDset.PixelSpacing               = [float(mrdImg.field_of_view[0]) / mrdImg.data.shape[2], float(mrdImg.field_of_view[1]) / mrdImg.data.shape[3]]
++                dicomDset.PixelSpacing               = [float(mrdImg.field_of_view[1]) / mrdImg.data.shape[2], float(mrdImg.field_of_view[0]) / mrdImg.data.shape[3]]
+                 dicomDset.SliceThickness             = mrdImg.field_of_view[2]
+                 dicomDset.ImagePositionPatient       = [mrdImg.position[0], mrdImg.position[1], mrdImg.position[2]]
+                 dicomDset.ImageOrientationPatient    = [mrdImg.read_dir[0], mrdImg.read_dir[1], mrdImg.read_dir[2], mrdImg.phase_dir[0], mrdImg.phase_dir[1], mrdImg.phase_dir[2]]
+
+-                time_sec = mrdImg.acquisition_time_stamp/1000/2.5
++                time_sec = (mrdImg.acquisition_time_stamp * 0.0025) % 86400
+                 hour = int(np.floor(time_sec/3600))
+                 min  = int(np.floor((time_sec - hour*3600)/60))
+                 sec  = time_sec - hour*3600 - min*60
+                 dicomDset.AcquisitionTime            = "%02.0f%02.0f%09.6f" % (hour, min, sec)
+-                dicomDset.TriggerTime                = mrdImg.physiology_time_stamp[0] / 2.5
++                dicomDset.TriggerTime                = mrdImg.physiology_time_stamp[0] * 2.5
+
+                 # ----- Update DICOM header from MRD Image MetaAttributes -----
+@@ -251,6 +257,9 @@
+
+                 if meta.get('ImageComment') is not None:
+-                    dicomDset.ImageComment = "_".join(meta['ImageComment'])
+-
+-                if meta.get('ImageType') is not None:
++                    comment = meta['ImageComment']
++                    dicomDset.ImageComments = comment if isinstance(comment, str) else "_".join(comment)
++
++                if meta.get('DicomImageType'):
++                    dicomDset.ImageType = meta['DicomImageType']
++                elif meta.get('ImageType') is not None:
+                     dicomDset.ImageType = meta['ImageType']

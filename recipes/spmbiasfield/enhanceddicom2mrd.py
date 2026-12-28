@@ -59,7 +59,7 @@ class DicomImage:
 
     @property
     def pixel_array(self):
-        if self.is_enhanced:
+        if self.is_enhanced and self.dset.pixel_array.ndim == 3:
             return self.dset.pixel_array[self.frame_idx]
         else:
             return self.dset.pixel_array
@@ -126,6 +126,19 @@ class DicomImage:
              if content and 'TemporalPositionIndex' in content:
                  return content.TemporalPositionIndex
         return 0
+
+    @property
+    def echo_time(self) -> float | None:
+        echo = self.get_group("MREchoSequence")
+        value = echo.get("EffectiveEchoTime") if echo else self.dset.get("EchoTime")
+        return float(value) if value is not None else None
+
+    @property
+    def volume_key(self) -> tuple:
+        temporal = self.TemporalPositionIndex if self.is_enhanced else (
+            self.dset.get("TemporalPositionIdentifier") or self.TriggerTime
+        )
+        return temporal, str(self.dset.get("EchoNumbers", "")), self.echo_time
 
     @property
     def InStackPositionNumber(self):
@@ -378,27 +391,15 @@ def main(args):
         print(f"No DICOM files found in {args.folder}")
         return
 
-    # Group by series number
-    uSeriesNum = np.unique([dset.SeriesNumber for dset in dsetsAll])
+    # Series numbers can repeat across acquisitions. Keep UID boundaries intact.
+    series = {}
+    for ds in sorted(dsetsAll, key=lambda ds: (ds.SeriesNumber, ds.SeriesInstanceUID)):
+        series.setdefault(ds.SeriesInstanceUID, []).append(ds)
 
-    # Re-group series that were split during conversion from multi-frame to single-frame DICOMs
-    if all(uSeriesNum > 1000):
-        for i in range(len(dsetsAll)):
-            dsetsAll[i].SeriesNumber = int(np.floor(dsetsAll[i].SeriesNumber / 1000))
-    uSeriesNum = np.unique([dset.SeriesNumber for dset in dsetsAll])
-
-    print("Found %d unique series from %d files in folder %s" % (len(uSeriesNum), len(dsetsAll), args.folder))
-
-    print("Creating MRD XML header from file %s" % dsetsAll[0].filename)
+    print(f"Found {len(series)} unique series from {len(dsetsAll)} files")
     mrdHead = CreateMrdHeader(dsetsAll[0])
-    print(ismrmrd.xsd.ToXML(mrdHead))
-
-    imgAll = [None]*len(uSeriesNum)
-
-    for iSer in range(len(uSeriesNum)):
-        # Get all files for this series
-        series_dsets = [dset for dset in dsetsAll if dset.SeriesNumber == uSeriesNum[iSer]]
-        
+    imgAll = []
+    for iSer, series_dsets in enumerate(series.values()):
         # Expand to DicomImage objects (handling Enhanced DICOM frames)
         images = []
         for dset in series_dsets:
@@ -409,22 +410,18 @@ def main(args):
             else:
                 images.append(DicomImage(dset))
 
-        # Group by Phase (TemporalPositionIndex for Enhanced, TriggerTime for others)
-        is_enhanced_series = any(img.is_enhanced for img in images)
-        
-        if is_enhanced_series:
-             key_func = lambda img: img.TemporalPositionIndex
-        else:
-             key_func = lambda img: img.TriggerTime
+        volumes = {}
+        for image in images:
+            volumes.setdefault(image.volume_key, []).append(image)
+        phases = {v: i for i, v in enumerate(sorted({key[0] for key in volumes}))}
+        echo_keys = sorted({key[1:] for key in volumes}, key=lambda e: (e[1] or 0, e[0]))
+        echoes = {v: i for i, v in enumerate(echo_keys)}
+        imgAll.append([])
+        for key in sorted(volumes, key=lambda k: (k[0], echoes[k[1:]])):
+            phase_imgs = volumes[key]
+            iPhase = phases[key[0]]
+            contrast = echoes[key[1:]]
 
-        uKeys = sorted(list(set(key_func(img) for img in images)))
-        
-        imgAll[iSer] = []
-        
-        for iPhase, key in enumerate(uKeys):
-            # Get images for this phase
-            phase_imgs = [img for img in images if key_func(img) == key]
-            
             # Sort slices robustly:
             # 1) Enhanced frame stack coordinates when available
             # 2) Geometric slice position along slice normal
@@ -462,11 +459,6 @@ def main(args):
                     if step > 0:
                         break
             
-            if not phase_imgs:
-                continue
-            
-            refImg = phase_imgs[0]
-
             # Create separate MRD Image for each slice
             for iSlice, sliceImg in enumerate(phase_imgs):
                 # Create MRD Image from single slice.
@@ -530,11 +522,18 @@ def main(args):
                 except Exception:
                     pass
 
-                tmpMrdImg.image_series_index     = uSeriesNum.tolist().index(sliceImg.SeriesNumber)
-                tmpMrdImg.image_index            = sliceImg.InstanceNumber
+                tmpMrdImg.image_series_index     = iSer
+                tmpMrdImg.image_index            = iSlice + 1
                 
                 tmpMrdImg.slice = iSlice
                 tmpMrdImg.phase = iPhase
+                tmpMrdImg.contrast = contrast
+                for field in ("StudyInstanceUID", "FrameOfReferenceUID", "SeriesInstanceUID",
+                              "SOPInstanceUID", "SOPClassUID"):
+                    if sliceImg.dset.get(field):
+                        tmpMeta[field] = str(sliceImg.dset.get(field))
+                if sliceImg.echo_time is not None:
+                    tmpMeta["EchoTime"] = str(sliceImg.echo_time)
 
                 # Preserve the full original DICOM ImageType separately.
                 if itype_values:
@@ -576,7 +575,7 @@ def main(args):
                 
                 imgAll[iSer].append(tmpMrdImg)
         
-        print("Series %d: Created %d 2D images (slices x phases)" % (uSeriesNum[iSer], len(imgAll[iSer])))
+        print("Series %d: Created %d 2D images (slices x phases)" % (series_dsets[0].SeriesNumber, len(imgAll[iSer])))
 
     # Create an MRD file
     print("Creating MRD file %s with group %s" % (args.outFile, args.outGroup))

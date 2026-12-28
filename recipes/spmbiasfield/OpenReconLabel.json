@@ -87,14 +87,14 @@
         "en": "Bias FWHM"
       },
       "type": "double",
-      "default": 20,
+      "default": 60,
       "minimum": 20,
       "maximum": 150,
       "unit": {
         "en": "mm"
       },
       "information": {
-        "en": "Smoothness of the estimated bias field; 20 mm follows strong 7T B1+ variations"
+        "en": "Smoothness of the estimated bias field. The 20 mm option follows stronger spatial variation at 7T and can take much longer."
       }
     },
     {
@@ -115,7 +115,7 @@
       ],
       "default": "0.001",
       "information": {
-        "en": "SPM bias regularisation; 0.001 together with a 20 mm FWHM is the tuned setting for 7T"
+        "en": "SPM bias regularisation (default 0.001)"
       }
     }
   ]

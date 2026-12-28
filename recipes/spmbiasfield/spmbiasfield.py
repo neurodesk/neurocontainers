@@ -20,9 +20,10 @@ import numpy as np
 
 import constants
 import openreconi2iexample as shared
+from openrecon_metadata import new_uid
 
 SPM_COMMAND = os.environ.get("SPMBIASFIELD_SPM", "/opt/spm/run_spm26.sh")
-MCR_ROOT = os.environ.get("SPMBIASFIELD_MCR", "/usr/local/MATLAB/MATLAB_Runtime/R2026a")
+MCR_ROOT = os.environ.get("SPMBIASFIELD_MCR", "/opt/spmbiasfield-runtime")
 BICO_SERIES_INDEX = 200
 TISSUE_SERIES_INDEX_START = 201
 GROUP_SERIES_STRIDE = 10
@@ -35,7 +36,7 @@ TISSUES = (
 )
 PROBABILITY_SCALE = 1000
 DEFAULT_BIASREG = 0.001
-DEFAULT_BIASFWHM = 20.0
+DEFAULT_BIASFWHM = 60.0
 
 # Same unified segmentation settings as the bias field batch the protocol was tuned
 # with (Bias_field_script_job.m); tissue settings are the SPM defaults.
@@ -87,11 +88,15 @@ def run_spm(nii, biasreg=DEFAULT_BIASREG, biasfwhm=DEFAULT_BIASFWHM, tissues=Fal
     return outputs
 
 
+def _validate_bias_parameters(biasreg: float, biasfwhm: float) -> None:
+    if not np.isfinite(biasreg) or biasreg < 0 or not np.isfinite(biasfwhm) or biasfwhm <= 0:
+        raise ValueError("biasreg must be finite and >= 0 and biasfwhm must be finite and > 0")
+
+
 def _settings(config):
     biasreg = float(shared._config_value_any(config, ("biasreg",), DEFAULT_BIASREG))
     biasfwhm = float(shared._config_value_any(config, ("biasfwhm",), DEFAULT_BIASFWHM))
-    if not np.isfinite(biasreg) or biasreg < 0 or not biasfwhm > 0:
-        raise ValueError("biasreg must be >= 0 and biasfwhm must be > 0")
+    _validate_bias_parameters(biasreg, biasfwhm)
     return {
         "sendoriginal": shared._config_bool(config, "sendoriginal", default=True),
         "sendsegmentation": shared._config_bool(config, "sendsegmentation", default=False),
@@ -143,6 +148,7 @@ def source_volume(images):
 
 def _derived_images(sources, volume, series_index, suffix, history, window):
     identity = shared._build_output_series_identity(sources[0], series_index, suffix, "spmbiasfield")
+    identity["series_uid"] = new_uid()
     outputs = []
     for index, source in enumerate(sources):
         output = ismrmrd.Image.from_array(volume[:, :, index].T.copy(), transpose=False)
@@ -183,6 +189,31 @@ def correct_group(sources, settings, series_offset):
     return outputs
 
 
+def source_groups(images: list[ismrmrd.Image]) -> list[list[ismrmrd.Image]]:
+    """Keep series and volume counters distinct even without DICOM UIDs."""
+    groups = {}
+    for image in images:
+        key = (image.image_series_index, image.image_type, shared._source_volume_group_key(image))
+        groups.setdefault(key, []).append(image)
+    return list(groups.values())
+
+
+def send_originals(connection, groups: list[list[ismrmrd.Image]]) -> None:
+    # Reserve 200+10*n through 205+10*n for the corrected volume and maps.
+    # The first original is 100. Subsequent originals use the free slot 206+10*n.
+    for i, group in enumerate(groups):
+        series = 100 if i == 0 else TISSUE_SERIES_INDEX_START + len(TISSUES) + (i - 1) * GROUP_SERIES_STRIDE
+        identity = shared._build_output_series_identity(group[0], series, "original", "spmbiasfield")
+        identity["series_uid"] = new_uid()
+        originals = shared._restamp_original_group(group, series, identity)
+        for output in originals:
+            meta = shared._meta_from_image(output)
+            meta["SeriesDescription"] = identity["series_name"]
+            output.attribute_string = meta.serialize()
+        shared._validate_output_images(originals, group, original_series_indices={series})
+        connection.send_image(originals)
+
+
 def process(connection, config, metadata):
     logging.info("spmbiasfield config: %s", config)
     try:
@@ -192,20 +223,21 @@ def process(connection, config, metadata):
                 break
             if isinstance(item, ismrmrd.Image):
                 images.append(item)
-        magnitude = [image for image in images if image.image_type in (ismrmrd.IMTYPE_MAGNITUDE, 0)]
+        groups = source_groups(images)
+        magnitude = [group for group in groups if group[0].image_type in (ismrmrd.IMTYPE_MAGNITUDE, 0)]
         if not magnitude:
             raise ValueError("no magnitude images received")
         settings = _settings(config)
         logging.info("spmbiasfield settings: %s", settings)
+        # MRD image_series_index is an unsigned 16-bit field.
+        if BICO_SERIES_INDEX + (len(groups) - 1) * GROUP_SERIES_STRIDE + len(TISSUES) > 65535:
+            raise ValueError("too many source volumes for MRD series numbering")
         if settings["sendoriginal"]:
-            originals = shared._restamp_originals(images)
-            shared._validate_output_images(originals, images)
-            connection.send_image(originals)
-        groups = shared._original_source_groups(magnitude)
-        for group_index, group in enumerate(groups):
+            send_originals(connection, groups)
+        for group_index, group in enumerate(magnitude):
             outputs = correct_group(group, settings, GROUP_SERIES_STRIDE * group_index)
-            shared._validate_output_images(outputs, images)
-            logging.info("Sending %d SPM output image(s) for volume %d/%d", len(outputs), group_index + 1, len(groups))
+            shared._validate_output_images(outputs, group)
+            logging.info("Sending %d SPM output image(s) for volume %d/%d", len(outputs), group_index + 1, len(magnitude))
             connection.send_image(outputs)
     except Exception:
         message = traceback.format_exc()
@@ -217,22 +249,29 @@ def process(connection, config, metadata):
 
 def main():
     parser = argparse.ArgumentParser(description="SPM bias field correction of a NIfTI image (writes m* and c1-c5 files).")
-    parser.add_argument("input", help="input NIfTI image")
+    parser.add_argument("input", help="one 3D NIfTI volume")
     parser.add_argument("output_dir", help="folder for the SPM outputs (created if needed)")
     parser.add_argument("--tissues", action="store_true", help="also write tissue probability maps c1-c5")
     parser.add_argument("--biasreg", type=float, default=DEFAULT_BIASREG)
     parser.add_argument("--biasfwhm", type=float, default=DEFAULT_BIASFWHM)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    os.makedirs(args.output_dir, exist_ok=True)
+    try:
+        _validate_bias_parameters(args.biasreg, args.biasfwhm)
+    except ValueError as exc:
+        parser.error(str(exc))
     image = nib.load(args.input)
+    if image.ndim != 3:
+        parser.error(f"expected one 3D NIfTI volume, got shape {image.shape}. Split multi-volume inputs first.")
+    os.makedirs(args.output_dir, exist_ok=True)
     name = os.path.basename(args.input).removesuffix(".gz").removesuffix(".nii") + ".nii"
     with tempfile.TemporaryDirectory(prefix="spmbiasfield_") as work:
-        nii = os.path.join(work, name)
+        nii = os.path.join(work, "input.nii")
         nib.save(image, nii)
-        for path in run_spm(nii, args.biasreg, args.biasfwhm, args.tissues).values():
-            shutil.move(path, os.path.join(args.output_dir, os.path.basename(path)))
-            print(os.path.join(args.output_dir, os.path.basename(path)))
+        for key, path in run_spm(nii, args.biasreg, args.biasfwhm, args.tissues).items():
+            destination = os.path.join(args.output_dir, ("m" if key == "bico" else key) + name)
+            shutil.move(path, destination)
+            print(destination)
 
 
 if __name__ == "__main__":
