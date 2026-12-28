@@ -149,6 +149,7 @@ def source_volume(images):
 def _derived_images(sources, volume, series_index, suffix, history, window):
     identity = shared._build_output_series_identity(sources[0], series_index, suffix, "spmbiasfield")
     identity["series_uid"] = new_uid()
+    partition_count = shared._source_partition_count_hint(sources)
     outputs = []
     for index, source in enumerate(sources):
         output = ismrmrd.Image.from_array(volume[:, :, index].T.copy(), transpose=False)
@@ -160,6 +161,20 @@ def _derived_images(sources, volume, series_index, suffix, history, window):
             {"Keep_image_geometry": 1, "WindowCenter": str(window[0]), "WindowWidth": str(window[1])},
             series_identity=identity,
         )
+        if partition_count and partition_count > 1:
+            # The generic 2D output stamp uses partition zero. In a 3D stack
+            # the sorted slice number is also the scanner partition number.
+            partition = shared._expected_partition_storage_index(index, partition_count)
+            fields = shared._output_position_storage_fields(index)
+            fields.update(Actual3DImagePartNumber=partition, AnatomicalPartitionNo=partition)
+            meta = shared._meta_from_image(output)
+            for key, value in fields.items():
+                shared._set_meta_scalar(meta, key, value)
+            minihead = shared._image_minihead(output)
+            if minihead:
+                patched, _ = shared._patch_minihead_storage_fields(minihead, fields)
+                meta["IceMiniHead"] = shared._encode_ice_minihead(patched)
+            output.attribute_string = meta.serialize()
         outputs.append(output)
     return outputs
 
@@ -205,12 +220,26 @@ def send_originals(connection, groups: list[list[ismrmrd.Image]]) -> None:
         series = 100 if i == 0 else TISSUE_SERIES_INDEX_START + len(TISSUES) + (i - 1) * GROUP_SERIES_STRIDE
         identity = shared._build_output_series_identity(group[0], series, "original", "spmbiasfield")
         identity["series_uid"] = new_uid()
-        originals = shared._restamp_original_group(group, series, identity)
-        for output in originals:
+        # Validate each volume as a single original series. The helper uses
+        # the series number to distinguish originals from derived images.
+        shared._validate_original_source_geometry(group)
+        originals = []
+        for index, source in enumerate(group):
+            output = ismrmrd.Image.from_array(source.data.copy(), transpose=False)
+            output.setHead(source.getHead())
+            shared._stamp_original_image(
+                output, source, shared.ORIGINAL_SERIES_INDEX, index,
+                identity["series_name"], series_identity=identity,
+            )
             meta = shared._meta_from_image(output)
             meta["SeriesDescription"] = identity["series_name"]
             output.attribute_string = meta.serialize()
-        shared._validate_output_images(originals, group, original_series_indices={series})
+            originals.append(output)
+        shared._validate_output_images(originals, group)
+        # The identity already includes the final number. Assign it on the
+        # outgoing stream so subsequent volumes have distinct MRD series.
+        for output in originals:
+            output.image_series_index = series
         connection.send_image(originals)
 
 

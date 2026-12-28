@@ -120,6 +120,9 @@ build:
         - chmod 1777 /tmp/share /tmp/share/debug /tmp/mcr_cache
     - environment:
         PATH: ${PATH}:/opt/spm
+        # The candidate runner sets PYTHONSAFEPATH, so scripts cannot rely
+        # on their own directory being added to sys.path.
+        PYTHONPATH: /opt/code/python-ismrmrd-server
         SPMBIASFIELD_MCR: /opt/spmbiasfield-runtime
     - workdir: /opt/code/python-ismrmrd-server
     - entrypoint: /usr/local/bin/spmbiasfield-entrypoint

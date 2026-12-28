@@ -2018,36 +2018,31 @@ def _restamp_originals(
             )
         if align_with_explicit_segment:
             group_images = _ordered_original_images_for_explicit_segment(group_images)
+        _validate_original_source_geometry(group_images)
         series_identity = _build_output_series_identity(
             group_images[0],
             series_index,
             original_suffixes[group_index],
             ORIGINAL_SERIES_NAME,
         )
-        outputs.extend(_restamp_original_group(group_images, series_index, series_identity))
-    return outputs
 
-
-def _restamp_original_group(group_images, series_index, series_identity):
-    _validate_original_source_geometry(group_images)
-    outputs = []
-    for output_index, source_image in enumerate(group_images):
-        output = ismrmrd.Image.from_array(
-            np.asarray(source_image.data).copy(),
-            transpose=False,
-        )
-        header = source_image.getHead()
-        header.data_type = output.data_type
-        output.setHead(header)
-        _stamp_original_image(
-            output,
-            source_image,
-            series_index,
-            output_index,
-            series_identity["series_name"],
-            series_identity=series_identity,
-        )
-        outputs.append(output)
+        for output_index, source_image in enumerate(group_images):
+            output = ismrmrd.Image.from_array(
+                np.asarray(source_image.data).copy(),
+                transpose=False,
+            )
+            header = source_image.getHead()
+            header.data_type = output.data_type
+            output.setHead(header)
+            _stamp_original_image(
+                output,
+                source_image,
+                series_index,
+                output_index,
+                series_identity["series_name"],
+                series_identity=series_identity,
+            )
+            outputs.append(output)
 
     return outputs
 
@@ -3124,11 +3119,7 @@ def _output_meta(
     _set_meta_field(meta, "SequenceDescriptionAdditional", "openrecon")
     _set_meta_scalar(meta, "Keep_image_geometry", 1)
     minihead = _decode_ice_minihead(_meta_text(meta, "IceMiniHead"))
-    storage_fields = _output_position_storage_fields(
-        output_index, _source_partition_count_hint([source_image])
-    )
-    for key, value in storage_fields.items():
-        _set_meta_scalar(meta, key, value)
+    _set_output_position_meta(meta, output_index)
     for key, value in extra_meta.items():
         if value is not None:
             meta[key] = value
@@ -3148,7 +3139,7 @@ def _output_meta(
             sop_uid,
             image_type,
             image_type_token,
-            storage_fields,
+            output_index,
         )
         if changed:
             meta["IceMiniHead"] = _encode_ice_minihead(patched_minihead)
@@ -3184,11 +3175,15 @@ def _scanner_write_unsafe_field_errors(meta, minihead, index):
     return errors
 
 
-def _output_position_storage_fields(output_index, partition_count=None):
-    partition_index = _expected_partition_storage_index(output_index, partition_count)
+def _set_output_position_meta(meta, output_index):
+    for key, value in _output_position_storage_fields(output_index).items():
+        _set_meta_scalar(meta, key, value)
+
+
+def _output_position_storage_fields(output_index):
     return {
-        "Actual3DImagePartNumber": partition_index,
-        "AnatomicalPartitionNo": partition_index,
+        "Actual3DImagePartNumber": SCANNER_PARTITION_INDEX,
+        "AnatomicalPartitionNo": SCANNER_PARTITION_INDEX,
         "AnatomicalSliceNo": output_index,
         "ChronSliceNo": output_index,
         "NumberInSeries": output_index + 1,
@@ -3589,7 +3584,7 @@ def _patch_ice_minihead(
     sop_uid,
     image_type,
     image_type_token,
-    storage_fields,
+    output_index,
 ):
     current_text = minihead_text
     current_text, changed = _remove_minihead_string_param(
@@ -3618,8 +3613,27 @@ def _patch_ice_minihead(
         image_type_token,
     )
     changed = changed or did_change
-    current_text, did_change = _patch_minihead_storage_fields(current_text, storage_fields)
-    return current_text, changed or did_change
+    for name in ("Actual3DImagePartNumber", "AnatomicalPartitionNo"):
+        current_text, did_change = _replace_or_append_minihead_long_param(
+            current_text,
+            name,
+            SCANNER_PARTITION_INDEX,
+        )
+        changed = changed or did_change
+    for name, value in (
+        ("AnatomicalSliceNo", output_index),
+        ("ChronSliceNo", output_index),
+        ("NumberInSeries", output_index + 1),
+        ("ProtocolSliceNumber", output_index),
+        ("SliceNo", output_index),
+    ):
+        current_text, did_change = _replace_or_append_minihead_long_param(
+            current_text,
+            name,
+            value,
+        )
+        changed = changed or did_change
+    return current_text, changed
 
 
 def _patch_original_ice_minihead(
@@ -4092,7 +4106,7 @@ def _set_meta_scalar(meta, key, value):
     meta[key] = str(int(value))
 
 
-def _validate_output_images(output_images, input_images, *, original_series_indices=None):
+def _validate_output_images(output_images, input_images):
     errors = []
     seen_image_keys = {}
     seen_storage_keys = {}
@@ -4124,11 +4138,7 @@ def _validate_output_images(output_images, input_images, *, original_series_indi
         meta = _meta_from_image(image)
         minihead = _image_minihead(image)
         keep_image_geometry = _meta_int(meta, "Keep_image_geometry")
-        is_original_output = (
-            _is_original_series_index(int(image.image_series_index))
-            if original_series_indices is None
-            else int(image.image_series_index) in original_series_indices
-        )
+        is_original_output = _is_original_series_index(int(image.image_series_index))
         if (
             input_has_minihead
             and not minihead
@@ -4176,7 +4186,6 @@ def _validate_output_images(output_images, input_images, *, original_series_indi
                 source_image_count,
             ),
             source_partition_count,
-            is_original_output,
             errors,
         )
 
@@ -4291,7 +4300,6 @@ def _validate_storage_fields(
     seen_sop_uids,
     series_slice_limit,
     source_partition_count,
-    is_original_output,
     errors,
 ):
     header = image.getHead()
@@ -4304,6 +4312,7 @@ def _validate_storage_fields(
     )
     keep_image_geometry = _meta_int(meta, "Keep_image_geometry")
     image_type_value4 = _meta_text(meta, "ImageTypeValue4")
+    is_original_output = _is_original_series_index(int(image.image_series_index))
     is_segment_source_image_header_output = (
         _is_segment_source_image_header_output(meta)
     )
