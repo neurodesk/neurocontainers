@@ -13,7 +13,7 @@ architectures:
 
 variables:
   upstream_version: "0.2.0"
-  torch_x86_64_version: "2.15.0"
+  torch_x86_64_version: "2.13.0"
   torch_aarch64_version: "2.15.0"
   torch_version:
     try:
@@ -24,7 +24,7 @@ variables:
   synthseg_model_sha256: "94412cd4ece229cee1ec21ac05d9aa6f084ea7b600303d2e598707d86a9a9b13"
   pytorch_wheel_channel:
     try:
-      - value: cu132
+      - value: cu129
         condition: arch == "x86_64"
       - value: cpu
         condition: arch == "aarch64"
@@ -36,10 +36,10 @@ structured_readme:
     space and resamples both images onto it, giving bidirectional coordinate
     mapping. Works on single images or a BIDS dataset. The container also
     includes cleanslide, so raw histology can be cleaned before registration
-    with --cleanslide. Runs on CPU; on x86_64, CUDA 13.2 PyTorch is included
-    so GPU acceleration is used when started with NVIDIA support and a
-    compatible CUDA 13 driver (falling back to CPU otherwise; aarch64 uses CPU
-    PyTorch). A raw T1w head scan can be prepared for registration with the
+    with --cleanslide. Runs on CPU; on x86_64, CUDA 12.9 PyTorch is included
+    so GPU acceleration is used when started with NVIDIA support and a CUDA 12
+    driver (525 or newer; tested on driver 535), falling back to CPU otherwise;
+    aarch64 uses CPU PyTorch. A raw T1w head scan can be prepared for registration with the
     preprocess-mri subcommand or the --preprocess-mri flag: N4 bias
     correction, a SynthSeg 2.0 brain mask (ONNX Runtime on CPU), masking,
     crop and, for anisotropic voxels, isotropic resampling. The SynthSeg 2.0
@@ -83,11 +83,13 @@ auto_update:
       target:
         variable: upstream_version
         fulltest_variable: upstream_version
+    # Follow the cu129 index so x86_64 stays on CUDA 12 (driver 525+) with
+    # sm_75..sm_120 coverage instead of moving to CUDA 13 (driver 580+).
     - id: torch_x86_64
       dependency: true
       method: webpage
-      url: https://download.pytorch.org/whl/cu132/torch/
-      version_regex: 'torch-(?P<version>\d+\.\d+\.\d+)(?:\+|%2B)cu132-cp312-cp312-manylinux_2_28_x86_64\.whl'
+      url: https://download.pytorch.org/whl/cu129/torch/
+      version_regex: 'torch-(?P<version>\d+\.\d+\.\d+)(?:\+|%2B)cu129-cp312-cp312-manylinux_2_28_x86_64\.whl'
       target:
         variable: torch_x86_64_version
         fulltest_variable: torch_x86_64_version
@@ -235,6 +237,9 @@ build:
         PYTHONNOUSERSITE: "1"
         MPLBACKEND: Agg
         HISTO2MRI_SYNTHSEG_MODEL: /opt/histo2mri/models/synthseg-2.0.onnx
+        # PyTorch 2.13 native Triton overrides (e.g. outer-product bmm) JIT-compile
+        # at run time and fail without a C compiler in the image; fall back to ATen.
+        TORCH_DISABLE_NATIVE_JIT: "1"
         PATH: /usr/local/bin:/opt/histo2mri/venv/bin:$PATH
 
     - install:
@@ -244,9 +249,10 @@ build:
         - python3-venv
 
     # Pin torch explicitly per architecture and constrain the app install to
-    # the same build suffix: x86_64 uses CUDA 13.2 (matching upstream's tested
-    # PyTorch 2.15.0 + GPU coverage, with automatic CPU fallback) and aarch64
-    # uses CPU wheels instead of pulling CUDA libraries from PyPI.
+    # the same build suffix: x86_64 uses CUDA 12.9 (torch 2.13.0+cu129,
+    # covering sm_75..sm_120 for CUDA 12 drivers 525 or newer, tested on
+    # driver 535, with automatic CPU fallback) and aarch64 uses CPU wheels
+    # instead of pulling CUDA libraries from PyPI.
     # The [cleanslide] extra pulls the cleanslide tag histo2mri pins in its
     # pyproject.toml, so both CLIs come from one tested pair of versions.
     # The [mri] extra (onnxruntime, nibabel) runs the optional MRI
