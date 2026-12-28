@@ -1,0 +1,279 @@
+# spmbiasfield container test suite: SPM standalone runtime, CLI and the OpenRecon
+# image-to-image path on a real T1w volume.
+
+name: spmbiasfield
+version: 26.10.01
+upstream_version: "26.10.01"
+
+required_files:
+  - dataset: ds000001
+    files:
+      - sub-02/anat/sub-02_T1w.nii.gz
+
+test_data:
+  t1w: ds000001/sub-02/anat/sub-02_T1w.nii.gz
+  output_dir: test_output
+
+setup:
+  script: |
+    #!/usr/bin/env bash
+    set -e
+    mkdir -p ${output_dir}
+    gunzip -c ${t1w} > ${output_dir}/sub-02_T1w.nii
+
+tests:
+  - name: SPM standalone version
+    description: The compiled SPM standalone starts on the MATLAB Runtime without a licence
+    command: bash -c '"$(basename "$SPMBIASFIELD_SPM")" "$SPMBIASFIELD_MCR" --version 2>&1'
+    expected_output_contains: "${upstream_version}"
+
+  - name: CLI help
+    command: spmbiasfield --help
+    expected_output_contains: "--tissues"
+
+  - name: OpenRecon module imports
+    command: bash -c 'cd /opt/code/python-ismrmrd-server && python -c "import spmbiasfield, main; print(spmbiasfield.__file__)"'
+    expected_output_contains: "/opt/code/python-ismrmrd-server/spmbiasfield.py"
+
+  - name: Reject multi-volume NIfTI without silently selecting frame one
+    script: |
+      set -e
+      python - ${output_dir} <<'PY'
+      import subprocess
+      import sys
+      from pathlib import Path
+      import nibabel as nib
+      import numpy as np
+      root = Path(sys.argv[1])
+      src = nib.load(root / "sub-02_T1w.nii")
+      sample = np.asarray(src.dataobj[:, :, :3])
+      path = root / "multi.nii"
+      nib.save(nib.Nifti1Image(np.stack([sample, sample], axis=3), src.affine), path)
+      result = subprocess.run(["spmbiasfield", path, root], capture_output=True, text=True)
+      assert result.returncode != 0 and "3D NIfTI" in result.stderr, result
+      assert not (root / "mmulti.nii").exists()
+      PY
+
+  - name: CLI bias field correction
+    timeout: 1200
+    description: Runs SPM unified segmentation on a T1w image and checks the corrected image and tissue maps
+    script: |
+      set -e
+      spmbiasfield ${output_dir}/sub-02_T1w.nii ${output_dir}/cli --tissues
+      python - ${output_dir}/sub-02_T1w.nii ${output_dir}/cli <<'PY'
+      import sys
+      import nibabel as nib
+      import numpy as np
+      src, out = sys.argv[1], sys.argv[2]
+      source = nib.load(src)
+      raw = source.get_fdata(dtype=np.float32)
+      def load(prefix):
+          img = nib.load(f"{out}/{prefix}sub-02_T1w.nii")
+          assert img.shape == source.shape and np.allclose(img.affine, source.affine)
+          data = img.get_fdata(dtype=np.float32)
+          assert np.isfinite(data).all()
+          return data
+      bico = load("m")
+      for k in range(1, 6):
+          tissue = load(f"c{k}")
+          assert tissue.min() >= 0 and 0 < tissue.max() <= 1
+          if k == 2:
+              wm = tissue
+      # the bias corrected white matter is more homogeneous than the input
+      mask = wm > 0.9
+      cv = lambda a: a[mask].std() / a[mask].mean()
+      print(f"WM coefficient of variation {cv(raw):.4f} -> {cv(bico):.4f}")
+      assert cv(bico) < cv(raw)
+      PY
+
+  - name: OpenRecon image-to-image run
+    timeout: 1200
+    description: Sends the T1w volume as 2D MRD images through spmbiasfield.process and checks the returned series
+    script: |
+      set -e
+      cd /opt/code/python-ismrmrd-server
+      python - ${output_dir}/sub-02_T1w.nii <<'PY'
+      import base64
+      import json
+      import sys
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+      import spmbiasfield
+
+      img = nib.load(sys.argv[1])
+      data = np.asarray(img.dataobj).astype(np.uint16)
+      lps = np.diag([-1, -1, 1, 1]) @ img.affine
+      spacing = np.linalg.norm(lps[:3, :3], axis=0)
+      read, phase, normal = (lps[:3, i] / spacing[i] for i in range(3))
+      nx, ny, nz = data.shape
+      images = []
+      for k in range(nz):
+          image = ismrmrd.Image.from_array(data[:, :, k].T.copy(), transpose=False)
+          image.image_type = ismrmrd.IMTYPE_MAGNITUDE
+          image.field_of_view = (spacing[0] * nx, spacing[1] * ny, spacing[2])
+          image.position = tuple(lps[:3, :3] @ [(nx - 1) / 2, (ny - 1) / 2, k] + lps[:3, 3])
+          image.read_dir, image.phase_dir, image.slice_dir = tuple(read), tuple(phase), tuple(normal)
+          image.slice = k
+          image.image_index = k + 1
+          meta = ismrmrd.Meta()
+          meta["SequenceDescription"] = "T1w"
+          meta["SeriesInstanceUID"] = "1.2.3.4"
+          meta["NoOfPartitions"] = str(nz)
+          meta["Actual3DImagePartNumber"] = str(k)
+          meta["AnatomicalPartitionNo"] = str(k)
+          minihead = '<ParamMap."DICOM">\n{\n}\n<ParamMap."CONTROL">\n{\n}\n'
+          meta["IceMiniHead"] = base64.b64encode(minihead.encode()).decode()
+          image.attribute_string = meta.serialize()
+          images.append(image)
+
+      class Connection:
+          def __init__(self):
+              self.sent = []
+          def __iter__(self):
+              return iter(images + [None])
+          def send_image(self, batch):
+              self.sent.extend(batch)
+          def send_logging(self, level, message):
+              raise AssertionError(message)
+          def send_close(self):
+              pass
+
+      connection = Connection()
+      config = json.dumps({"parameters": {"sendoriginal": True, "sendsegmentation": True}})
+      spmbiasfield.process(connection, config, None)
+      series = {}
+      for image in connection.sent:
+          series.setdefault(image.image_series_index, []).append(image)
+      names = {index: ismrmrd.Meta.deserialize(group[0].attribute_string)["SeriesDescription"] for index, group in series.items()}
+      print(names)
+      assert sorted(series) == [100, 200, 201, 202, 203, 204, 205], sorted(series)
+      assert all(len(group) == nz for group in series.values())
+      assert names[100].endswith("-original")
+      assert names[200].endswith("SPM_BICO") and names[201].endswith("SPM_C1_GM")
+      original = np.stack([np.asarray(i.data)[0, 0] for i in series[100]])
+      assert np.array_equal(original, np.stack([np.asarray(i.data)[0, 0] for i in images]))
+      gm = np.stack([np.asarray(i.data)[0, 0] for i in series[201]])
+      assert gm.max() <= 1000 and gm.sum() > 0
+      for k, image in enumerate(series[200]):
+          meta = ismrmrd.Meta.deserialize(image.attribute_string)
+          assert int(meta["Actual3DImagePartNumber"]) == k
+          assert int(meta["AnatomicalPartitionNo"]) == k
+          assert np.allclose(image.position, images[k].position)
+      assert len({ismrmrd.Meta.deserialize(i.attribute_string)["SOPInstanceUID"] for i in connection.sent}) == 7 * nz
+      PY
+
+  - name: Repeated acquisitions keep distinct original and processed series
+    script: |
+      set -e
+      cd /opt/code/python-ismrmrd-server
+      python - ${output_dir}/sub-02_T1w.nii <<'PY'
+      import sys
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+      import spmbiasfield as app
+
+      sample = np.asarray(nib.load(sys.argv[1]).dataobj[:, :, 80], dtype=np.uint16)
+      images = []
+      for series in (1, 2):
+          for echo in (0, 1):
+              for repetition in range(8):
+                  image = ismrmrd.Image.from_array(sample.copy(), transpose=False)
+                  image.image_type = ismrmrd.IMTYPE_MAGNITUDE
+                  image.image_series_index = series
+                  image.contrast = echo
+                  image.repetition = repetition
+                  images.append(image)
+      groups = app.source_groups(images)
+      assert len(groups) == len(images)
+      class Receiver:
+          def __init__(self):
+              self.sent = []
+          def send_image(self, batch):
+              self.sent.extend(batch)
+      receiver = Receiver()
+      app.send_originals(receiver, groups)
+      indices = {i.image_series_index for i in receiver.sent}
+      assert len(indices) == len(images)
+      assert indices.isdisjoint(200 + 10 * n + k for n in range(len(groups)) for k in range(6))
+      def product(value):
+          vol = (sample.T + value)[:, :, None]
+          result = app._derived_images(groups[0], vol, 200, "SPM_BICO", ["SPM"], (10, 20))
+          return ismrmrd.Meta.deserialize(result[0].attribute_string)
+      first, second = product(0), product(1)
+      assert first["SeriesInstanceUID"] != second["SeriesInstanceUID"]
+      assert first["SOPInstanceUID"] != second["SOPInstanceUID"]
+      PY
+
+  - name: Offline DICOM echo grouping and export
+    script: |
+      set -e
+      cd /opt/code/python-ismrmrd-server
+      python - ${output_dir} <<'PY'
+      import subprocess
+      import sys
+      from pathlib import Path
+      import ismrmrd
+      import nibabel as nib
+      import numpy as np
+      import pydicom as dcm
+      import spmbiasfield as app
+      from enhanceddicom2mrd import DicomImage
+
+      root = Path(sys.argv[1])
+      pixels = np.asarray(nib.load(root / "sub-02_T1w.nii").dataobj[:, :, 80], dtype=np.uint16)
+      src = root / "dicom"
+      src.mkdir(exist_ok=True)
+      ds = dcm.Dataset()
+      ds.file_meta = dcm.dataset.FileMetaDataset()
+      ds.file_meta.TransferSyntaxUID = dcm.uid.ExplicitVRLittleEndian
+      ds.SOPClassUID = dcm.uid.MRImageStorage
+      ds.StudyInstanceUID, ds.SeriesInstanceUID = dcm.uid.generate_uid(), dcm.uid.generate_uid()
+      ds.SeriesNumber = 1
+      ds.PixelSpacing, ds.SliceThickness = [1.25, 1.5], 2
+      ds.ImagePositionPatient, ds.ImageOrientationPatient = [0, 0, 0], [1, 0, 0, 0, 1, 0]
+      ds.AcquisitionTime = "123456.250"
+      ds.set_pixel_data(pixels, "MONOCHROME2", 16)
+      for i, te in enumerate((5, 8), 1):
+          ds.InstanceNumber, ds.EchoTime = i, te
+          ds.SOPInstanceUID = dcm.uid.generate_uid()
+          ds.save_as(src / f"{i}.dcm", enforce_file_format=True)
+
+      ds.SOPClassUID = dcm.uid.EnhancedMRImageStorage
+      ds.SharedFunctionalGroupsSequence = [dcm.Dataset()]
+      ds.PerFrameFunctionalGroupsSequence = []
+      for te in (5, 8):
+          frame, echo = dcm.Dataset(), dcm.Dataset()
+          echo.EffectiveEchoTime = te
+          frame.MREchoSequence = [echo]
+          ds.PerFrameFunctionalGroupsSequence.append(frame)
+      assert len({DicomImage(ds, i).volume_key for i in range(2)}) == 2
+
+      path = root / "echoes.h5"
+      subprocess.run([sys.executable, "enhanceddicom2mrd.py", src, "-o", path], check=True)
+      src_mrd = ismrmrd.Dataset(str(path), "dataset", False)
+      images = [src_mrd.read_image("image_0", i) for i in range(2)]
+      assert [(im.contrast, im.slice) for im in images] == [(0, 0), (1, 0)]
+      out = root / "result.h5"
+      result = ismrmrd.Dataset(str(out), "result")
+      result.write_xml_header(src_mrd.read_xml_header())
+      src_mrd.close()
+      class Receiver:
+          def send_image(self, batch):
+              for im in batch:
+                  result.append_image(f"image_{im.image_series_index}", im)
+      app.send_originals(Receiver(), app.source_groups(images))
+      result.close()
+      folder = root / "export"
+      subprocess.run([sys.executable, "mrd2dicom.py", out, "-o", folder], check=True)
+      files = [dcm.dcmread(p) for p in folder.glob("*.dcm")]
+      assert len(files) == len({d.SeriesInstanceUID for d in files}) == 2
+      assert {float(d.EchoTime) for d in files} == {5, 8}
+      for d in files:
+          assert d.StudyInstanceUID == ds.StudyInstanceUID and d.SeriesInstanceUID != ds.SeriesInstanceUID
+          assert d.SOPInstanceUID == d.file_meta.MediaStorageSOPInstanceUID
+          assert np.allclose(d.PixelSpacing, ds.PixelSpacing)
+          assert float(d.AcquisitionTime) == float(ds.AcquisitionTime)
+          assert np.array_equal(d.pixel_array, pixels)
+      PY
