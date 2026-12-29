@@ -816,7 +816,7 @@ build:
       run:
         - >-
           ( /opt/miniconda-py311_24.9.2-0/envs/brainles/bin/python -m pip install --no-cache-dir "torch=={{ context.arm_torch_version }}" --index-url https://download.pytorch.org/whl/cpu &&
-          CMAKE_BUILD_PARALLEL_LEVEL=4 MAX_JOBS=4 j=4 /opt/miniconda-py311_24.9.2-0/envs/brainles/bin/python -m pip install -v --no-cache-dir --no-binary=antspyx "antspyx=={{ context.antspyx_version }}" &&
+          CMAKE_BUILD_PARALLEL_LEVEL=2 MAX_JOBS=2 j=2 /opt/miniconda-py311_24.9.2-0/envs/brainles/bin/python -m pip install -v --no-cache-dir --no-binary=antspyx "antspyx=={{ context.antspyx_version }}" &&
           ln -sf /usr/lib/aarch64-linux-gnu/libstdc++.so.6 /opt/miniconda-py311_24.9.2-0/envs/brainles/lib/libstdc++.so.6 )
         - >-
           ( /opt/miniconda-py311_24.9.2-0/envs/brainles/bin/python -m pip install --no-cache-dir brainles-preprocessing=={{ context.upstream_version }} &&
