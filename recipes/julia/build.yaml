@@ -1,5 +1,5 @@
 name: julia
-version: "1.13.5"
+version: "1.13.6"
 epoch: 1
 
 copyright:
@@ -14,10 +14,10 @@ architectures:
   - aarch64
 
 variables:
-  julia_version: "1.13.5"
-  vscode_version: "1.150.0"
-  vscode_sha256: "62f0f3444fd6da00b5cbb5112e35c32d974913be7d19aa9c3b42eafc20dd706e"
-  vscode_arm64_sha256: "1993b01db5776d0bdfa79244ff74debd0328fa37ce0f99260bc58532a74825a3"
+  julia_version: "1.13.6"
+  vscode_version: "1.151.1"
+  vscode_sha256: "a640c30d7111d6d0bddf9e8aa3ebec9a9a541a43d2299453eb75ad77123f7d93"
+  vscode_arm64_sha256: "16d0eb1e2c41cb04c049dfb140017bc4123321b2408388ef57f3ef1f384945ee"
   vscode_deb:
     try:
       - value: vscode_linux_deb_x64
