@@ -19,7 +19,7 @@ variables:
         condition: arch == "aarch64"
   julia_series: "1.12"
   julia_root: /opt/julia-1.12.6
-  tgv_version: 0.5.0
+  tgv_version: 0.5.6
   packagecompiler_version: 2.4.0
   # Julia caches package loading, but not the specialisation of calculateSWI for
   # concrete argument types, so every process paid ~40 s of JIT before doing ~1 s
