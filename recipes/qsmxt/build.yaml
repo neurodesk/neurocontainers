@@ -23,7 +23,7 @@ variables:
   openrecon_ismrmrd_version: "1.15.0"
   upstream_version: "14.0.0"
   qsmxt_source_sha256: "ce6a7933fc0ca3d3531ea3e6dc9ee1a778412b16118b92c5aa5d092f88023b38"
-  qsm_core_commit: "13edc2b213b37863151d729d2d00dd37773d266a"
+  qsm_core_commit: "5ea07ab862fb69fa7e9ae7cfb1769e3c4468b11d"
   native_build_script_sha256: 960f75a89533ad46268200e76238cf1c53039418e6e9e581cec133b95c607bac
   rust_version: "1.101.0"
   rust_x86_64_sha256: "1ca5a637c974ee38f38baf6d2bc697d87dc9c221579982d00b44a179f67a8858"
