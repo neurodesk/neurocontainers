@@ -23,7 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 boutiques = ["boutiques==0.5.33"]
 dev = [
-    "pytest==9.0.3",
+    "pytest==9.2.0",
     "ruff==0.17.0",
     "mypy==2.4.0",
     "codespell==2.4.3",
