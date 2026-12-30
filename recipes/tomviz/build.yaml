@@ -4,6 +4,10 @@ description: >-
   Cross-platform open-source application for 3D electron tomography and
   microscopy volume processing, reconstruction, and visualization.
 
+variables:
+  tomviz_version: "3.1.1"
+  tomviz_pipeline_version: "3.2.2"
+
 copyright:
   - license: BSD-3-Clause
     url: https://github.com/OpenChemistry/tomviz/blob/master/LICENSE
@@ -33,9 +37,23 @@ structured_readme:
     4458. https://doi.org/10.1038/s41467-022-32046-0
 
 auto_update:
-  method: webpage
-  url: https://api.anaconda.org/package/conda-forge/tomviz
-  version_regex: '"latest_version"\s*:\s*"(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"'
+  method: sources
+  container_version: tomviz
+  sources:
+    - id: tomviz
+      method: webpage
+      url: https://api.anaconda.org/package/conda-forge/tomviz
+      version_regex: '"latest_version"\s*:\s*"(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"'
+      target:
+        variable: tomviz_version
+    - id: tomviz_pipeline
+      dependency: true
+      method: webpage
+      url: https://api.anaconda.org/package/conda-forge/tomviz-pipeline
+      version_regex: '"latest_version"\s*:\s*"(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"'
+      target:
+        variable: tomviz_pipeline_version
+        fulltest_variable: tomviz_pipeline_version
 
 build:
   kind: neurodocker
@@ -102,7 +120,7 @@ build:
         env_name: tomviz
         env_exists: "false"
         conda_opts: "-q --override-channels -c conda-forge"
-        conda_install: "python=3.12 tomviz=={{ context.version }}"
+        conda_install: "python=3.12 tomviz=={{ context.tomviz_version }} tomviz-pipeline=={{ context.tomviz_pipeline_version }}"
 
     - copy:
         - tomviz-wrapper
@@ -121,18 +139,65 @@ files:
       #!/usr/bin/env bash
       set -euo pipefail
 
+      cleanup_dir=""
+      child_pid=""
+      cleanup() {
+        if [ -n "${cleanup_dir}" ]; then
+          rm -rf "${cleanup_dir}"
+        fi
+      }
+      forward_signal() {
+        if [ -n "${child_pid}" ]; then
+          kill -TERM "${child_pid}" 2>/dev/null || true
+          wait "${child_pid}" 2>/dev/null || true
+        fi
+        cleanup
+        exit 143
+      }
+
       if [ -z "${HOME:-}" ] || ! [ -d "${HOME}" ] || ! [ -w "${HOME}" ]; then
-        runtime_root="${TOMVIZ_CACHE_DIR:-${TMPDIR:-/tmp}/tomviz-$(id -u)}"
+        if [ -n "${TOMVIZ_CACHE_DIR:-}" ]; then
+          runtime_root="${TOMVIZ_CACHE_DIR}"
+          mkdir -p "${runtime_root}"
+        else
+          runtime_root="$(mktemp -d "${TMPDIR:-/tmp}/tomviz-XXXXXX")"
+          chmod 0700 "${runtime_root}"
+          cleanup_dir="${runtime_root}"
+          trap cleanup EXIT
+          trap forward_signal INT TERM
+        fi
         export HOME="${runtime_root}/home"
-        export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${runtime_root}/cache}"
-        export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${runtime_root}/config}"
-        export XDG_DATA_HOME="${XDG_DATA_HOME:-${runtime_root}/data}"
-        export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-${runtime_root}/runtime}"
-        mkdir -p "${HOME}" "${XDG_CACHE_HOME}" "${XDG_CONFIG_HOME}" "${XDG_DATA_HOME}" "${XDG_RUNTIME_DIR}"
-        chmod 700 "${XDG_RUNTIME_DIR}" 2>/dev/null || true
+        mkdir -p "${HOME}"
+        chmod 0700 "${HOME}"
+        if [ -z "${XDG_CACHE_HOME:-}" ]; then
+          export XDG_CACHE_HOME="${runtime_root}/cache"
+          mkdir -p "${XDG_CACHE_HOME}"
+          chmod 0700 "${XDG_CACHE_HOME}"
+        fi
+        if [ -z "${XDG_CONFIG_HOME:-}" ]; then
+          export XDG_CONFIG_HOME="${runtime_root}/config"
+          mkdir -p "${XDG_CONFIG_HOME}"
+          chmod 0700 "${XDG_CONFIG_HOME}"
+        fi
+        if [ -z "${XDG_DATA_HOME:-}" ]; then
+          export XDG_DATA_HOME="${runtime_root}/data"
+          mkdir -p "${XDG_DATA_HOME}"
+          chmod 0700 "${XDG_DATA_HOME}"
+        fi
+        if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+          export XDG_RUNTIME_DIR="${runtime_root}/runtime"
+          mkdir -p "${XDG_RUNTIME_DIR}"
+          chmod 0700 "${XDG_RUNTIME_DIR}"
+        fi
       fi
 
-      exec /opt/miniconda/envs/tomviz/bin/tomviz "$@"
+      if [ -n "${cleanup_dir}" ]; then
+        /opt/miniconda/envs/tomviz/bin/tomviz "$@" &
+        child_pid=$!
+        wait "${child_pid}"
+      else
+        exec /opt/miniconda/envs/tomviz/bin/tomviz "$@"
+      fi
 
 deploy:
   path: []

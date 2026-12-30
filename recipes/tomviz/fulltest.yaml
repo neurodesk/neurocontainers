@@ -1,5 +1,6 @@
 name: tomviz
 version: "3.1.1"
+tomviz_pipeline_version: "3.2.2"
 
 tests:
   - name: tomviz and tomviz-pipeline binaries available on PATH
@@ -22,7 +23,8 @@ tests:
         /opt/miniconda/envs/tomviz/lib/qt6/plugins/xcbglintegrations/libqxcb-egl-integration.so
       do
         test -e "$bin"
-        if ldd "$bin" | grep -F "not found"; then
+        ldd_out="$(ldd "$bin")"
+        if printf '%s\n' "$ldd_out" | grep -F "not found"; then
           exit 1
         fi
       done
@@ -30,11 +32,12 @@ tests:
     expected_output_contains: "ldd ok"
 
   - name: tomviz GUI launches and reports version under Xvfb
-    description: Launch Tomviz under Xvfb with software OpenGL and read-only HOME, and verify the main window title reports the packaged version without a directory error dialog.
+    description: Launch Tomviz under Xvfb with software OpenGL and read-only HOME using the default private fallback directory, verify 0700 ownership/permissions and cleanup on exit, and confirm the main window title reports the packaged version without a directory error dialog.
     command: |
       set -euo pipefail
       tmpdir="$(mktemp -d)"
       trap 'rm -rf "$tmpdir"' EXIT
+      mkdir -p "$tmpdir/tmp"
       cat > "$tmpdir/check_window.sh" <<'EOF'
       set -euo pipefail
       tomviz -d > tomviz.log 2>&1 &
@@ -57,22 +60,33 @@ tests:
         fi
         sleep 1
       done
+      fallback_dirs=( "${TMPDIR}"/tomviz-* )
+      [ "${#fallback_dirs[@]}" -eq 1 ] && [ -d "${fallback_dirs[0]}" ]
+      fallback_dir="${fallback_dirs[0]}"
+      [ "$(stat -c '%a' "$fallback_dir")" = "700" ]
+      [ "$(stat -c '%u' "$fallback_dir")" = "$(id -u)" ]
+      [ "$(stat -c '%a' "$fallback_dir/runtime")" = "700" ]
+      [ "$(stat -c '%u' "$fallback_dir/runtime")" = "$(id -u)" ]
       kill "$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
+      [ ! -e "$fallback_dir" ]
       [ "$found" = yes ] || { cat windows.txt tomviz.log; exit 1; }
+      echo "fallback 0700 and cleanup ok"
       EOF
       cd "$tmpdir"
-      env -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR \
-        HOME=/sys TOMVIZ_CACHE_DIR="$tmpdir/tomviz-cache" LIBGL_ALWAYS_SOFTWARE=1 \
+      env -u TOMVIZ_CACHE_DIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR \
+        HOME=/sys TMPDIR="$tmpdir/tmp" LIBGL_ALWAYS_SOFTWARE=1 \
         xvfb-run -a -s "-screen 0 1280x900x24" bash "$tmpdir/check_window.sh"
     expected_output_contains: "tomviz ${version}"
 
   - name: tomviz-pipeline headless 3D volume crop execution
-    description: Exercise tomviz-pipeline CLI and Python/ParaView/VTK runtime on a synthetic 3D EMD volume.
+    description: Exercise tomviz-pipeline CLI (asserting pinned version) and Python/ParaView/VTK runtime on a synthetic 3D EMD volume.
     command: |
       set -euo pipefail
       tomviz-pipeline --help > /dev/null
-      tomviz-pipeline --version
+      pipeline_ver="$(tomviz-pipeline --version)"
+      printf '%s\n' "$pipeline_ver"
+      printf '%s\n' "$pipeline_ver" | grep -Fx "tomviz-pipeline, version ${tomviz_pipeline_version}"
       tmpdir="$(mktemp -d)"
       trap 'rm -rf "$tmpdir"' EXIT
       /opt/miniconda/envs/tomviz/bin/python - "$tmpdir" <<'PY'
