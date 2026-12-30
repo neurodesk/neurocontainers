@@ -1,0 +1,127 @@
+name: tomviz
+version: "3.1.1"
+
+tests:
+  - name: tomviz and tomviz-pipeline binaries available on PATH
+    description: Verify the deployed tomviz and tomviz-pipeline entrypoints resolve on PATH.
+    command: |
+      set -euo pipefail
+      command -v tomviz
+      command -v tomviz-pipeline
+    expected_output_contains: "tomviz-pipeline"
+
+  - name: no missing shared libraries
+    description: Verify the tomviz binary, libtomvizcore, and Qt6 XCB/GLX/EGL plugins resolve all shared libraries.
+    command: |
+      set -euo pipefail
+      for bin in \
+        /opt/miniconda/envs/tomviz/bin/tomviz \
+        /opt/miniconda/envs/tomviz/lib/libtomvizcore.so \
+        /opt/miniconda/envs/tomviz/lib/qt6/plugins/platforms/libqxcb.so \
+        /opt/miniconda/envs/tomviz/lib/qt6/plugins/xcbglintegrations/libqxcb-glx-integration.so \
+        /opt/miniconda/envs/tomviz/lib/qt6/plugins/xcbglintegrations/libqxcb-egl-integration.so
+      do
+        test -e "$bin"
+        if ldd "$bin" | grep -F "not found"; then
+          exit 1
+        fi
+      done
+      echo "ldd ok"
+    expected_output_contains: "ldd ok"
+
+  - name: tomviz GUI launches and reports version under Xvfb
+    description: Launch Tomviz under Xvfb with software OpenGL and read-only HOME, and verify the main window title reports the packaged version without a directory error dialog.
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      cat > "$tmpdir/check_window.sh" <<'EOF'
+      set -euo pipefail
+      tomviz -d > tomviz.log 2>&1 &
+      pid=$!
+      found=no
+      for _ in $(seq 1 60); do
+        if ! kill -0 "$pid" 2>/dev/null; then
+          cat tomviz.log
+          exit 1
+        fi
+        xwininfo -root -tree > windows.txt 2>/dev/null || true
+        if grep -F "Could not create tomviz directory" windows.txt; then
+          cat windows.txt tomviz.log
+          kill "$pid" 2>/dev/null || true
+          exit 1
+        fi
+        if grep -F '"tomviz ${version}"' windows.txt; then
+          found=yes
+          break
+        fi
+        sleep 1
+      done
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      [ "$found" = yes ] || { cat windows.txt tomviz.log; exit 1; }
+      EOF
+      cd "$tmpdir"
+      env -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR \
+        HOME=/sys TOMVIZ_CACHE_DIR="$tmpdir/tomviz-cache" LIBGL_ALWAYS_SOFTWARE=1 \
+        xvfb-run -a -s "-screen 0 1280x900x24" bash "$tmpdir/check_window.sh"
+    expected_output_contains: "tomviz ${version}"
+
+  - name: tomviz-pipeline headless 3D volume crop execution
+    description: Exercise tomviz-pipeline CLI and Python/ParaView/VTK runtime on a synthetic 3D EMD volume.
+    command: |
+      set -euo pipefail
+      tomviz-pipeline --help > /dev/null
+      tomviz-pipeline --version
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      /opt/miniconda/envs/tomviz/bin/python - "$tmpdir" <<'PY'
+      import sys
+      from pathlib import Path
+      import numpy as np
+      import paraview.simple
+      import tomviz
+      import tomviz._realtime.ctvlib
+      from tomviz_pipeline import nodes
+      from tomviz_pipeline.core import Pipeline
+      from tomviz_pipeline.dataset import Dataset
+      from tomviz_pipeline.state import build_state, write_state_tvh5
+      from tomviz_pipeline.writers import write_emd
+
+      nodes.register_builtins()
+      tmpdir = Path(sys.argv[1])
+
+      arr = np.zeros((16, 16, 16), dtype=np.float32)
+      arr[4:12, 4:12, 4:12] = 10.0
+      ds = Dataset({"scalars": arr}, active="scalars")
+      ds.spacing = [1.0, 1.0, 1.0]
+      emd_path = tmpdir / "input.emd"
+      write_emd(ds, emd_path)
+
+      pipe = Pipeline()
+      src = nodes.NodeFactory.create("source.reader")
+      src.file_names = [str(emd_path)]
+      op = nodes.NodeFactory.create("transform.crop")
+      op.set_parameters(bounds=[4, 11, 4, 11, 4, 11])
+      pipe.add_node(src)
+      pipe.add_node(op)
+      pipe.create_link(src.output_ports()[0], op.input_ports()[0])
+
+      state_path = tmpdir / "crop_pipeline.tvh5"
+      write_state_tvh5(state_path, build_state(pipe), pipe)
+      PY
+      tomviz-pipeline -s "$tmpdir/crop_pipeline.tvh5" -o "$tmpdir/out" --output-format port
+      /opt/miniconda/envs/tomviz/bin/python - "$tmpdir/out" <<'PY'
+      import sys
+      from pathlib import Path
+      from tomviz_pipeline.io.emd import load_dataset
+
+      emds = list(Path(sys.argv[1]).rglob("*.emd"))
+      assert emds, "no output EMD file written by tomviz-pipeline"
+      out = load_dataset(emds[0])
+      assert out.active_scalars.shape == (8, 8, 8), out.active_scalars.shape
+      assert float(out.active_scalars.min()) == 10.0
+      assert float(out.active_scalars.max()) == 10.0
+      print("TOMVIZ_PIPELINE_E2E_OK", out.active_scalars.shape)
+      PY
+    expected_output_contains: "TOMVIZ_PIPELINE_E2E_OK (8, 8, 8)"
