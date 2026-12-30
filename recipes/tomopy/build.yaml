@@ -33,8 +33,9 @@ variables:
   dxchange_license_sha256: "bc3843942170d140007bd7bb7889b23b40c6b0ad613a07ca7d77c7451e314e03"
   fftw_version: "3.3.11"
   fftw_source_sha256: "5630c24cdeb33b131612f7eb4b1a9934234754f9f388ff8617458d0be6f239a1"
-  fftw_feedstock_commit: "00adb2aae20c3efcffb12f1c0b3c44129170c0e9"
-  fftw_feedstock_sha256: "4f6fd602edc3cb3301ac3e8e0d83099244827bf275bf2531f172262040011b3f"
+  # Exact conda-forge/fftw-feedstock commit recorded in info/about.json extra.sha for build 102
+  fftw_feedstock_commit: "6187980976d30ca458c10ec886788c131860420a"
+  fftw_feedstock_sha256: "e15048001016291189acbc87c4ef1459eccd97e9a4148062d33d173b3643ce3b"
   python_version: "3.12.16"
   numpy_version: "2.2.6"
   scipy_version: "1.13.1"
@@ -158,14 +159,6 @@ auto_update:
       dependency: true
       target:
         variable: fftw_source_sha256
-    - id: fftw_feedstock
-      method: github_commit
-      repo: conda-forge/fftw-feedstock
-      ref: main
-      dependency: true
-      target:
-        variable: fftw_feedstock_commit
-        fulltest_variable: fftw_feedstock_commit
     - id: fftw_feedstock_digest
       method: http_digest
       url: https://github.com/conda-forge/fftw-feedstock/archive/{{ context.fftw_feedstock_commit }}.tar.gz

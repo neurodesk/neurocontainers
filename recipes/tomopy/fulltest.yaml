@@ -5,7 +5,7 @@ astra_version: "2.5.0"
 astra_feedstock_commit: "6087cb04ea1aa0c9f576964a0ce2e3a438ee15c6"
 dxchange_version: "0.2.1"
 fftw_version: "3.3.11"
-fftw_feedstock_commit: "00adb2aae20c3efcffb12f1c0b3c44129170c0e9"
+fftw_feedstock_commit: "6187980976d30ca458c10ec886788c131860420a"
 
 tests:
   - name: tomopy wrappers available on PATH and report versions cleanly
