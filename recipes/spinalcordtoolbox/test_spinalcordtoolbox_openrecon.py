@@ -34,7 +34,7 @@ EXPECTED_DEEPSEG_TASKS = {
     "lesion_sci_t2",
     "tumor_t2",
     "rootlets",
-    "sc_canal_t2",
+    "canal",
 }
 
 EXPECTED_HIDDEN_ANALYSIS_CHOICES = set()

@@ -1,5 +1,5 @@
 name: spinalcordtoolbox
-version: "7.3.0"
+version: "7.4.0"
 copyright:
   - license: LGPL-3.0
     url: https://github.com/spinalcordtoolbox/spinalcordtoolbox/blob/master/LICENSE
@@ -23,10 +23,9 @@ variables:
   openrecon_server_commit: "33362f2139701fbf5ea855808a325eb59b7db2ae"
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
-  openrecon_ismrmrd_version: "1.14.2"
-  install_version: "7.3.3"
-  upstream_version: "7.3"
-  miniforge_version: "24.11.2-1"
+  openrecon_ismrmrd_version: "1.15.0"
+  upstream_version: "7.4"
+  miniforge_version: "26.11.0-0"
   ants_version: "2.6.5"
   sct_dev_commit: "e49a827533d244e5172f244c0768be830079ccda"
 auto_update:
@@ -127,43 +126,44 @@ build:
         - python3-numpy
     - run:
         - tar -xz -C /opt/ -f {{ get_file("downloaded_tar_file") }}
-        - mv /opt/spinalcordtoolbox-{{ context.upstream_version }} /opt/spinalcordtoolbox-{{ context.install_version }}
-    - workdir: /opt/spinalcordtoolbox-{{ context.install_version }}
+        - >-
+          python3 -c "from pathlib import Path; p = Path('/opt/spinalcordtoolbox-{{ context.upstream_version }}/spinalcordtoolbox/scripts/sct_dice_coefficient.py'); t = p.read_text(encoding='utf-8'); old = \"cmd.extend(['-2d-slices', arguments._2d_slices])\"; new = \"cmd.extend(['-2d-slices', str(arguments._2d_slices)])\"; assert old in t or new in t, p; p.write_text(t.replace(old, new, 1), encoding='utf-8')"
+    - workdir: /opt/spinalcordtoolbox-{{ context.upstream_version }}
     - condition: arch == "aarch64"
-      copy: patch_sct_aarch64.py /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/patch_sct_aarch64.py
+      copy: patch_sct_aarch64.py /opt/spinalcordtoolbox-{{ context.upstream_version }}/neurodesk/patch_sct_aarch64.py
     - condition: arch == "aarch64"
-      copy: build_aarch64_binaries.sh /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/build_aarch64_binaries.sh
+      copy: build_aarch64_binaries.sh /opt/spinalcordtoolbox-{{ context.upstream_version }}/neurodesk/build_aarch64_binaries.sh
     - condition: arch == "aarch64"
       run:
-        - python3 /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/patch_sct_aarch64.py /opt/spinalcordtoolbox-{{ context.install_version }}
-        - chmod +x /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/build_aarch64_binaries.sh
+        - python3 /opt/spinalcordtoolbox-{{ context.upstream_version }}/neurodesk/patch_sct_aarch64.py /opt/spinalcordtoolbox-{{ context.upstream_version }}
+        - chmod +x /opt/spinalcordtoolbox-{{ context.upstream_version }}/neurodesk/build_aarch64_binaries.sh
     - run:
-        - chmod a+rwx /opt/spinalcordtoolbox-{{ context.install_version }}/ -R
+        - chmod a+rwx /opt/spinalcordtoolbox-{{ context.upstream_version }}/ -R
     - user: spinalcordtoolbox
     - condition: arch == "x86_64" and not context.options.gpu
       run:
         - ./install_sct -i -y -c
-        - rm -rf /home/spinalcordtoolbox/.cache /opt/spinalcordtoolbox-{{ context.install_version }}/python/pkgs
+        - rm -rf /home/spinalcordtoolbox/.cache /opt/spinalcordtoolbox-{{ context.upstream_version }}/python/pkgs
     - condition: arch == "x86_64" and context.options.gpu
       run:
         - ./install_sct -i -y -g -c
-        - rm -rf /home/spinalcordtoolbox/.cache /opt/spinalcordtoolbox-{{ context.install_version }}/python/pkgs
+        - rm -rf /home/spinalcordtoolbox/.cache /opt/spinalcordtoolbox-{{ context.upstream_version }}/python/pkgs
     - condition: arch == "aarch64"
       run:
         - MINIFORGE_INSTALLER={{ get_file("miniforge_aarch64") }} ./install_sct -i -y -b -c
-        - rm -rf /home/spinalcordtoolbox/.cache /opt/spinalcordtoolbox-{{ context.install_version }}/python/pkgs
+        - rm -rf /home/spinalcordtoolbox/.cache /opt/spinalcordtoolbox-{{ context.upstream_version }}/python/pkgs
     - condition: arch == "aarch64"
       run:
-        - /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/build_aarch64_binaries.sh /opt/spinalcordtoolbox-{{ context.install_version }} {{ get_file("ants_source") }} {{ get_file("sct_dev_source") }} 2
+        - /opt/spinalcordtoolbox-{{ context.upstream_version }}/neurodesk/build_aarch64_binaries.sh /opt/spinalcordtoolbox-{{ context.upstream_version }} {{ get_file("ants_source") }} {{ get_file("sct_dev_source") }} 2
     - environment:
-        PATH: /opt/spinalcordtoolbox-{{ context.install_version }}/bin/:$PATH
-        SCT_DIR: /opt/spinalcordtoolbox-{{ context.install_version }}
+        PATH: /opt/spinalcordtoolbox-{{ context.upstream_version }}/bin/:$PATH
+        SCT_DIR: /opt/spinalcordtoolbox-{{ context.upstream_version }}
     - condition: context.options.gpu
       environment:
         SCT_USE_GPU: "1"
     - condition: context.options.gpu
       run:
-        - /opt/spinalcordtoolbox-{{ context.install_version }}/python/envs/venv_sct/bin/python -c 'import os, torch; assert torch.version.cuda; assert os.environ.get("SCT_USE_GPU") == "1"; print(torch.__version__, torch.version.cuda)'
+        - /opt/spinalcordtoolbox-{{ context.upstream_version }}/python/envs/venv_sct/bin/python -c 'import os, torch; assert torch.version.cuda; assert os.environ.get("SCT_USE_GPU") == "1"; print(torch.__version__, torch.version.cuda)'
     - condition: arch == "x86_64"
       copy: sct_model_profile.py /opt/code/python-ismrmrd-server/sct_model_profile.py
     - condition: arch == "x86_64"
@@ -171,10 +171,10 @@ build:
         - python3 /opt/code/python-ismrmrd-server/sct_model_profile.py {{ 'lite' if context.options.lite else 'full' }} --install
         - rm -rf /home/spinalcordtoolbox/.cache
     - condition: arch == "aarch64"
-      copy: sct_model_profile.py /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/sct_model_profile.py
+      copy: sct_model_profile.py /opt/spinalcordtoolbox-{{ context.upstream_version }}/neurodesk/sct_model_profile.py
     - condition: arch == "aarch64"
       run:
-        - python3 /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/sct_model_profile.py {{ 'lite' if context.options.lite else 'full' }} --install
+        - python3 /opt/spinalcordtoolbox-{{ context.upstream_version }}/neurodesk/sct_model_profile.py {{ 'lite' if context.options.lite else 'full' }} --install
         - rm -rf /home/spinalcordtoolbox/.cache
     - condition: not context.options.gpu
       run:
@@ -195,14 +195,14 @@ build:
       copy: OpenReconREADME.md /opt/code/python-ismrmrd-server/OpenReconREADME.md
     - condition: arch == "aarch64"
       run:
-        - python3 /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/sct_model_profile.py {{ 'lite' if context.options.lite else 'full' }} --manifest /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/sct_model_profile.json
+        - python3 /opt/spinalcordtoolbox-{{ context.upstream_version }}/neurodesk/sct_model_profile.py {{ 'lite' if context.options.lite else 'full' }} --manifest /opt/spinalcordtoolbox-{{ context.upstream_version }}/neurodesk/sct_model_profile.json
     - condition: arch == "aarch64"
-      copy: verify_sct_models.py /opt/spinalcordtoolbox-{{ context.install_version }}/neurodesk/verify_sct_models.py
+      copy: verify_sct_models.py /opt/spinalcordtoolbox-{{ context.upstream_version }}/neurodesk/verify_sct_models.py
     - deploy:
           bins:
             - sct_deepseg
           path:
-            - /opt/spinalcordtoolbox-{{ context.install_version }}/bin/
+            - /opt/spinalcordtoolbox-{{ context.upstream_version }}/bin/
 readme: |-
   ----------------------------------
   ## {{ context.name }}/{{ context.version }} ##

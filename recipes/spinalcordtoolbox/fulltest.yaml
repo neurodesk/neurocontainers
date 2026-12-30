@@ -1,5 +1,5 @@
 # Spinal Cord Toolbox container test suite
-# Tests for spinalcordtoolbox v7.3 - Comprehensive MRI analysis tools for spinal cord
+# Tests for spinalcordtoolbox v7.4 - Comprehensive MRI analysis tools for spinal cord
 #
 # Test data: ds000001/sub-01 (OpenNeuro Balloon Analog Risk-taking Task)
 #   - T1w: 160x192x192, 1x1.33x1.33mm (3D structural)
@@ -10,8 +10,8 @@
 # These tests use brain MRI data for basic functionality verification.
 
 name: spinalcordtoolbox
-version: "7.3.0"
-upstream_version: "7.3"
+version: "7.4.0"
+upstream_version: "7.4"
 
 required_files:
   - dataset: ds000001
@@ -52,9 +52,9 @@ tests:
       if [ -f /opt/code/python-ismrmrd-server/verify_sct_models.py ]; then
         script=/opt/code/python-ismrmrd-server/verify_sct_models.py
       else
-        script=/opt/spinalcordtoolbox-${install_version}/neurodesk/verify_sct_models.py
+        script=/opt/spinalcordtoolbox-${upstream_version}/neurodesk/verify_sct_models.py
       fi
-      /opt/spinalcordtoolbox-${install_version}/python/envs/venv_sct/bin/python "$script"
+      /opt/spinalcordtoolbox-${upstream_version}/python/envs/venv_sct/bin/python "$script"
     expected_exit_code: 0
 
   # ==========================================================================
@@ -69,7 +69,7 @@ tests:
     architectures: [x86_64]
     description: Verify the staged OpenRecon label matches the installed PyTorch build
     command: |
-      /opt/spinalcordtoolbox-${install_version}/python/envs/venv_sct/bin/python - <<'PY'
+      /opt/spinalcordtoolbox-${upstream_version}/python/envs/venv_sct/bin/python - <<'PY'
       import json
       from pathlib import Path
 
@@ -94,12 +94,12 @@ tests:
       isct_antsApplyTransforms --help >/dev/null
       isct_antsSliceRegularizedRegistration --help >/dev/null
       (isct_ComposeMultiTransform 2>&1 || true) | grep -qi "Usage"
-      /opt/spinalcordtoolbox-${install_version}/python/envs/venv_sct/bin/python - <<'PY'
+      /opt/spinalcordtoolbox-${upstream_version}/python/envs/venv_sct/bin/python - <<'PY'
       import importlib.util
 
       spec = importlib.util.spec_from_file_location(
           "test_ants",
-          "/opt/spinalcordtoolbox-${install_version}/testing/dependencies/test_ants.py",
+          "/opt/spinalcordtoolbox-${upstream_version}/testing/dependencies/test_ants.py",
       )
       module = importlib.util.module_from_spec(spec)
       spec.loader.exec_module(module)
@@ -671,7 +671,7 @@ tests:
   # IMAGE MERGING (sct_merge_images)
   # ==========================================================================
   - name: Merge images CLI help
-    description: Verify sct_merge_images is available and exposes the SCT 7.3 warp-merge interface
+    description: Verify sct_merge_images is available and exposes the SCT warp-merge interface
     command: sct_merge_images -h
     expected_exit_code: 0
     expected_output_contains: "List of warping fields"
@@ -852,5 +852,3 @@ cleanup:
     # Optionally remove test outputs
     # rm -rf test_output
     echo "Test outputs preserved in test_output/"
-
-install_version: 7.3.3

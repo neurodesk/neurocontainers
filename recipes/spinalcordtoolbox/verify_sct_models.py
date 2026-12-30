@@ -8,10 +8,15 @@ import sys
 from importlib.metadata import distributions
 from pathlib import Path
 
-from sct_model_profile import load_tasks, PROFILE_PATH
+# Under PYTHONSAFEPATH=1 (Python 3.11+), the script directory is omitted from
+# sys.path; add it only to import the sibling sct_model_profile module, then
+# remove it so the sibling spinalcordtoolbox.py OpenRecon wrapper cannot shadow
+# the installed spinalcordtoolbox package.
+_SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_SCRIPT_DIR))
+from sct_model_profile import load_tasks, PROFILE_PATH  # noqa: E402
 
-# The sibling OpenRecon wrapper has the same name as the installed SCT package.
-sys.path = [path for path in sys.path if Path(path).resolve() != Path(__file__).resolve().parent]
+sys.path = [path for path in sys.path if Path(path).resolve() != _SCRIPT_DIR]
 
 
 def verify_inference(data: Path, output: Path) -> None:
@@ -64,6 +69,11 @@ def verify_inference(data: Path, output: Path) -> None:
     print("Verified CPU inference, legacy gray matter, initialized vertebral labelling, and cord area")
 
 
+# Pure-Python NVML query binding pulled in by ultralytics (used by SCT 7.4's
+# sc-crop YOLO detector); it contains no CUDA/GPU runtime libraries.
+NON_GPU_NVIDIA_PACKAGES = frozenset({"nvidia-ml-py"})
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, help="Extracted SCT testing data; enables real inference")
@@ -79,6 +89,17 @@ def main() -> None:
         for model in models.TASKS[task]["models"]:
             paths = models.find_model_folder_paths(models.folder(model))
             assert paths and models.is_valid(paths), f"Missing or invalid model: {model}"
+    uses_sc_crop = hasattr(models, "is_cropped_model") and any(
+        models.is_cropped_model(model)
+        for task in tasks
+        for model in models.TASKS[task]["models"]
+    )
+    crop_model_dir = None
+    if uses_sc_crop:
+        from spinalcordtoolbox.deepseg import crop
+        crop_model_path = Path(crop.MODEL_PATH)
+        assert crop_model_path.is_file(), f"Missing sc-crop detector model: {crop_model_path}"
+        crop_model_dir = crop_model_path.parent
     for name, dataset in DATASET_DICT.items():
         if dataset.get("default"):
             path = Path(dataset["default_location"])
@@ -90,8 +111,11 @@ def main() -> None:
         assert torch.version.cuda is None and torch.version.hip is None
         gpu_packages = [
             dist.metadata["Name"] for dist in distributions()
-            if dist.metadata["Name"].lower().startswith(("nvidia-", "cuda-", "cupy", "tensorrt"))
-            or dist.metadata["Name"].lower() == "onnxruntime-gpu"
+            if dist.metadata["Name"].lower() not in NON_GPU_NVIDIA_PACKAGES
+            and (
+                dist.metadata["Name"].lower().startswith(("nvidia-", "cuda-", "cupy", "tensorrt"))
+                or dist.metadata["Name"].lower() == "onnxruntime-gpu"
+            )
         ]
         assert not gpu_packages, f"GPU packages installed: {gpu_packages}"
         gpu_libraries = [
@@ -101,6 +125,8 @@ def main() -> None:
         assert not gpu_libraries, f"GPU libraries installed: {gpu_libraries}"
         installed = Path(models.folder("spinalcord")).parent
         allowed = {model for task in tasks for model in models.TASKS[task]["models"]}
+        if crop_model_dir is not None and crop_model_dir.parent.resolve() == installed.resolve():
+            allowed.add(crop_model_dir.name)
         extras = {path.name for path in installed.iterdir() if path.is_dir()} - allowed
         assert not extras, f"Unexpected deepseg model directories: {extras}"
     print(f"Verified {profile} profile: {', '.join(tasks)} and standard SCT assets")
