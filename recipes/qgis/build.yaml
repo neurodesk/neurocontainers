@@ -141,6 +141,7 @@ files:
 
 domains:
   - ecology
+  - microscopy
 categories:
   - "geospatial"
   - "visualization"
