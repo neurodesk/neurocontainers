@@ -7,8 +7,10 @@ values preserve the existing unsigned release flow.
 
 When enabled, trusted main-branch promotion signs the immutable GHCR image and SIF referrer
 digests with Cosign and GitHub OIDC. It also signs the exact tested SIF bytes and
-a promotion acceptance statement. Every signature is verified against the exact
-workflow identity before the promotion job can finalize release metadata.
+a promotion acceptance statement using streaming `sigstore-python` (avoiding Cosign's
+full-file blob buffering on multi-gigabyte SIFs). Every signature is verified against
+the exact workflow identity with Cosign before the promotion job can finalize release
+metadata.
 
 The statement binds the candidate head, merged commit, recipe fingerprint,
 artifact hashes and the hash of the candidate test results. It records acceptance

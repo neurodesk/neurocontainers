@@ -536,6 +536,7 @@ jobs:
             oras attach --artifact-type application/vnd.sylabs.sif.layer.v1.sif \
               "${subject}" "${sif}:application/vnd.sylabs.sif.layer.v1.sif"
           )
+          rm -f "${RUNNER_TEMP}/${sif}"
           python -m tools.sign_promotion --candidate "promotion-bundle/${CONTAINER}" \
             --manifests verified-manifests.json --merge-sha "${MERGE_SHA}" --image "${subject}"
           mkdir -p "signing-evidence/${CONTAINER}"
@@ -549,13 +550,22 @@ jobs:
           done
           identity='https://github.com/neurodesk/neurocontainers/.github/workflows/promote-container-candidate.yml@refs/heads/main'
           issuer='https://token.actions.githubusercontent.com'
-          for suffix in '' .promotion.json; do
-            cosign verify-blob --certificate-identity "${identity}" \
-              --certificate-oidc-issuer "${issuer}" \
-              --bundle "${download}/${sif}${suffix%.json}.sigstore.json" "${download}/${sif}${suffix}"
-          done
           expected="$(echo "${manifest}" | jq -r '.sif_sha256')"
           echo "${expected}  ${download}/${sif}" | sha256sum -c -
+          verify_dir="$(mktemp -d "${RUNNER_TEMP}/cosign-verify-XXXXXX")"
+          trap 'rm -rf "${verify_dir}"' EXIT
+          # Cosign verify-blob loads a blob file into memory, which OOMs on large SIFs.
+          # Verify the hashed digest from an empty directory so no local file shadows it.
+          (
+            cd "${verify_dir}"
+            cosign verify-blob --certificate-identity "${identity}" \
+              --certificate-oidc-issuer "${issuer}" \
+              --bundle "${download}/${sif}.sigstore.json" "sha256:${expected}"
+          )
+          cosign verify-blob --certificate-identity "${identity}" \
+            --certificate-oidc-issuer "${issuer}" \
+            --bundle "${download}/${sif}.promotion.sigstore.json" \
+            "${download}/${sif}.promotion.json"
           resolved="$(python -m tools.v2_registry resolve "${subject}" --expected-sha256 "${expected}")"
           cosign verify --certificate-identity "${identity}" --certificate-oidc-issuer "${issuer}" "${subject}"
           cosign verify --certificate-identity "${identity}" --certificate-oidc-issuer "${issuer}" "${resolved#oras://}"
@@ -566,9 +576,12 @@ jobs:
             echo 'Tampered SIF incorrectly verified' >&2
             exit 1
           fi
-          if cosign verify-blob --certificate-identity "${identity/main/untrusted}" \
+          if (
+            cd "${verify_dir}"
+            cosign verify-blob --certificate-identity "${identity/main/untrusted}" \
               --certificate-oidc-issuer "${issuer}" --bundle "${download}/${sif}.sigstore.json" \
-              "${download}/${sif}" > "signing-evidence/${CONTAINER}/wrong-identity.log" 2>&1; then
+              "sha256:${expected}"
+          ) > "signing-evidence/${CONTAINER}/wrong-identity.log" 2>&1; then
             echo 'Unexpected workflow identity incorrectly verified' >&2
             exit 1
           fi
@@ -769,6 +782,7 @@ jobs:
           quay="quay.io/neurodesk/${container}:${staging_tag}"
           docker tag "${source}" "${quay}"
           push_mandatory_image "${quay}"
+          rm -f "promotion-bundle/${container}/${archive}"
       # New Quay repositories default to private. The robot credentials used
       # for image pushes cannot change visibility, so retain the legacy
       # best-effort API step with the separately scoped admin token.
@@ -862,6 +876,7 @@ jobs:
             "${SIF_ANNOTATION_ARGS[@]}" \
             "${quay_subject}" \
             "${sif}:application/vnd.sylabs.sif.layer.v1.sif"
+          rm -f "${RUNNER_TEMP}/${sif}"
           cd "$GITHUB_WORKSPACE"
           sif_sha256="$(echo "${manifest}" | jq -r .sif_sha256)"
           for registry in "ghcr.io/${GH_REGISTRY}" quay.io/neurodesk; do
