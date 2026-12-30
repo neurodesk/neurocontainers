@@ -28,7 +28,8 @@ tests:
         fi
       done
 
-      # 2. Explicitly require all expected plugin directories and non-empty plugin sets.
+      # 2. Explicitly require all 7 expected plugin directories to exist and be non-empty.
+      shopt -s nullglob
       for dir in \
         /opt/drishti/plugins/platforms \
         /opt/drishti/plugins/xcbglintegrations \
@@ -38,12 +39,13 @@ tests:
         /opt/drishti/renderplugins/ITK \
         /opt/drishti/renderplugins/ITK/Smoothing; do
         test -d "$dir" || { echo "Missing plugin directory: $dir"; exit 1; }
+        dir_sos=("$dir"/*.so)
+        test "${#dir_sos[@]}" -gt 0 || { echo "No .so plugins found in directory: $dir"; exit 1; }
       done
       test -f /opt/drishti/plugins/platforms/libqxcb.so
       test -f /opt/drishti/mopplugins/libitkplugin.so
       test -f /opt/drishti/renderplugins/libmeshplugin.so
 
-      shopt -s nullglob
       plugins=(
         /opt/drishti/plugins/platforms/libqxcb.so
         /opt/drishti/plugins/xcbglintegrations/*.so
@@ -53,7 +55,7 @@ tests:
         /opt/drishti/renderplugins/ITK/*.so
         /opt/drishti/renderplugins/ITK/Smoothing/*.so
       )
-      test "${#plugins[@]}" -ge 20 || { echo "Unexpectedly few plugins found: ${#plugins[@]}"; exit 1; }
+      test "${#plugins[@]}" -eq 25 || { echo "Expected 25 plugins, found: ${#plugins[@]}"; exit 1; }
       for so in "${plugins[@]}"; do
         out="$(ldd "$so")"
         if printf '%s\n' "$out" | grep 'not found'; then
@@ -96,7 +98,27 @@ tests:
         /opt/drishti/licenses/LGPL-3.0.txt \
         /opt/drishti/licenses/Apache-2.0.txt \
         /opt/drishti/licenses/libQGLViewer-LICENCE.txt \
-        /opt/drishti/licenses/libQGLViewer-GPL_EXCEPTION.txt; do
+        /opt/drishti/licenses/libQGLViewer-GPL_EXCEPTION.txt \
+        /opt/drishti/licenses/assimp-LICENSE.txt \
+        /opt/drishti/licenses/glew-LICENSE.txt \
+        /opt/drishti/licenses/blosc-LICENSE.txt \
+        /opt/drishti/licenses/hdf5-COPYING.txt \
+        /opt/drishti/licenses/openjpeg-LICENSE.txt \
+        /opt/drishti/licenses/openvdb-MPL-2.0.txt \
+        /opt/drishti/licenses/boost-BSL-1.0.txt \
+        /opt/drishti/licenses/libwebp-COPYING.txt \
+        /opt/drishti/licenses/zstd-LICENSE.txt \
+        /opt/drishti/licenses/netcdf-c-COPYRIGHT.txt \
+        /opt/drishti/licenses/netcdf-cxx4-COPYRIGHT.txt \
+        /opt/drishti/licenses/icu-56.1-license.html \
+        /opt/drishti/licenses/curl-COPYING.txt \
+        /opt/drishti/licenses/libtiff-COPYRIGHT.txt \
+        /opt/drishti/licenses/libjpeg-turbo-LICENSE.md \
+        /opt/drishti/licenses/libjpeg-README.ijg.txt \
+        /opt/drishti/licenses/zlib-README.txt \
+        /opt/drishti/licenses/bzip2-LICENSE.txt \
+        /opt/drishti/licenses/libdeflate-COPYING.txt \
+        /opt/drishti/licenses/ITK-NOTICE.txt; do
         test -s "$lic" || { echo "Missing or empty license file: $lic"; exit 1; }
       done
       tar -tzf /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz > /dev/null

@@ -192,6 +192,26 @@ build:
         - install -m 0644 /usr/share/common-licenses/GPL-3 /opt/drishti/licenses/GPL-3.0.txt
         - install -m 0644 /usr/share/common-licenses/LGPL-3 /opt/drishti/licenses/LGPL-3.0.txt
         - install -m 0644 /usr/share/common-licenses/Apache-2.0 /opt/drishti/licenses/Apache-2.0.txt
+        - install -m 0644 {{ get_file("assimp_license") }} /opt/drishti/licenses/assimp-LICENSE.txt
+        - install -m 0644 {{ get_file("glew_license") }} /opt/drishti/licenses/glew-LICENSE.txt
+        - install -m 0644 {{ get_file("blosc_license") }} /opt/drishti/licenses/blosc-LICENSE.txt
+        - install -m 0644 {{ get_file("hdf5_license") }} /opt/drishti/licenses/hdf5-COPYING.txt
+        - install -m 0644 {{ get_file("openjpeg_license") }} /opt/drishti/licenses/openjpeg-LICENSE.txt
+        - install -m 0644 {{ get_file("openvdb_license") }} /opt/drishti/licenses/openvdb-MPL-2.0.txt
+        - install -m 0644 {{ get_file("boost_license") }} /opt/drishti/licenses/boost-BSL-1.0.txt
+        - install -m 0644 {{ get_file("libwebp_license") }} /opt/drishti/licenses/libwebp-COPYING.txt
+        - install -m 0644 {{ get_file("zstd_license") }} /opt/drishti/licenses/zstd-LICENSE.txt
+        - install -m 0644 {{ get_file("netcdf_c_license") }} /opt/drishti/licenses/netcdf-c-COPYRIGHT.txt
+        - install -m 0644 {{ get_file("netcdf_cxx4_license") }} /opt/drishti/licenses/netcdf-cxx4-COPYRIGHT.txt
+        - install -m 0644 {{ get_file("icu_license") }} /opt/drishti/licenses/icu-56.1-license.html
+        - install -m 0644 {{ get_file("curl_license") }} /opt/drishti/licenses/curl-COPYING.txt
+        - install -m 0644 {{ get_file("libtiff_license") }} /opt/drishti/licenses/libtiff-COPYRIGHT.txt
+        - install -m 0644 {{ get_file("libjpeg_license") }} /opt/drishti/licenses/libjpeg-turbo-LICENSE.md
+        - install -m 0644 {{ get_file("libjpeg_ijg_license") }} /opt/drishti/licenses/libjpeg-README.ijg.txt
+        - install -m 0644 {{ get_file("zlib_license") }} /opt/drishti/licenses/zlib-README.txt
+        - install -m 0644 {{ get_file("bzip2_license") }} /opt/drishti/licenses/bzip2-LICENSE.txt
+        - install -m 0644 {{ get_file("libdeflate_license") }} /opt/drishti/licenses/libdeflate-COPYING.txt
+        - install -m 0644 {{ get_file("itk_notice") }} /opt/drishti/licenses/ITK-NOTICE.txt
         - install -m 0644 {{ get_file("libqglviewer_source") }} /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz
         - tar -xzf /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz -O libQGLViewer-2.6.4/LICENCE > /opt/drishti/licenses/libQGLViewer-LICENCE.txt
         - tar -xzf /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz -O libQGLViewer-2.6.4/GPL_EXCEPTION > /opt/drishti/licenses/libQGLViewer-GPL_EXCEPTION.txt
@@ -211,6 +231,86 @@ files:
   - name: libqglviewer_source
     url: https://github.com/GillesDebunne/libQGLViewer/archive/refs/tags/v2.6.4.tar.gz
     sha256: 989cf2bada697934273a51e9ee2b4e71900a9efd42b0ee112f476a94a414df84
+
+  - name: assimp_license
+    url: https://raw.githubusercontent.com/assimp/assimp/v5.2.0/LICENSE
+    sha256: 147874443d242b4e2bae97036e26ec9d6b37f706174c1bd5ecfcc8c1294cef51
+
+  - name: glew_license
+    url: https://raw.githubusercontent.com/nigels-com/glew/glew-2.2.0/LICENSE.txt
+    sha256: 8991cd11befec7c6a63662700f03c0cc42e864b6e77c7e70b80297c951a7f0ff
+
+  - name: blosc_license
+    url: https://raw.githubusercontent.com/Blosc/c-blosc/v1.21.2/LICENSES/BLOSC.txt
+    sha256: 05cc09a42b9ec8ba3e8b33b605f940a302d171df103753d5809791ce3cef3271
+
+  - name: hdf5_license
+    url: https://raw.githubusercontent.com/HDFGroup/hdf5/hdf5-1_10_7/COPYING
+    sha256: 4729fd1db835f092e3720d70a81817359f8c5b9344fa70d132f028240fcf8410
+
+  - name: openjpeg_license
+    url: https://raw.githubusercontent.com/uclouvain/openjpeg/v2.4.0/LICENSE
+    sha256: a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6
+
+  - name: openvdb_license
+    url: https://raw.githubusercontent.com/AcademySoftwareFoundation/openvdb/v10.0.0/LICENSE
+    sha256: 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
+
+  - name: boost_license
+    url: https://raw.githubusercontent.com/boostorg/boost/boost-1.74.0/LICENSE_1_0.txt
+    sha256: c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566
+
+  - name: libwebp_license
+    url: https://raw.githubusercontent.com/webmproject/libwebp/v1.2.2/COPYING
+    sha256: 5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf
+
+  - name: zstd_license
+    url: https://raw.githubusercontent.com/facebook/zstd/v1.4.8/LICENSE
+    sha256: 2c1a7fa704df8f3a606f6fc010b8b5aaebf403f3aeec339a12048f1ba7331a0b
+
+  - name: netcdf_c_license
+    url: https://raw.githubusercontent.com/Unidata/netcdf-c/v4.8.1/COPYRIGHT
+    sha256: 58b3a925e82191209929dbf47891f9d661e09d8f8ee753ca90bd3f6a1262ecb7
+
+  - name: netcdf_cxx4_license
+    url: https://raw.githubusercontent.com/Unidata/netcdf-cxx4/v4.3.1/COPYRIGHT
+    sha256: 020a4eb53212bdda6f3d13b26784bda244b11ca1f426fc5e1efd8e55630aa26d
+
+  - name: icu_license
+    url: https://raw.githubusercontent.com/unicode-org/icu/release-56-1/icu4c/license.html
+    sha256: a4fd81c0bb0aee44d90376562f53c62d17ce252b93190251d172ec837ee5c6c8
+
+  - name: curl_license
+    url: https://raw.githubusercontent.com/curl/curl/curl-7_81_0/COPYING
+    sha256: 6fd1a1c008b5ef4c4741dd188c3f8af6944c14c25afa881eb064f98fb98358e7
+
+  - name: libtiff_license
+    url: https://gitlab.com/libtiff/libtiff/-/raw/v4.3.0/COPYRIGHT
+    sha256: fbd6fed7938541d2c809c0826225fc85e551fdbfa8732b10f0c87e0847acafd7
+
+  - name: libjpeg_license
+    url: https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/2.1.2/LICENSE.md
+    sha256: 7d8683a7f048e715e08b4cada8b7f0d9a6ab8afad88ed09c1143ef764ecbc0f2
+
+  - name: libjpeg_ijg_license
+    url: https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/2.1.2/README.ijg
+    sha256: 4b7b9f8c03bb8d60270dfd12684e70ab21e4abfd27e73905cd1a7c4cae6f5cdb
+
+  - name: zlib_license
+    url: https://raw.githubusercontent.com/madler/zlib/v1.2.11/README
+    sha256: 7960b6b1cc63e619abb77acaea5427159605afee8c8b362664f4effc7d7f7d15
+
+  - name: bzip2_license
+    url: https://gitlab.com/bzip2/bzip2/-/raw/bzip2-1.0.8/LICENSE
+    sha256: c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3
+
+  - name: libdeflate_license
+    url: https://raw.githubusercontent.com/ebiggers/libdeflate/v1.10/COPYING
+    sha256: 5d246dd2537307b80fed9ba5fdddf5d0fe7a8f023393a071182b9daed56b40fe
+
+  - name: itk_notice
+    url: https://raw.githubusercontent.com/InsightSoftwareConsortium/ITK/v5.2.1/NOTICE
+    sha256: a8b7bce3f31402f16d6e96218ca6da0662f70b035eefc02e27046ba783724e2d
 
   - name: drishti_license
     contents: |
@@ -270,7 +370,7 @@ files:
           https://download.qt.io/archive/qt/5.15/5.15.2/single/qt-everywhere-src-5.15.2.tar.xz
 
       - OpenVDB 10.0 (libopenvdb.so.10.0):
-        License: MPL-2.0
+        License: MPL-2.0 (see openvdb-MPL-2.0.txt)
         Upstream source: https://github.com/AcademySoftwareFoundation/openvdb/releases/tag/v10.0.0
 
       - JBIG-KIT (libjbig.so.0, bundled from Ubuntu 22.04 libjbig0):
@@ -279,7 +379,7 @@ files:
         Ubuntu 22.04 source package: https://launchpad.net/ubuntu/jammy/+source/jbigkit
 
       - ITK 5.2 (ITK/libITK*-5.2.so.1, ITK/libitk*-5.2.so.1):
-        License: Apache-2.0 (see Apache-2.0.txt)
+        License: Apache-2.0 (see Apache-2.0.txt and ITK-NOTICE.txt)
         Upstream source: https://github.com/InsightSoftwareConsortium/ITK/releases/tag/v5.2.1
 
       - oneTBB (libtbb.so.12):
@@ -287,38 +387,38 @@ files:
         Upstream source: https://github.com/oneapi-src/oneTBB
 
       - Assimp 5.2.0 (libassimp.so.5.2.0):
-        License: BSD-3-Clause
+        License: BSD-3-Clause (see assimp-LICENSE.txt)
         Upstream source: https://github.com/assimp/assimp/releases/tag/v5.2.0
 
       - GLEW 2.2.0 (libGLEW.so.2.2.0):
-        License: Modified BSD / MIT (see https://github.com/nigels-com/glew/blob/glew-2.2.0/LICENSE.txt)
+        License: Modified BSD / MIT (see glew-LICENSE.txt)
         Upstream source: https://github.com/nigels-com/glew/releases/tag/glew-2.2.0
 
       - c-blosc 1.21.2 (libblosc.so.1.21.2):
-        License: BSD-3-Clause
+        License: BSD-3-Clause (see blosc-LICENSE.txt)
         Upstream source: https://github.com/Blosc/c-blosc/releases/tag/v1.21.2
 
       - NetCDF4 C and C++ (libnetcdf.so.19, libnetcdf_c++4.so.1):
-        License: NetCDF (https://github.com/Unidata/netcdf-c/blob/main/COPYRIGHT)
+        License: NetCDF (see netcdf-c-COPYRIGHT.txt and netcdf-cxx4-COPYRIGHT.txt)
 
       - HDF5 (libhdf5_serial.so.103, libhdf5_serial_hl.so.100):
-        License: HDF5 BSD-style license (https://github.com/HDFGroup/hdf5/blob/develop/LICENSE)
+        License: HDF5 BSD-style license (see hdf5-COPYING.txt)
 
       - ICU 56.1 (libicudata.so.56.1, libicui18n.so.56.1, libicuuc.so.56.1):
-        License: ICU (https://github.com/unicode-org/icu/blob/main/LICENSE)
+        License: ICU (see icu-56.1-license.html)
 
       - Additional bundled libraries from Ubuntu 22.04 / upstream build environment:
-        - Boost.Iostreams 1.74.0 (libboost_iostreams.so.1.74.0): BSL-1.0
-        - libcurl (libcurl.so.4): curl license
-        - libtiff 5.7.0 (libtiff.so.5.7.0): libtiff license
-        - OpenJPEG 2.4.0 (libopenjp2.so.2.4.0): BSD-2-Clause
-        - libjpeg (libjpeg.so.8): IJG / BSD-3-Clause (libjpeg-turbo)
-        - libwebp (libwebp.so.7): BSD-3-Clause
-        - libdeflate (libdeflate.so.0): MIT
-        - zlib (libz.so.1): Zlib
-        - bzip2 (libbz2.so.1.0): bzip2-1.0.6
+        - Boost.Iostreams 1.74.0 (libboost_iostreams.so.1.74.0): BSL-1.0 (see boost-BSL-1.0.txt)
+        - libcurl (libcurl.so.4): curl license (see curl-COPYING.txt)
+        - libtiff 5.7.0 (libtiff.so.5.7.0): libtiff license (see libtiff-COPYRIGHT.txt)
+        - OpenJPEG 2.4.0 (libopenjp2.so.2.4.0): BSD-2-Clause (see openjpeg-LICENSE.txt)
+        - libjpeg (libjpeg.so.8): IJG / BSD-3-Clause (see libjpeg-turbo-LICENSE.md and libjpeg-README.ijg.txt)
+        - libwebp (libwebp.so.7): BSD-3-Clause (see libwebp-COPYING.txt)
+        - libdeflate (libdeflate.so.0): MIT (see libdeflate-COPYING.txt)
+        - zlib (libz.so.1): Zlib (see zlib-README.txt)
+        - bzip2 (libbz2.so.1.0): bzip2-1.0.6 (see bzip2-LICENSE.txt)
         - liblzma / XZ Utils (liblzma.so.5): 0BSD
-        - zstd (libzstd.so.1): BSD-3-Clause
+        - zstd (libzstd.so.1): BSD-3-Clause (see zstd-LICENSE.txt)
 
       System packages installed via apt are unchanged Ubuntu 22.04 packages; their
       licenses are in /usr/share/doc/<package>/copyright and source packages are
