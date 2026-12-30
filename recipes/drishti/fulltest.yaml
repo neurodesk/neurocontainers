@@ -1,0 +1,94 @@
+name: drishti
+version: "3.2.0"
+upstream_version: "3.2"
+
+tests:
+  - name: Drishti binaries are available on PATH
+    description: Verify drishti, drishtiimport, and drishtipaint resolve in /opt/drishti.
+    command: |
+      set -euo pipefail
+      for bin in drishti drishtiimport drishtipaint; do
+        resolved="$(command -v "$bin")"
+        echo "$bin -> $resolved"
+        test -x "$resolved"
+      done
+    expected_output_contains: "/opt/drishti/drishti"
+
+  - name: zero missing shared libraries across binaries and runtime plugins
+    description: Verify ldd resolves all shared library dependencies for all three binaries and Drishti/Qt XCB plugins.
+    command: |
+      set -euo pipefail
+      for bin in drishti drishtiimport drishtipaint; do
+        path="$(command -v "$bin")"
+        out="$(ldd "$path")"
+        if printf '%s\n' "$out" | grep 'not found'; then
+          echo "Missing library in $path"
+          exit 1
+        fi
+      done
+      for so in \
+        /opt/drishti/plugins/platforms/libqxcb.so \
+        /opt/drishti/plugins/xcbglintegrations/*.so \
+        /opt/drishti/importplugins/*.so \
+        /opt/drishti/mopplugins/*.so \
+        /opt/drishti/renderplugins/*.so \
+        /opt/drishti/renderplugins/ITK/*.so \
+        /opt/drishti/renderplugins/ITK/Smoothing/*.so; do
+        [ -f "$so" ] || continue
+        out="$(ldd "$so")"
+        if printf '%s\n' "$out" | grep 'not found'; then
+          echo "Missing library in $so"
+          exit 1
+        fi
+      done
+      test -r /opt/drishti/assets/matcap
+      test -s /opt/drishti/docs/DrishtiPaint.pdf
+      echo "ldd and runtime assets ok"
+    expected_output_contains: "ldd and runtime assets ok"
+
+  - name: headless launch check under xvfb-run
+    description: Launch drishti, drishtiimport, and drishtipaint under Xvfb with software OpenGL and verify each maps an X11 window without crashing.
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      mkdir -p -m 0700 "$tmpdir/runtime"
+      export HOME="$tmpdir" XDG_RUNTIME_DIR="$tmpdir/runtime" LIBGL_ALWAYS_SOFTWARE=1
+      cat > "$tmpdir/check_gui.sh" <<'EOF'
+      set -euo pipefail
+      check_app() {
+        local app="$1"
+        local pattern="$2"
+        "$app" > "${app}.log" 2>&1 &
+        local pid=$!
+        local found=no
+        for _ in $(seq 60); do
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "$app exited prematurely"
+            cat "${app}.log"
+            exit 1
+          fi
+          xwininfo -root -tree > windows.txt 2>/dev/null || true
+          if grep -F -m 1 "$pattern" windows.txt; then
+            found=yes
+            break
+          fi
+          sleep 1
+        done
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        if [ "$found" != yes ]; then
+          echo "$app failed to map window matching '$pattern'"
+          cat "${app}.log"
+          cat windows.txt
+          exit 1
+        fi
+      }
+      check_app drishti "Drishti Launcher"
+      check_app drishtiimport "DrishtiImport v${upstream_version}"
+      check_app drishtipaint "DrishtiPaint v${upstream_version}"
+      EOF
+      cd "$tmpdir"
+      xvfb-run -a -s "-screen 0 1280x900x24" bash "$tmpdir/check_gui.sh"
+      echo "drishti ${upstream_version} headless gui ok"
+    expected_output_contains: "drishti ${upstream_version} headless gui ok"
