@@ -76,7 +76,7 @@ def patch_install_sct(path: Path, conda_pins: dict[str, str]) -> None:
         '"onnxruntime=1.29.0=*_cpu"'
     )
     conda_create_pattern = re.compile(
-        r'(python/bin/conda create -y -p "\$SCT_DIR/\$PYTHON_DIR/envs/venv_sct" -c conda-forge python=3\.10 libstdcxx-ng libffi xorg-libxinerama)(?!\s+pyqt=)'
+        r'(python/bin/conda create -y -p "\$SCT_DIR/\$PYTHON_DIR/envs/venv_sct" -c conda-forge python=3\.\d+ libstdcxx-ng libffi xorg-libxinerama)(?!\s+pyqt=)'
     )
     updated, conda_count = conda_create_pattern.subn(
         rf"\1 {conda_specs}",

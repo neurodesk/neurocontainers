@@ -52,7 +52,7 @@ The lite and GPU options cannot be combined.
 | `sct_deepseg_lesion_sci_t2` | `sct_deepseg lesion_sci_t2`, then `sct_analyze_lesion` | T2-weighted spinal cord MRI with intramedullary spinal cord injury lesion. Returns separate lesion and spinal cord segmentation series, then embeds lesion morphometric metrics in the lesion series and a metrics report DICOM series. |
 | `sct_deepseg_tumor_t2` | `sct_deepseg tumor_t2` | T2-weighted spinal cord MRI with tumor. |
 | `sct_deepseg_rootlets` | `sct_deepseg rootlets` | T2w or MP2RAGE-derived images for spinal nerve rootlet segmentation. |
-| `sct_deepseg_sc_canal_t2` | `sct_deepseg sc_canal_t2` | T2-weighted image for spinal canal segmentation. |
+| `sct_deepseg_canal` | `sct_deepseg canal` | MRI image (all contrasts) for spinal canal segmentation. |
 | `sct_label_vertebrae` | `sct_deepseg spinalcord`, then `sct_label_vertebrae -c t2` | T2-weighted anatomical image. The wrapper first creates a spinal cord segmentation, then labels vertebral levels using SCT's T2 contrast mode. |
 
 ## Combined Analyses

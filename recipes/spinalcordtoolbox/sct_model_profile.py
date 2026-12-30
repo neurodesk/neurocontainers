@@ -19,7 +19,7 @@ FULL_TASKS = LITE_TASKS + (
     "gm_wm_exvivo_t2",
     "tumor_t2",
     "rootlets",
-    "sc_canal_t2",
+    "canal",
 )
 PROFILES = {"lite": LITE_TASKS, "full": FULL_TASKS}
 PROFILE_PATH = Path(__file__).with_name("sct_model_profile.json")
