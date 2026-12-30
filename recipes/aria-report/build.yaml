@@ -1,5 +1,5 @@
 name: aria-report
-version: "0.2.20261219"
+version: "0.2.20261230"
 
 copyright:
   - license: Apache-2.0
@@ -18,9 +18,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  aria_report_version: "0.2.20261219"
-  aria_report_descriptor_sha256: "ae2d73bdccd42f71c0ad6b9074aadf7ae99c3c6881c02938b93eafe7fcbbffab"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  aria_report_version: "0.2.20261230"
+  aria_report_descriptor_sha256: "69f1454d1aec369f30ce37a4a5342b547e70f7a3c91f6a6dd231be6f588a96fa"
 
 auto_update:
   container_version: aria_report
@@ -129,8 +129,8 @@ categories:
 
 files:
   - name: aria_report_archive
-    url: https://github.com/neurodesk/webapps/releases/download/aria-report-v{{ context.aria_report_version }}/aria-report-{{ context.aria_report_version }}-linux-x64.tar.gz
-    sha256: 2ad4b6fc83bfc038e718a4472ad0695576a191f81a6f9302f99754e3a63639d5
+    url: "https://github.com/neurodesk/webapps/releases/download/aria-report-v0.2.20261230/aria-report-0.2.20261230-linux-x64.tar.gz"
+    sha256: "704e8cda65455d0e8a4cfb63e6740026880eb9d7db4fb4fb105b5ecf7b282e40"
   - name: ariareport.py
     filename: ariareport.py
   - name: openrecon_profile.json
