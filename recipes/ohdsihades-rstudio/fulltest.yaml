@@ -10,11 +10,15 @@ tests:
       rstudio_tag="${rstudio_tag}"
       expected_rstudio="${rstudio_tag#v}"
       test "$(dpkg-query -W -f='${Version}' rstudio)" = "$expected_rstudio"
-      command -v rstudio
+      test "$(command -v rstudio)" = "/usr/local/bin/rstudio"
+      test -x /usr/bin/rstudio
       test ! -x /usr/sbin/rstudio-server
       test ! -d /usr/lib/rstudio-server
       test ! -e /etc/rstudio/rserver.conf
-      ! dpkg-query -W rstudio-server >/dev/null 2>&1
+      if dpkg-query -W -f='${Status}\n' rstudio-server 2>/dev/null | grep -q 'install ok installed'; then
+        echo "rstudio-server must not be installed" >&2
+        exit 1
+      fi
       echo "RStudio Desktop ${expected_rstudio} verified; rstudio-server absent"
     expected_output_contains: "verified; rstudio-server absent"
 
@@ -95,12 +99,11 @@ tests:
         writeLines(paste("ERROR:", conditionMessage(e)), file.path(Sys.getenv("HOME"), "rsession-probe.txt"))
       })
       RPROF
-      flags="--no-sandbox"
       shot="$WORK/rstudio.png"
-      export flags shot WORK
+      export shot WORK
       env -u JAVA_HOME -u DATABASECONNECTOR_JAR_FOLDER -u EUNOMIA_DATA_FOLDER \
         xvfb-run -a -s "-screen 0 1400x900x24" bash -c '
-          rstudio $flags >"$WORK/rstudio.log" 2>&1 & pid=$!
+          rstudio >"$WORK/rstudio.log" 2>&1 & pid=$!
           win=""
           colours=0
           for i in $(seq 45); do

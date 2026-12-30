@@ -95,6 +95,7 @@ build:
 
     - run:
         - cat {{ get_file("ohdsi_renviron_site") }} >> /etc/R/Renviron.site
+        - install -m 0755 {{ get_file("rstudio_wrapper") }} /usr/local/bin/rstudio
 
 deploy:
   bins:
@@ -130,6 +131,13 @@ readme: |
     `DATABASECONNECTOR_JAR_FOLDER`, and `EUNOMIA_DATA_FOLDER` are configured in
     `/etc/R/Renviron.site` with override-friendly defaults so RStudio child R
     sessions retain full Java/JDBC and offline Eunomia access.
+  - **Containerized Electron launch**: `/usr/local/bin/rstudio` wraps
+    `/usr/bin/rstudio` with `--no-sandbox` by default because unprivileged
+    containers (Apptainer/Singularity, Docker/Kubernetes with
+    `no-new-privileges`) cannot initialize Chromium's SUID/user-namespace
+    sandbox. Container/OS isolation provides the outer boundary; set
+    `RSTUDIO_ENABLE_SANDBOX=1` to opt out in environments that allow Chromium
+    sandboxing.
 
   ### Example
 
@@ -163,3 +171,26 @@ files:
       JAVA_HOME=${JAVA_HOME-'/usr/lib/jvm/java-17-openjdk-amd64'}
       DATABASECONNECTOR_JAR_FOLDER=${DATABASECONNECTOR_JAR_FOLDER-'/opt/ohdsi/jdbc_drivers'}
       EUNOMIA_DATA_FOLDER=${EUNOMIA_DATA_FOLDER-'/opt/ohdsi/eunomia'}
+
+  - name: rstudio_wrapper
+    contents: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # Unprivileged containers (Apptainer/Singularity, Docker/Kubernetes with
+      # no-new-privileges) cannot initialize Chromium's SUID/user-namespace
+      # sandbox. Default to --no-sandbox unless opted out via
+      # RSTUDIO_ENABLE_SANDBOX=1 or already specified on the command line.
+      if [ "${RSTUDIO_ENABLE_SANDBOX:-0}" = "1" ]; then
+        exec /usr/bin/rstudio "$@"
+      fi
+
+      for arg in "$@"; do
+        case "$arg" in
+          --no-sandbox|--enable-sandbox)
+            exec /usr/bin/rstudio "$@"
+            ;;
+        esac
+      done
+
+      exec /usr/bin/rstudio --no-sandbox "$@"
