@@ -104,32 +104,44 @@ tests:
     expected_output_contains: "installed in QuPath catalog"
 
   - name: StarDist models bundled and verified
-    description: Verify QUPATH_STARDIST_MODELS_DIR and all three official StarDist OpenCV DNN .pb models match their SHA-256 digests
+    description: Verify QUPATH_STARDIST_MODELS_DIR, all three official StarDist OpenCV DNN .pb models, and their BSD-3-Clause LICENSE.txt and README.md match their SHA-256 digests
     command: |
       set -euo pipefail
       python3 - <<'PY'
       import hashlib
       import os
+      import stat
       from pathlib import Path
 
       models_dir = Path(os.environ['QUPATH_STARDIST_MODELS_DIR'])
       assert models_dir == Path('/opt/qupath-models/stardist'), models_dir
-      expected = {
+      expected_models = {
           'dsb2018_heavy_augment.pb': 'fc1f1148f22180bf2874346d14926e7baf8486088cb66277e13cb22ddccfe01b',
           'he_heavy_augment.pb': '00033ae84b03ef82faec2ffad4dc7cd12666738ab70b339f35d3a6e5a5379bab',
           'dsb2018_paper.pb': 'e01f4bcb3e664b24de838f3ffb4c68fd1baac3c183fff381c9f47cbd723a2dc8',
       }
+      expected_notices = {
+          'LICENSE.txt': '20952c673a19558112c7f9ae30617f9c467267cb003f98295d3c7f02b0eb74f3',
+          'README.md': '32dd4a5a2201de250ce0515216b88b484df7ba846c8af20606b0c59733ae9235',
+      }
       user_stardist = Path('/opt/qupath-user/stardist')
-      for name, digest in expected.items():
+      for name, digest in expected_models.items():
           model_path = models_dir / name
           assert model_path.is_file(), model_path
+          assert stat.S_IMODE(model_path.stat().st_mode) == 0o444, oct(model_path.stat().st_mode)
           actual = hashlib.sha256(model_path.read_bytes()).hexdigest()
           assert actual == digest, (name, actual, digest)
           link_path = user_stardist / name
           assert link_path.is_file() and link_path.resolve() == model_path.resolve(), link_path
-      print('All 3 StarDist .pb models verified in', models_dir)
+      for name, digest in expected_notices.items():
+          notice_path = models_dir / name
+          assert notice_path.is_file(), notice_path
+          assert stat.S_IMODE(notice_path.stat().st_mode) == 0o444, oct(notice_path.stat().st_mode)
+          actual = hashlib.sha256(notice_path.read_bytes()).hexdigest()
+          assert actual == digest, (name, actual, digest)
+      print('All 3 StarDist .pb models and LICENSE.txt/README.md verified in', models_dir)
       PY
-    expected_output_contains: "All 3 StarDist .pb models verified"
+    expected_output_contains: "All 3 StarDist .pb models and LICENSE.txt/README.md verified"
 
   - name: Main help
     description: Display main QuPath help message

@@ -36,6 +36,12 @@ files:
   - name: stardist_dsb2018_paper_model
     url: https://raw.githubusercontent.com/qupath/models/{{ context.stardist_models_commit }}/stardist/dsb2018_paper.pb
     sha256: e01f4bcb3e664b24de838f3ffb4c68fd1baac3c183fff381c9f47cbd723a2dc8
+  - name: stardist_models_license
+    url: https://raw.githubusercontent.com/qupath/models/{{ context.stardist_models_commit }}/stardist/LICENSE.txt
+    sha256: 20952c673a19558112c7f9ae30617f9c467267cb003f98295d3c7f02b0eb74f3
+  - name: stardist_models_readme
+    url: https://raw.githubusercontent.com/qupath/models/{{ context.stardist_models_commit }}/stardist/README.md
+    sha256: 32dd4a5a2201de250ce0515216b88b484df7ba846c8af20606b0c59733ae9235
   - name: qupath-wrapper
     executable: true
     contents: |-
@@ -202,8 +208,10 @@ build:
         - cp {{ get_file("stardist_dsb2018_heavy_augment_model") }} /opt/qupath-models/stardist/dsb2018_heavy_augment.pb
         - cp {{ get_file("stardist_he_heavy_augment_model") }} /opt/qupath-models/stardist/he_heavy_augment.pb
         - cp {{ get_file("stardist_dsb2018_paper_model") }} /opt/qupath-models/stardist/dsb2018_paper.pb
+        - cp {{ get_file("stardist_models_license") }} /opt/qupath-models/stardist/LICENSE.txt
+        - cp {{ get_file("stardist_models_readme") }} /opt/qupath-models/stardist/README.md
         - chmod 0755 /opt/qupath-models /opt/qupath-models/stardist /opt/qupath-user/stardist
-        - chmod 0444 /opt/qupath-models/stardist/*.pb
+        - chmod 0444 /opt/qupath-models/stardist/*.pb /opt/qupath-models/stardist/LICENSE.txt /opt/qupath-models/stardist/README.md
         - ln -s /opt/qupath-models/stardist/dsb2018_heavy_augment.pb /opt/qupath-user/stardist/dsb2018_heavy_augment.pb
         - ln -s /opt/qupath-models/stardist/he_heavy_augment.pb /opt/qupath-user/stardist/he_heavy_augment.pb
         - ln -s /opt/qupath-models/stardist/dsb2018_paper.pb /opt/qupath-user/stardist/dsb2018_paper.pb
@@ -251,9 +259,9 @@ readme: |-
   - PyTorch {{ context.torch_version }} (CUDA with CPU fallback on x86_64; official CPU wheels on ARM64)
   - Official QuPath StarDist extension {{ context.stardist_extension_version }} (runs via QuPath's bundled OpenCV DNN backend; no TensorFlow or ONNX Runtime required)
   - Bundled StarDist `.pb` models in `/opt/qupath-models/stardist` (`QUPATH_STARDIST_MODELS_DIR`), also discoverable by filename from QuPath's user directory:
-    - `dsb2018_heavy_augment.pb` — single-channel / fluorescence nuclei (trained on Data Science Bowl 2018, CC0-1.0)
-    - `dsb2018_paper.pb` — single-channel / fluorescence nuclei (trained on Data Science Bowl 2018, CC0-1.0)
-    - `he_heavy_augment.pb` — RGB / H&E brightfield nuclei (trained on MoNuSeg 2018 [CC-BY-NC-SA-4.0, non-commercial use] and TNBC [CC-BY-4.0])
+    - `dsb2018_heavy_augment.pb` — single-channel / fluorescence nuclei (BSD-3-Clause weights; trained on Data Science Bowl 2018, CC0-1.0)
+    - `dsb2018_paper.pb` — single-channel / fluorescence nuclei (BSD-3-Clause weights; trained on Data Science Bowl 2018, CC0-1.0)
+    - `he_heavy_augment.pb` — RGB / H&E brightfield nuclei (BSD-3-Clause weights; see training dataset terms below)
 
   ### Cellpose usage
   QuPath is preconfigured to use `/opt/cellpose/bin/python` for Cellpose. You can confirm or change this under `Edit > Preferences > Cellpose/Omnipose`.
@@ -272,7 +280,9 @@ readme: |-
   stardist.detectObjects(getCurrentImageData(), getSelectedObjects())
   stardist.close()
   ```
-  Note: The converted StarDist `.pb` models are distributed under BSD-3-Clause (original weights by Uwe Schmidt and Martin Weigert); `he_heavy_augment.pb` was trained on MoNuSeg 2018 (CC-BY-NC-SA-4.0, non-commercial) and TNBC (CC-BY-4.0).
+  Model license and training dataset notices:
+  - Model weights (`dsb2018_heavy_augment.pb`, `dsb2018_paper.pb`, `he_heavy_augment.pb`): distributed under BSD-3-Clause (original weights by Uwe Schmidt and Martin Weigert; full license text bundled at `/opt/qupath-models/stardist/LICENSE.txt`).
+  - `he_heavy_augment.pb` training datasets (see `/opt/qupath-models/stardist/README.md`): trained on MoNuSeg 2018 (`CC-BY-NC-SA-4.0`, non-commercial use warning) and the TNBC dataset by Naylor et al. 2018 (`CC-BY-4.0`, attribution required). These training dataset terms apply specifically to `he_heavy_augment.pb` and not to QuPath or the other bundled models.
 
   Example:
   ```
@@ -300,6 +310,7 @@ copyright:
   - license: Apache-2.0
     url: https://github.com/qupath/qupath-extension-stardist/blob/v{{ context.stardist_extension_version }}/LICENSE
   - license: BSD-3-Clause
+    name: StarDist pretrained models (dsb2018_heavy_augment.pb, dsb2018_paper.pb, he_heavy_augment.pb)
     url: https://github.com/qupath/models/blob/{{ context.stardist_models_commit }}/stardist/LICENSE.txt
-  - license: CC-BY-NC-SA-4.0
+  - name: StarDist he_heavy_augment.pb training dataset terms (MoNuSeg 2018 CC-BY-NC-SA-4.0 non-commercial; TNBC CC-BY-4.0 attribution)
     url: https://github.com/qupath/models/blob/{{ context.stardist_models_commit }}/stardist/README.md
