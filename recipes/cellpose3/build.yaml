@@ -217,124 +217,173 @@ files:
   - name: cellpose3-wrapper
     executable: true
     contents: |-
-      #!/usr/bin/env bash
-      set -euo pipefail
+      #!{{ context.venv_path }}/bin/python
+      """Run Cellpose 3 with private cache, validated XDG_RUNTIME_DIR, and cleanup."""
 
-      uid="$(id -u)"
+      from __future__ import annotations
 
-      validate_owned_dir() {
-        local dir="$1"
-        if [ -L "${dir}" ]; then
-          echo "cellpose3: refusing symlinked CELLPOSE3_CACHE_DIR: ${dir}" >&2
-          exit 1
-        fi
-        if [ ! -d "${dir}" ]; then
-          echo "cellpose3: CELLPOSE3_CACHE_DIR is not a directory: ${dir}" >&2
-          exit 1
-        fi
-        local owner
-        owner="$(stat -c '%u' "${dir}")"
-        if [ "${owner}" != "${uid}" ]; then
-          echo "cellpose3: CELLPOSE3_CACHE_DIR is not owned by uid ${uid}: ${dir}" >&2
-          exit 1
-        fi
-      }
+      import os
+      import shutil
+      import signal
+      import stat
+      import subprocess
+      import sys
+      import tempfile
 
-      auto_cache_root=0
-      if [ -n "${CELLPOSE3_CACHE_DIR:-}" ]; then
-        cache_root="${CELLPOSE3_CACHE_DIR}"
-        if [ -L "${cache_root}" ]; then
-          echo "cellpose3: refusing symlinked CELLPOSE3_CACHE_DIR: ${cache_root}" >&2
-          exit 1
-        fi
-        if [ ! -e "${cache_root}" ]; then
-          mkdir -p -m 0700 "${cache_root}"
-          chmod 0700 "${cache_root}"
-        fi
-        validate_owned_dir "${cache_root}"
-      else
-        base_tmp="${TMPDIR:-/tmp}"
-        mkdir -p "${base_tmp}"
-        cache_root="$(mktemp -d "${base_tmp%/}/cellpose3-XXXXXX")"
-        chmod 0700 "${cache_root}"
-        auto_cache_root=1
-      fi
 
-      is_valid_runtime_dir() {
-        local dir="$1"
-        [ -n "${dir}" ] && [ ! -L "${dir}" ] && [ -d "${dir}" ] && [ -w "${dir}" ] || return 1
-        [ "$(stat -c '%u' "${dir}")" = "${uid}" ] && [ "$(stat -c '%a' "${dir}")" = "700" ]
-      }
+      def _validate_owned_dir(path: str, uid: int) -> None:
+          if os.path.islink(path):
+              sys.stderr.write(f"cellpose3: refusing symlinked CELLPOSE3_CACHE_DIR: {path}\n")
+              raise SystemExit(1)
+          try:
+              st = os.lstat(path)
+          except OSError as exc:
+              sys.stderr.write(f"cellpose3: cannot stat CELLPOSE3_CACHE_DIR {path}: {exc}\n")
+              raise SystemExit(1)
+          if not stat.S_ISDIR(st.st_mode):
+              sys.stderr.write(f"cellpose3: CELLPOSE3_CACHE_DIR is not a directory: {path}\n")
+              raise SystemExit(1)
+          if st.st_uid != uid:
+              sys.stderr.write(
+                  f"cellpose3: CELLPOSE3_CACHE_DIR is not owned by uid {uid}: {path}\n"
+              )
+              raise SystemExit(1)
 
-      if ! is_valid_runtime_dir "${XDG_RUNTIME_DIR:-}"; then
-        export XDG_RUNTIME_DIR="${cache_root}/runtime"
-        mkdir -p -m 0700 "${XDG_RUNTIME_DIR}"
-        chmod 0700 "${XDG_RUNTIME_DIR}"
-      fi
 
-      export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${cache_root}/cache}"
-      export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${cache_root}/config}"
-      export XDG_DATA_HOME="${XDG_DATA_HOME:-${cache_root}/data}"
-      export CELLPOSE_LOCAL_MODELS_PATH="${CELLPOSE_LOCAL_MODELS_PATH:-${cache_root}/models}"
-      export TORCH_HOME="${TORCH_HOME:-${cache_root}/torch}"
-      export MPLCONFIGDIR="${MPLCONFIGDIR:-${cache_root}/matplotlib}"
-      export NUMBA_CACHE_DIR="${NUMBA_CACHE_DIR:-${cache_root}/numba}"
+      def _is_valid_runtime_dir(path: str | None, uid: int) -> bool:
+          if not path or os.path.islink(path):
+              return False
+          try:
+              st = os.lstat(path)
+          except OSError:
+              return False
+          return (
+              stat.S_ISDIR(st.st_mode)
+              and st.st_uid == uid
+              and stat.S_IMODE(st.st_mode) == 0o700
+              and os.access(path, os.W_OK | os.X_OK)
+          )
 
-      mkdir -p -m 0700 \
-        "${XDG_CACHE_HOME}" \
-        "${XDG_CONFIG_HOME}" \
-        "${XDG_DATA_HOME}" \
-        "${CELLPOSE_LOCAL_MODELS_PATH}" \
-        "${TORCH_HOME}" \
-        "${MPLCONFIGDIR}" \
-        "${NUMBA_CACHE_DIR}"
 
-      is_writable_dir() {
-        local dir="$1"
-        [ -n "${dir}" ] && [ -d "${dir}" ] || return 1
-        local probe
-        probe="$(mktemp "${dir}/.writable.XXXXXX" 2>/dev/null)" || return 1
-        rm -f "${probe}"
-      }
+      def _is_writable_dir(path: str | None) -> bool:
+          if not path or not os.path.isdir(path):
+              return False
+          try:
+              fd, probe = tempfile.mkstemp(prefix=".writable.", dir=path)
+          except OSError:
+              return False
+          os.close(fd)
+          try:
+              os.unlink(probe)
+          except OSError:
+              pass
+          return True
 
-      if ! is_writable_dir "${HOME:-}"; then
-        export HOME="${cache_root}"
-      fi
-      mkdir -p -m 0700 "${HOME}/.cellpose"
 
-      launcher="$(basename "$0")"
-      if [ "${launcher}" = "cellpose3-3d" ] || [ "${launcher}" = "cellpose-3d" ]; then
-        cmd=("{{ context.venv_path }}/bin/cellpose" --Zstack "$@")
-      else
-        cmd=("{{ context.venv_path }}/bin/cellpose" "$@")
-      fi
+      def main() -> int:
+          uid = os.getuid()
+          env = os.environ.copy()
+          explicit_cache = env.get("CELLPOSE3_CACHE_DIR")
+          auto_cache_root = False
+          cache_root: str | None = None
 
-      if [ "${auto_cache_root}" -eq 1 ]; then
-        child_pid=""
-        cleanup() {
-          rm -rf "${cache_root}"
-        }
-        forward_signal() {
-          local sig="$1"
-          if [ -n "${child_pid}" ]; then
-            kill "-${sig}" "${child_pid}" 2>/dev/null || true
-            wait "${child_pid}" 2>/dev/null || true
-          fi
-          cleanup
-          trap - "${sig}" EXIT
-          kill "-${sig}" "$$"
-        }
-        trap cleanup EXIT
-        trap 'forward_signal INT' INT
-        trap 'forward_signal TERM' TERM
-        "${cmd[@]}" &
-        child_pid=$!
-        rc=0
-        wait "${child_pid}" || rc=$?
-        exit "${rc}"
-      else
-        exec "${cmd[@]}"
-      fi
+          try:
+              if explicit_cache:
+                  cache_root = explicit_cache
+                  if os.path.islink(cache_root):
+                      sys.stderr.write(
+                          f"cellpose3: refusing symlinked CELLPOSE3_CACHE_DIR: {cache_root}\n"
+                      )
+                      return 1
+                  if not os.path.exists(cache_root):
+                      os.makedirs(cache_root, mode=0o700, exist_ok=True)
+                      os.chmod(cache_root, 0o700)
+                  _validate_owned_dir(cache_root, uid)
+              else:
+                  base_tmp = env.get("TMPDIR") or "/tmp"
+                  os.makedirs(base_tmp, exist_ok=True)
+                  cache_root = tempfile.mkdtemp(prefix="cellpose3-", dir=base_tmp)
+                  os.chmod(cache_root, 0o700)
+                  auto_cache_root = True
+
+              if not _is_valid_runtime_dir(env.get("XDG_RUNTIME_DIR"), uid):
+                  runtime_dir = os.path.join(cache_root, "runtime")
+                  os.makedirs(runtime_dir, mode=0o700, exist_ok=True)
+                  os.chmod(runtime_dir, 0o700)
+                  env["XDG_RUNTIME_DIR"] = runtime_dir
+
+              subdir_defaults = (
+                  ("XDG_CACHE_HOME", "cache"),
+                  ("XDG_CONFIG_HOME", "config"),
+                  ("XDG_DATA_HOME", "data"),
+                  ("CELLPOSE_LOCAL_MODELS_PATH", "models"),
+                  ("TORCH_HOME", "torch"),
+                  ("MPLCONFIGDIR", "matplotlib"),
+                  ("NUMBA_CACHE_DIR", "numba"),
+              )
+              for var_name, subdir in subdir_defaults:
+                  target = env.get(var_name) or os.path.join(cache_root, subdir)
+                  env[var_name] = target
+                  os.makedirs(target, mode=0o700, exist_ok=True)
+
+              if not _is_writable_dir(env.get("HOME")):
+                  env["HOME"] = cache_root
+              os.makedirs(os.path.join(env["HOME"], ".cellpose"), mode=0o700, exist_ok=True)
+
+              launcher = os.path.basename(sys.argv[0])
+              target_bin = "{{ context.venv_path }}/bin/cellpose"
+              if launcher in ("cellpose3-3d", "cellpose-3d"):
+                  cmd = [target_bin, "--Zstack", *sys.argv[1:]]
+              else:
+                  cmd = [target_bin, *sys.argv[1:]]
+
+              if not auto_cache_root:
+                  os.execve(cmd[0], cmd, env)
+
+              proc: subprocess.Popen[bytes] | None = None
+              received_signal: int | None = None
+              sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+
+              def handle_signal(signum: int, _frame: object) -> None:
+                  nonlocal received_signal
+                  received_signal = signum
+                  if proc is not None and proc.poll() is None:
+                      try:
+                          os.kill(proc.pid, signum)
+                      except ProcessLookupError:
+                          pass
+
+              def child_preexec() -> None:
+                  if not sigint_ignored:
+                      signal.signal(signal.SIGINT, signal.SIG_DFL)
+                  signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                  signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+              if not sigint_ignored:
+                  signal.signal(signal.SIGINT, handle_signal)
+              signal.signal(signal.SIGTERM, handle_signal)
+              signal.signal(signal.SIGHUP, handle_signal)
+
+              proc = subprocess.Popen(cmd, env=env, preexec_fn=child_preexec)
+              if received_signal is not None and proc.poll() is None:
+                  try:
+                      os.kill(proc.pid, received_signal)
+                  except ProcessLookupError:
+                      pass
+              rc = proc.wait()
+          finally:
+              if auto_cache_root and cache_root is not None:
+                  shutil.rmtree(cache_root, ignore_errors=True)
+
+          if rc < 0:
+              sig = -rc
+              signal.signal(sig, signal.SIG_DFL)
+              os.kill(os.getpid(), sig)
+          return rc
+
+
+      if __name__ == "__main__":
+          raise SystemExit(main())
 
 build:
   kind: neurodocker
