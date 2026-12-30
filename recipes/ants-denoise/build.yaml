@@ -1,5 +1,5 @@
 name: ants-denoise
-version: "0.5.20261225"
+version: "0.5.20261230"
 
 copyright:
   - license: Apache-2.0
@@ -14,9 +14,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  ants_denoise_version: "0.5.20261225"
-  ants_denoise_descriptor_sha256: "694ebc4c7728e58953889a02ae43801715f05181e9234a0ede8d0695d4abcda2"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  ants_denoise_version: "0.5.20261230"
+  ants_denoise_descriptor_sha256: "fbe4d7692ab0d820be0049b58bcf29cfb0404d2e7b45ba273735985ab4e9b152"
 
 auto_update:
   container_version: ants_denoise
@@ -125,8 +125,8 @@ categories:
 
 files:
   - name: ants_denoise_archive
-    url: https://github.com/neurodesk/webapps/releases/download/ants-denoise-v{{ context.ants_denoise_version }}/ants-denoise-{{ context.ants_denoise_version }}-linux-x64.tar.gz
-    sha256: 3e099af51a00644c6284d1c3be634d8d2a9fbc9d40663586d1e731191ac312d8
+    url: "https://github.com/neurodesk/webapps/releases/download/ants-denoise-v0.5.20261230/ants-denoise-0.5.20261230-linux-x64.tar.gz"
+    sha256: "78f7f86333b834061398796bbc127832d01472cf1053afbc9026d769b3fac3e6"
   - name: antsdenoise.py
     filename: antsdenoise.py
   - name: openrecon_profile.json
