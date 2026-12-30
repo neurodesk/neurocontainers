@@ -367,7 +367,7 @@ tests:
 
   - name: OpenRecon runtime import
     script: |
-      python /opt/code/python-ismrmrd-server/main.py -h 2>&1 | grep 'Example server for MRD streaming format'
+      PYTHONPATH=/opt/code/python-ismrmrd-server python /opt/code/python-ismrmrd-server/main.py -h 2>&1 | grep 'Example server for MRD streaming format'
       PYTHONPATH=/opt/code/python-ismrmrd-server python -c "import qsmxt, ismrmrd, nibabel, scipy, skimage; print(qsmxt.__file__)" | grep -x '/opt/code/python-ismrmrd-server/qsmxt.py'
       test -f /opt/code/python-ismrmrd-server/OpenReconLabel.json
 
