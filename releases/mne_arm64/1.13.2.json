@@ -1,7 +1,7 @@
 {
   "apps": {
     "mne_arm64 1.13.2": {
-      "version": "20261219",
+      "version": "20261229",
       "exec": "",
       "apptainer_args": []
     }
