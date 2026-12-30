@@ -1,0 +1,19 @@
+{
+  "apps": {
+    "ohdsihades-rstudio 1.23.0": {
+      "version": "20261230",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "RStudio (OHDSI HADES)-ohdsihades-rstudio 1.23.0": {
+      "version": "20261230",
+      "exec": "rstudio",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "statistics",
+    "quality control",
+    "workflows"
+  ]
+}
