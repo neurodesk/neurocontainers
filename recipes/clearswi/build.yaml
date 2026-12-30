@@ -1,5 +1,5 @@
 name: clearswi
-version: 1.8.1
+version: 1.9.1
 
 copyright:
   - license: MIT
@@ -19,15 +19,20 @@ variables:
         condition: arch == "aarch64"
   julia_series: "1.12"
   julia_root: /opt/julia-1.12.6
-  tgv_version: 0.5.0
+  tgv_version: 0.5.6
   packagecompiler_version: 2.4.0
-  # Julia caches package loading, but not the specialisation of calculateSWI for
-  # concrete argument types, so every process paid ~40 s of JIT before doing ~1 s
-  # of work. The sysimage below bakes that compilation into the image once.
-  #
-  # HostCPUFeatures freezes SIMD capabilities during package precompilation.
-  # Use the same portable target for packages, workload tracing and the sysimage
-  # so native AVX-512 intrinsics cannot leak into its baseline machine code.
+  # Julia 1.13 + JuliaC compiles the standalone clearswi CLI on aarch64 where
+  # PackageCompiler's incremental sysimage build OOMs the 12 GiB ARM64 runner.
+  # The temporary Julia 1.13 toolchain is removed in the same layer; the runtime
+  # interpreter remains Julia 1.12.6 for the Julia library API.
+  juliac_julia_version: 1.13.6
+  juliac_julia_series: "1.13"
+  juliac_version: 0.3.10
+  # Julia caches package loading, but not the specialisation of calculateSWI or
+  # clearswi_main for concrete argument types, so every process paid minutes of
+  # JIT before doing ~1 s of work. On x86_64 the sysimage bakes that compilation
+  # into the image once using a portable baseline CPU target; on aarch64 juliac
+  # compiles the clearswi CLI ahead of time for the same portable CPU target.
   sysimage_cpu_target: generic
 
 auto_update:
@@ -45,7 +50,7 @@ build:
 
     - install:
         - ca-certificates
-        # PackageCompiler links the sysimage with the system C toolchain.
+        # PackageCompiler (x86_64) and JuliaC (aarch64) link with the system C toolchain.
         - build-essential
 
     - workdir: /opt
@@ -62,25 +67,31 @@ build:
         - install_packages.jl
         - /opt/install_packages.jl
 
-    - copy:
+    - condition: arch == "x86_64"
+      copy:
         - precompile_workload.jl
         - /opt/precompile_workload.jl
 
-    - copy:
+    - condition: arch == "x86_64"
+      copy:
         - build_sysimage.jl
         - /opt/build_sysimage.jl
 
-    # Unpacking Julia and installing the packages happen before the optional
-    # x86_64 sysimage step. ARM64 uses Julia's stock sysimage: the
-    # upstream PackageCompiler/LLVM path fails while selecting an ARM64 vscale
-    # instruction for a custom sysimage, while the regular interpreter remains
-    # a supported execution path.
-    #
-    # On x86_64, unpacking Julia, installing the packages and writing the
-    # sysimage all happen in one layer on purpose. build_sysimage.jl replaces the
-    # interpreter's own sys.so, so if the unpack lived in an earlier layer the
-    # image would carry both the stock 299 MB sysimage and the 732 MB
-    # replacement. Docker keeps the shadowed copy, and Dive counts that
+    - condition: arch == "aarch64"
+      copy:
+        - clearswi_juliac.jl
+        - /opt/clearswi_juliac.jl
+
+    - condition: arch == "aarch64"
+      copy:
+        - build_clearswi_juliac.jl
+        - /opt/build_clearswi_juliac.jl
+
+    # On x86_64, unpacking Julia, installing the packages, writing the sysimage,
+    # and fixing depot permissions all happen in one layer on purpose.
+    # build_sysimage.jl replaces the interpreter's own sys.so, so if the unpack
+    # lived in an earlier layer the image would carry both the stock sysimage
+    # and the replacement. Docker keeps the shadowed copy, and Dive counts that
     # duplication against the efficiency gate.
     #
     # The build steps are scripts rather than julia -e because neurodocker
@@ -92,40 +103,42 @@ build:
         - julia --startup-file=no --cpu-target={{ context.sysimage_cpu_target }} /opt/install_packages.jl
         - julia --startup-file=no --cpu-target={{ context.sysimage_cpu_target }} /opt/build_sysimage.jl
         - rm -f /opt/build_sysimage.jl /opt/precompile_workload.jl
+        - chmod -R a+rX /opt/julia_depot
 
+    - condition: arch == "x86_64"
+      copy:
+        - clearswi_main
+        - /opt/clearswi/libexec/clearswi
+
+    - condition: arch == "x86_64"
+      copy:
+        - clearswi
+        - /opt/clearswi/bin/clearswi
+
+    # The sysimage and depot permissions are handled in the layer that creates
+    # them, so this chmod only touches /opt/clearswi and never copies up the
+    # Julia tree or depot in overlayfs.
+    - condition: arch == "x86_64"
+      run:
+        - chmod a+rx /opt/clearswi/bin/clearswi
+        - chmod -R a+rX /opt/clearswi
+
+    # On aarch64, PackageCompiler's incremental sysimage build hangs and OOMs
+    # the 12 GiB ARM64 runner, while running the rewritten CLEARSWI 1.9+ CLI
+    # under stock Julia JIT exceeds 120 s even for --help. Keep Julia 1.12.6
+    # with precompiled CLEARSWI + TGV for the Julia library API, and compile
+    # the standalone /opt/clearswi/bin/clearswi executable with a temporary
+    # Julia 1.13.6 + JuliaC toolchain (following upstream CompileMRI.jl/juliac),
+    # removing the temporary toolchain in the same layer so Dive sees no waste.
     - condition: arch == "aarch64"
       run:
         - tar -xzf {{ get_file(context.julia_archive) }} -C /opt
         - julia --startup-file=no --cpu-target={{ context.sysimage_cpu_target }} /opt/install_packages.jl
-        - rm -f /opt/build_sysimage.jl /opt/precompile_workload.jl
-        - chmod -R a+rX /opt/julia_depot
-
-    # The Julia entry script is named "clearswi" (no extension) because ArgParse
-    # derives the program name in its usage output from basename(PROGRAM_FILE);
-    # naming it clearswi_main.jl makes the help text advertise the wrong command.
-    - copy:
-        - clearswi_main
-        - /opt/clearswi/libexec/clearswi
-
-    - copy:
-        - clearswi
-        - /opt/clearswi/bin/clearswi
-
-    # The home directory is not available at container runtime and the image is
-    # mounted read-only, so the depot has to be world-readable and fully
-    # precompiled at build time. The sysimage is handled in the layer that
-    # creates it, so that this recursive chmod never touches the Julia tree.
-    - condition: arch == "x86_64"
-      run:
-        - chmod a+rx /opt/clearswi/bin/clearswi
+        - mkdir -p /tmp/juliac-julia /tmp/juliac-depot
+        - tar -xzf {{ get_file("julia_juliac_aarch64_tar_gz") }} -C /tmp/juliac-julia --strip-components=1
+        - 'PATH=/tmp/juliac-julia/bin:$PATH JULIA_CPU_TARGET={{ context.sysimage_cpu_target }} JULIA_DEPOT_PATH=/tmp/juliac-depot: /tmp/juliac-julia/bin/julia --startup-file=no /opt/build_clearswi_juliac.jl /opt/clearswi'
+        - rm -rf /tmp/juliac-julia /tmp/juliac-depot /tmp/clearswi_juliac /opt/build_clearswi_juliac.jl /opt/clearswi_juliac.jl
         - chmod -R a+rX /opt/julia_depot /opt/clearswi
-
-    # Set depot permissions in its installation layer on ARM64 to avoid
-    # duplicating the precompiled stock-sysimage cache in a later layer.
-    - condition: arch == "aarch64"
-      run:
-        - chmod a+rx /opt/clearswi/bin/clearswi
-        - chmod -R a+rX /opt/clearswi
 
 deploy:
   path:
@@ -143,37 +156,33 @@ files:
     url: https://julialang-s3.julialang.org/bin/linux/aarch64/{{ context.julia_series }}/julia-{{ context.julia_version }}-linux-aarch64.tar.gz
     sha256: 029b93b857bd0ffd627f9a8580d3bbaa63daf008d7b7aed02fbceb8fd57c4899
 
+  - name: julia_juliac_aarch64_tar_gz
+    condition: arch == "aarch64"
+    url: https://julialang-s3.julialang.org/bin/linux/aarch64/{{ context.juliac_julia_series }}/julia-{{ context.juliac_julia_version }}-linux-aarch64.tar.gz
+    sha256: f440d9e04dfce9d2126e0332009d91ea9ac7f079b8712b022a2e07b0cdb28e94
+
   - name: install_packages.jl
     contents: |
-      using Pkg, TOML
+      using Pkg
       ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"
-      # ArgParse and QuantitativeSusceptibilityMappingTGV are loaded by name in
-      # the launcher, so both have to be direct dependencies of this environment.
-      # TGV backs the --qsm option: MriResearchTools dispatches to it through a
-      # package extension, which only activates once the package is loaded.
-      Pkg.add([
+      # QuantitativeSusceptibilityMappingTGV is loaded by name in the launcher,
+      # so it has to be a direct dependency of this environment. TGV backs the
+      # --qsm option: MriResearchTools dispatches to it through a package
+      # extension, which only activates once the package is loaded.
+      pkgs = [
           PackageSpec(name="CLEARSWI", version="{{ context.version }}"),
-          PackageSpec(name="ArgParse"),
           PackageSpec(name="QuantitativeSusceptibilityMappingTGV", version="{{ context.tgv_version }}"),
-          PackageSpec(name="PackageCompiler", version="{{ context.packagecompiler_version }}"),
-      ])
-      # PackageCompiler starts native-target Julia subprocesses internally.
-      # Persist HostCPUFeatures' supported preference before any precompilation
-      # so those subprocesses also generate portable SIMD instructions.
-      project_file = Base.active_project()
-      project = TOML.parsefile(project_file)
-      get!(project, "extras", Dict{String,Any}())["HostCPUFeatures"] =
-          "3e5b6fbb-0976-4d2c-9146-d79de83f2fb0"
-      get!(project, "preferences", Dict{String,Any}())["HostCPUFeatures"] =
-          Dict("cpu_target" => "{{ context.sysimage_cpu_target }}")
-      open(project_file, "w") do io
-          TOML.print(io, project)
+      ]
+      if Sys.ARCH === :x86_64
+          push!(pkgs, PackageSpec(name="PackageCompiler", version="{{ context.packagecompiler_version }}"))
       end
+      Pkg.add(pkgs)
       Pkg.precompile()
       # Warm the cache for the launcher's exact load sequence.
-      using CLEARSWI, QuantitativeSusceptibilityMappingTGV, ArgParse
+      using CLEARSWI, QuantitativeSusceptibilityMappingTGV
 
   - name: build_sysimage.jl
+    condition: arch == "x86_64"
     contents: |
       using PackageCompiler
 
@@ -199,10 +208,10 @@ files:
       # because FFTW uses its own provider, and whose artifact is marked lazy and
       # so is not in the depot. Baking it in made MKL_jll.__init__ demand a 539 MB
       # download during jl_init, which aborts the interpreter on any machine
-      # without network access. Loading only the three named packages pulls in
+      # without network access. Loading only the two named packages pulls in
       # exactly what the runtime pulls in, so what is used is still included.
       create_sysimage(
-          ["CLEARSWI", "QuantitativeSusceptibilityMappingTGV", "ArgParse"];
+          ["CLEARSWI", "QuantitativeSusceptibilityMappingTGV"];
           sysimage_path=staged,
           precompile_execution_file="/opt/precompile_workload.jl",
           cpu_target="{{ context.sysimage_cpu_target }}",
@@ -222,8 +231,9 @@ files:
   # Anything not exercised here still gets JIT compiled on first use at runtime,
   # so this deliberately walks every option branch the container advertises.
   - name: precompile_workload.jl
+    condition: arch == "x86_64"
     contents: |
-      using CLEARSWI, QuantitativeSusceptibilityMappingTGV, ArgParse
+      using CLEARSWI, QuantitativeSusceptibilityMappingTGV
 
       d = CLEARSWI.dir("test", "data", "small")
       out = mktempdir()
@@ -273,27 +283,226 @@ files:
       clearswi_main(["-m", magfile, "-p", phasefile, "-t", "[4,8,12]", "--qsm",
                      "-o", joinpath(out, "qsm.nii")])
 
-      # Keep the help paths last. ArgParse exits the process after printing
-      # usage when it is not running interactively, which would truncate the
-      # trace for anything placed below.
       clearswi_main(String[])
       clearswi_main(["--help"])
+      clearswi_main(["--version"])
 
   - name: clearswi_main
+    condition: arch == "x86_64"
     contents: |
       # Same load sequence as upstream's clearswi.jl. Dropping the TGV import
       # makes --qsm fail with "no method matching copy(::Nothing)", because
       # MriResearchTools falls back to a stub when the extension is not active.
-      using CLEARSWI, QuantitativeSusceptibilityMappingTGV, ArgParse
-      msg = clearswi_main(ARGS)
-      if msg !== nothing
-          println(msg)
-      end
+      using CLEARSWI, QuantitativeSusceptibilityMappingTGV
+      exit(clearswi_main(ARGS))
 
   - name: clearswi
+    condition: arch == "x86_64"
     contents: |
       #!/usr/bin/env bash
       exec julia --startup-file=no /opt/clearswi/libexec/clearswi "$@"
+
+  # Standalone juliac entry point for aarch64, adapted from upstream
+  # korbinian90/CompileMRI.jl (juliac/mritools.jl) for clearswi only.
+  - name: clearswi_juliac.jl
+    condition: arch == "aarch64"
+    contents: |
+      using MriResearchTools, CLEARSWI, QuantitativeSusceptibilityMappingTGV
+
+      # Disable initialisation of unused stdlibs/JLLs (BLAS, SuiteSparse, GMP/MPFR).
+      # FFTW stays enabled because clearswi unwraps with its cosine transform.
+      @eval Base.GMP __init__() = nothing
+      @eval Base.MPFR __init__() = nothing
+      for (uuid, name) in (("37e2e46d-f89d-539d-b4ee-838fcccc9c8e", "LinearAlgebra"),
+                           ("4536629a-c528-5b80-bd46-f80d51c5b363", "OpenBLAS_jll"),
+                           ("8e850b90-86db-534c-a0d3-1478176c7d93", "libblastrampoline_jll"),
+                           ("e66e0078-7015-5450-92f7-15fbd957f2ae", "CompilerSupportLibraries_jll"),
+                           ("bea87d4a-7f5b-5778-9afe-8cc45184846c", "SuiteSparse_jll"),
+                           ("781609d7-10c4-51f6-84f2-b8444358ff6d", "GMP_jll"),
+                           ("3a97d323-0669-5f0c-9066-3539efd106a3", "MPFR_jll"))
+          m = Base.maybe_root_module(Base.PkgId(Base.UUID(uuid), name))
+          m === nothing || @eval m __init__() = nothing
+      end
+
+      # Look up artifacts in the bundle first so JULIA_DEPOT_PATH=/opt/julia_depot
+      # (without an empty entry) does not hide the bundled FFTW libraries.
+      let Artifacts = Base.maybe_root_module(Base.PkgId(Base.UUID("56f22d72-fd6d-98f1-02f0-08ddc0907c33"), "Artifacts"))
+          @eval Artifacts artifacts_dirs(args...) = String[abspath(Sys.BINDIR, "..", "share", "julia", "artifacts", args...);
+                                                           [abspath(depot, "artifacts", args...) for depot in Base.DEPOT_PATH]]
+      end
+
+      # FFTW.jl compatibility overrides for juliac --trim=safe (from CompileMRI.jl).
+      @eval MriResearchTools.FFTW destroy_deferred() = nothing
+
+      @eval MriResearchTools.FFTW function dlopen(lib::FakeLazyLibrary)
+          h = @atomic :monotonic lib.h
+          h != C_NULL && return h
+          @lock fftwlock begin
+              h = @atomic :monotonic lib.h
+              h != C_NULL && return h
+              h = dlopen(lib.reallibrary === :libfftw3_no_init ? libfftw3_no_init : libfftw3f_no_init)
+              fftw_init_check()
+              @atomic :release lib.h = h
+          end
+          return h
+      end
+      Base.Experimental.entrypoint(MriResearchTools.FFTW.dlopen, (MriResearchTools.FFTW.FakeLazyLibrary,))
+
+      @eval MriResearchTools.FFTW function spawnloop(f::Ptr{Cvoid}, fdata::Ptr{Cvoid}, elsize::Csize_t, num::Cint, callback_data::Ptr{Cvoid})
+          for i = 0:num-1
+              ccall(f, Ptr{Cvoid}, (Ptr{Cvoid},), fdata + elsize*i)
+          end
+      end
+
+      const VERSION_STR = "{{ context.version }}"
+
+      function message_text(m::LazyString)
+          text = ""
+          for i in 1:nfields(m.parts)
+              part = getfield(m.parts, i)
+              if part isa String
+                  text *= part
+              elseif part isa SubString{String}
+                  text *= String(part)
+              elseif part isa DataType
+                  text *= String(nameof(part))
+              elseif part isa Int
+                  text *= string(part)
+              else
+                  text *= "?"
+              end
+          end
+          return text
+      end
+
+      function (@main)(args::Vector{String})::Cint
+          try
+              return clearswi_main(args; version=VERSION_STR)
+          catch e
+              msg = if e isa ErrorException || e isa ArgumentError || e isa DimensionMismatch
+                  m = e.msg
+                  m isa String ? m : m isa LazyString ? message_text(m) : "error"
+              elseif e isa SystemError
+                  e.prefix * ": " * Libc.strerror(e.errnum)
+              elseif e isa MethodError
+                  "unexpected MethodError in " * lstrip(string(nameof(typeof(e.f))), '#')
+              else
+                  "unexpected " * string(nameof(typeof(e)))
+              end
+              print(Core.stderr, "ERROR: ", msg, "\n")
+              return 1
+          end
+      end
+
+  # Builds and prunes the standalone clearswi bundle using JuliaC on aarch64,
+  # following upstream korbinian90/CompileMRI.jl (juliac/build.jl).
+  - name: build_clearswi_juliac.jl
+    condition: arch == "aarch64"
+    contents: |
+      using Pkg
+
+      VERSION >= v"1.13.0-" || error("juliac needs Julia 1.13 or newer, this is $VERSION")
+
+      const OUT = abspath(ARGS[1])
+      const PROJ = "/tmp/clearswi_juliac"
+      const JULIAC_VERSION = v"{{ context.juliac_version }}"
+
+      Pkg.Apps.add([Pkg.PackageSpec(name="JuliaC", version=JULIAC_VERSION)])
+      juliac = joinpath(DEPOT_PATH[1], "bin", "juliac")
+
+      rm(PROJ; force=true, recursive=true)
+      mkpath(PROJ)
+      write(joinpath(PROJ, "Project.toml"), """
+      name = "ClearswiStatic"
+      uuid = "c4e2d3f5-6a7b-4b8c-9d0e-1f2a3b4c5d6e"
+      version = "0.1.0"
+
+      [deps]
+      CLEARSWI = "06ae4d9b-ce5e-4813-a1b3-426e46312ec2"
+      FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
+      MriResearchTools = "557dad86-b9bd-4533-8525-1a39684d020f"
+      QuantitativeSusceptibilityMappingTGV = "bd393529-335a-4aed-902f-5de61cc7ff49"
+
+      [compat]
+      CLEARSWI = "={{ context.version }}"
+      FFTW = "~1.10"
+      MriResearchTools = "4"
+      QuantitativeSusceptibilityMappingTGV = "={{ context.tgv_version }}"
+      julia = "1.13"
+      """)
+
+      Pkg.activate(PROJ)
+      Pkg.instantiate()
+
+      rm(OUT; force=true, recursive=true)
+      cpu_target = get(ENV, "JULIA_CPU_TARGET", "{{ context.sysimage_cpu_target }}")
+      println("compiling clearswi with juliac for $cpu_target")
+      juliac_cmd = `$juliac --output-exe clearswi --trim=safe --experimental --bundle $OUT --project $PROJ /opt/clearswi_juliac.jl`
+      run(addenv(Cmd(juliac_cmd; dir=mktempdir()), "JULIA_CPU_TARGET" => cpu_target))
+
+      # Prune unused runtime libraries and artifacts (matching CompileMRI.jl/juliac/build.jl).
+      const RUNTIME_LIBRARIES = [
+          "libjulia", "libjulia-internal", "libstdc++", "libgcc_s", "libunwind",
+          "libz", "libzstd", "libatomic", "libopenlibm", "libpcre2-8", "libgmp", "libmpfr",
+      ]
+      library_name(f) = first(split(f, "."; limit=2))
+      libroot = joinpath(OUT, "lib")
+      isdir(libroot) || error("no folder $libroot: runtime libraries were not pruned")
+      for (root, _, files) in walkdir(libroot), f in files
+          occursin(".so", f) || continue
+          library_name(f) in RUNTIME_LIBRARIES || rm(joinpath(root, f))
+      end
+      kept = Set(library_name(f) for (_, _, files) in walkdir(libroot) for f in files)
+      issubset(RUNTIME_LIBRARIES, kept) || error("runtime libraries missing in $libroot: $(setdiff(RUNTIME_LIBRARIES, kept))")
+
+      artifacts = joinpath(OUT, "share", "julia", "artifacts")
+      isdir(artifacts) || error("no artifacts folder in $OUT: FFTW libraries are missing")
+      for artifact in readdir(artifacts)
+          dir = joinpath(artifacts, artifact)
+          libdir = joinpath(dir, "lib")
+          if isdir(libdir) && any(f -> startswith(f, "libfftw3"), readdir(libdir))
+              for f in readdir(dir)
+                  f in ("lib", "share") || rm(joinpath(dir, f); recursive=true)
+              end
+              for f in readdir(libdir)
+                  isdir(joinpath(libdir, f)) && rm(joinpath(libdir, f); recursive=true)
+              end
+          else
+              rm(dir; recursive=true)
+          end
+      end
+      length(readdir(artifacts)) == 1 || error("expected only the FFTW artifact in $artifacts, found $(readdir(artifacts))")
+      for f in readdir(joinpath(OUT, "share", "julia"))
+          f == "artifacts" || rm(joinpath(OUT, "share", "julia", f); force=true, recursive=true)
+      end
+
+      # Strip debug info and force RPATH over RUNPATH so bundled libjulia/libunwind
+      # take precedence over any host LD_LIBRARY_PATH.
+      strip_tool = Sys.which("strip")
+      strip_tool !== nothing || error("strip not found on PATH")
+      run(`$strip_tool $(joinpath(OUT, "bin", "clearswi"))`)
+      for dir in (libroot, artifacts), (root, _, files) in walkdir(dir), f in files
+          path = joinpath(root, f)
+          occursin(".so", f) && !islink(path) && (chmod(path, 0o755); run(`$strip_tool --strip-unneeded $path`))
+      end
+
+      prefer_bundled = """
+          using Pkg
+          Pkg.activate(; temp=true)
+          Pkg.add(Pkg.PackageSpec(name="Patchelf_jll", version="0.19"))
+          using Patchelf_jll
+          for lib in ARGS
+              rpath = readchomp(`\$(patchelf()) --print-rpath \$lib`)
+              isempty(rpath) || run(`\$(patchelf()) --force-rpath --set-rpath \$rpath \$lib`)
+          end
+          """
+      libjulia = [joinpath(root, f) for (root, _, files) in walkdir(libroot) for f in files
+                  if startswith(f, "libjulia") && !islink(joinpath(root, f))]
+      isempty(libjulia) && error("no libjulia in $OUT")
+      run(`$(Base.julia_cmd()) --startup-file=no -e $prefer_bundled $libjulia $(joinpath(OUT, "bin", "clearswi"))`)
+
+      size_mb = round(sum(filesize(joinpath(r, f)) for (r, _, fs) in walkdir(OUT) for f in fs if !islink(joinpath(r, f))) / 1e6; digits=1)
+      println("clearswi juliac bundle built in $OUT: $(size_mb) MB")
 
 domains:
   - neuroimaging
