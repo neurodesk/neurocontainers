@@ -34,8 +34,8 @@ tests:
       echo "CELLPOSE3_HELP_OK"
     expected_output_contains: "CELLPOSE3_HELP_OK"
 
-  - name: cellpose3 private cache fallback and symlink guard with read-only HOME
-    description: Verify unset CELLPOSE3_CACHE_DIR creates a private 0700 mktemp cache dir owned by the caller when HOME=/proc, explicit CELLPOSE3_CACHE_DIR is created 0700 and owned by the caller, symlinked CELLPOSE3_CACHE_DIR is rejected, and the CLI fails with the exact empty-dir error after writing .cellpose/run.log.
+  - name: cellpose3 private cache fallback, cleanup, runtime dir validation, and symlink guard
+    description: Verify unset CELLPOSE3_CACHE_DIR uses a private mktemp cache dir and cleans it up on exit, explicit CELLPOSE3_CACHE_DIR is preserved with 0700 caller ownership, symlinked CELLPOSE3_CACHE_DIR is refused, and invalid XDG_RUNTIME_DIR falls back cleanly without modifying the inherited path.
     command: |
       set -euo pipefail
       workdir="$(mktemp -d)"
@@ -43,25 +43,20 @@ tests:
       uid="$(id -u)"
       mkdir -p "${workdir}/empty" "${workdir}/tmp"
 
-      # 1) Unset CELLPOSE3_CACHE_DIR + read-only HOME=/proc -> private mktemp -d (0700)
+      # 1) Unset CELLPOSE3_CACHE_DIR + read-only HOME=/proc -> private mktemp -d cleaned up on exit
       set +e
       out="$(env -u CELLPOSE3_CACHE_DIR HOME=/proc TMPDIR="${workdir}/tmp" cellpose3 --verbose --dir "${workdir}/empty" 2>&1)"
       rc=$?
       set -e
       test "${rc}" -ne 0
       grep -Fq "ERROR: no files in --dir folder" <<< "${out}"
+      grep -Fq "WRITING LOG OUTPUT TO ${workdir}/tmp/cellpose3-" <<< "${out}"
 
       shopt -s nullglob
-      dirs=("${workdir}/tmp"/cellpose3-*)
-      test "${#dirs[@]}" -eq 1
-      priv_dir="${dirs[0]}"
-      test ! -L "${priv_dir}"
-      test "$(stat -c '%a' "${priv_dir}")" = "700"
-      test "$(stat -c '%u' "${priv_dir}")" = "${uid}"
-      test -f "${priv_dir}/.cellpose/run.log"
-      test -d "${priv_dir}/models"
+      leftover=("${workdir}/tmp"/cellpose3-*)
+      test "${#leftover[@]}" -eq 0
 
-      # 2) Explicit CELLPOSE3_CACHE_DIR + read-only HOME=/proc -> created 0700 owned by caller
+      # 2) Explicit CELLPOSE3_CACHE_DIR + read-only HOME=/proc -> preserved 0700 owned by caller
       explicit_dir="${workdir}/explicit-cache"
       set +e
       out2="$(HOME=/proc CELLPOSE3_CACHE_DIR="${explicit_dir}" cellpose3 --verbose --dir "${workdir}/empty" 2>&1)"
@@ -73,6 +68,7 @@ tests:
       test "$(stat -c '%a' "${explicit_dir}")" = "700"
       test "$(stat -c '%u' "${explicit_dir}")" = "${uid}"
       test -f "${explicit_dir}/.cellpose/run.log"
+      test -d "${explicit_dir}/models"
 
       # 3) Symlinked CELLPOSE3_CACHE_DIR must be refused
       ln -s "${explicit_dir}" "${workdir}/symlink-cache"
@@ -82,6 +78,20 @@ tests:
       set -e
       test "${sym_rc}" -ne 0
       grep -Fq "refusing symlinked CELLPOSE3_CACHE_DIR" <<< "${sym_out}"
+
+      # 4) Invalid/root-owned or non-700 XDG_RUNTIME_DIR falls back cleanly without modifying inherited path
+      rt_cache="${workdir}/rt-cache"
+      XDG_RUNTIME_DIR="/" CELLPOSE3_CACHE_DIR="${rt_cache}" cellpose3 --version >/dev/null
+      test "$(stat -c '%a' "${rt_cache}/runtime")" = "700"
+      test "$(stat -c '%u' "${rt_cache}/runtime")" = "${uid}"
+
+      bad_rt="${workdir}/bad-runtime"
+      mkdir -m 0755 "${bad_rt}"
+      rt_cache2="${workdir}/rt-cache2"
+      XDG_RUNTIME_DIR="${bad_rt}" CELLPOSE3_CACHE_DIR="${rt_cache2}" cellpose3 --version >/dev/null
+      test "$(stat -c '%a' "${bad_rt}")" = "755"
+      test "$(stat -c '%a' "${rt_cache2}/runtime")" = "700"
+      test "$(stat -c '%u' "${rt_cache2}/runtime")" = "${uid}"
 
       echo "CELLPOSE3_RO_HOME_LOG_OK"
     expected_output_contains: "CELLPOSE3_RO_HOME_LOG_OK"

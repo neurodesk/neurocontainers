@@ -240,6 +240,7 @@ files:
         fi
       }
 
+      auto_cache_root=0
       if [ -n "${CELLPOSE3_CACHE_DIR:-}" ]; then
         cache_root="${CELLPOSE3_CACHE_DIR}"
         if [ -L "${cache_root}" ]; then
@@ -256,12 +257,24 @@ files:
         mkdir -p "${base_tmp}"
         cache_root="$(mktemp -d "${base_tmp%/}/cellpose3-XXXXXX")"
         chmod 0700 "${cache_root}"
+        auto_cache_root=1
+      fi
+
+      is_valid_runtime_dir() {
+        local dir="$1"
+        [ -n "${dir}" ] && [ ! -L "${dir}" ] && [ -d "${dir}" ] && [ -w "${dir}" ] || return 1
+        [ "$(stat -c '%u' "${dir}")" = "${uid}" ] && [ "$(stat -c '%a' "${dir}")" = "700" ]
+      }
+
+      if ! is_valid_runtime_dir "${XDG_RUNTIME_DIR:-}"; then
+        export XDG_RUNTIME_DIR="${cache_root}/runtime"
+        mkdir -p -m 0700 "${XDG_RUNTIME_DIR}"
+        chmod 0700 "${XDG_RUNTIME_DIR}"
       fi
 
       export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${cache_root}/cache}"
       export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${cache_root}/config}"
       export XDG_DATA_HOME="${XDG_DATA_HOME:-${cache_root}/data}"
-      export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-${cache_root}/runtime}"
       export CELLPOSE_LOCAL_MODELS_PATH="${CELLPOSE_LOCAL_MODELS_PATH:-${cache_root}/models}"
       export TORCH_HOME="${TORCH_HOME:-${cache_root}/torch}"
       export MPLCONFIGDIR="${MPLCONFIGDIR:-${cache_root}/matplotlib}"
@@ -271,7 +284,6 @@ files:
         "${XDG_CACHE_HOME}" \
         "${XDG_CONFIG_HOME}" \
         "${XDG_DATA_HOME}" \
-        "${XDG_RUNTIME_DIR}" \
         "${CELLPOSE_LOCAL_MODELS_PATH}" \
         "${TORCH_HOME}" \
         "${MPLCONFIGDIR}" \
@@ -292,9 +304,36 @@ files:
 
       launcher="$(basename "$0")"
       if [ "${launcher}" = "cellpose3-3d" ] || [ "${launcher}" = "cellpose-3d" ]; then
-        exec "{{ context.venv_path }}/bin/cellpose" --Zstack "$@"
+        cmd=("{{ context.venv_path }}/bin/cellpose" --Zstack "$@")
       else
-        exec "{{ context.venv_path }}/bin/cellpose" "$@"
+        cmd=("{{ context.venv_path }}/bin/cellpose" "$@")
+      fi
+
+      if [ "${auto_cache_root}" -eq 1 ]; then
+        child_pid=""
+        cleanup() {
+          rm -rf "${cache_root}"
+        }
+        forward_signal() {
+          local sig="$1"
+          if [ -n "${child_pid}" ]; then
+            kill "-${sig}" "${child_pid}" 2>/dev/null || true
+            wait "${child_pid}" 2>/dev/null || true
+          fi
+          cleanup
+          trap - "${sig}" EXIT
+          kill "-${sig}" "$$"
+        }
+        trap cleanup EXIT
+        trap 'forward_signal INT' INT
+        trap 'forward_signal TERM' TERM
+        "${cmd[@]}" &
+        child_pid=$!
+        rc=0
+        wait "${child_pid}" || rc=$?
+        exit "${rc}"
+      else
+        exec "${cmd[@]}"
       fi
 
 build:
