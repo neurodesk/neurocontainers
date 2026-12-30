@@ -155,7 +155,7 @@ build:
           assert all(m.__file__.startswith('/usr/lib/python3/dist-packages/') for m in (fisx, h5py, matplotlib, numpy, PySide6, scipy));
           bad_libs = [str(p) for p in pathlib.Path('/opt/pymca').rglob('*.so*') if p.name.startswith(('libquadmath', 'libgfortran', 'libgomp', 'libzmq', 'libQt'))];
           assert not bad_libs, bad_libs"
-        - mkdir -p /opt/pymca/wrappers /opt/pymca/share/licenses /opt/pymca/share/src/pymca5-{{ context.upstream_version }}-specfile
+        - mkdir -p /opt/pymca/wrappers /opt/pymca/share/licenses /opt/pymca/share/src
         - install -m 0755 {{ get_file("pymca_wrapper") }} /opt/pymca/wrappers/pymca-launcher
         - >-
           for tool in pymca pymcabatch pymcapostbatch pymcaroitool rgbcorrelator edfviewer elementsinfo mca2edf peakidentifier; do
@@ -169,9 +169,10 @@ build:
         - install -m 0644 {{ get_file("silx_license") }} /opt/pymca/share/licenses/SILX-LICENSE.txt
         - install -m 0644 /usr/share/doc/python3-fisx/copyright /opt/pymca/share/licenses/FISX-LICENSE.txt
         - install -m 0644 {{ get_file("license_source_notice") }} /opt/pymca/share/licenses/LICENSE-SOURCE-NOTICE.txt
-        - tar -xzf {{ get_file("pymca5_source") }} -C /opt/pymca/share/src/pymca5-{{ context.upstream_version }}-specfile --strip-components=5 "pymca5-{{ context.upstream_version }}/src/PyMca5/PyMcaIO/specfile"
-        - test -s /opt/pymca/share/src/pymca5-{{ context.upstream_version }}-specfile/src/specfile_py3.c
+        - install -m 0444 {{ get_file("pymca5_source") }} /opt/pymca/share/src/pymca5-{{ context.upstream_version }}.tar.gz
+        - test -s /opt/pymca/share/src/pymca5-{{ context.upstream_version }}.tar.gz
         - chmod -R a+rX /opt/pymca
+        - chmod 0444 /opt/pymca/share/src/pymca5-{{ context.upstream_version }}.tar.gz
         - rm -rf /root/.cache/pip
 
 files:
@@ -187,9 +188,10 @@ files:
       PyMca5 {{ context.upstream_version }} is licensed under the MIT License by
       default (PYMCA-LICENSE.txt), with the following module-specific exceptions:
         - PyMca5/PyMcaIO/specfile/src/specfile_py*.c: LGPL-2.0-or-later
-          (PYMCA-LICENSE.LGPL). The exact matching corresponding source tree for
-          PyMca5/PyMcaIO/specfile is bundled inside this image at:
-            /opt/pymca/share/src/pymca5-{{ context.upstream_version }}-specfile/
+          (PYMCA-LICENSE.LGPL). The complete SHA-256-verified PyMca5 source
+          tarball (including setup.py, pyproject.toml, and
+          src/PyMca5/PyMcaIO/specfile/) is bundled inside this image at:
+            /opt/pymca/share/src/pymca5-{{ context.upstream_version }}.tar.gz
         - PyMca5/PyMcaMath/PyMcaSciPy/*, PyMcaMath/mva/py_nnma/*,
           PyMcaMath/mva/_cython_kmeans/*, PyMcaMath/mva/NNMAModule.py:
           BSD-3-Clause (PYMCA-COPYRIGHT.txt).
@@ -353,17 +355,19 @@ files:
       import tempfile
 
 
-      ALLOWED_TOOLS = {
-          "pymca": "Launch the PyMca main XRF/EDS GUI (--binding=PySide6, --test, --fresh, [files...])",
-          "pymcabatch": "Batch XRF/EDS spectral fitting (--cfg=FILE --outdir=DIR [--concentrations=1] [--h5=1] [--exitonend=1] [files...])",
-          "pymcapostbatch": "RGB correlator and post-batch elemental map viewer",
-          "pymcaroitool": "Hyperspectral stack ROI imaging tool",
-          "rgbcorrelator": "RGB correlator and elemental map overlay viewer",
-          "edfviewer": "ESRF Data Format (EDF) image viewer",
-          "elementsinfo": "X-ray fluorescence element energy and transition lookup GUI",
-          "mca2edf": "Convert MCA spectra to EDF format",
-          "peakidentifier": "X-ray fluorescence peak identification tool",
-      }
+      ALLOWED_TOOLS = frozenset(
+          {
+              "pymca",
+              "pymcabatch",
+              "pymcapostbatch",
+              "pymcaroitool",
+              "rgbcorrelator",
+              "edfviewer",
+              "elementsinfo",
+              "mca2edf",
+              "peakidentifier",
+          }
+      )
 
       ENV_SUBDIRS = (
           ("XDG_CONFIG_HOME", "config"),
@@ -401,60 +405,12 @@ files:
               signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
 
 
-      def _print_help(tool: str) -> None:
-          desc = ALLOWED_TOOLS.get(tool, "PyMca5 XRF/EDS tool")
-          print(f"Usage: {tool} [OPTIONS] [FILES...]\n")
-          print(f"ESRF PyMca {{ context.upstream_version }} — {desc}\n")
-          if tool == "pymca":
-              print("Options:")
-              print("  -f                        Start with fresh configuration")
-              print("  --binding=PySide6         Select Qt binding (default: PySide6)")
-              print("  --backend=BACKEND         Select plotting backend (silx, matplotlib, opengl)")
-              print("  --nativefiledialogs=0|1   Use native or Qt file dialogs")
-              print("  --debug=0|1               Enable debug diagnostics")
-              print("  --logging=LEVEL           Set logging verbosity")
-              print("  --test                    Run the built-in PyMca unit test suite")
-              print("  -h, --help                Show this help message and exit")
-              print("  --version                 Show PyMca version and exit")
-          elif tool == "pymcabatch":
-              print("Options:")
-              print("  --cfg=FILE                Path to PyMca XRF fit configuration (.cfg)")
-              print("  --outdir=DIR              Output directory for fit results")
-              print("  --listfile=FILE           Text file listing input spectrum files")
-              print("  --concentrations=0|1      Compute elemental concentrations (default: 0)")
-              print("  --fitfiles=0|1            Write individual .fit files (default: 0)")
-              print("  --h5=0|1                  Write HDF5 output (default: 1)")
-              print("  --edf=0|1                 Write EDF output (default: 1)")
-              print("  --csv=0|1                 Write CSV output (default: 0)")
-              print("  --tif=0|1                 Write TIFF output (default: 0)")
-              print("  --dat=0|1                 Write DAT output (default: 1)")
-              print("  --roifit=0|1              Perform fast ROI fitting (default: 0)")
-              print("  --overwrite=0|1           Overwrite existing output files (default: 1)")
-              print("  --exitonend=0|1           Exit automatically when batch finishes (default: 0)")
-              print("  --showresult=0|1          Open RGB correlator when finished (default: 1)")
-              print("  --nproc=N                 Number of worker processes (default: 1)")
-              print("  -h, --help                Show this help message and exit")
-              print("  --version                 Show PyMca version and exit")
-          else:
-              print("Options:")
-              print("  -h, --help                Show this help message and exit")
-              print("  --version                 Show PyMca version and exit")
-
-
       def main() -> int:
           tool = os.path.basename(sys.argv[0])
           if tool not in ALLOWED_TOOLS:
               tool = "pymca"
 
-          args = sys.argv[1:]
-          if len(args) == 1 and args[0] in ("-h", "--help"):
-              _print_help(tool)
-              return 0
-          if len(args) == 1 and args[0] == "--version":
-              print("PyMca5 {{ context.upstream_version }}")
-              return 0
-
-          cmd = [f"/opt/pymca/bin/{tool}", *args]
+          cmd = [f"/opt/pymca/bin/{tool}", *sys.argv[1:]]
           env = os.environ.copy()
           env.setdefault("QT_API", "PySide6")
           env.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
@@ -719,7 +675,7 @@ readme: |-
   ### Examples
   ```
   ml pymca/{{ context.version }}
-  pymca
+  pymca --binding=pyside6
   pymcabatch --cfg=fit.cfg --outdir=./results --concentrations=1 --h5=1 --exitonend=1 stack.h5
   ```
 
@@ -732,8 +688,9 @@ readme: |-
   License texts (`PYMCA-LICENSE.txt`, `PYMCA-LICENSE.LGPL`,
   `PYMCA-COPYRIGHT.txt`, `SILX-LICENSE.txt`, `FISX-LICENSE.txt`,
   `LICENSE-SOURCE-NOTICE.txt`) are installed under `/opt/pymca/share/licenses/`,
-  and the matching LGPL-2.0-or-later corresponding source for
-  `PyMca5/PyMcaIO/specfile` is bundled under `/opt/pymca/share/src/`.
+  and the complete matching PyMca5 source tarball (including `setup.py`,
+  `pyproject.toml`, and the LGPL-2.0-or-later `PyMca5/PyMcaIO/specfile`
+  sources) is bundled at `/opt/pymca/share/src/pymca5-{{ context.upstream_version }}.tar.gz`.
   ----------------------------------
 
 icon: data:image/png;base64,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
