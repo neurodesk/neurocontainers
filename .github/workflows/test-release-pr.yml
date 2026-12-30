@@ -27,7 +27,7 @@ jobs:
       has-changes: ${{ steps.detect.outputs.has-changes }}
     steps:
       - name: Checkout trusted base
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
 
       - name: Checkout candidate repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           path: source
@@ -84,7 +84,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           path: source
@@ -103,7 +103,7 @@ jobs:
           mkdir -p builder
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 
@@ -383,7 +383,7 @@ jobs:
           done
 
       - name: Upload test results
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: test-results-${{ matrix.release.name }}-${{ matrix.release.version }}
@@ -402,7 +402,7 @@ jobs:
 
       - name: Comment test results on PR
         if: always()
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         continue-on-error: true
         env:
           RELEASE_NAME: ${{ matrix.release.name }}
@@ -503,7 +503,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Download all test results
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         continue-on-error: true
         with:
           pattern: test-results-*
@@ -566,7 +566,7 @@ jobs:
           echo "Dive Summary: $WASTED_SPACE_RECIPES wasted-space warning(s), $DIVE_ERROR_RECIPES analysis error(s)"
 
       - name: Set PR status
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const total = parseInt('${{ steps.summary.outputs.total }}');
