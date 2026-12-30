@@ -1,10 +1,10 @@
 name: qsmxt
-version: "13.2.0"
-upstream_version: "13.2.0"
-qsmxt_source_sha256: "c2c4d779b745e00a5e517a442d93af90617d3cd5068b2ea6c7a9d46a5d929067"
-rust_version: "1.100.1"
+version: "14.0.0"
+upstream_version: "14.0.0"
+qsmxt_source_sha256: "ce6a7933fc0ca3d3531ea3e6dc9ee1a778412b16118b92c5aa5d092f88023b38"
+rust_version: "1.101.0"
 native_build_script_sha256: 960f75a89533ad46268200e76238cf1c53039418e6e9e581cec133b95c607bac
-qsm_core_commit: "13edc2b213b37863151d729d2d00dd37773d266a"
+qsm_core_commit: "5ea07ab862fb69fa7e9ae7cfb1769e3c4468b11d"
 niimath_version: "1.0.20261016"
 
 test_data:
@@ -552,7 +552,7 @@ tests:
     description: Verify the OpenRecon server and deployed qsmxt module are present
     script: |
       set -euo pipefail
-      python /opt/code/python-ismrmrd-server/main.py -h > "${output_dir}/openrecon-help.txt" 2>&1
+      PYTHONPATH=/opt/code/python-ismrmrd-server python /opt/code/python-ismrmrd-server/main.py -h > "${output_dir}/openrecon-help.txt" 2>&1
       grep 'Example server for MRD streaming format' "${output_dir}/openrecon-help.txt"
       test -f /opt/code/python-ismrmrd-server/qsmxt.py
       test -f /opt/code/python-ismrmrd-server/OpenReconLabel.json
@@ -1084,11 +1084,11 @@ tests:
   - name: All outputs follow effective echo count
     architectures: [x86_64]
     description: Run the real MRD adapter and native engine for one, two, and three echoes and verify returned maps
-    command: PYTHONPATH=/opt/code/python-ismrmrd-server python /opt/qsmxt/verify_output_echoes.py
+    command: PYTHONPATH=/opt/code/python-ismrmrd-server:/opt/qsmxt python /opt/qsmxt/verify_output_echoes.py
     expected_output_contains: All returns compatible maps at one and two echoes and retains T2*/R2* at three echoes
 
   - name: Preferred input falls back to ND
     architectures: [x86_64]
     description: Verify native MRD fallback, preferred and unmarked inputs, selection errors, and original returns
-    command: PYTHONPATH=/opt/code/python-ismrmrd-server python /opt/qsmxt/verify_output_echoes.py --nd-fallback
+    command: PYTHONPATH=/opt/code/python-ismrmrd-server:/opt/qsmxt python /opt/qsmxt/verify_output_echoes.py --nd-fallback
     expected_output_contains: ND fallback returns finite nonzero maps with actual input labels and preserves originals

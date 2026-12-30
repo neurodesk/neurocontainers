@@ -1,5 +1,6 @@
 import argparse
 import logging
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -9,8 +10,12 @@ import ismrmrd
 import nibabel as nib
 import numpy as np
 
-import qsmxt
-from verify_v10_runtime import fixture
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+import qsmxt  # noqa: E402
+from verify_v10_runtime import fixture  # noqa: E402
 
 
 class Connection:
