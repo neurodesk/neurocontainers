@@ -1,5 +1,5 @@
 name: chimera-brainparcellation
-version: 0.4.1
+version: "0.5.0"
 copyright:
   - license: Apache-2.0
     url: https://github.com/connectomicslab/chimera/blob/v0.4.1/LICENSE
@@ -10,12 +10,12 @@ copyright:
 architectures:
   - x86_64
 variables:
-  upstream_version: 0.4.1
-  clabtoolkit_version: 0.4.4
-  ants_version: 2.4.3
-  fsl_version: 6.0.7.18
+  upstream_version: "0.5.0"
+  clabtoolkit_version: "0.7.0"
+  ants_version: "2.6.2"
+  fsl_version: "6.0.7.24"
   freesurfer_version: 7.4.1
-  ipython_version: 8.37.0
+  ipython_version: "9.19.1"
   colorama_version: 0.4.6
 auto_update:
   method: sources
@@ -121,8 +121,8 @@ build:
         MPLBACKEND: Agg
 files:
   - name: chimera_source
-    url: https://codeload.github.com/connectomicslab/chimera/tar.gz/v0.4.1
-    sha256: 5b6faa67b9078db74eb519df3655a29f74a33183a50fa22a1805d91cb1cde666
+    url: "https://codeload.github.com/connectomicslab/chimera/tar.gz/v0.5.0"
+    sha256: "f8a15aaf993f0db2a490193eba7bbef8a1f1a9a437912803324c66268d467f5c"
   - name: chimera-container.py
     filename: chimera-container.py
   - name: miniconda_installer
