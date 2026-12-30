@@ -8,10 +8,15 @@ import sys
 from importlib.metadata import distributions
 from pathlib import Path
 
-from sct_model_profile import load_tasks, PROFILE_PATH
+# Under PYTHONSAFEPATH=1 (Python 3.11+), the script directory is omitted from
+# sys.path; add it only to import the sibling sct_model_profile module, then
+# remove it so the sibling spinalcordtoolbox.py OpenRecon wrapper cannot shadow
+# the installed spinalcordtoolbox package.
+_SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_SCRIPT_DIR))
+from sct_model_profile import load_tasks, PROFILE_PATH  # noqa: E402
 
-# The sibling OpenRecon wrapper has the same name as the installed SCT package.
-sys.path = [path for path in sys.path if Path(path).resolve() != Path(__file__).resolve().parent]
+sys.path = [path for path in sys.path if Path(path).resolve() != _SCRIPT_DIR]
 
 
 def verify_inference(data: Path, output: Path) -> None:
