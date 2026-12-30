@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "chimera-brainparcellation 0.5.0": {
+      "version": "20261227",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "structural imaging"
+  ]
+}
