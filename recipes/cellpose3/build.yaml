@@ -303,8 +303,8 @@ files:
                   base_tmp = env.get("TMPDIR") or "/tmp"
                   os.makedirs(base_tmp, exist_ok=True)
                   cache_root = tempfile.mkdtemp(prefix="cellpose3-", dir=base_tmp)
-                  os.chmod(cache_root, 0o700)
                   auto_cache_root = True
+                  os.chmod(cache_root, 0o700)
 
               if not _is_valid_runtime_dir(env.get("XDG_RUNTIME_DIR"), uid):
                   runtime_dir = os.path.join(cache_root, "runtime")
@@ -377,7 +377,11 @@ files:
 
           if rc < 0:
               sig = -rc
-              signal.signal(sig, signal.SIG_DFL)
+              if sig not in (signal.SIGKILL, signal.SIGSTOP):
+                  try:
+                      signal.signal(sig, signal.SIG_DFL)
+                  except (OSError, ValueError):
+                      pass
               os.kill(os.getpid(), sig)
           return rc
 
