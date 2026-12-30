@@ -1,0 +1,165 @@
+name: ohdsihades-rstudio
+version: "1.23.0"
+
+# Posit publishes x86_64 Ubuntu .deb releases for stable RStudio Desktop.
+architectures:
+  - x86_64
+
+copyright:
+  - license: Apache-2.0
+    url: https://github.com/OHDSI/Hades/blob/main/LICENSE
+  - license: GPL-2.0-or-later
+    url: https://www.r-project.org/Licenses/
+  - license: AGPL-3.0-only
+    url: https://github.com/rstudio/rstudio/blob/main/COPYING
+
+domains:
+  - omop
+  - datascience
+
+categories:
+  - statistics
+  - quality control
+  - workflows
+
+icon: "data:image/png;base64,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"
+
+variables:
+  ohdsihades_base_digest: "sha256:516276f65e28aa51350efbcc08c604cb580c8a68b4d165595b9cafc24942caf1"
+  rstudio_tag: "v2026.12.1+304"
+
+auto_update:
+  method: sources
+  container_version: false
+  sources:
+    - id: ohdsihades_base
+      method: oci_digest
+      image: ghcr.io/neurodesk/ohdsihades_1.23.0
+      tag: latest
+      target:
+        variable: ohdsihades_base_digest
+    - id: rstudio
+      method: github_tags
+      repo: rstudio/rstudio
+      version_regex: 'v(?P<version>\d{4}\.\d{2}\.\d+)\+\d+'
+      target:
+        variable: rstudio_tag
+        value: tag
+        fulltest_variable: rstudio_tag
+    - id: rstudio_deb
+      dependency: true
+      method: http_digest
+      url: "https://download1.rstudio.org/electron/jammy/amd64/rstudio-{{ context.rstudio_tag[1:] | replace('+', '-') }}-amd64.deb"
+      target:
+        file: rstudio_desktop_deb
+
+build:
+  kind: neurodocker
+  base-image: ghcr.io/neurodesk/ohdsihades_1.23.0@{{ context.ohdsihades_base_digest }}
+  pkg-manager: apt
+  add-default-template: false
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - run:
+        - apt-mark hold r-base r-base-core r-recommended
+
+    - install:
+        - dbus-x11
+        - fonts-dejavu-core
+        - imagemagick
+        - libasound2t64
+        - libegl1
+        - libgbm1
+        - libgl1
+        - libglx-mesa0
+        - libgtk-3-0t64
+        - libnss3
+        - libxkbfile1
+        - libxss1
+        - mesa-utils
+        - xauth
+        - xdotool
+        - xvfb
+
+    - run:
+        - cp {{ get_file("rstudio_desktop_deb") }} /tmp/rstudio-desktop.deb
+        - apt-get update -qq
+        - apt-get install -y -q --no-install-recommends /tmp/rstudio-desktop.deb
+        - rm -f /tmp/rstudio-desktop.deb
+        - rm -rf /var/lib/apt/lists/*
+        - echo '/usr/lib/rstudio' > /etc/ld.so.conf.d/rstudio.conf
+        - ldconfig
+
+    - run:
+        - cat {{ get_file("ohdsi_renviron_site") }} >> /etc/R/Renviron.site
+
+deploy:
+  bins:
+    - rstudio
+    - R
+    - Rscript
+    - ohdsi-shiny
+
+gui_apps:
+  - name: "RStudio (OHDSI HADES)"
+    exec: "rstudio"
+
+readme: |
+  ----------------------------------
+  ## ohdsihades-rstudio/{{ context.version }} ##
+
+  RStudio Desktop ({{ context.rstudio_tag }}) layered directly onto
+  `ohdsihades/{{ context.version }}` on Ubuntu 24.04 (Noble), providing an
+  interactive IDE against the exact same R (`4.6.2-3.2404.0`), compiled OHDSI
+  HADES, DARWIN EU, Strategus, OhdsiShinyModules, JDBC drivers, and offline
+  Eunomia library as `ohdsihades/{{ context.version }}`.
+
+  Includes:
+  - **RStudio Desktop** (`{{ context.rstudio_tag }}`) only — RStudio Server is
+    intentionally excluded.
+  - **OHDSI HADES & DARWIN EU R library** inherited unchanged from
+    `ohdsihades/{{ context.version }}` (`CommonDataModel`, `Eunomia`,
+    `DatabaseConnector`, `SqlRender`, `Achilles`, `DataQualityDashboard`,
+    `CohortGenerator`, `FeatureExtraction`, `Strategus`, `CohortDiagnostics`,
+    `OhdsiShinyModules`, `PatientProfiles`, `CDMConnector`, `omopgenerics`, and
+    more).
+  - **RStudio session environment**: `JAVA_HOME`,
+    `DATABASECONNECTOR_JAR_FOLDER`, and `EUNOMIA_DATA_FOLDER` are configured in
+    `/etc/R/Renviron.site` with override-friendly defaults so RStudio child R
+    sessions retain full Java/JDBC and offline Eunomia access.
+
+  ### Example
+
+  Launch RStudio Desktop:
+  ```
+  rstudio
+  ```
+
+  Run an R script or Shiny dashboard from the same environment:
+  ```
+  Rscript -e 'library(PatientProfiles); library(Strategus); print(packageVersion("Strategus"))'
+  ohdsi-shiny --dqd /path/to/dqd_results.json
+  ```
+
+  More documentation: https://ohdsi.github.io/Hades/ and https://posit.co/products/open-source/rstudio/
+
+  To run container outside of this environment: ml ohdsihades-rstudio/{{ context.version }}
+
+  ----------------------------------
+
+files:
+  # Posit publishes the same electron/jammy/amd64 .deb for Ubuntu 22.04 and 24.04 (Noble).
+  - name: rstudio_desktop_deb
+    url: "https://download1.rstudio.org/electron/jammy/amd64/rstudio-{{ context.rstudio_tag[1:] | replace('+', '-') }}-amd64.deb"
+    sha256: "2787dd2a94a4392b87f5de2a28713e18a8bc44b2e1fc167fafb0385f8ac7b418"
+
+  - name: ohdsi_renviron_site
+    contents: |
+
+      ## OHDSI HADES defaults for RStudio child R sessions
+      JAVA_HOME=${JAVA_HOME-'/usr/lib/jvm/java-17-openjdk-amd64'}
+      DATABASECONNECTOR_JAR_FOLDER=${DATABASECONNECTOR_JAR_FOLDER-'/opt/ohdsi/jdbc_drivers'}
+      EUNOMIA_DATA_FOLDER=${EUNOMIA_DATA_FOLDER-'/opt/ohdsi/eunomia'}

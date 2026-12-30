@@ -1,0 +1,134 @@
+name: ohdsihades-rstudio
+version: "1.23.0"
+rstudio_tag: "v2026.12.1+304"
+
+tests:
+  - name: RStudio Desktop installed and RStudio Server excluded
+    description: Verify pinned RStudio Desktop binary/package is installed and rstudio-server is absent.
+    command: |
+      set -euo pipefail
+      rstudio_tag="${rstudio_tag}"
+      expected_rstudio="${rstudio_tag#v}"
+      test "$(dpkg-query -W -f='${Version}' rstudio)" = "$expected_rstudio"
+      command -v rstudio
+      test ! -x /usr/sbin/rstudio-server
+      test ! -d /usr/lib/rstudio-server
+      test ! -e /etc/rstudio/rserver.conf
+      ! dpkg-query -W rstudio-server >/dev/null 2>&1
+      echo "RStudio Desktop ${expected_rstudio} verified; rstudio-server absent"
+    expected_output_contains: "verified; rstudio-server absent"
+
+  - name: Exact ohdsihades R version, library paths, Renviron.site, and packages
+    description: Verify pinned R 4.6.2-3.2404.0, Renviron.site defaults even under cleared env, override preservation, and core OHDSI + DARWIN EU packages.
+    command: |
+      set -euo pipefail
+      test "$(dpkg-query -W -f='${Version}' r-base-core)" = "4.6.2-3.2404.0"
+      grep -q "Version: ${version}" /opt/ohdsi/hades-release/DESCRIPTION
+      ls /opt/ohdsi/jdbc_drivers/postgresql-*.jar
+      ls /opt/ohdsi/eunomia/GiBleed_5.5.sqlite
+      env -u JAVA_HOME -u DATABASECONNECTOR_JAR_FOLDER -u EUNOMIA_DATA_FOLDER Rscript -e '
+        stopifnot(Sys.getenv("JAVA_HOME") == "/usr/lib/jvm/java-17-openjdk-amd64")
+        stopifnot(Sys.getenv("DATABASECONNECTOR_JAR_FOLDER") == "/opt/ohdsi/jdbc_drivers")
+        stopifnot(Sys.getenv("EUNOMIA_DATA_FOLDER") == "/opt/ohdsi/eunomia")
+        pkgs <- c(
+          "PatientProfiles", "CohortGenerator", "Strategus",
+          "DataQualityDashboard", "OhdsiShinyModules",
+          "DatabaseConnector", "Eunomia", "rJava",
+          "CommonDataModel", "CDMConnector", "Achilles"
+        )
+        missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+        if (length(missing)) stop("Missing packages: ", paste(missing, collapse = ", "))
+        cat("libPaths=", paste(.libPaths(), collapse = ":"), "\n", sep = "")
+        cat("Renviron.site and HADES/DARWIN EU packages verified\n")
+      '
+      EUNOMIA_DATA_FOLDER=/tmp/custom-eunomia Rscript -e '
+        stopifnot(Sys.getenv("EUNOMIA_DATA_FOLDER") == "/tmp/custom-eunomia")
+      '
+    expected_output_contains:
+      - "libPaths=/usr/local/lib/R/site-library"
+      - "Renviron.site and HADES/DARWIN EU packages verified"
+
+  - name: Offline rJava and DatabaseConnector Eunomia query
+    description: Verify rJava initializes and DatabaseConnector queries pre-cached GiBleed_5.5.sqlite with cleared env vars from a writable directory.
+    command: |
+      set -euo pipefail
+      WORK=$(mktemp -d /tmp/ohdsi-eunomia.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+      cd "$WORK"
+      env -u JAVA_HOME -u DATABASECONNECTOR_JAR_FOLDER -u EUNOMIA_DATA_FOLDER Rscript -e '
+        rJava::.jinit()
+        cd <- Eunomia::getEunomiaConnectionDetails()
+        con <- DatabaseConnector::connect(cd)
+        n_persons <- DatabaseConnector::querySql(con, "SELECT COUNT(*) AS N FROM main.person")$N
+        DatabaseConnector::disconnect(con)
+        stopifnot(n_persons > 2000)
+        cat("Offline Eunomia persons:", n_persons, "\n")
+      '
+    expected_output_contains: "Offline Eunomia persons:"
+
+  - name: RStudio Desktop opens its main window and child rsession inherits Renviron.site
+    description: Launch RStudio Desktop headless under Xvfb with cleared OHDSI env vars and verify both GUI rendering and child rsession access to Renviron.site and HADES packages.
+    command: |
+      set -euo pipefail
+      WORK=$(mktemp -d /tmp/ohdsi-rstudio-gui.XXXXXX)
+      trap 'rm -rf "$WORK"' EXIT
+      cd "$WORK"
+      export HOME="$WORK/home"
+      export XDG_CONFIG_HOME="$WORK/config"
+      export XDG_DATA_HOME="$WORK/data"
+      export XDG_CACHE_HOME="$WORK/cache"
+      export XDG_RUNTIME_DIR="$WORK/runtime"
+      mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
+      chmod 700 "$XDG_RUNTIME_DIR"
+      cat <<'RPROF' > "$HOME/.Rprofile"
+      tryCatch({
+        out <- c(
+          paste0("RSESSION_JAVA_HOME=", Sys.getenv("JAVA_HOME")),
+          paste0("RSESSION_JAR_FOLDER=", Sys.getenv("DATABASECONNECTOR_JAR_FOLDER")),
+          paste0("RSESSION_EUNOMIA_FOLDER=", Sys.getenv("EUNOMIA_DATA_FOLDER")),
+          paste0("RSESSION_LIBPATHS=", paste(.libPaths(), collapse = ":")),
+          paste0("RSESSION_STRATEGUS=", as.character(utils::packageVersion("Strategus"))),
+          paste0("RSESSION_PATIENTPROFILES=", as.character(utils::packageVersion("PatientProfiles")))
+        )
+        writeLines(out, file.path(Sys.getenv("HOME"), "rsession-probe.txt"))
+      }, error = function(e) {
+        writeLines(paste("ERROR:", conditionMessage(e)), file.path(Sys.getenv("HOME"), "rsession-probe.txt"))
+      })
+      RPROF
+      flags="--no-sandbox"
+      shot="$WORK/rstudio.png"
+      export flags shot WORK
+      env -u JAVA_HOME -u DATABASECONNECTOR_JAR_FOLDER -u EUNOMIA_DATA_FOLDER \
+        xvfb-run -a -s "-screen 0 1400x900x24" bash -c '
+          rstudio $flags >"$WORK/rstudio.log" 2>&1 & pid=$!
+          win=""
+          colours=0
+          for i in $(seq 45); do
+            sleep 2
+            win=$(xdotool search --onlyvisible --name "RStudio" 2>/dev/null | tail -1 || true)
+            if [ -n "$win" ] && [ -f "$HOME/rsession-probe.txt" ] && import -window root "$shot" 2>/dev/null; then
+              colours=$(identify -format %k "$shot" 2>/dev/null || echo 0)
+              if [ "$colours" -gt 100 ]; then
+                break
+              fi
+            fi
+          done
+          if [ -n "$win" ]; then
+            xdotool getwindowname "$win" || true
+            xdotool getwindowgeometry "$win" || true
+          fi
+          echo "colours $colours"
+          cat "$HOME/rsession-probe.txt" 2>/dev/null || true
+          kill "$pid" 2>/dev/null || true
+          sleep 1
+          kill -9 "$pid" 2>/dev/null || true
+          [ -n "$win" ] && [ "$colours" -gt 100 ] \
+            && grep -q "^RSESSION_JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64$" "$HOME/rsession-probe.txt" \
+            && grep -q "^RSESSION_JAR_FOLDER=/opt/ohdsi/jdbc_drivers$" "$HOME/rsession-probe.txt" \
+            && grep -q "^RSESSION_EUNOMIA_FOLDER=/opt/ohdsi/eunomia$" "$HOME/rsession-probe.txt" \
+            && echo "rstudio window ok"
+        ' || { tail -40 "$WORK/rstudio.log"; exit 1; }
+    timeout: 240
+    expected_output_contains:
+      - "RSESSION_JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64"
+      - "rstudio window ok"
