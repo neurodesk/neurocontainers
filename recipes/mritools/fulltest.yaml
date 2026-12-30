@@ -12,13 +12,11 @@ test_data:
   t2: ds000001/sub-01/anat/sub-01_inplaneT2.nii.gz
   bold: ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
   output_dir: test_output
-env:
-  JULIA_PROJECT: /opt/mritools-${version}/share/julia
 setup:
   host_script: |
     #!/usr/bin/env bash
     set -e
-    mkdir -p test_output/romeo test_output/clearswi test_output/mcpc3ds test_output/synthetic
+    mkdir -p test_output/romeo test_output/clearswi test_output/mcpc3ds test_output/makehomogeneous test_output/romeo_mask test_output/synthetic
     # Create synthetic phase data on host (Python available here, not in container)
     python3 -c "
     import nibabel as nib
@@ -42,12 +40,25 @@ setup:
     phase_4d_img = nib.Nifti1Image(phase_4d.astype(np.float32), bold.affine)
     nib.save(phase_4d_img, 'test_output/synthetic/phase_4d_mean.nii.gz')
     nib.save(phase_4d_img, 'test_output/synthetic/phase_4d_mean.nii')
+    # Analytical 9x9x9 wrapped phase ramp and exact unwrapped reference
+    ii = np.arange(1, 10, dtype=np.float32)[:, None, None]
+    jj = np.arange(1, 10, dtype=np.float32)[None, :, None]
+    kk = np.arange(1, 10, dtype=np.float32)[None, None, :]
+    ramp = (0.8 * (ii - 5.0) + 0.35 * (jj - 5.0) - 0.2 * (kk - 5.0)).astype(np.float32)
+    ramp_wrapped = np.arctan2(np.sin(ramp), np.cos(ramp)).astype(np.float32)
+    ramp_affine = np.diag([1.5, 2.0, 2.5, 1.0])
+    ramp_wrapped_img = nib.Nifti1Image(ramp_wrapped, ramp_affine)
+    ramp_wrapped_img.set_data_dtype(np.float32)
+    ramp_expected_img = nib.Nifti1Image(ramp, ramp_affine)
+    ramp_expected_img.set_data_dtype(np.float32)
+    nib.save(ramp_wrapped_img, 'test_output/synthetic/ramp_wrapped.nii')
+    nib.save(ramp_expected_img, 'test_output/synthetic/ramp_expected.nii')
     print('Synthetic phase data created')
     "
   script: |
     #!/usr/bin/env bash
     set -e
-    mkdir -p test_output/romeo test_output/clearswi test_output/mcpc3ds test_output/synthetic
+    mkdir -p test_output/romeo test_output/clearswi test_output/mcpc3ds test_output/makehomogeneous test_output/romeo_mask test_output/synthetic
 tests:
 - name: ROMEO version check
   description: Verify ROMEO binary runs and reports version
@@ -73,10 +84,30 @@ tests:
   description: Display MCPC3DS help message
   command: mcpc3ds --help 2>&1
   expected_output_contains: phase
-- name: Julia version check
-  description: Verify Julia runtime is available
-  command: julia --version
-  expected_output_contains: julia version
+- name: mritools dispatcher version check
+  description: Verify unified mritools binary reports version
+  command: mritools --version
+  expected_output_contains: ${version}
+- name: mritools dispatcher help
+  description: Display mritools dispatcher help message
+  command: mritools --help 2>&1
+  expected_output_contains: romeo
+- name: MAKEHOMOGENEOUS version check
+  description: Verify MAKEHOMOGENEOUS binary runs and reports version
+  command: makehomogeneous --version
+  expected_output_contains: ${version}
+- name: MAKEHOMOGENEOUS help
+  description: Display MAKEHOMOGENEOUS help message
+  command: makehomogeneous --help 2>&1
+  expected_output_contains: magnitude
+- name: ROMEO_MASK version check
+  description: Verify ROMEO_MASK binary runs and reports version
+  command: romeo_mask --version
+  expected_output_contains: ${version}
+- name: ROMEO_MASK help
+  description: Display ROMEO_MASK help message
+  command: romeo_mask --help 2>&1
+  expected_output_contains: phase
 - name: Create synthetic phase image from T1w
   description: Verify synthetic wrapped phase was created in setup
   command: ls -la test_output/synthetic/phase_3d.nii
@@ -484,7 +515,7 @@ tests:
   description: Test CLEARSWI error handling without magnitude
   command: clearswi -p test_output/synthetic/phase_3d.nii -o test_output/clearswi/error_test.nii.gz 2>&1
   expected_exit_code: 1
-  expected_output_contains: "no method matching endswith(::Nothing, ::String)"
+  expected_output_contains: "no magnitude image given"
 - name: ROMEO to CLEARSWI pipeline
   description: Use ROMEO unwrapped phase as input to CLEARSWI
   command: |-
@@ -521,52 +552,100 @@ tests:
   validate:
   - output_exists: ${output_dir}/clearswi/workflow_final.nii.gz
   - output_exists: ${output_dir}/romeo/workflow_unwrapped/
-- name: Julia basic execution
-  description: Verify Julia can execute simple commands
-  command: julia -e 'println("Julia works!")'
-  expected_output_contains: Julia works!
-- name: Julia package check
-  description: Verify ROMEO Julia package is loadable
-  command: julia -e 'using MriResearchTools; println("MriResearchTools loaded")'
-  expected_output_contains: loaded
+- name: MAKEHOMOGENEOUS bias field correction
+  description: Test MAKEHOMOGENEOUS bias field homogeneity correction on 3D magnitude
+  command: |-
+    makehomogeneous -m test_output/synthetic/mag_3d.nii \
+                    -o test_output/makehomogeneous/homogeneous.nii.gz \
+                    -v
+  depends_on: Create synthetic magnitude for testing
+  validate:
+  - output_exists: ${output_dir}/makehomogeneous/homogeneous.nii.gz
+- name: ROMEO_MASK phase quality mask
+  description: Test ROMEO_MASK generating a phase quality mask
+  command: |-
+    romeo_mask -p test_output/synthetic/phase_3d.nii \
+               -m test_output/synthetic/mag_3d.nii \
+               -o test_output/romeo_mask/mask.nii \
+               -v
+  depends_on: Create synthetic phase image from T1w
+  validate:
+  - output_exists: ${output_dir}/romeo_mask/mask.nii
+- name: CLEARSWI with phase mask relaxation
+  description: Test CLEARSWI v5.0.0 phase-mask-relaxation option
+  command: |-
+    clearswi -m test_output/synthetic/mag_3d.nii \
+             -p test_output/synthetic/phase_3d.nii \
+             --phase-mask-relaxation balanced \
+             -o test_output/clearswi/clearswi_relaxation.nii.gz \
+             -v
+  depends_on: Create synthetic phase image from T1w
+  validate:
+  - output_exists: ${output_dir}/clearswi/clearswi_relaxation.nii.gz
+- name: ROMEO via mritools dispatcher with JULIA_NUM_THREADS
+  description: Test invoking ROMEO through the unified mritools binary with JULIA_NUM_THREADS
+  command: |-
+    JULIA_NUM_THREADS=2 mritools romeo \
+      -p test_output/synthetic/phase_3d.nii \
+      -m test_output/synthetic/mag_3d.nii \
+      -k nomask \
+      -o test_output/romeo/unwrapped_dispatcher.nii.gz \
+      -v
+  depends_on: Create synthetic phase image from T1w
+  validate:
+  - output_exists: ${output_dir}/romeo/unwrapped_dispatcher.nii.gz
 - name: ROMEO analytical phase ramp
-  description: Unwrap729 known synthetic voxels through the released native CLI; assert every relative phase value, preserved
-    spatial header and unchanged input bytes.32 float32 eps cover input trigonometry and2pi subtraction; no existing tolerance
+  description: Unwrap 729 known synthetic voxels through the released native CLI; assert every relative phase value, preserved
+    spatial header and unchanged input bytes. 32 float32 eps cover input trigonometry and 2pi subtraction; no existing tolerance
     is changed.
   command: |
-    julia - <<'JULIA'
-    using MriResearchTools
-    mktempdir() do scratch
-        phase = Float32[0.8f0*(i-5) + 0.35f0*(j-5) - 0.2f0*(k-5)
-                        for i in 1:9, j in 1:9, k in 1:9]
-        wrapped = atan.(sin.(phase), cos.(phase))
-        source = joinpath(scratch, "wrapped.nii")
-        target = joinpath(scratch, "unwrapped.nii")
-        savenii(wrapped, source; voxel_size=(1.5, 2.0, 2.5))
-        before = read(source)
-        run(`romeo -p $source -k nomask --no-phase-rescale -o $target`)
-        @assert isfile(target)
-        result = niread(target)
-        actual = Float32.(result)
-        @assert size(actual) == size(phase)
-        @assert all(isfinite, actual)
-        # Spatial unwrapping is defined up to one constant multiple of 2pi.
-        # Compare all729 voxels after subtracting that single center offset.
-        offset = Float64(actual[5,5,5]) - Float64(phase[5,5,5])
-        bound = 32 * eps(Float32) * max(1.0, maximum(abs, phase))
-        @assert maximum(abs, Float64.(actual) .- Float64.(phase) .- offset) <= bound
-        @assert maximum(actual) - minimum(actual) > 2pi
-        input = niread(source)
-        for field in (:pixdim, :qform_code, :sform_code, :quatern_b, :quatern_c,
-                      :quatern_d, :qoffset_x, :qoffset_y, :qoffset_z, :srow_x, :srow_y, :srow_z)
-            @assert getfield(result.header, field) == getfield(input.header, field)
-        end
-        @assert read(source) == before
-        println("ROMEO analytical729-voxel unwrapping and spatial metadata passed")
-    end
-    JULIA
+    set -euo pipefail
+    source="test_output/synthetic/ramp_wrapped.nii"
+    expected="test_output/synthetic/ramp_expected.nii"
+    target="test_output/romeo/ramp_unwrapped.nii"
+    before=$(sha256sum "$source" | awk '{print $1}')
+    romeo -p "$source" -k nomask --no-phase-rescale -o "$target"
+    after=$(sha256sum "$source" | awk '{print $1}')
+    test "$before" = "$after"
+    perl -e '
+      use strict;
+      use warnings;
+      sub slurp { open my $fh, "<:raw", shift or die $!; local $/; <$fh> }
+      my ($src, $exp, $dst) = @ARGV;
+      my $s = slurp($src);
+      my $e = slurp($exp);
+      my $d = slurp($dst);
+      die "unexpected byte length: " . length($d)
+        unless length($d) == 352 + 729 * 4 && length($s) == length($d) && length($e) == length($d);
+      die "pixdim mismatch" unless substr($d, 76, 32) eq substr($s, 76, 32);
+      die "qform/sform code mismatch" unless substr($d, 252, 4) eq substr($s, 252, 4);
+      die "spatial transform mismatch" unless substr($d, 256, 92) eq substr($s, 256, 92);
+      my @actual = unpack("f<*", substr($d, 352));
+      my @expected = unpack("f<*", substr($e, 352));
+      die "voxel count mismatch" unless @actual == 729 && @expected == 729;
+      # Spatial unwrapping is defined up to one constant multiple of 2pi.
+      # Compare all 729 voxels after subtracting the single center offset (5,5,5).
+      my $offset = $actual[364] - $expected[364];
+      my ($min_a, $max_a, $max_abs_e, $max_err) = (1e30, -1e30, 0, 0);
+      for my $idx (0 .. 728) {
+        my $a = $actual[$idx];
+        my $p = $expected[$idx];
+        die "non-finite voxel at $idx" if $a != $a || $a == 9**9**9 || $a == -(9**9**9);
+        $min_a = $a if $a < $min_a;
+        $max_a = $a if $a > $max_a;
+        my $ae = abs($p);
+        $max_abs_e = $ae if $ae > $max_abs_e;
+        my $err = abs($a - $p - $offset);
+        $max_err = $err if $err > $max_err;
+      }
+      my $eps32 = 2**-23;
+      my $bound = 32 * $eps32 * ($max_abs_e > 1.0 ? $max_abs_e : 1.0);
+      die "max_err=$max_err > bound=$bound" if $max_err > $bound;
+      die "unwrapped dynamic range too small" unless ($max_a - $min_a) > 2 * 3.141592653589793;
+      print "ROMEO analytical 729-voxel unwrapping and spatial metadata passed\n";
+    ' "$source" "$expected" "$target"
   expected_exit_code: 0
-  expected_output_contains: ROMEO analytical729-voxel unwrapping and spatial metadata passed
+  expected_output_contains: ROMEO analytical 729-voxel unwrapping and spatial metadata passed
 cleanup:
   script: |
     #!/usr/bin/env bash
