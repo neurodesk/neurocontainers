@@ -1,0 +1,141 @@
+name: imod
+version: "5.1.13"
+upstream_version: "5.1.13"
+
+tests:
+  - name: reports installed IMOD version and environment
+    description: Verify IMOD_DIR, IMOD_PLUGIN_DIR, and installed VERSION metadata match the recipe.
+    command: |-
+      set -e
+      test -n "$IMOD_DIR"
+      test -d "$IMOD_PLUGIN_DIR"
+      ver="$(cat "$IMOD_DIR/VERSION")"
+      echo "IMOD VERSION=$ver"
+      test "$ver" = "${upstream_version}"
+    expected_output_contains: "IMOD VERSION=${upstream_version}"
+
+  - name: core CLI tools and wrappers respond
+    description: Verify key IMOD CLI binaries, Python scripts, and Java eTomo launcher are available and report version/help.
+    command: |-
+      set -e
+      for cmd in imodinfo header newstack tilt ctfphaseflip batchruntomo alignlog etomo 3dmod; do
+        command -v "$cmd"
+      done
+      out="$(imodinfo)"
+      printf '%s\n' "$out" | head -n 5
+      printf '%s\n' "$out" | grep -q "imodinfo Version ${upstream_version}"
+      etomo --help | head -n 5
+      batchruntomo --help | head -n 5
+      alignlog --help | head -n 5
+      ctfphaseflip --help | head -n 5
+      echo "IMOD CLI tools OK"
+    expected_output_contains:
+      - "imodinfo Version ${upstream_version}"
+      - "IMOD CLI tools OK"
+
+  - name: header, newstack, tilt, and imodinfo process synthetic MRC and model data
+    description: Create a synthetic MRC tilt series and model, inspect with header and imodinfo, bin with newstack, and reconstruct a 3D tomogram with tilt on the CPU.
+    command: |-
+      set -e
+      work="$(mktemp -d)"
+      cd "$work"
+      python3 - <<'PY'
+      import math, struct
+
+      nx, ny, nz = 32, 32, 7
+      apix = 2.0
+      tilts = [-45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0]
+      with open("series.tlt", "w", encoding="utf-8") as fh:
+          for a in tilts:
+              fh.write(f"{a:.1f}\n")
+
+      vals = []
+      cx, cy = nx / 2.0, ny / 2.0
+      for angle in tilts:
+          rad = math.radians(angle)
+          sx = cx + 4.0 * math.cos(rad)
+          for y in range(ny):
+              for x in range(nx):
+                  d2 = (x - sx) ** 2 + (y - cy) ** 2
+                  vals.append(math.exp(-d2 / 8.0))
+
+      vmin, vmax, vmean = min(vals), max(vals), sum(vals) / len(vals)
+      header = bytearray(1024)
+      struct.pack_into(
+          "<10i6f3i3f",
+          header,
+          0,
+          nx, ny, nz, 2,
+          0, 0, 0,
+          nx, ny, nz,
+          nx * apix, ny * apix, nz * apix,
+          90.0, 90.0, 90.0,
+          1, 2, 3,
+          vmin, vmax, vmean,
+      )
+      header[208:216] = b"MAP \x44\x41\x00\x00"
+      with open("series.mrc", "wb") as fh:
+          fh.write(header)
+          fh.write(struct.pack(f"<{len(vals)}f", *vals))
+      PY
+
+      header series.mrc | tee header_raw.txt
+      grep -Eq 'Number of columns, rows, sections.*32[[:space:]]+32[[:space:]]+7' header_raw.txt
+
+      newstack -in series.mrc -out binned.mrc -bin 2
+      header binned.mrc | tee header_bin.txt
+      grep -Eq 'Number of columns, rows, sections.*16[[:space:]]+16[[:space:]]+7' header_bin.txt
+
+      tilt -input binned.mrc -output recon.rec -TILTFILE series.tlt -THICKNESS 16 -MODE 2
+      test -s recon.rec
+      header recon.rec | tee header_rec.txt
+      grep -Eq 'Number of columns, rows, sections.*16[[:space:]]+16[[:space:]]+16' header_rec.txt
+
+      printf '1 1 10 10 5\n1 1 20 10 5\n1 1 20 20 5\n' > points.txt
+      point2model points.txt test.mod
+      imodinfo test.mod | tee imodinfo_model.txt
+      grep -q 'area = 50' imodinfo_model.txt
+
+      rm -rf "$work"
+      echo "IMOD synthetic MRC tomography workflow OK"
+    expected_output_contains: "IMOD synthetic MRC tomography workflow OK"
+
+  - name: 3dmod and core binaries have no missing shared libraries
+    description: Verify ldd resolves all shared libraries for 3dmod, Qt xcb platform plugins, imodplug plugins, and core CLI binaries.
+    command: |-
+      set -e
+      for target in \
+        "$IMOD_DIR/bin/realbin/3dmod" \
+        "$IMOD_DIR/bin/realbin/imodqtassist" \
+        "$IMOD_DIR/bin/realbin/tilt" \
+        "$IMOD_DIR/bin/realbin/newstack" \
+        "$IMOD_DIR/bin/realbin/header" \
+        "$IMOD_DIR/bin/realbin/imodinfo" \
+        "$IMOD_DIR/bin/realbin/ctfphaseflip" \
+        "$IMOD_PLUGIN_DIR/platforms/libqxcb.so" \
+        "$IMOD_PLUGIN_DIR/xcbglintegrations/libqxcb-glx-integration.so" \
+        "$IMOD_PLUGIN_DIR"/*.so
+      do
+        if LD_LIBRARY_PATH="$IMOD_QTLIBDIR:$LD_LIBRARY_PATH" ldd "$target" | grep 'not found'; then
+          echo "Missing library in $target"
+          exit 1
+        fi
+      done
+      echo "All IMOD binary and plugin shared libraries resolved"
+    expected_output_contains: "All IMOD binary and plugin shared libraries resolved"
+
+  - name: GUI and shell runtime prerequisites for 3dmod and eTomo
+    description: Verify non-headless Java JRE for eTomo Swing GUI, Qt xcb platform plugin for 3dmod, and tcsh for IMOD csh scripts.
+    command: |-
+      set -e
+      if java -XshowSettings:properties -version 2>&1 | grep -q 'java.awt.headless = true'; then
+        echo "Java runtime is headless"
+        exit 1
+      fi
+      test -x "$IMOD_DIR/bin/3dmod"
+      test -x "$IMOD_DIR/bin/realbin/3dmod"
+      test -f "$IMOD_DIR/bin/etomo.jar"
+      test -f "$IMOD_PLUGIN_DIR/platforms/libqxcb.so"
+      tcsh --version | head -n 1
+      echo "IMOD GUI prerequisites OK"
+    expected_output_contains: "IMOD GUI prerequisites OK"

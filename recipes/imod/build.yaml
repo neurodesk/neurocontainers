@@ -1,0 +1,213 @@
+name: imod
+version: "5.1.13"
+
+copyright:
+  - license: GPL-2.0-only
+    name: IMOD (Regents of the University of Colorado)
+    url: https://bio3d.colorado.edu/imod/COPYRIGHT.txt
+  - license: LGPL-3.0-only
+    name: IMOD C/C++ libraries and bundled Qt 5.15.3 runtime
+    url: https://bio3d.colorado.edu/imod/COPYRIGHT.txt
+  - license: GPL-3.0-only
+    name: preNAD/preNID (Malandain recursive line filter routines)
+    url: https://bio3d.colorado.edu/imod/COPYRIGHT.txt
+  - license: other-open
+    name: Janelia Research Campus Software License 1.2 (bundled libctffind)
+    url: https://www.janelia.org/open-science/software-licensing
+  - license: other-open
+    name: RAPTOR License (Stanford University, BSD-3 with commercial-use notice)
+    url: https://bio3d.colorado.edu/imod/COPYRIGHT.txt
+  - license: other-closed
+    name: NVIDIA CUDA Toolkit EULA (bundled CUDA 12.0 libcudart and cuFFT 11.0 runtime libraries)
+    url: https://docs.nvidia.com/cuda/archive/12.0.0/eula/index.html
+  - license: other-closed
+    name: Intel Simplified Software License (bundled Intel Fortran, OpenMP, and oneMKL runtime libraries)
+    url: https://www.intel.com/content/www/us/en/developer/articles/license/end-user-license-agreement.html
+
+architectures:
+  - x86_64
+
+variables:
+  upstream_version: "5.1.13"
+
+auto_update:
+  method: sources
+  container_version: imod
+  sources:
+    - id: imod
+      method: artifact_listing
+      url: https://bio3d.colorado.edu/imod/download.html
+      download_base: https://bio3d.colorado.edu/imod/
+      version_regex: 'AMD64-RHEL5/imod_(?P<version>\d+\.\d+\.\d+)_RHEL8-64_CUDA12\.0\.sh'
+      target:
+        file: imod_installer
+        variables:
+          upstream_version: version
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - bc
+        - ca-certificates
+        - default-jre
+        - file
+        - fontconfig
+        - gawk
+        - libatomic1
+        - libdbus-1-3
+        - libegl1
+        - libfreetype6
+        - libgl1
+        - libglib2.0-0
+        - libglu1-mesa
+        - libglx-mesa0
+        - libharfbuzz0b
+        - libice6
+        - libsm6
+        - libsqlite3-0
+        - libx11-6
+        - libx11-xcb1
+        - libxcb-glx0
+        - libxcb-image0
+        - libxcb-render-util0
+        - libxcb-render0
+        - libxcb-shape0
+        - libxcb-shm0
+        - libxcb-util1
+        - libxcb-xfixes0
+        - libxcb-xkb1
+        - libxext6
+        - libxkbcommon-x11-0
+        - libxkbcommon0
+        - procps
+        - python-is-python3
+        - python3
+        - tcsh
+
+    - run:
+        - mkdir -p /tmp/imod-install
+        - cd /tmp/imod-install
+        - sh {{ get_file("imod_installer") }} -dir /opt -name imod-{{ context.upstream_version }} -skip -yes
+        - chmod -R a+rX /opt/imod-{{ context.upstream_version }}
+        - rm -rf /tmp/imod-install
+        - test -x /opt/imod-{{ context.upstream_version }}/bin/3dmod
+        - test -x /opt/imod-{{ context.upstream_version }}/bin/etomo
+        - test -x /opt/imod-{{ context.upstream_version }}/bin/tilt
+        - test -x /opt/imod-{{ context.upstream_version }}/bin/newstack
+        - test -x /opt/imod-{{ context.upstream_version }}/bin/header
+        - test -x /opt/imod-{{ context.upstream_version }}/bin/imodinfo
+        - test -x /opt/imod-{{ context.upstream_version }}/bin/ctfphaseflip
+        - test -x /opt/imod-{{ context.upstream_version }}/bin/batchruntomo
+        - test -x /opt/imod-{{ context.upstream_version }}/bin/alignlog
+        - >-
+          for bin in 3dmod imodqtassist tilt newstack header imodinfo ctfphaseflip; do
+          ! LD_LIBRARY_PATH="/opt/imod-{{ context.upstream_version }}/qtlib:/opt/imod-{{ context.upstream_version }}/lib"
+          ldd "/opt/imod-{{ context.upstream_version }}/bin/realbin/${bin}" | grep 'not found' || exit 1;
+          done
+
+    - environment:
+        IMOD_DIR: /opt/imod-{{ context.upstream_version }}
+        IMOD_PLUGIN_DIR: /opt/imod-{{ context.upstream_version }}/lib/imodplug
+        IMOD_QTLIBDIR: /opt/imod-{{ context.upstream_version }}/qtlib
+        IMOD_CALIB_DIR: /opt/imod-{{ context.upstream_version }}/ImodCalib
+        FOR_DISABLE_STACK_TRACE: "1"
+        QT_LOGGING_RULES: "*.debug=false;qt.qpa.xcb*.warning=false;kf.kio.widgets.kdirmodel=false"
+        PATH: /opt/imod-{{ context.upstream_version }}/bin:$PATH
+        LD_LIBRARY_PATH: /opt/imod-{{ context.upstream_version }}/lib
+
+files:
+  - name: imod_installer
+    url: https://bio3d.colorado.edu/imod/AMD64-RHEL5/imod_5.1.13_RHEL8-64_CUDA12.0.sh
+    sha256: 07c4858993dc5c1d6f5e94688065358684d555048f335899cfebd3c40bca77a1
+
+deploy:
+  path:
+    - /opt/imod-{{ context.upstream_version }}/bin
+
+gui_apps:
+  - name: "3dmod"
+    exec: "3dmod"
+  - name: "eTomo"
+    exec: "etomo --fg"
+
+domains:
+  - microscopy
+
+categories:
+  - cryo EM
+  - visualization
+  - image reconstruction
+
+readme: |
+  ## imod/{{ context.version }}
+
+  IMOD is a suite of image processing, modeling, and display programs developed
+  at the University of Colorado Boulder for tomographic reconstruction (cryo-ET)
+  and 3D reconstruction of electron microscopy serial sections and optical
+  sections.
+
+  This container packages the official IMOD {{ context.upstream_version }}
+  64-bit Linux (RHEL8, Qt 5, CUDA 12.0) distribution into
+  `/opt/imod-{{ context.upstream_version }}` with OpenJDK JRE, Python 3, and
+  tcsh configured for both CLI and GUI workflows.
+
+  ### Usage
+
+  Common CLI commands:
+  ```
+  header tiltseries.mrc
+  newstack -in tiltseries.mrc -out binned.mrc -bin 2
+  tilt -input aligned.ali -output recon.rec -TILTFILE series.tlt -THICKNESS 200
+  ctfphaseflip -input aligned.ali -output corrected.ali -angleFn series.tlt -defocusFn series.defocus
+  batchruntomo -directive batch.adoc -root mytomo
+  imodinfo model.mod
+  alignlog -a
+  ```
+
+  GUI applications (available in Neurodesktop / X11 sessions):
+  ```
+  3dmod volume.mrc          # 3D image viewer and modeling GUI
+  etomo                     # Interactive tomography workflow manager (Java GUI)
+  ```
+
+  For GPU-accelerated reconstruction and filtering, run the container with
+  NVIDIA GPU passthrough (`apptainer exec --nv` or a GPU desktop in Neurodesk)
+  on a host with NVIDIA drivers supporting CUDA 12.0 or newer. CPU execution
+  works without a GPU.
+
+  Documentation: https://bio3d.colorado.edu/imod/doc/guide.html
+
+  To run container outside of this environment: `ml imod/{{ context.version }}`
+
+  ### Citation
+  - Kremer JR, Mastronarde DN, McIntosh JR (1996). Computer visualization of
+    three-dimensional image data using IMOD. J. Struct. Biol. 116:71-76.
+    https://doi.org/10.1006/jsbi.1996.0013
+  - Mastronarde DN (1997). Dual-axis tomography: an approach with alignment
+    methods that preserve resolution. J. Struct. Biol. 120:343-352.
+    https://doi.org/10.1006/jsbi.1997.3919
+  - Mastronarde DN, Held SR (2017). Automated tilt series alignment and
+    tomographic reconstruction in IMOD. J. Struct. Biol. 197:102-113.
+    https://doi.org/10.1016/j.jsb.2016.07.011
+  - Mastronarde DN (2024). Accurate, automatic determination of astigmatism and
+    phase with Ctfplotter in IMOD. J. Struct. Biol. 216:108057.
+    https://doi.org/10.1016/j.jsb.2024.108057
+
+  ### License
+  IMOD is Copyright (C) 1994-2025 by the Regents of the University of Colorado
+  and distributed under GPL-2.0-only, with C/C++ libraries under LGPL-3.0-only
+  and third-party components including preNAD/preNID (GPL-3.0-only), libctffind
+  (Janelia Research Campus Software License 1.2), RAPTOR (Stanford BSD-3 with
+  commercial notice), Qt 5.15.3 (LGPL-3.0-only), and redistributable NVIDIA
+  CUDA 12.0 and Intel Fortran/OpenMP/oneMKL runtime libraries. Full notices and
+  license texts are installed in `/opt/imod-{{ context.upstream_version }}/COPYRIGHT`
+  and `/opt/imod-{{ context.upstream_version }}/licenses/`.
+
+icon: data:image/png;base64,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
