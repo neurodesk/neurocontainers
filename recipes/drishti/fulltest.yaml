@@ -14,10 +14,11 @@ tests:
       done
     expected_output_contains: "/opt/drishti/drishti"
 
-  - name: zero missing shared libraries across binaries and runtime plugins
-    description: Verify ldd resolves all shared library dependencies for all three binaries and Drishti/Qt XCB plugins.
+  - name: plugins, shared libraries, ELF RPATH hygiene, and licenses are verified
+    description: Verify all expected plugin directories exist, ldd finds zero missing libraries, readelf finds zero /home/ or non-$ORIGIN RPATH/RUNPATH entries under /opt/drishti, and bundled licenses/source exist.
     command: |
       set -euo pipefail
+      # 1. Verify all expected binaries resolve all shared libraries.
       for bin in drishti drishtiimport drishtipaint; do
         path="$(command -v "$bin")"
         out="$(ldd "$path")"
@@ -26,28 +27,84 @@ tests:
           exit 1
         fi
       done
-      for so in \
-        /opt/drishti/plugins/platforms/libqxcb.so \
-        /opt/drishti/plugins/xcbglintegrations/*.so \
-        /opt/drishti/importplugins/*.so \
-        /opt/drishti/mopplugins/*.so \
-        /opt/drishti/renderplugins/*.so \
-        /opt/drishti/renderplugins/ITK/*.so \
-        /opt/drishti/renderplugins/ITK/Smoothing/*.so; do
-        [ -f "$so" ] || continue
+
+      # 2. Explicitly require all expected plugin directories and non-empty plugin sets.
+      for dir in \
+        /opt/drishti/plugins/platforms \
+        /opt/drishti/plugins/xcbglintegrations \
+        /opt/drishti/importplugins \
+        /opt/drishti/mopplugins \
+        /opt/drishti/renderplugins \
+        /opt/drishti/renderplugins/ITK \
+        /opt/drishti/renderplugins/ITK/Smoothing; do
+        test -d "$dir" || { echo "Missing plugin directory: $dir"; exit 1; }
+      done
+      test -f /opt/drishti/plugins/platforms/libqxcb.so
+      test -f /opt/drishti/mopplugins/libitkplugin.so
+      test -f /opt/drishti/renderplugins/libmeshplugin.so
+
+      shopt -s nullglob
+      plugins=(
+        /opt/drishti/plugins/platforms/libqxcb.so
+        /opt/drishti/plugins/xcbglintegrations/*.so
+        /opt/drishti/importplugins/*.so
+        /opt/drishti/mopplugins/*.so
+        /opt/drishti/renderplugins/*.so
+        /opt/drishti/renderplugins/ITK/*.so
+        /opt/drishti/renderplugins/ITK/Smoothing/*.so
+      )
+      test "${#plugins[@]}" -ge 20 || { echo "Unexpectedly few plugins found: ${#plugins[@]}"; exit 1; }
+      for so in "${plugins[@]}"; do
         out="$(ldd "$so")"
         if printf '%s\n' "$out" | grep 'not found'; then
           echo "Missing library in $so"
           exit 1
         fi
       done
+
+      # 3. Verify zero residual /home/ or non-$ORIGIN RPATH/RUNPATH entries anywhere under /opt/drishti.
+      bad_rpath=0
+      while IFS= read -r -d '' elf; do
+        rp_lines="$(readelf -d "$elf" 2>/dev/null | grep -E 'RPATH|RUNPATH' || true)"
+        [ -n "$rp_lines" ] || continue
+        if printf '%s\n' "$rp_lines" | grep -F '/home/'; then
+          echo "Residual /home/ RPATH/RUNPATH in $elf: $rp_lines"
+          bad_rpath=1
+        fi
+        rp_val="$(printf '%s\n' "$rp_lines" | sed -n 's/.*\[\(.*\)\].*/\1/p')"
+        IFS=':' read -ra segs <<< "$rp_val"
+        for seg in "${segs[@]}"; do
+          case "$seg" in
+            '$ORIGIN'|'$ORIGIN/'*|'${ORIGIN}'|'${ORIGIN}/'*) ;;
+            *)
+              echo "Non-\$ORIGIN RPATH/RUNPATH segment '$seg' in $elf"
+              bad_rpath=1
+              ;;
+          esac
+        done
+      done < <(find /opt/drishti -type f -print0)
+      test "$bad_rpath" -eq 0
+
+      # 4. Verify runtime assets, docs, licenses, and libQGLViewer corresponding source archive.
       test -r /opt/drishti/assets/matcap
       test -s /opt/drishti/docs/DrishtiPaint.pdf
-      echo "ldd and runtime assets ok"
-    expected_output_contains: "ldd and runtime assets ok"
+      for lic in \
+        /opt/drishti/licenses/Drishti-LICENSE.txt \
+        /opt/drishti/licenses/THIRD-PARTY-NOTICES.txt \
+        /opt/drishti/licenses/GPL-2.0.txt \
+        /opt/drishti/licenses/GPL-3.0.txt \
+        /opt/drishti/licenses/LGPL-3.0.txt \
+        /opt/drishti/licenses/Apache-2.0.txt \
+        /opt/drishti/licenses/libQGLViewer-LICENCE.txt \
+        /opt/drishti/licenses/libQGLViewer-GPL_EXCEPTION.txt; do
+        test -s "$lic" || { echo "Missing or empty license file: $lic"; exit 1; }
+      done
+      tar -tzf /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz > /dev/null
+      echo "plugins, ldd, rpath hygiene, and licenses ok (${#plugins[@]} plugins checked)"
+    expected_output_contains: "plugins, ldd, rpath hygiene, and licenses ok"
 
   - name: headless launch check under xvfb-run
-    description: Launch drishti, drishtiimport, and drishtipaint under Xvfb with software OpenGL and verify each maps an X11 window without crashing.
+    description: Launch drishti, drishtiimport, and drishtipaint under Xvfb with software OpenGL and verify each maps its expected window without crashing.
     command: |
       set -euo pipefail
       tmpdir="$(mktemp -d)"

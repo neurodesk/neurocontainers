@@ -11,7 +11,59 @@ description: >-
 
 copyright:
   - license: MIT
+    name: Drishti
     url: https://github.com/nci/drishti/blob/master/LICENSE
+  - license: GPL-3.0-only
+    name: libQGLViewer 2.6.4 (GPL-2.0-only or GPL-3.0-only with GPL Exception; combined work with Qt LGPL-3.0-only distributed under GPL-3.0)
+    url: https://github.com/GillesDebunne/libQGLViewer/blob/v2.6.4/LICENCE
+  - license: GPL-2.0-only
+    name: libQGLViewer 2.6.4 (alternate GPL-2.0-only license option)
+    url: https://github.com/GillesDebunne/libQGLViewer/blob/v2.6.4/LICENCE
+  - license: LGPL-3.0-only
+    name: Qt 5.15.2 (bundled shared libraries and platform plugins)
+    url: https://www.qt.io/licensing/open-source-lgpl-obligations
+  - license: GPL-2.0-or-later
+    name: JBIG-KIT (bundled libjbig.so.0)
+    url: https://www.cl.cam.ac.uk/~mgk25/jbigkit/
+  - license: MPL-2.0
+    name: OpenVDB 10.0 (bundled libopenvdb.so.10.0)
+    url: https://github.com/AcademySoftwareFoundation/openvdb/blob/v10.0.0/LICENSE
+  - license: Apache-2.0
+    name: ITK 5.2 and oneTBB (bundled ITK/* and libtbb.so.12)
+    url: https://github.com/InsightSoftwareConsortium/ITK/blob/v5.2.1/LICENSE
+  - license: BSD-3-Clause
+    name: Assimp 5.2.0, GLEW 2.2.0, c-blosc 1.21.2, HDF5, libwebp, and zstd (bundled shared libraries)
+    url: https://github.com/assimp/assimp/blob/v5.2.0/LICENSE
+  - license: BSD-2-Clause
+    name: OpenJPEG 2.4.0 (bundled libopenjp2.so.2.4.0)
+    url: https://github.com/uclouvain/openjpeg/blob/v2.4.0/LICENSE
+  - license: NetCDF
+    name: NetCDF4 C and C++ (bundled libnetcdf.so.19 and libnetcdf_c++4.so.1)
+    url: https://github.com/Unidata/netcdf-c/blob/main/COPYRIGHT
+  - license: ICU
+    name: ICU 56.1 (bundled libicu*.so.56.1)
+    url: https://github.com/unicode-org/icu/blob/main/LICENSE
+  - license: BSL-1.0
+    name: Boost.Iostreams 1.74.0 (bundled libboost_iostreams.so.1.74.0)
+    url: https://www.boost.org/LICENSE_1_0.txt
+  - license: curl
+    name: libcurl (bundled libcurl.so.4)
+    url: https://curl.se/docs/copyright.html
+  - license: libtiff
+    name: libtiff 5.7.0 (bundled libtiff.so.5.7.0)
+    url: https://gitlab.com/libtiff/libtiff/-/blob/master/LICENSE.md
+  - license: IJG
+    name: libjpeg (bundled libjpeg.so.8)
+    url: https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/LICENSE.md
+  - license: Zlib
+    name: zlib (bundled libz.so.1)
+    url: https://zlib.net/zlib_license.html
+  - license: bzip2-1.0.6
+    name: bzip2 (bundled libbz2.so.1.0)
+    url: https://sourceware.org/git/?p=bzip2.git;a=blob;f=LICENSE
+  - license: 0BSD
+    name: XZ Utils / liblzma (bundled liblzma.so.5)
+    url: https://tukaani.org/xz/
 
 architectures:
   - x86_64
@@ -42,6 +94,7 @@ build:
         DEBIAN_FRONTEND: noninteractive
 
     - install:
+        - binutils
         - ca-certificates
         - fonts-dejavu-core
         - libbrotli1
@@ -107,9 +160,6 @@ build:
           --confirm-command
           --no-size-checking
           install
-        - patchelf --set-rpath '$ORIGIN' /opt/drishti/sharedlibs/libQGLViewer-qt5.so.2.6.4
-        - for so in /opt/drishti/importplugins/*.so; do patchelf --set-rpath '$ORIGIN/../sharedlibs:$ORIGIN/../ITK' "$so"; done
-        - for so in /opt/drishti/plugins/platforms/libqxcb.so /opt/drishti/plugins/xcbglintegrations/*.so; do patchelf --set-rpath '$ORIGIN/../../sharedlibs:$ORIGIN/../../lib' "$so"; done
         - rm -rf
             /tmp/drishti-installer.run
             /opt/drishti/maintenancetool
@@ -122,6 +172,29 @@ build:
             /opt/drishti/installerResources
             /opt/drishti/network.xml
             /opt/drishti/plugins/platforms/libqwebgl.so
+        # Rewrite ELF RPATH/RUNPATH across all executables, bundled libraries,
+        # and plugins so no upstream host paths (/home/acl900, /home/qt) remain.
+        - for bin in /opt/drishti/drishti /opt/drishti/drishtiimport /opt/drishti/drishtipaint; do patchelf --set-rpath '$ORIGIN/ITK:$ORIGIN/sharedlibs:$ORIGIN/lib' "$bin"; done
+        - for so in /opt/drishti/importplugins/*.so /opt/drishti/mopplugins/*.so /opt/drishti/renderplugins/*.so; do patchelf --set-rpath '$ORIGIN/../sharedlibs:$ORIGIN/../ITK:$ORIGIN/../lib' "$so"; done
+        - for so in /opt/drishti/renderplugins/ITK/*.so; do patchelf --set-rpath '$ORIGIN/../../sharedlibs:$ORIGIN/../../ITK:$ORIGIN/../../lib' "$so"; done
+        - for so in /opt/drishti/renderplugins/ITK/Smoothing/*.so; do patchelf --set-rpath '$ORIGIN/../../../sharedlibs:$ORIGIN/../../../ITK:$ORIGIN/../../../lib' "$so"; done
+        - find /opt/drishti/sharedlibs -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} +
+        - find /opt/drishti/ITK -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN:$ORIGIN/../sharedlibs' {} +
+        - find /opt/drishti/lib -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN:$ORIGIN/../sharedlibs' {} +
+        - find /opt/drishti/plugins -mindepth 2 -maxdepth 2 -type f -name '*.so' -exec patchelf --set-rpath '$ORIGIN/../../sharedlibs:$ORIGIN/../../lib' {} +
+        # Verify no residual /home/ RPATH/RUNPATH entries remain anywhere under /opt/drishti.
+        - if find /opt/drishti -type f -exec readelf -d {} + 2>/dev/null | grep -E 'RPATH|RUNPATH' | grep -F '/home/'; then echo 'Residual /home/ RPATH/RUNPATH detected' >&2; exit 1; fi
+        # Install license texts, third-party notices, and libQGLViewer 2.6.4 corresponding source.
+        - install -d -m 0755 /opt/drishti/licenses /opt/drishti/share/src
+        - install -m 0644 {{ get_file("drishti_license") }} /opt/drishti/licenses/Drishti-LICENSE.txt
+        - install -m 0644 {{ get_file("third_party_notices") }} /opt/drishti/licenses/THIRD-PARTY-NOTICES.txt
+        - install -m 0644 /usr/share/common-licenses/GPL-2 /opt/drishti/licenses/GPL-2.0.txt
+        - install -m 0644 /usr/share/common-licenses/GPL-3 /opt/drishti/licenses/GPL-3.0.txt
+        - install -m 0644 /usr/share/common-licenses/LGPL-3 /opt/drishti/licenses/LGPL-3.0.txt
+        - install -m 0644 /usr/share/common-licenses/Apache-2.0 /opt/drishti/licenses/Apache-2.0.txt
+        - install -m 0644 {{ get_file("libqglviewer_source") }} /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz
+        - tar -xzf /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz -O libQGLViewer-2.6.4/LICENCE > /opt/drishti/licenses/libQGLViewer-LICENCE.txt
+        - tar -xzf /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz -O libQGLViewer-2.6.4/GPL_EXCEPTION > /opt/drishti/licenses/libQGLViewer-GPL_EXCEPTION.txt
         - chmod -R a+rX /opt/drishti
         - apt-get purge -y --auto-remove patchelf
         - rm -rf /var/lib/apt/lists/*
@@ -134,6 +207,122 @@ files:
   - name: drishti_installer
     url: https://github.com/nci/drishti/releases/download/v-3.2linux/drishti-3.2-AppInstaller.run
     sha256: 60f24fa1c6df09a13ede65d707bc335b16390c56dec5fae1e2dd6f11691ebc34
+
+  - name: libqglviewer_source
+    url: https://github.com/GillesDebunne/libQGLViewer/archive/refs/tags/v2.6.4.tar.gz
+    sha256: 989cf2bada697934273a51e9ee2b4e71900a9efd42b0ee112f476a94a414df84
+
+  - name: drishti_license
+    contents: |
+      MIT License
+
+      Copyright (c) 2020 NCI
+
+      Permission is hereby granted, free of charge, to any person obtaining a copy
+      of this software and associated documentation files (the "Software"), to deal
+      in the Software without restriction, including without limitation the rights
+      to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+      copies of the Software, and to permit persons to whom the Software is
+      furnished to do so, subject to the following conditions:
+
+      The above copyright notice and this permission notice shall be included in all
+      copies or substantial portions of the Software.
+
+      THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+      IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+      FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+      AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+      LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+      OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+      SOFTWARE.
+
+  - name: third_party_notices
+    contents: |
+      Drishti {{ context.upstream_version }} Container: Third-Party Licenses and Source Notice
+
+      This container packages the official upstream Drishti {{ context.upstream_version }} Linux
+      release (drishti-3.2-AppInstaller.run, tag v-3.2linux):
+        https://github.com/nci/drishti/releases/tag/v-3.2linux
+
+      License texts are installed in /opt/drishti/licenses/.
+
+      Primary software
+      ----------------
+      - Drishti {{ context.upstream_version }} (drishti, drishtiimport, drishtipaint, plugins):
+        License: MIT (see Drishti-LICENSE.txt)
+        Upstream source: https://github.com/nci/drishti/tree/v-3.2linux
+
+      Bundled third-party libraries in /opt/drishti/{sharedlibs,ITK,lib,plugins}
+      --------------------------------------------------------------------------
+      - libQGLViewer 2.6.4 (libQGLViewer-qt5.so.2.6.4, linked by drishti and drishtipaint):
+        License: GPL-2.0-only or GPL-3.0-only with libQGLViewer GPL Exception
+        (see libQGLViewer-LICENCE.txt, libQGLViewer-GPL_EXCEPTION.txt, GPL-2.0.txt, GPL-3.0.txt).
+        Because drishti and drishtipaint also link Qt 5.15.2 (LGPL-3.0-only), the combined
+        binaries are distributed under the terms of the GNU GPL v3.
+        Corresponding upstream source archive included in this image:
+          /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz
+        Upstream tag: https://github.com/GillesDebunne/libQGLViewer/releases/tag/v2.6.4
+
+      - Qt 5.15.2 (libQt5*.so.5.15.2 and plugins/):
+        License: LGPL-3.0-only (see LGPL-3.0.txt and GPL-3.0.txt)
+        Upstream notice: https://www.qt.io/licensing/open-source-lgpl-obligations
+        Corresponding upstream source:
+          https://download.qt.io/archive/qt/5.15/5.15.2/single/qt-everywhere-src-5.15.2.tar.xz
+
+      - OpenVDB 10.0 (libopenvdb.so.10.0):
+        License: MPL-2.0
+        Upstream source: https://github.com/AcademySoftwareFoundation/openvdb/releases/tag/v10.0.0
+
+      - JBIG-KIT (libjbig.so.0, bundled from Ubuntu 22.04 libjbig0):
+        License: GPL-2.0-or-later (see GPL-2.0.txt)
+        Upstream source: https://www.cl.cam.ac.uk/~mgk25/jbigkit/
+        Ubuntu 22.04 source package: https://launchpad.net/ubuntu/jammy/+source/jbigkit
+
+      - ITK 5.2 (ITK/libITK*-5.2.so.1, ITK/libitk*-5.2.so.1):
+        License: Apache-2.0 (see Apache-2.0.txt)
+        Upstream source: https://github.com/InsightSoftwareConsortium/ITK/releases/tag/v5.2.1
+
+      - oneTBB (libtbb.so.12):
+        License: Apache-2.0 (see Apache-2.0.txt)
+        Upstream source: https://github.com/oneapi-src/oneTBB
+
+      - Assimp 5.2.0 (libassimp.so.5.2.0):
+        License: BSD-3-Clause
+        Upstream source: https://github.com/assimp/assimp/releases/tag/v5.2.0
+
+      - GLEW 2.2.0 (libGLEW.so.2.2.0):
+        License: Modified BSD / MIT (see https://github.com/nigels-com/glew/blob/glew-2.2.0/LICENSE.txt)
+        Upstream source: https://github.com/nigels-com/glew/releases/tag/glew-2.2.0
+
+      - c-blosc 1.21.2 (libblosc.so.1.21.2):
+        License: BSD-3-Clause
+        Upstream source: https://github.com/Blosc/c-blosc/releases/tag/v1.21.2
+
+      - NetCDF4 C and C++ (libnetcdf.so.19, libnetcdf_c++4.so.1):
+        License: NetCDF (https://github.com/Unidata/netcdf-c/blob/main/COPYRIGHT)
+
+      - HDF5 (libhdf5_serial.so.103, libhdf5_serial_hl.so.100):
+        License: HDF5 BSD-style license (https://github.com/HDFGroup/hdf5/blob/develop/LICENSE)
+
+      - ICU 56.1 (libicudata.so.56.1, libicui18n.so.56.1, libicuuc.so.56.1):
+        License: ICU (https://github.com/unicode-org/icu/blob/main/LICENSE)
+
+      - Additional bundled libraries from Ubuntu 22.04 / upstream build environment:
+        - Boost.Iostreams 1.74.0 (libboost_iostreams.so.1.74.0): BSL-1.0
+        - libcurl (libcurl.so.4): curl license
+        - libtiff 5.7.0 (libtiff.so.5.7.0): libtiff license
+        - OpenJPEG 2.4.0 (libopenjp2.so.2.4.0): BSD-2-Clause
+        - libjpeg (libjpeg.so.8): IJG / BSD-3-Clause (libjpeg-turbo)
+        - libwebp (libwebp.so.7): BSD-3-Clause
+        - libdeflate (libdeflate.so.0): MIT
+        - zlib (libz.so.1): Zlib
+        - bzip2 (libbz2.so.1.0): bzip2-1.0.6
+        - liblzma / XZ Utils (liblzma.so.5): 0BSD
+        - zstd (libzstd.so.1): BSD-3-Clause
+
+      System packages installed via apt are unchanged Ubuntu 22.04 packages; their
+      licenses are in /usr/share/doc/<package>/copyright and source packages are
+      available from https://launchpad.net/ubuntu/jammy.
 
 deploy:
   bins:
@@ -176,7 +365,9 @@ readme: |-
   ```
 
   PDF manuals shipped with the upstream release are installed under
-  `/opt/drishti/docs/`.
+  `/opt/drishti/docs/`. Licenses, third-party notices, and corresponding
+  `libQGLViewer` source are installed under `/opt/drishti/licenses/` and
+  `/opt/drishti/share/src/`.
 
   ### Graphics, OpenGL 3.3, and VirtualGL Requirements
   Drishti requires an OpenGL 3.3+ capable GPU (at least 2 GB VRAM recommended
