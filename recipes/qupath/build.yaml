@@ -7,6 +7,8 @@ architectures:
 variables:
   cellpose_version: 3.1.1.2
   cellpose_extension_version: 0.12.1
+  stardist_extension_version: 0.6.0
+  stardist_models_commit: 727c9590cb607ef05f201f24e389aec1f492ed7c
   torch_version: 2.6.0
 
 files:
@@ -22,6 +24,18 @@ files:
     url: https://www.cellpose.org/models/cyto3
   - name: cellpose_cyto3_size_model
     url: https://www.cellpose.org/models/size_cyto3.npy
+  - name: stardist_extension_jar
+    url: https://github.com/qupath/qupath-extension-stardist/releases/download/v{{ context.stardist_extension_version }}/qupath-extension-stardist-{{ context.stardist_extension_version }}.jar
+    sha256: 8c8be80fc9169802a5ef58f7d73f8c0474f7dbbfd13709d24e18d3cc445ff73b
+  - name: stardist_dsb2018_heavy_augment_model
+    url: https://raw.githubusercontent.com/qupath/models/{{ context.stardist_models_commit }}/stardist/dsb2018_heavy_augment.pb
+    sha256: fc1f1148f22180bf2874346d14926e7baf8486088cb66277e13cb22ddccfe01b
+  - name: stardist_he_heavy_augment_model
+    url: https://raw.githubusercontent.com/qupath/models/{{ context.stardist_models_commit }}/stardist/he_heavy_augment.pb
+    sha256: 00033ae84b03ef82faec2ffad4dc7cd12666738ab70b339f35d3a6e5a5379bab
+  - name: stardist_dsb2018_paper_model
+    url: https://raw.githubusercontent.com/qupath/models/{{ context.stardist_models_commit }}/stardist/dsb2018_paper.pb
+    sha256: e01f4bcb3e664b24de838f3ffb4c68fd1baac3c183fff381c9f47cbd723a2dc8
   - name: qupath-wrapper
     executable: true
     contents: |-
@@ -80,7 +94,13 @@ files:
             "uri": "https://github.com/qupath/qupath-catalog",
             "rawUri": "https://raw.githubusercontent.com/qupath/qupath-catalog/refs/heads/main/catalog.json",
             "deletable": false,
-            "extensions": []
+            "extensions": [
+              {
+                "name": "QuPath StarDist extension",
+                "installedVersion": "v{{ context.stardist_extension_version }}",
+                "optionalDependenciesInstalled": false
+              }
+            ]
           },
           {
             "name": "QuPath-BIOP catalog",
@@ -100,11 +120,12 @@ files:
       }
 
 structured_readme:
-  description: QuPath is an open-source software for bioimage analysis, especially digital pathology. This container includes the BIOP Cellpose extension and a preconfigured Cellpose 3 environment.
+  description: QuPath is an open-source software for bioimage analysis, especially digital pathology. This container includes the BIOP Cellpose extension with a preconfigured Cellpose 3 environment and the official QuPath StarDist extension with bundled OpenCV DNN models.
   example: QuPath --help
   documentation: https://qupath.github.io/
   citation: |-
     Bankhead P, Loughrey MB, Fernández JA, et al. QuPath: Open source software for digital pathology image analysis. Sci Rep. 2017;7(1):16878. doi:10.1038/s41598-017-17204-5
+    Schmidt U, Weigert M, Broaddus C, Myers G. Cell Detection with Star-convex Polygons. MICCAI 2018. doi:10.1007/978-3-030-00934-2_30
 
 auto_update:
   method: github_release
@@ -174,6 +195,18 @@ build:
         - cp {{ get_file("cellpose_cyto3_size_model") }} /opt/cellpose/models/size_cyto3.npy
 
     - run:
+        - mkdir -p "/opt/qupath-user/extensions/catalogs/QuPath catalog/QuPath StarDist extension/v{{ context.stardist_extension_version }}/main-jar"
+        - cp {{ get_file("stardist_extension_jar") }} "/opt/qupath-user/extensions/catalogs/QuPath catalog/QuPath StarDist extension/v{{ context.stardist_extension_version }}/main-jar/qupath-extension-stardist-{{ context.stardist_extension_version }}.jar"
+        - chmod 0644 "/opt/qupath-user/extensions/catalogs/QuPath catalog/QuPath StarDist extension/v{{ context.stardist_extension_version }}/main-jar/qupath-extension-stardist-{{ context.stardist_extension_version }}.jar"
+        - mkdir -p /opt/qupath-models/stardist /opt/qupath-user/stardist
+        - cp {{ get_file("stardist_dsb2018_heavy_augment_model") }} /opt/qupath-models/stardist/dsb2018_heavy_augment.pb
+        - cp {{ get_file("stardist_he_heavy_augment_model") }} /opt/qupath-models/stardist/he_heavy_augment.pb
+        - cp {{ get_file("stardist_dsb2018_paper_model") }} /opt/qupath-models/stardist/dsb2018_paper.pb
+        - chmod 0755 /opt/qupath-models /opt/qupath-models/stardist /opt/qupath-user/stardist
+        - chmod 0444 /opt/qupath-models/stardist/*.pb
+        - ln -s /opt/qupath-models/stardist/dsb2018_heavy_augment.pb /opt/qupath-user/stardist/dsb2018_heavy_augment.pb
+        - ln -s /opt/qupath-models/stardist/he_heavy_augment.pb /opt/qupath-user/stardist/he_heavy_augment.pb
+        - ln -s /opt/qupath-models/stardist/dsb2018_paper.pb /opt/qupath-user/stardist/dsb2018_paper.pb
         - mkdir -p "/opt/qupath-user/extensions/catalogs/QuPath-BIOP catalog/QuPath Cellpose extension/v{{ context.cellpose_extension_version }}/main-jar"
         - unzip -q {{ get_file("cellpose_extension_archive") }} -d "/opt/qupath-user/extensions/catalogs/QuPath-BIOP catalog/QuPath Cellpose extension/v{{ context.cellpose_extension_version }}/main-jar"
         - mkdir -p /opt/qupath-user/extensions/catalogs /opt/qupath-config /opt/qupath-wrapper/bin
@@ -186,6 +219,7 @@ build:
 
     - environment:
         CELLPOSE_LOCAL_MODELS_PATH: /opt/cellpose/models
+        QUPATH_STARDIST_MODELS_DIR: /opt/qupath-models/stardist
         PATH: /opt/qupath-wrapper/bin:/opt/cellpose/bin:/usr/local/bin/QuPath/bin:$PATH
 
     - deploy:
@@ -215,17 +249,42 @@ readme: |-
   - BIOP QuPath Cellpose extension {{ context.cellpose_extension_version }}
   - Cellpose {{ context.cellpose_version }} with the Cellpose 3 `cyto3` model
   - PyTorch {{ context.torch_version }} (CUDA with CPU fallback on x86_64; official CPU wheels on ARM64)
+  - Official QuPath StarDist extension {{ context.stardist_extension_version }} (runs via QuPath's bundled OpenCV DNN backend; no TensorFlow or ONNX Runtime required)
+  - Bundled StarDist `.pb` models in `/opt/qupath-models/stardist` (`QUPATH_STARDIST_MODELS_DIR`), also discoverable by filename from QuPath's user directory:
+    - `dsb2018_heavy_augment.pb` — single-channel / fluorescence nuclei (trained on Data Science Bowl 2018, CC0-1.0)
+    - `dsb2018_paper.pb` — single-channel / fluorescence nuclei (trained on Data Science Bowl 2018, CC0-1.0)
+    - `he_heavy_augment.pb` — RGB / H&E brightfield nuclei (trained on MoNuSeg 2018 [CC-BY-NC-SA-4.0, non-commercial use] and TNBC [CC-BY-4.0])
 
+  ### Cellpose usage
   QuPath is preconfigured to use `/opt/cellpose/bin/python` for Cellpose. You can confirm or change this under `Edit > Preferences > Cellpose/Omnipose`.
+
+  ### StarDist usage
+  Pass a bundled `.pb` model path from `$QUPATH_STARDIST_MODELS_DIR` (or its bare filename) to `StarDist2D.builder(...)` in a QuPath Groovy script:
+  ```groovy
+  import qupath.ext.stardist.StarDist2D
+
+  def modelPath = "${System.getenv('QUPATH_STARDIST_MODELS_DIR') ?: '/opt/qupath-models/stardist'}/he_heavy_augment.pb"
+  def stardist = StarDist2D.builder(modelPath)
+      .threshold(0.5)
+      .normalizePercentiles(1, 99)
+      .pixelSize(0.5)
+      .build()
+  stardist.detectObjects(getCurrentImageData(), getSelectedObjects())
+  stardist.close()
+  ```
+  Note: The converted StarDist `.pb` models are distributed under BSD-3-Clause (original weights by Uwe Schmidt and Martin Weigert); `he_heavy_augment.pb` was trained on MoNuSeg 2018 (CC-BY-NC-SA-4.0, non-commercial) and TNBC (CC-BY-4.0).
 
   Example:
   ```
   QuPath --help
   cellpose --version
+  ls "$QUPATH_STARDIST_MODELS_DIR"
   ```
 
   More documentation can be found here:
   - https://qupath.github.io/
+  - https://qupath.readthedocs.io/en/stable/docs/deep/stardist.html
+  - https://github.com/qupath/qupath-extension-stardist
   - https://github.com/BIOP/qupath-extension-cellpose
 
   To run the container outside of this environment: `ml qupath/{{ context.version }}`
@@ -238,3 +297,9 @@ copyright:
     url: https://github.com/BIOP/qupath-extension-cellpose/blob/v{{ context.cellpose_extension_version }}/LICENSE
   - license: BSD-3-Clause
     url: https://github.com/MouseLand/cellpose/blob/v{{ context.cellpose_version }}/LICENSE
+  - license: Apache-2.0
+    url: https://github.com/qupath/qupath-extension-stardist/blob/v{{ context.stardist_extension_version }}/LICENSE
+  - license: BSD-3-Clause
+    url: https://github.com/qupath/models/blob/{{ context.stardist_models_commit }}/stardist/LICENSE.txt
+  - license: CC-BY-NC-SA-4.0
+    url: https://github.com/qupath/models/blob/{{ context.stardist_models_commit }}/stardist/README.md

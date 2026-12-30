@@ -79,6 +79,58 @@ tests:
     command: grep 'cellposePythonPath.*\/opt\/cellpose\/bin\/python' /opt/qupath-config/preferences.xml
     expected_output_contains: "/opt/cellpose/bin/python"
 
+  - name: StarDist extension installed
+    description: Verify QuPath includes the catalog-managed official StarDist extension
+    command: find /opt/qupath-user/extensions -name 'qupath-extension-stardist-*.jar' -print
+    expected_output_contains: "qupath-extension-stardist"
+
+  - name: StarDist extension installed where the catalog registry expects it
+    description: Verify the StarDist jar sits in the QuPath catalog directory named by the registry's installedVersion
+    command: |
+      set -euo pipefail
+      python3 - <<'PY'
+      import json
+      from pathlib import Path
+      catalogs = Path('/opt/qupath-user/extensions/catalogs')
+      registry = json.loads((catalogs / 'registry.json').read_text())
+      qp = next(c for c in registry['catalogs'] if c['name'] == 'QuPath catalog')
+      ext = next(e for e in qp['extensions'] if e['name'] == 'QuPath StarDist extension')
+      tag = ext['installedVersion']
+      main_jar = catalogs / qp['name'] / ext['name'] / tag / 'main-jar'
+      jar = main_jar / f"qupath-extension-stardist-{tag.lstrip('v')}.jar"
+      assert jar.is_file(), jar
+      print('stardist extension', tag, 'installed in QuPath catalog')
+      PY
+    expected_output_contains: "installed in QuPath catalog"
+
+  - name: StarDist models bundled and verified
+    description: Verify QUPATH_STARDIST_MODELS_DIR and all three official StarDist OpenCV DNN .pb models match their SHA-256 digests
+    command: |
+      set -euo pipefail
+      python3 - <<'PY'
+      import hashlib
+      import os
+      from pathlib import Path
+
+      models_dir = Path(os.environ['QUPATH_STARDIST_MODELS_DIR'])
+      assert models_dir == Path('/opt/qupath-models/stardist'), models_dir
+      expected = {
+          'dsb2018_heavy_augment.pb': 'fc1f1148f22180bf2874346d14926e7baf8486088cb66277e13cb22ddccfe01b',
+          'he_heavy_augment.pb': '00033ae84b03ef82faec2ffad4dc7cd12666738ab70b339f35d3a6e5a5379bab',
+          'dsb2018_paper.pb': 'e01f4bcb3e664b24de838f3ffb4c68fd1baac3c183fff381c9f47cbd723a2dc8',
+      }
+      user_stardist = Path('/opt/qupath-user/stardist')
+      for name, digest in expected.items():
+          model_path = models_dir / name
+          assert model_path.is_file(), model_path
+          actual = hashlib.sha256(model_path.read_bytes()).hexdigest()
+          assert actual == digest, (name, actual, digest)
+          link_path = user_stardist / name
+          assert link_path.is_file() and link_path.resolve() == model_path.resolve(), link_path
+      print('All 3 StarDist .pb models verified in', models_dir)
+      PY
+    expected_output_contains: "All 3 StarDist .pb models verified"
+
   - name: Main help
     description: Display main QuPath help message
     command: QuPath --help 2>&1
@@ -888,6 +940,94 @@ tests:
     expected_output_contains:
       - Actual QuPath Cellpose extension completed CPU segmentation and imported valid detection objects
       - QuPath Cellpose integration preserved the original sample and trained model
+    expected_exit_code: 0
+
+  - name: Actual QuPath StarDist extension OpenCV DNN nucleus detection
+    description: Run real StarDist 2D nucleus detection via QuPath's bundled OpenCV DNN backend on a synthetic fluorescence image and verify valid detection objects and unchanged model bytes
+    timeout: 300
+    command: |
+      set -euo pipefail
+      env -u HOME QUPATH_PREFS_ROOT="${output_dir}/qupath-private-prefs" /opt/cellpose/bin/python - <<'PYTHON'
+      import hashlib
+      import os
+      import subprocess
+      from pathlib import Path
+      import numpy as np
+      import tifffile
+
+      root = Path('${output_dir}').resolve()
+      h, w = 256, 256
+      yy, xx = np.mgrid[0:h, 0:w]
+      img = np.full((h, w), 10.0, dtype=np.float32)
+      centers = [(56, 56), (128, 56), (200, 56), (56, 128), (128, 128), (200, 128), (56, 200), (128, 200), (200, 200)]
+      for cy, cx in centers:
+          r2 = ((yy - cy) / 11.0) ** 2 + ((xx - cx) / 13.0) ** 2
+          blob = np.clip(1.0 - 0.55 * r2, 0.0, 1.0) * (r2 <= 1.15)
+          img += 220.0 * blob
+      image_path = root / 'qupath-stardist-synthetic.tif'
+      tifffile.imwrite(image_path, np.clip(img, 0, 255).astype(np.uint8))
+      image_hash = hashlib.sha256(image_path.read_bytes()).hexdigest()
+
+      model_path = Path(os.environ['QUPATH_STARDIST_MODELS_DIR']) / 'dsb2018_heavy_augment.pb'
+      model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
+
+      script = root / 'qupath-stardist-integration.groovy'
+      script.write_text('''
+      import qupath.ext.stardist.StarDist2D
+      import qupath.lib.objects.PathObjects
+      import qupath.lib.roi.ROIs
+      import qupath.lib.regions.ImagePlane
+
+      def imageData = getCurrentImageData()
+      assert imageData != null
+      setImageType('FLUORESCENCE')
+      def server = imageData.getServer()
+      assert server.getWidth() == 256 && server.getHeight() == 256
+
+      def parent = PathObjects.createAnnotationObject(
+          ROIs.createRectangleROI(0, 0, server.getWidth(), server.getHeight(), ImagePlane.getDefaultPlane())
+      )
+      imageData.getHierarchy().addObject(parent)
+
+      def modelPath = System.getenv('QUPATH_STARDIST_MODELS_DIR') + '/dsb2018_heavy_augment.pb'
+      def stardist = StarDist2D.builder(modelPath)
+          .threshold(0.5)
+          .normalizePercentiles(1, 99)
+          .channels(0)
+          .measureShape()
+          .nThreads(2)
+          .build()
+      try {
+          stardist.detectObjects(imageData, [parent])
+      } finally {
+          stardist.close()
+      }
+
+      def detected = parent.getChildObjects()
+      assert detected.size() >= 6 : "Expected at least 6 synthetic nuclei, got ${detected.size()}"
+      for (def obj : detected) {
+          def roi = obj.getROI()
+          assert roi != null && roi.getArea() > 0 && Double.isFinite(roi.getArea())
+          assert roi.getBoundsX() >= 0 && roi.getBoundsY() >= 0
+          assert roi.getBoundsX() + roi.getBoundsWidth() <= server.getWidth() + 1e-6
+          assert roi.getBoundsY() + roi.getBoundsHeight() <= server.getHeight() + 1e-6
+      }
+
+      // Also confirm bare-filename lookup in /opt/qupath-user/stardist works for the H&E model
+      def heModel = StarDist2D.builder('he_heavy_augment.pb').build()
+      heModel.close()
+
+      println('Actual QuPath StarDist extension completed OpenCV DNN nucleus detection: ' + detected.size())
+      ''')
+
+      subprocess.run(['QuPath', 'script', '--image', str(image_path), str(script)], check=True)
+      assert hashlib.sha256(image_path.read_bytes()).hexdigest() == image_hash
+      assert hashlib.sha256(model_path.read_bytes()).hexdigest() == model_hash
+      print('QuPath StarDist integration preserved the synthetic image and bundled model')
+      PYTHON
+    expected_output_contains:
+      - Actual QuPath StarDist extension completed OpenCV DNN nucleus detection
+      - QuPath StarDist integration preserved the synthetic image and bundled model
     expected_exit_code: 0
 
 cleanup:
