@@ -1,12 +1,12 @@
 name: mritools
-version: "4.11.0"
+version: "5.0.0"
 
 variables:
-  upstream_version: "4.11.0"
-  mritools_x64_sha256: "18d033f3dd315d9e088a1d11dda9421a60faefc9d8e88011f4461e31dfa5da12"
-  compilemri_source_sha256: "98cf7c6f3a128ba1a28d1cc400d5f93d3c5b271e7ed577c46d8d5e1ebc83f817"
-  julia_version: "1.10.14"
-  julia_sha256: "7bdd277c5c4a6069a35f303b0944e374908ccc9ff4cfb5df1478a047120264a8"
+  upstream_version: "5.0.0"
+  mritools_x64_sha256: "901ac1306784db012cdb0e5833ef9e20ad4ad77064377f1b409212731147626e"
+  compilemri_source_sha256: "4139cddb8b5b6ca5eae13af33177ed323844d39d6f8c5c6a916e8017aeb84646"
+  julia_version: "1.13.6"
+  julia_sha256: "f440d9e04dfce9d2126e0332009d91ea9ac7f079b8712b022a2e07b0cdb28e94"
 
 copyright:
   - license: MIT
@@ -39,13 +39,13 @@ auto_update:
       dependency: true
       method: github_release
       repo: JuliaLang/julia
-      version_regex: 'v(?P<version>1\.10\.\d+)'
+      version_regex: 'v(?P<version>1\.13\.\d+)'
       target:
         variable: julia_version
     - id: julia_archive
       dependency: true
       method: http_digest
-      url: https://julialang-s3.julialang.org/bin/linux/aarch64/1.10/julia-{{ context.julia_version }}-linux-aarch64.tar.gz
+      url: https://julialang-s3.julialang.org/bin/linux/aarch64/1.13/julia-{{ context.julia_version }}-linux-aarch64.tar.gz
       target:
         variable: julia_sha256
 
@@ -72,13 +72,12 @@ build:
       condition: arch == "x86_64"
 
     - run:
-        - mkdir -p /opt/mritools-{{ context.version }}/source
+        - mkdir -p /opt/mritools-{{ context.version }}/source /tmp/julia-depot
         - tar -xz -C /opt/mritools-{{ context.version }}/source --strip-components 1 -f {{ get_file("compilemri_source") }}
         - tar -xz -C /opt -f {{ get_file("julia") }}
-        - /opt/julia-{{ context.julia_version }}/bin/julia --project=/opt/mritools-{{ context.version }}/source -e 'using Pkg; Pkg.instantiate(); Pkg.build("CompileMRI")'
-        - /opt/julia-{{ context.julia_version }}/bin/julia --project=/opt/mritools-{{ context.version }}/source -e 'using CompileMRI; CompileMRI.compile("/tmp/mritools-compiled")'
+        - 'JULIA_CPU_TARGET=generic JULIA_DEPOT_PATH=/tmp/julia-depot: /opt/julia-{{ context.julia_version }}/bin/julia /opt/mritools-{{ context.version }}/source/juliac/build.jl /tmp/mritools-compiled'
         - cp -a /tmp/mritools-compiled/. /opt/mritools-{{ context.version }}/
-        - rm -rf /opt/mritools-{{ context.version }}/source /opt/julia-{{ context.julia_version }} /tmp/mritools-compiled
+        - rm -rf /opt/mritools-{{ context.version }}/source /opt/julia-{{ context.julia_version }} /tmp/mritools-compiled /tmp/julia-depot
       condition: arch == "aarch64"
 
     - environment:
@@ -140,5 +139,5 @@ files:
     sha256: "{{ context.compilemri_source_sha256 }}"
   - name: julia
     condition: arch == "aarch64"
-    url: https://julialang-s3.julialang.org/bin/linux/aarch64/1.10/julia-{{ context.julia_version }}-linux-aarch64.tar.gz
+    url: https://julialang-s3.julialang.org/bin/linux/aarch64/1.13/julia-{{ context.julia_version }}-linux-aarch64.tar.gz
     sha256: "{{ context.julia_sha256 }}"
