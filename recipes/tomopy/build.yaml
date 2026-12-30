@@ -20,13 +20,21 @@ architectures:
 
 variables:
   upstream_version: "1.15.3"
+  tomopy_license_sha256: "d5b1f7e449968fdea766a541dba50da9116ac3b1b246921037d20e14c132cb40"
   # ASTRA Toolbox (GPL-3.0-or-later) and FFTW (GPL-2.0-or-later) compiled libraries
-  # are paired with their SHA-256-verified corresponding source archives.
+  # are paired with both their upstream source tarballs and their exact pinned
+  # conda-forge feedstock commits (including cmake.patch and build scripts).
   astra_version: "2.5.0"
+  astra_license_sha256: "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
   astra_source_sha256: "267fbd65633c7b3cf9edb535e7ec756ee5a36f75d76dc9c691cc9fbb386e3a9f"
+  astra_feedstock_commit: "6087cb04ea1aa0c9f576964a0ce2e3a438ee15c6"
+  astra_feedstock_sha256: "183802c6b2a5bcb5fad29d6df0ba3904ae4f66d5e8d6893cf3d345fb9e4ff8ee"
   dxchange_version: "0.2.1"
+  dxchange_license_sha256: "bc3843942170d140007bd7bb7889b23b40c6b0ad613a07ca7d77c7451e314e03"
   fftw_version: "3.3.11"
   fftw_source_sha256: "5630c24cdeb33b131612f7eb4b1a9934234754f9f388ff8617458d0be6f239a1"
+  fftw_feedstock_commit: "00adb2aae20c3efcffb12f1c0b3c44129170c0e9"
+  fftw_feedstock_sha256: "4f6fd602edc3cb3301ac3e8e0d83099244827bf275bf2531f172262040011b3f"
   python_version: "3.12.16"
   numpy_version: "2.2.6"
   scipy_version: "1.13.1"
@@ -34,6 +42,39 @@ variables:
   tifffile_version: "2025.1.10"
   h5py_version: "3.16.0"
   matplotlib_version: "3.11.2"
+  libopencv_version: "5.1.0"
+  ffmpeg_version: "9.1.0"
+  libtomo_build: "h1234567_2"
+  astra_build:
+    try:
+      - value: "py312hed7edcd_4"
+        condition: arch=="x86_64"
+      - value: "py312h5444675_4"
+        condition: arch=="aarch64"
+  libastra_build:
+    try:
+      - value: "h0046b94_4"
+        condition: arch=="x86_64"
+      - value: "h2c9e4cb_4"
+        condition: arch=="aarch64"
+  fftw_build:
+    try:
+      - value: "nompi_ha3e756b_102"
+        condition: arch=="x86_64"
+      - value: "nompi_h4874141_102"
+        condition: arch=="aarch64"
+  libopencv_build:
+    try:
+      - value: "headless_haabe59e_2"
+        condition: arch=="x86_64"
+      - value: "headless_h7881e70_2"
+        condition: arch=="aarch64"
+  ffmpeg_build:
+    try:
+      - value: "lgpl_he4ad88b_804"
+        condition: arch=="x86_64"
+      - value: "lgpl_h702a5c8_804"
+        condition: arch=="aarch64"
   micromamba_version: "2.3.2"
   micromamba_x86_64_sha256: "5512233cdd8564a671626081026dc861537a963baa06706baab08fac6f3bb9d2"
   micromamba_aarch64_sha256: "7ded447a291cd1a05efe42c895a43f11fa3446011957cffe899aeabda8c3ee25"
@@ -49,6 +90,12 @@ auto_update:
       target:
         variable: upstream_version
         fulltest_variable: upstream_version
+    - id: tomopy_license_digest
+      method: http_digest
+      url: https://raw.githubusercontent.com/tomopy/tomopy/{{ context.upstream_version }}/LICENSE.txt
+      dependency: true
+      target:
+        variable: tomopy_license_sha256
     - id: astra_toolbox
       method: webpage
       url: https://api.anaconda.org/package/conda-forge/astra-toolbox
@@ -57,12 +104,32 @@ auto_update:
       target:
         variable: astra_version
         fulltest_variable: astra_version
+    - id: astra_license_digest
+      method: http_digest
+      url: https://raw.githubusercontent.com/astra-toolbox/astra-toolbox/v{{ context.astra_version }}/COPYING
+      dependency: true
+      target:
+        variable: astra_license_sha256
     - id: astra_source_digest
       method: http_digest
       url: https://github.com/astra-toolbox/astra-toolbox/archive/refs/tags/v{{ context.astra_version }}.tar.gz
       dependency: true
       target:
         variable: astra_source_sha256
+    - id: astra_feedstock
+      method: github_commit
+      repo: conda-forge/astra-toolbox-feedstock
+      ref: main
+      dependency: true
+      target:
+        variable: astra_feedstock_commit
+        fulltest_variable: astra_feedstock_commit
+    - id: astra_feedstock_digest
+      method: http_digest
+      url: https://github.com/conda-forge/astra-toolbox-feedstock/archive/{{ context.astra_feedstock_commit }}.tar.gz
+      dependency: true
+      target:
+        variable: astra_feedstock_sha256
     - id: dxchange
       method: webpage
       url: https://api.anaconda.org/package/conda-forge/dxchange
@@ -71,6 +138,12 @@ auto_update:
       target:
         variable: dxchange_version
         fulltest_variable: dxchange_version
+    - id: dxchange_license_digest
+      method: http_digest
+      url: https://raw.githubusercontent.com/data-exchange/dxchange/v{{ context.dxchange_version }}/LICENSE.txt
+      dependency: true
+      target:
+        variable: dxchange_license_sha256
     - id: fftw
       method: webpage
       url: https://api.anaconda.org/package/conda-forge/fftw
@@ -85,6 +158,20 @@ auto_update:
       dependency: true
       target:
         variable: fftw_source_sha256
+    - id: fftw_feedstock
+      method: github_commit
+      repo: conda-forge/fftw-feedstock
+      ref: main
+      dependency: true
+      target:
+        variable: fftw_feedstock_commit
+        fulltest_variable: fftw_feedstock_commit
+    - id: fftw_feedstock_digest
+      method: http_digest
+      url: https://github.com/conda-forge/fftw-feedstock/archive/{{ context.fftw_feedstock_commit }}.tar.gz
+      dependency: true
+      target:
+        variable: fftw_feedstock_sha256
     - id: micromamba_x86_64
       method: http_digest
       url: https://micro.mamba.pm/api/micromamba/linux-64/{{ context.micromamba_version }}
@@ -118,9 +205,10 @@ build:
 
     - run:
         # Install CPU/FFTW TomoPy + ASTRA Toolbox + DXchange into /opt/tomopy-{{ context.version }}
-        # using micromamba from conda-forge. CPU-only libastra/libtomo with nomkl,
-        # headless OpenCV, and LGPL FFmpeg avoids proprietary CUDA/MKL bloat and
-        # GPL-3.0-vs-CUDA linking issues while supporting x86_64 and aarch64 cleanly.
+        # using micromamba from conda-forge with exact build-string pins for
+        # libtomo, fftw, astra-toolbox, libastra, headless OpenCV, and LGPL FFmpeg.
+        # CPU-only libastra/libtomo with nomkl avoids proprietary CUDA/MKL bloat
+        # and GPL-3.0-vs-CUDA linking issues while supporting x86_64 and aarch64.
         - mkdir -p /tmp/micromamba
         - tar -xjf {{ get_file("micromamba") }} -C /tmp/micromamba bin/micromamba
         - >-
@@ -129,11 +217,11 @@ build:
           --override-channels -c conda-forge
           "python={{ context.python_version }}"
           "tomopy={{ context.upstream_version }}"
-          "libtomo={{ context.upstream_version }}=h*"
-          "fftw={{ context.fftw_version }}"
+          "libtomo={{ context.upstream_version }}={{ context.libtomo_build }}"
+          "fftw={{ context.fftw_version }}={{ context.fftw_build }}"
           "nomkl"
-          "astra-toolbox={{ context.astra_version }}=py*"
-          "libastra={{ context.astra_version }}=h*"
+          "astra-toolbox={{ context.astra_version }}={{ context.astra_build }}"
+          "libastra={{ context.astra_version }}={{ context.libastra_build }}"
           "dxchange={{ context.dxchange_version }}"
           "tifffile={{ context.tifffile_version }}"
           "h5py={{ context.h5py_version }}"
@@ -141,8 +229,8 @@ build:
           "matplotlib-base={{ context.matplotlib_version }}"
           "scipy={{ context.scipy_version }}"
           "numpy={{ context.numpy_version }}"
-          "libopencv=*=headless*"
-          "ffmpeg=*=lgpl*"
+          "libopencv={{ context.libopencv_version }}={{ context.libopencv_build }}"
+          "ffmpeg={{ context.ffmpeg_version }}={{ context.ffmpeg_build }}"
         - find /opt/tomopy-{{ context.version }} -name "*.a" -delete
         - rm -rf /tmp/mamba /tmp/micromamba
         - /opt/tomopy-{{ context.version }}/bin/python {{ get_file("install_runtime_hook") }}
@@ -161,8 +249,11 @@ build:
         - install -m 0644 /usr/share/common-licenses/GPL-3 /opt/tomopy-{{ context.version }}/share/licenses/GPL-3.0.txt
         - install -m 0644 /usr/share/common-licenses/GPL-2 /opt/tomopy-{{ context.version }}/share/licenses/GPL-2.0.txt
         - install -m 0644 {{ get_file("astra_source") }} /opt/tomopy-{{ context.version }}/share/src/astra-toolbox-v{{ context.astra_version }}.tar.gz
+        - install -m 0644 {{ get_file("astra_feedstock_source") }} /opt/tomopy-{{ context.version }}/share/src/astra-toolbox-feedstock-{{ context.astra_feedstock_commit }}.tar.gz
         - install -m 0644 {{ get_file("fftw_source") }} /opt/tomopy-{{ context.version }}/share/src/fftw-{{ context.fftw_version }}.tar.gz
+        - install -m 0644 {{ get_file("fftw_feedstock_source") }} /opt/tomopy-{{ context.version }}/share/src/fftw-feedstock-{{ context.fftw_feedstock_commit }}.tar.gz
         - install -m 0644 {{ get_file("gpl_source_notice") }} /opt/tomopy-{{ context.version }}/share/licenses/GPL-SOURCE-NOTICE.txt
+        - /opt/tomopy-{{ context.version }}/bin/python {{ get_file("write_build_provenance") }}
         - printf '%s\n' '#!/usr/bin/env bash' 'set -e' 'if [ -z "${USER:-}" ]; then export USER="$(whoami 2>/dev/null || echo "uid$(id -u)")"; fi' 'if [ -n "${1:-}" ]; then exec "$@"; else exec /usr/bin/env bash; fi' > /neurodocker/startup.sh && chmod 0755 /neurodocker/startup.sh
         - chmod -R a+rX /opt/tomopy-{{ context.version }}
 
@@ -177,16 +268,25 @@ files:
     sha256: "{{ context.micromamba_aarch64_sha256 }}"
   - name: tomopy_license
     url: https://raw.githubusercontent.com/tomopy/tomopy/{{ context.upstream_version }}/LICENSE.txt
+    sha256: "{{ context.tomopy_license_sha256 }}"
   - name: astra_license
     url: https://raw.githubusercontent.com/astra-toolbox/astra-toolbox/v{{ context.astra_version }}/COPYING
+    sha256: "{{ context.astra_license_sha256 }}"
   - name: dxchange_license
     url: https://raw.githubusercontent.com/data-exchange/dxchange/v{{ context.dxchange_version }}/LICENSE.txt
+    sha256: "{{ context.dxchange_license_sha256 }}"
   - name: astra_source
     url: https://github.com/astra-toolbox/astra-toolbox/archive/refs/tags/v{{ context.astra_version }}.tar.gz
     sha256: "{{ context.astra_source_sha256 }}"
+  - name: astra_feedstock_source
+    url: https://github.com/conda-forge/astra-toolbox-feedstock/archive/{{ context.astra_feedstock_commit }}.tar.gz
+    sha256: "{{ context.astra_feedstock_sha256 }}"
   - name: fftw_source
     url: https://www.fftw.org/fftw-{{ context.fftw_version }}.tar.gz
     sha256: "{{ context.fftw_source_sha256 }}"
+  - name: fftw_feedstock_source
+    url: https://github.com/conda-forge/fftw-feedstock/archive/{{ context.fftw_feedstock_commit }}.tar.gz
+    sha256: "{{ context.fftw_feedstock_sha256 }}"
   - name: gpl_source_notice
     contents: |
       TomoPy {{ context.upstream_version }} + ASTRA Toolbox {{ context.astra_version }} Container — License & Source Notice
@@ -197,17 +297,58 @@ files:
 
       ASTRA Toolbox {{ context.astra_version }} (GPL-3.0-or-later, CPU-only build without
       proprietary CUDA libraries) includes the compiled C++/Cython libraries
-      libastra and astra/*.so. Its exact matching corresponding source archive is
-      bundled inside this image at:
+      libastra and astra/*.so. Its complete Corresponding Source (GPLv3 section 1)
+      is bundled inside this image — both the upstream release tarball and the exact
+      conda-forge feedstock commit containing cmake.patch and build scripts:
         /opt/tomopy-{{ context.version }}/share/src/astra-toolbox-v{{ context.astra_version }}.tar.gz
+        /opt/tomopy-{{ context.version }}/share/src/astra-toolbox-feedstock-{{ context.astra_feedstock_commit }}.tar.gz
 
       FFTW {{ context.fftw_version }} (GPL-2.0-or-later, nompi build used by libtomo
-      instead of proprietary Intel MKL) has its exact matching corresponding source
-      archive bundled inside this image at:
+      instead of proprietary Intel MKL) has both its upstream source tarball and its
+      exact conda-forge feedstock commit (build_fftw.sh and recipe metadata) bundled at:
         /opt/tomopy-{{ context.version }}/share/src/fftw-{{ context.fftw_version }}.tar.gz
+        /opt/tomopy-{{ context.version }}/share/src/fftw-feedstock-{{ context.fftw_feedstock_commit }}.tar.gz
 
       License texts (TOMOPY-LICENSE.txt, ASTRA-COPYING.txt, DXCHANGE-LICENSE.txt,
-      GPL-3.0.txt, GPL-2.0.txt) are installed under /opt/tomopy-{{ context.version }}/share/licenses/.
+      GPL-3.0.txt, GPL-2.0.txt) and the complete installed conda-meta build
+      provenance manifest (BUILD-PROVENANCE.txt) are installed under:
+        /opt/tomopy-{{ context.version }}/share/licenses/
+  - name: write_build_provenance
+    contents: |
+      from __future__ import annotations
+
+      import json
+      import pathlib
+      import platform
+
+      prefix = pathlib.Path("/opt/tomopy-{{ context.version }}")
+      meta_dir = prefix / "conda-meta"
+      rows = []
+      for meta_file in sorted(meta_dir.glob("*.json")):
+          data = json.loads(meta_file.read_text(encoding="utf-8"))
+          rows.append(
+              (
+                  str(data.get("name", "")),
+                  str(data.get("version", "")),
+                  str(data.get("build", "")),
+                  str(data.get("subdir", "")),
+                  str(data.get("license", "")),
+                  str(data.get("sha256", "")),
+                  str(data.get("url", "")),
+              )
+          )
+      rows.sort(key=lambda item: item[0])
+      out = prefix / "share" / "licenses" / "BUILD-PROVENANCE.txt"
+      lines = [
+          "# TomoPy {{ context.version }} conda-forge build provenance manifest",
+          f"# architecture={platform.machine()} packages={len(rows)}",
+          "# astra_feedstock_commit={{ context.astra_feedstock_commit }}",
+          "# fftw_feedstock_commit={{ context.fftw_feedstock_commit }}",
+          "name\tversion\tbuild\tsubdir\tlicense\tsha256\turl",
+      ]
+      lines.extend("\t".join(row) for row in rows)
+      out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+      out.chmod(0o644)
   - name: install_runtime_hook
     contents: |
       from __future__ import annotations
@@ -343,11 +484,11 @@ files:
       from __future__ import annotations
 
       import argparse
+      import importlib.metadata as md
       import json
       import platform
 
       import astra
-      import dxchange
       import h5py
       import matplotlib
       import numpy
@@ -375,7 +516,7 @@ files:
               "tomopy": tomopy.__version__,
               "astra_toolbox": astra.__version__,
               "astra_cuda_enabled": bool(astra.use_cuda()),
-              "dxchange": getattr(dxchange, "__version__", "{{ context.dxchange_version }}"),
+              "dxchange": md.version("dxchange"),
               "numpy": numpy.__version__,
               "scipy": scipy.__version__,
               "scikit_image": skimage.__version__,
@@ -711,9 +852,11 @@ readme: |-
   2014;21(5):1188-1193. doi:10.1107/S1600577514013939
 
   License texts (`TOMOPY-LICENSE.txt`, `ASTRA-COPYING.txt`, `DXCHANGE-LICENSE.txt`,
-  `GPL-3.0.txt`, `GPL-2.0.txt`, `GPL-SOURCE-NOTICE.txt`) are installed under
-  `/opt/tomopy-{{ context.version }}/share/licenses/`, and the matching ASTRA
-  Toolbox and FFTW corresponding source archives are bundled under
+  `GPL-3.0.txt`, `GPL-2.0.txt`, `GPL-SOURCE-NOTICE.txt`) and the complete conda
+  package provenance manifest (`BUILD-PROVENANCE.txt`) are installed under
+  `/opt/tomopy-{{ context.version }}/share/licenses/`. Matching upstream source
+  tarballs and pinned conda-forge feedstock commits (including patches and build
+  scripts) for ASTRA Toolbox and FFTW are bundled under
   `/opt/tomopy-{{ context.version }}/share/src/`.
   ----------------------------------
 

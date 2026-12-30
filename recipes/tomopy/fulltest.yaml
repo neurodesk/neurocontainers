@@ -2,18 +2,20 @@ name: tomopy
 version: "1.15.3"
 upstream_version: "1.15.3"
 astra_version: "2.5.0"
+astra_feedstock_commit: "6087cb04ea1aa0c9f576964a0ce2e3a438ee15c6"
 dxchange_version: "0.2.1"
 fftw_version: "3.3.11"
+fftw_feedstock_commit: "00adb2aae20c3efcffb12f1c0b3c44129170c0e9"
 
 tests:
   - name: tomopy wrappers available on PATH and report versions cleanly
-    description: Verify tomopy-python and tomopy-info resolve on PATH and work without HOME/USER.
+    description: Verify tomopy-python and tomopy-info resolve on PATH and emit clean JSON without HOME/USER.
     command: |
       set -e
       command -v tomopy-python
       command -v tomopy-info
       env -u HOME -u USER -u LOGNAME tomopy-info --version | grep -q "tomopy ${upstream_version} (astra-toolbox ${astra_version})"
-      env -u HOME -u USER -u LOGNAME tomopy-info | grep -q '"astra_toolbox": "'"${astra_version}"'"'
+      env -u HOME -u USER -u LOGNAME tomopy-info | /usr/bin/python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["tomopy"] == "'"${upstream_version}"'" and d["astra_toolbox"] == "'"${astra_version}"'" and d["dxchange"] == "'"${dxchange_version}"'" and d["astra_cuda_enabled"] is False, d'
     expected_output_contains: "/opt/tomopy-${version}/wrappers/tomopy-python"
 
   - name: pinned package versions match recipe with zero proprietary CUDA or MKL packages
@@ -21,7 +23,6 @@ tests:
     command: |
       set -e
       tomopy-python - <<'PY'
-      import importlib.metadata as md
       import pathlib
       import astra
       import dxchange
@@ -56,8 +57,8 @@ tests:
       PY
     expected_output_contains: "tomopy=${upstream_version} astra=${astra_version}"
 
-  - name: license notices and GPL corresponding source archives installed
-    description: Verify BSD-3-Clause and GPL-3.0-or-later / GPL-2.0-or-later license texts and matching ASTRA Toolbox and FFTW corresponding source tarballs are installed.
+  - name: license notices, GPL corresponding sources, feedstock patches, and build provenance verified
+    description: Verify BSD-3-Clause and GPL license files, matching upstream and conda-forge feedstock tarballs (including cmake.patch and build scripts), and BUILD-PROVENANCE.txt matching installed conda-meta build strings.
     command: |
       set -e
       prefix="/opt/tomopy-${version}"
@@ -69,12 +70,59 @@ tests:
       test -s "${prefix}/share/licenses/GPL-3.0.txt"
       test -s "${prefix}/share/licenses/GPL-2.0.txt"
       test -s "${prefix}/share/licenses/GPL-SOURCE-NOTICE.txt"
+      test -s "${prefix}/share/licenses/BUILD-PROVENANCE.txt"
+
+      # Upstream corresponding source tarballs
       test -s "${prefix}/share/src/astra-toolbox-v${astra_version}.tar.gz"
       test -s "${prefix}/share/src/fftw-${fftw_version}.tar.gz"
       tar -tzf "${prefix}/share/src/astra-toolbox-v${astra_version}.tar.gz" | grep -q '/COPYING$'
       tar -tzf "${prefix}/share/src/fftw-${fftw_version}.tar.gz" | grep -q '/COPYING$'
-      echo "license and source archives ok"
-    expected_output_contains: "license and source archives ok"
+
+      # Pinned conda-forge feedstock tarballs (patches + build scripts required by GPLv3 section 1)
+      astra_fs="${prefix}/share/src/astra-toolbox-feedstock-${astra_feedstock_commit}.tar.gz"
+      fftw_fs="${prefix}/share/src/fftw-feedstock-${fftw_feedstock_commit}.tar.gz"
+      test -s "${astra_fs}"
+      test -s "${fftw_fs}"
+      tar -tzf "${astra_fs}" | grep -q '/recipe/cmake\.patch$'
+      tar -tzf "${astra_fs}" | grep -q '/recipe/build_libastra\.sh$'
+      tar -tzf "${astra_fs}" | grep -q '/recipe/build_python_interface\.sh$'
+      tar -tzf "${astra_fs}" | grep -q '/recipe/meta\.yaml$'
+      tar -tzf "${fftw_fs}" | grep -q '/recipe/build_fftw\.sh$'
+      tar -tzf "${fftw_fs}" | grep -q '/recipe/meta\.yaml$'
+
+      # Cross-check BUILD-PROVENANCE.txt against live conda-meta/*.json build strings
+      /usr/bin/python3 - "${prefix}" <<'PY'
+      import json, pathlib, sys
+
+      prefix = pathlib.Path(sys.argv[1])
+      prov_path = prefix / "share" / "licenses" / "BUILD-PROVENANCE.txt"
+      prov_lines = prov_path.read_text(encoding="utf-8").splitlines()
+      assert any("astra_feedstock_commit=${astra_feedstock_commit}" in l for l in prov_lines), "missing astra feedstock commit"
+      assert any("fftw_feedstock_commit=${fftw_feedstock_commit}" in l for l in prov_lines), "missing fftw feedstock commit"
+
+      recorded = {}
+      for line in prov_lines:
+          if not line or line.startswith("#") or line.startswith("name\t"):
+              continue
+          cols = line.split("\t")
+          assert len(cols) >= 7, cols
+          recorded[cols[0]] = (cols[1], cols[2])
+
+      installed = {}
+      for mf in (prefix / "conda-meta").glob("*.json"):
+          data = json.loads(mf.read_text(encoding="utf-8"))
+          installed[data["name"]] = (str(data["version"]), str(data["build"]))
+
+      assert recorded == installed, f"Provenance mismatch: {set(recorded.items()) ^ set(installed.items())}"
+      for pkg in ("libastra", "astra-toolbox", "fftw", "tomopy", "libtomo", "dxchange"):
+          assert pkg in recorded and recorded[pkg][1], f"Missing build string for {pkg}"
+      print(
+          f"license and provenance ok "
+          f"libastra={recorded['libastra'][0]}-{recorded['libastra'][1]} "
+          f"fftw={recorded['fftw'][0]}-{recorded['fftw'][1]}"
+      )
+      PY
+    expected_output_contains: "license and provenance ok"
 
   - name: synthetic Shepp-Logan tomography reconstruction with TomoPy Gridrec and ASTRA FBP plus HDF5/TIFF I/O
     description: Project a synthetic Shepp-Logan phantom with tomopy.project, reconstruct using both gridrec and ASTRA linear FBP, verify shape, finiteness, and phantom correlation, and test HDF5/TIFF/Matplotlib I/O without /home.
