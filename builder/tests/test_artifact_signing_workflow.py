@@ -198,6 +198,13 @@ elif command == 'cosign':
         assert result.returncode != 0
     else:
         assert result.returncode == 0, result.stderr
+        verify_blob_targets = [
+            call[-1] for call in calls if call[:2] == ["cosign", "verify-blob"]
+        ]
+        # Acceptance must verify the SIF by sha256 digest (not file path) so
+        # multi-GB SIFs do not OOM cosign verify-blob.
+        assert f"sha256:{digest}" in verify_blob_targets
+        assert not any(target.endswith("/demo.simg") for target in verify_blob_targets)
     assert evidence.exists() == (failure == "")
     if not failure:
         assert json.loads(evidence.read_text())["sif_sha256"] == digest

@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+import tempfile
 
 from tools.v2_registry import resolve_sif
 
@@ -30,8 +32,55 @@ def verification_arguments() -> list[str]:
     return ["--certificate-identity", IDENTITY, "--certificate-oidc-issuer", ISSUER]
 
 
-def run(*arguments: str) -> None:
-    subprocess.run(["cosign", *arguments], check=True)
+def run(*arguments: str, cwd: Path | None = None) -> None:
+    subprocess.run(["cosign", *arguments], check=True, cwd=cwd)
+
+
+def sign_blob(artifact: Path, bundle: Path) -> None:
+    """Sign a blob with streaming sigstore-python instead of cosign sign-blob.
+
+    Cosign sign-blob reads the entire payload into memory (sigstore/cosign#5226),
+    which OOM-kills runners on multi-gigabyte SIF images.
+    """
+    if not os.environ.get("SIGSTORE_IDENTITY_TOKEN") and not (
+        os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+        and os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    ):
+        raise RuntimeError(
+            "Ambient GitHub Actions OIDC credentials are required for blob signing"
+        )
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "sigstore",
+            "sign",
+            "--overwrite",
+            "--bundle",
+            str(bundle.resolve()),
+            str(artifact.resolve()),
+        ],
+        check=True,
+        stdin=subprocess.DEVNULL,
+        stdout=sys.stderr,
+    )
+
+
+def verify_blob(blob: str, bundle: Path) -> None:
+    """Verify a Sigstore bundle against an absolute path or ``sha256:<hex>`` digest.
+
+    Cosign first tries to open a digest argument as a file in its working
+    directory, so run from an empty private directory.
+    """
+    with tempfile.TemporaryDirectory(prefix="cosign-verify-") as tmp:
+        run(
+            "verify-blob",
+            *verification_arguments(),
+            "--bundle",
+            str(bundle.resolve()),
+            blob,
+            cwd=Path(tmp),
+        )
 
 
 def sign(candidate: Path, manifest: dict, merge_sha: str, image: str) -> list[Path]:
@@ -48,7 +97,8 @@ def sign(candidate: Path, manifest: dict, merge_sha: str, image: str) -> list[Pa
     if not isinstance(filename, str) or Path(filename).name != filename:
         raise ValueError("SIF must be a basename inside the verified candidate")
     sif = candidate / filename
-    if sha256(sif) != manifest["sif_sha256"]:
+    sif_sha256 = sha256(sif)
+    if sif_sha256 != manifest["sif_sha256"]:
         raise ValueError("SIF differs from the verified candidate")
     resolved = resolve_sif(image)
     if resolved.layer_digest != "sha256:" + manifest["sif_sha256"]:
@@ -91,15 +141,12 @@ def sign(candidate: Path, manifest: dict, merge_sha: str, image: str) -> list[Pa
         run("verify", *verification_arguments(), reference)
     sif_bundle = candidate / (filename + ".sigstore.json")
     statement_bundle = candidate / (filename + ".promotion.sigstore.json")
-    for artifact, bundle in ((sif, sif_bundle), (statement, statement_bundle)):
-        run("sign-blob", "--yes", "--bundle", str(bundle), str(artifact))
-        run(
-            "verify-blob",
-            *verification_arguments(),
-            "--bundle",
-            str(bundle),
-            str(artifact),
-        )
+    sign_blob(sif, sif_bundle)
+    # Cosign verify-blob loads a blob file fully into memory, which fails for
+    # multi-gigabyte SIFs. Verify the digest already hashed from the SIF file.
+    verify_blob(f"sha256:{sif_sha256}", sif_bundle)
+    sign_blob(statement, statement_bundle)
+    verify_blob(str(statement.resolve()), statement_bundle)
     return [sif_bundle, statement, statement_bundle]
 
 
