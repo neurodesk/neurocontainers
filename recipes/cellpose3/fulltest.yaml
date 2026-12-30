@@ -1,0 +1,85 @@
+name: cellpose3
+version: "3.1.1.3"
+cellpose_version: "3.1.1.3"
+torch_version: "2.14.1"
+torchvision_version: "0.29.1"
+
+tests:
+  - name: cellpose3 launchers available
+    description: Verify cellpose3, cellpose3-3d, cellpose, and cellpose-3d wrappers are installed on PATH.
+    command: |
+      set -euo pipefail
+      command -v cellpose3
+      command -v cellpose3-3d
+      command -v cellpose
+      command -v cellpose-3d
+    expected_output_contains: "cellpose3-3d"
+
+  - name: cellpose3 reports packaged version without HOME
+    description: Verify cellpose3 and cellpose CLI entrypoints report the packaged Cellpose 3 version when HOME is unset.
+    command: |
+      set -euo pipefail
+      env -u HOME cellpose3 --version
+      env -u HOME cellpose --version
+    expected_output_contains: "${cellpose_version}"
+
+  - name: cellpose3 CLI help includes 3D Zstack and restoration options
+    description: Verify cellpose3 CLI prints usage help including --Zstack and Cellpose 3 --restore_type.
+    command: |
+      set -euo pipefail
+      help_out="$(env -u HOME cellpose3 --help)"
+      grep -Fq -- "--Zstack" <<< "${help_out}"
+      grep -Fq -- "--restore_type" <<< "${help_out}"
+      echo "CELLPOSE3_HELP_OK"
+    expected_output_contains: "CELLPOSE3_HELP_OK"
+
+  - name: cellpose3 logging and cache fallback work with read-only HOME
+    description: Verify the wrapper redirects HOME to a distinct writable cache directory so logger_setup() writes .cellpose/run.log cleanly when HOME=/proc.
+    command: |
+      set -euo pipefail
+      workdir="$(mktemp -d)"
+      trap 'rm -rf "${workdir}"' EXIT
+      mkdir -p "${workdir}/empty"
+      HOME=/proc CELLPOSE3_CACHE_DIR="${workdir}/cache" cellpose3 --verbose --dir "${workdir}/empty" || true
+      test -f "${workdir}/cache/.cellpose/run.log"
+      test -d "${workdir}/cache/models"
+      echo "CELLPOSE3_RO_HOME_LOG_OK"
+    expected_output_contains: "CELLPOSE3_RO_HOME_LOG_OK"
+
+  - name: cellpose3 Python API, cyto3 registry, offline synthetic 2D segmentation, and Qt6 GUI import cleanly
+    description: Verify pip consistency, pinned Cellpose 3.x / PyTorch versions, cyto3 model registration, offline CellposeModel 2D inference, and offscreen Qt6 GUI dependencies without requiring network downloads.
+    command: |
+      set -euo pipefail
+      python -m pip check
+      env -u HOME QT_QPA_PLATFORM=offscreen python - <<'PY'
+      from importlib.metadata import version
+      import numpy as np
+      import cellpose
+      from cellpose import models, gui
+      import torch
+      import torchvision
+      import pyqtgraph
+      from PyQt6.QtWidgets import QApplication
+
+      assert cellpose.version == "${cellpose_version}", cellpose.version
+      assert cellpose.version.startswith("3."), cellpose.version
+      assert version("cellpose") == "${cellpose_version}", version("cellpose")
+      assert version("torch").split("+")[0] == "${torch_version}", version("torch")
+      assert version("torchvision").split("+")[0] == "${torchvision_version}", version("torchvision")
+      assert "cyto3" in models.MODEL_NAMES, models.MODEL_NAMES
+      assert hasattr(models, "Cellpose")
+      assert hasattr(models, "CellposeModel")
+
+      # Exercise offline 2D segmentation pipeline with an uninitialized CPnet (no model download)
+      img = np.zeros((64, 64), dtype=np.float32)
+      yy, xx = np.ogrid[:64, :64]
+      img[(yy - 32) ** 2 + (xx - 32) ** 2 <= 12 ** 2] = 1.0
+      model = models.CellposeModel(gpu=False, pretrained_model=False)
+      masks, flows, styles = model.eval(img, channels=[0, 0], diameter=30)
+      assert masks.shape == (64, 64), masks.shape
+      assert len(flows) >= 3, len(flows)
+
+      app = QApplication.instance() or QApplication([])
+      print("CELLPOSE3_IMPORTS_OK=" + version("cellpose"))
+      PY
+    expected_output_contains: "CELLPOSE3_IMPORTS_OK=${cellpose_version}"
