@@ -3,7 +3,23 @@ version: "3.1.1.3"
 
 copyright:
   - license: BSD-3-Clause
+    name: Cellpose license
     url: https://github.com/MouseLand/cellpose/blob/v{{ context.cellpose_version }}/LICENSE
+  - license: GPL-3.0-only
+    name: PyQt6 license (provided via Ubuntu APT python3-pyqt6)
+    url: https://www.riverbankcomputing.com/software/pyqt/
+  - license: LGPL-3.0-only
+    name: Qt 6 license (provided via Ubuntu APT libqt6*)
+    url: https://www.qt.io/licensing/open-source-lgpl-obligations
+  - license: LGPL-3.0-only
+    name: fastremap license
+    url: https://github.com/seung-lab/fastremap/blob/{{ context.fastremap_version }}/LICENSE
+  - license: BSD-3-Clause
+    name: PyTorch license
+    url: https://github.com/pytorch/pytorch/blob/v{{ context.torch_version }}/LICENSE
+  - license: other-closed
+    name: NVIDIA CUDA Toolkit EULA (redistributable CUDA 12.6 runtime libraries bundled in x86_64 PyTorch cu126 wheels)
+    url: https://docs.nvidia.com/cuda/eula/index.html
 
 architectures:
   - x86_64
@@ -11,12 +27,25 @@ architectures:
 
 variables:
   cellpose_version: "3.1.1.3"
+  install_path: /opt/cellpose3-{{ context.version }}
   venv_path: /opt/cellpose3-{{ context.version }}/venv
   pip_version: "26.1.1"
   setuptools_version: "82.0.1"
   wheel_version: "0.47.0"
   torch_version: "2.14.1"
   torchvision_version: "0.29.1"
+  numpy_version: "2.0.2"
+  scipy_version: "1.18.1"
+  numba_version: "0.68.1"
+  opencv_version: "5.1.0.95"
+  pyqtgraph_version: "0.14.0"
+  qtpy_version: "2.4.3"
+  superqt_version: "0.9.2"
+  # Coordinated LGPL-3.0-only native extension pin paired with its matching
+  # PyPI sdist SHA-256 corresponding source archive.
+  fastremap_version: "1.22.0"
+  fastremap_source_sha256: "1f6f7f78a0363352aedb8fdab34a50fc67c27fb265e5b83912e7aa9aebcfd776"
+  cellpose_license_sha256: "fa908286fef07e1e8acd05adcdcd7bbb8c7ca4c02f563a4722dad28b94ce0b49"
   pytorch_wheel_channel:
     try:
       - value: cu126
@@ -56,6 +85,19 @@ auto_update:
       target:
         variable: torchvision_version
         fulltest_variable: torchvision_version
+    - id: fastremap
+      dependency: true
+      method: pypi
+      package: fastremap
+      target:
+        variable: fastremap_version
+        fulltest_variable: fastremap_version
+    - id: fastremap_source_digest
+      dependency: true
+      method: http_digest
+      url: https://files.pythonhosted.org/packages/source/f/fastremap/fastremap-{{ context.fastremap_version }}.tar.gz
+      target:
+        variable: fastremap_source_sha256
 
 structured_readme:
   description: >-
@@ -63,9 +105,9 @@ structured_readme:
     for 2D and 3D cellular and nuclear segmentation and one-click image
     restoration (`cyto3` and legacy Cellpose 3 models). This standalone frozen
     Cellpose 3.x container is maintained alongside `cellpose` (4.x / Cellpose-SAM),
-    includes CUDA-enabled PyTorch on x86_64 (official CPU wheels on ARM64), and
-    supports both 2D (`cellpose3` / `cellpose`) and 3D Z-stack (`cellpose3-3d` /
-    `cellpose3 --Zstack`) workflows.
+    includes CUDA-enabled PyTorch on x86_64 (official CPU wheels on ARM64), uses
+    Ubuntu system Qt6/PyQt6 packages, and supports both 2D (`cellpose3` /
+    `cellpose`) and 3D Z-stack (`cellpose3-3d` / `cellpose3 --Zstack`) workflows.
   example: |
     # Launch the Cellpose 3 GUI (2D)
     cellpose3
@@ -98,6 +140,11 @@ readme: |-
   (`cyto3` and legacy Cellpose 3 models). This standalone frozen Cellpose 3.x
   container is maintained alongside `cellpose` (4.x / Cellpose-SAM) and
   includes CUDA-enabled PyTorch on x86_64 (official CPU wheels on ARM64).
+
+  License texts and corresponding LGPL-3.0 source for `fastremap` are
+  installed under `{{ context.install_path }}/share/licenses/` and
+  `{{ context.install_path }}/share/src/`. Qt 6 (LGPL-3.0-only) and PyQt6
+  (GPL-3.0-only) bindings are provided via Ubuntu 24.04 APT packages.
 
   Example:
   ```
@@ -133,25 +180,98 @@ readme: |-
   ----------------------------------
 
 files:
+  - name: cellpose_license
+    url: https://raw.githubusercontent.com/MouseLand/cellpose/v{{ context.cellpose_version }}/LICENSE
+    sha256: "{{ context.cellpose_license_sha256 }}"
+  - name: fastremap_source
+    url: https://files.pythonhosted.org/packages/source/f/fastremap/fastremap-{{ context.fastremap_version }}.tar.gz
+    sha256: "{{ context.fastremap_source_sha256 }}"
+  - name: license_source_notice
+    contents: |
+      Cellpose 3 ({{ context.cellpose_version }}) Container — License & Source Notice
+      ================================================================================
+      Cellpose {{ context.cellpose_version }} (BSD-3-Clause) Python source code is
+      installed under {{ context.venv_path }}/lib/python*/site-packages/cellpose/,
+      with its license text at {{ context.install_path }}/share/licenses/CELLPOSE-LICENSE.txt.
+
+      PyQt6 (GPL-3.0-only) and Qt 6 (LGPL-3.0-only) are provided via Ubuntu 24.04
+      (noble) APT packages (python3-pyqt6, python3-pyqt6.sip, python3-pyqt6.qtsvg,
+      pyqt6-dev-tools, and libqt6*); no PyPI PyQt6 or PyQt6-Qt6 binary wheels are
+      bundled in the virtualenv. Ubuntu copyright notices are at
+      /usr/share/doc/python3-pyqt6/copyright.
+
+      fastremap {{ context.fastremap_version }} (LGPL-3.0-only) includes compiled
+      native extensions. Its exact matching corresponding PyPI source archive is
+      bundled inside this image at:
+        {{ context.install_path }}/share/src/fastremap-{{ context.fastremap_version }}.tar.gz
+      and its license text is installed at:
+        {{ context.install_path }}/share/licenses/FASTREMAP-LGPL-3.0.txt
+
+      PyTorch {{ context.torch_version }} (BSD-3-Clause) on x86_64 uses official
+      cu126 wheels bundling redistributable NVIDIA CUDA 12.6 runtime libraries
+      governed by the NVIDIA CUDA Toolkit EULA (https://docs.nvidia.com/cuda/eula/index.html);
+      aarch64 builds use official CPU-only PyTorch wheels.
+
+      Standard GPL-3.0 and LGPL-3.0 texts are installed under
+      {{ context.install_path }}/share/licenses/.
   - name: cellpose3-wrapper
     executable: true
     contents: |-
       #!/usr/bin/env bash
       set -euo pipefail
 
-      cache_root="${CELLPOSE3_CACHE_DIR:-${TMPDIR:-/tmp}/cellpose3-$(id -u)}"
+      uid="$(id -u)"
+
+      validate_owned_dir() {
+        local dir="$1"
+        if [ -L "${dir}" ]; then
+          echo "cellpose3: refusing symlinked CELLPOSE3_CACHE_DIR: ${dir}" >&2
+          exit 1
+        fi
+        if [ ! -d "${dir}" ]; then
+          echo "cellpose3: CELLPOSE3_CACHE_DIR is not a directory: ${dir}" >&2
+          exit 1
+        fi
+        local owner
+        owner="$(stat -c '%u' "${dir}")"
+        if [ "${owner}" != "${uid}" ]; then
+          echo "cellpose3: CELLPOSE3_CACHE_DIR is not owned by uid ${uid}: ${dir}" >&2
+          exit 1
+        fi
+      }
+
+      if [ -n "${CELLPOSE3_CACHE_DIR:-}" ]; then
+        cache_root="${CELLPOSE3_CACHE_DIR}"
+        if [ -L "${cache_root}" ]; then
+          echo "cellpose3: refusing symlinked CELLPOSE3_CACHE_DIR: ${cache_root}" >&2
+          exit 1
+        fi
+        if [ ! -e "${cache_root}" ]; then
+          mkdir -p -m 0700 "${cache_root}"
+          chmod 0700 "${cache_root}"
+        fi
+        validate_owned_dir "${cache_root}"
+      else
+        base_tmp="${TMPDIR:-/tmp}"
+        mkdir -p "${base_tmp}"
+        cache_root="$(mktemp -d "${base_tmp%/}/cellpose3-XXXXXX")"
+        chmod 0700 "${cache_root}"
+      fi
+
       export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${cache_root}/cache}"
       export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${cache_root}/config}"
       export XDG_DATA_HOME="${XDG_DATA_HOME:-${cache_root}/data}"
+      export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-${cache_root}/runtime}"
       export CELLPOSE_LOCAL_MODELS_PATH="${CELLPOSE_LOCAL_MODELS_PATH:-${cache_root}/models}"
       export TORCH_HOME="${TORCH_HOME:-${cache_root}/torch}"
       export MPLCONFIGDIR="${MPLCONFIGDIR:-${cache_root}/matplotlib}"
       export NUMBA_CACHE_DIR="${NUMBA_CACHE_DIR:-${cache_root}/numba}"
 
-      mkdir -p \
+      mkdir -p -m 0700 \
         "${XDG_CACHE_HOME}" \
         "${XDG_CONFIG_HOME}" \
         "${XDG_DATA_HOME}" \
+        "${XDG_RUNTIME_DIR}" \
         "${CELLPOSE_LOCAL_MODELS_PATH}" \
         "${TORCH_HOME}" \
         "${MPLCONFIGDIR}" \
@@ -168,7 +288,7 @@ files:
       if ! is_writable_dir "${HOME:-}"; then
         export HOME="${cache_root}"
       fi
-      mkdir -p "${HOME}/.cellpose"
+      mkdir -p -m 0700 "${HOME}/.cellpose"
 
       launcher="$(basename "$0")"
       if [ "${launcher}" = "cellpose3-3d" ] || [ "${launcher}" = "cellpose-3d" ]; then
@@ -224,17 +344,37 @@ build:
         - libxrandr2
         - libxrender1
         - libxtst6
+        - pyqt6-dev-tools
         - python3
+        - python3-pyqt6
+        - python3-pyqt6.qtsvg
+        - python3-pyqt6.sip
         - python3-venv
         - xauth
         - xvfb
     - run:
-        - python3 -m venv "{{ context.venv_path }}"
+        # Inherit Ubuntu 24.04 system python3-pyqt6 / libqt6* packages so no
+        # PyPI-bundled GPL PyQt6 or LGPL Qt6 binary wheels ship in the venv.
+        - python3 -m venv --system-site-packages "{{ context.venv_path }}"
         - . "{{ context.venv_path }}/bin/activate"
         - python -m pip install --no-cache-dir --upgrade pip=={{ context.pip_version }} setuptools=={{ context.setuptools_version }} wheel=={{ context.wheel_version }}
         - python -m pip install --no-cache-dir torch=={{ context.torch_version }} torchvision=={{ context.torchvision_version }} --index-url https://download.pytorch.org/whl/{{ context.pytorch_wheel_channel }}
-        - python -m pip install --no-cache-dir "cellpose[gui]=={{ context.cellpose_version }}"
+        - python -m pip install --no-cache-dir "cellpose[gui]=={{ context.cellpose_version }}" "fastremap=={{ context.fastremap_version }}" "numpy=={{ context.numpy_version }}" "scipy=={{ context.scipy_version }}" "numba=={{ context.numba_version }}" "opencv-python-headless=={{ context.opencv_version }}" "pyqtgraph=={{ context.pyqtgraph_version }}" "qtpy=={{ context.qtpy_version }}" "superqt=={{ context.superqt_version }}"
         - python -m pip check
+        # Guard: PyQt6 must come from Ubuntu APT (no PyPI PyQt6-Qt6 wheel in venv).
+        - >-
+          python -c "import importlib.metadata as md, PyQt6;
+          assert PyQt6.__file__.startswith('/usr/lib/python3/dist-packages/'), PyQt6.__file__;
+          dists = {d.metadata['Name'].lower() for d in md.distributions()};
+          assert 'pyqt6-qt6' not in dists, dists"
+        - mkdir -p "{{ context.install_path }}/share/licenses" "{{ context.install_path }}/share/src"
+        - install -m 0644 {{ get_file("cellpose_license") }} "{{ context.install_path }}/share/licenses/CELLPOSE-LICENSE.txt"
+        - install -m 0644 {{ get_file("fastremap_source") }} "{{ context.install_path }}/share/src/fastremap-{{ context.fastremap_version }}.tar.gz"
+        - tar -xzOf "{{ context.install_path }}/share/src/fastremap-{{ context.fastremap_version }}.tar.gz" "fastremap-{{ context.fastremap_version }}/LICENSE" > "{{ context.install_path }}/share/licenses/FASTREMAP-LGPL-3.0.txt"
+        - install -m 0644 /usr/share/common-licenses/GPL-3 "{{ context.install_path }}/share/licenses/GPL-3.0.txt"
+        - install -m 0644 /usr/share/common-licenses/LGPL-3 "{{ context.install_path }}/share/licenses/LGPL-3.0.txt"
+        - install -m 0644 {{ get_file("license_source_notice") }} "{{ context.install_path }}/share/licenses/LICENSE-AND-SOURCE-NOTICE.txt"
+        - chmod -R a+rX "{{ context.install_path }}"
         - install -m 0755 {{ get_file("cellpose3-wrapper") }} /usr/local/bin/cellpose3
         - ln -sf cellpose3 /usr/local/bin/cellpose
         - ln -sf cellpose3 /usr/local/bin/cellpose3-3d
