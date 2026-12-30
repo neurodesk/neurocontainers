@@ -6,7 +6,7 @@ tests:
   - name: reports installed IMOD version and environment
     description: Verify IMOD_DIR, IMOD_PLUGIN_DIR, and installed VERSION metadata match the recipe.
     command: |-
-      set -e
+      set -euo pipefail
       test -n "$IMOD_DIR"
       test -d "$IMOD_PLUGIN_DIR"
       ver="$(cat "$IMOD_DIR/VERSION")"
@@ -15,19 +15,20 @@ tests:
     expected_output_contains: "IMOD VERSION=${upstream_version}"
 
   - name: core CLI tools and wrappers respond
-    description: Verify key IMOD CLI binaries, Python scripts, and Java eTomo launcher are available and report version/help.
+    description: Verify key IMOD CLI binaries, Python scripts, and Java eTomo launcher are available and exit cleanly on version/help checks.
     command: |-
-      set -e
+      set -euo pipefail
       for cmd in imodinfo header newstack tilt ctfphaseflip batchruntomo alignlog etomo 3dmod; do
         command -v "$cmd"
       done
       out="$(imodinfo)"
-      printf '%s\n' "$out" | head -n 5
+      printf '%s\n' "$out" | sed -n '1,5p'
       printf '%s\n' "$out" | grep -q "imodinfo Version ${upstream_version}"
-      etomo --help | head -n 5
-      batchruntomo --help | head -n 5
-      alignlog --help | head -n 5
-      ctfphaseflip --help | head -n 5
+      for cmd in etomo batchruntomo alignlog ctfphaseflip; do
+        help_out="$("$cmd" --help)"
+        test -n "$help_out"
+        printf '%s\n' "$help_out" | sed -n '1,3p'
+      done
       echo "IMOD CLI tools OK"
     expected_output_contains:
       - "imodinfo Version ${upstream_version}"
@@ -36,8 +37,9 @@ tests:
   - name: header, newstack, tilt, and imodinfo process synthetic MRC and model data
     description: Create a synthetic MRC tilt series and model, inspect with header and imodinfo, bin with newstack, and reconstruct a 3D tomogram with tilt on the CPU.
     command: |-
-      set -e
+      set -euo pipefail
       work="$(mktemp -d)"
+      trap 'rm -rf "$work"' EXIT
       cd "$work"
       python3 - <<'PY'
       import math, struct
@@ -79,31 +81,34 @@ tests:
           fh.write(struct.pack(f"<{len(vals)}f", *vals))
       PY
 
-      header series.mrc | tee header_raw.txt
-      grep -Eq 'Number of columns, rows, sections.*32[[:space:]]+32[[:space:]]+7' header_raw.txt
+      header_raw="$(header series.mrc)"
+      printf '%s\n' "$header_raw"
+      printf '%s\n' "$header_raw" | grep -Eq 'Number of columns, rows, sections.*32[[:space:]]+32[[:space:]]+7'
 
       newstack -in series.mrc -out binned.mrc -bin 2
-      header binned.mrc | tee header_bin.txt
-      grep -Eq 'Number of columns, rows, sections.*16[[:space:]]+16[[:space:]]+7' header_bin.txt
+      header_bin="$(header binned.mrc)"
+      printf '%s\n' "$header_bin"
+      printf '%s\n' "$header_bin" | grep -Eq 'Number of columns, rows, sections.*16[[:space:]]+16[[:space:]]+7'
 
       tilt -input binned.mrc -output recon.rec -TILTFILE series.tlt -THICKNESS 16 -MODE 2
       test -s recon.rec
-      header recon.rec | tee header_rec.txt
-      grep -Eq 'Number of columns, rows, sections.*16[[:space:]]+16[[:space:]]+16' header_rec.txt
+      header_rec="$(header recon.rec)"
+      printf '%s\n' "$header_rec"
+      printf '%s\n' "$header_rec" | grep -Eq 'Number of columns, rows, sections.*16[[:space:]]+16[[:space:]]+16'
 
       printf '1 1 10 10 5\n1 1 20 10 5\n1 1 20 20 5\n' > points.txt
       point2model points.txt test.mod
-      imodinfo test.mod | tee imodinfo_model.txt
-      grep -q 'area = 50' imodinfo_model.txt
+      model_out="$(imodinfo test.mod)"
+      printf '%s\n' "$model_out"
+      printf '%s\n' "$model_out" | grep -q 'area = 50'
 
-      rm -rf "$work"
       echo "IMOD synthetic MRC tomography workflow OK"
     expected_output_contains: "IMOD synthetic MRC tomography workflow OK"
 
   - name: 3dmod and core binaries have no missing shared libraries
-    description: Verify ldd resolves all shared libraries for 3dmod, Qt xcb platform plugins, imodplug plugins, and core CLI binaries.
+    description: Verify ldd succeeds and resolves all shared libraries for 3dmod, Qt xcb platform plugins, imodplug plugins, and core CLI binaries.
     command: |-
-      set -e
+      set -euo pipefail
       for target in \
         "$IMOD_DIR/bin/realbin/3dmod" \
         "$IMOD_DIR/bin/realbin/imodqtassist" \
@@ -116,19 +121,23 @@ tests:
         "$IMOD_PLUGIN_DIR/xcbglintegrations/libqxcb-glx-integration.so" \
         "$IMOD_PLUGIN_DIR"/*.so
       do
-        if LD_LIBRARY_PATH="$IMOD_QTLIBDIR:$LD_LIBRARY_PATH" ldd "$target" | grep 'not found'; then
-          echo "Missing library in $target"
+        test -f "$target"
+        ldd_out="$(LD_LIBRARY_PATH="$IMOD_QTLIBDIR:$LD_LIBRARY_PATH" ldd "$target")"
+        if printf '%s\n' "$ldd_out" | grep -q 'not found'; then
+          echo "Missing library in $target:"
+          printf '%s\n' "$ldd_out" | grep 'not found'
           exit 1
         fi
       done
       echo "All IMOD binary and plugin shared libraries resolved"
     expected_output_contains: "All IMOD binary and plugin shared libraries resolved"
 
-  - name: GUI and shell runtime prerequisites for 3dmod and eTomo
-    description: Verify non-headless Java JRE for eTomo Swing GUI, Qt xcb platform plugin for 3dmod, and tcsh for IMOD csh scripts.
+  - name: GUI, shell, and license notice prerequisites
+    description: Verify non-headless Java JRE for eTomo Swing GUI, Qt xcb platform plugin for 3dmod, tcsh, and installed license and corresponding-source notices.
     command: |-
-      set -e
-      if java -XshowSettings:properties -version 2>&1 | grep -q 'java.awt.headless = true'; then
+      set -euo pipefail
+      java_props="$(java -XshowSettings:properties -version 2>&1)"
+      if printf '%s\n' "$java_props" | grep -q 'java.awt.headless = true'; then
         echo "Java runtime is headless"
         exit 1
       fi
@@ -136,6 +145,19 @@ tests:
       test -x "$IMOD_DIR/bin/realbin/3dmod"
       test -f "$IMOD_DIR/bin/etomo.jar"
       test -f "$IMOD_PLUGIN_DIR/platforms/libqxcb.so"
-      tcsh --version | head -n 1
-      echo "IMOD GUI prerequisites OK"
-    expected_output_contains: "IMOD GUI prerequisites OK"
+      test -s "$IMOD_DIR/COPYRIGHT"
+      test -s "$IMOD_DIR/licenses/GPL.txt"
+      test -s "$IMOD_DIR/licenses/LGPL.txt"
+      test -s "$IMOD_DIR/licenses/GPL-3.0.txt"
+      test -s "$IMOD_DIR/licenses/Janelia.txt"
+      test -s "$IMOD_DIR/licenses/RAPTORlicense.txt"
+      test -s "$IMOD_DIR/share/licenses/GPL-SOURCE-NOTICE.txt"
+      test -s "$IMOD_DIR/share/licenses/THIRD-PARTY-LICENSES.txt"
+      expected_tag="IMOD_$(printf '%s' "${upstream_version}" | tr '.' '-')"
+      grep -q "$expected_tag" "$IMOD_DIR/share/licenses/GPL-SOURCE-NOTICE.txt"
+      grep -q "RAPTOR" "$IMOD_DIR/share/licenses/THIRD-PARTY-LICENSES.txt"
+      grep -q "NVIDIA CUDA 12.0" "$IMOD_DIR/share/licenses/THIRD-PARTY-LICENSES.txt"
+      tcsh_ver="$(tcsh --version)"
+      printf '%s\n' "$tcsh_ver" | sed -n '1p'
+      echo "IMOD GUI and license prerequisites OK"
+    expected_output_contains: "IMOD GUI and license prerequisites OK"
