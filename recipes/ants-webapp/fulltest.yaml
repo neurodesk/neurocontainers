@@ -4,7 +4,7 @@
 # ds000114 sub-01). Their positions differ by about 40 mm.
 
 name: ants-webapp
-version: "0.7.20261219"
+version: "0.7.20261230"
 default_timeout: 3600
 
 test_data:
