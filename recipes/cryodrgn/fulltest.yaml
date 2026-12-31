@@ -47,6 +47,7 @@ tests:
       python -m pip check
       env -u HOME python - <<'PY'
       from importlib.metadata import version
+      import platform
       import cryodrgn
       import torch
       import igraph
@@ -57,8 +58,13 @@ tests:
       import flask
       import plotly
 
+      arch = platform.machine()
+      expected_torch = (
+          "${torch_version}+cu126" if arch == "x86_64" else "${torch_version}+cpu"
+      )
       assert version("cryodrgn") == "${cryodrgn_version}", version("cryodrgn")
-      assert version("torch").split("+")[0] == "${torch_version}", version("torch")
+      assert version("torch") == expected_torch, (arch, version("torch"))
+      assert torch.__version__ == expected_torch, (arch, torch.__version__)
       assert version("igraph") == "${igraph_version}", version("igraph")
       print("CRYODRGN_IMPORTS_OK=" + version("cryodrgn"))
       PY
@@ -68,6 +74,7 @@ tests:
     description: Run downsample, parse_pose_star, parse_ctf_star, 1-epoch CPU train_vae, and eval_vol on a tiny synthetic MRC stack.
     command: |
       set -euo pipefail
+      export CUDA_VISIBLE_DEVICES=""
       workdir="$(mktemp -d)"
       trap 'rm -rf "${workdir}"' EXIT
 
@@ -152,38 +159,163 @@ tests:
       PY
     expected_output_contains: "CRYODRGN_CPU_PIPELINE_OK"
 
-  - name: cryodrgn runs cleanly with read-only HOME and unvalidated XDG_RUNTIME_DIR
-    description: Verify the wrapper handles read-only HOME, ignores invalid XDG_RUNTIME_DIR, and cleans up its private temp directory.
+  - name: cryodrgn validates runtime/cache dirs, preserves rejected paths, and handles signals cleanly
+    description: Verify rejected XDG_RUNTIME_DIR/MPLCONFIGDIR/TORCH_HOME are untouched, child gets valid 0700 replacements, and SIGINT/SIGTERM/SIGKILL clean up temp dirs.
     command: |
       set -euo pipefail
       workdir="$(mktemp -d)"
       trap 'rm -rf "${workdir}"' EXIT
+
       bad_runtime="${workdir}/bad-runtime"
       mkdir -p "${bad_runtime}"
       chmod 0755 "${bad_runtime}"
 
-      tmp_base="${workdir}/tmp"
-      mkdir -p "${tmp_base}"
-      HOME=/proc XDG_RUNTIME_DIR="${bad_runtime}" TMPDIR="${tmp_base}" cryodrgn --version >/dev/null
-      HOME=/proc XDG_RUNTIME_DIR="${bad_runtime}" TMPDIR="${tmp_base}" cryodrgn_utils --help >/dev/null
+      bad_mpl="${workdir}/bad-mpl-link"
+      ln -s "${bad_runtime}" "${bad_mpl}"
+      bad_torch="${workdir}/bad-torch-file"
+      touch "${bad_torch}"
 
-      remaining="$(find "${tmp_base}" -mindepth 1 -maxdepth 1)"
-      test -z "${remaining}"
-      echo "CRYODRGN_RO_HOME_CLEANUP_OK"
-    expected_output_contains: "CRYODRGN_RO_HOME_CLEANUP_OK"
+      tmp_base="${workdir}/tmp"
+      probe_dir="${workdir}/probe"
+      probe_out="${workdir}/probe.json"
+      mkdir -p "${tmp_base}" "${probe_dir}"
+
+      cat > "${probe_dir}/sitecustomize.py" <<'PY'
+      import json, os, signal, stat, sys, time
+
+      if sys.argv and sys.argv[0].startswith("/opt/cryodrgn-"):
+          out_path = os.environ.get("CRYODRGN_PROBE_OUT")
+          if out_path:
+              rt = os.environ.get("XDG_RUNTIME_DIR", "")
+              rt_mode = stat.S_IMODE(os.lstat(rt).st_mode) if rt and os.path.exists(rt) else None
+              data = {
+                  "XDG_RUNTIME_DIR": rt,
+                  "XDG_RUNTIME_DIR_MODE": oct(rt_mode) if rt_mode is not None else None,
+                  "MPLCONFIGDIR": os.environ.get("MPLCONFIGDIR", ""),
+                  "TORCH_HOME": os.environ.get("TORCH_HOME", ""),
+                  "HOME": os.environ.get("HOME", ""),
+                  "PID": os.getpid(),
+              }
+              with open(out_path, "w", encoding="utf-8") as fh:
+                  json.dump(data, fh)
+
+          ready_file = os.environ.get("CRYODRGN_SLEEP_READY")
+          if ready_file:
+              signal.signal(signal.SIGINT, signal.SIG_DFL)
+              with open(ready_file, "w", encoding="utf-8") as fh:
+                  fh.write(str(os.getpid()))
+              time.sleep(30)
+      PY
+
+      # 1) Rejected XDG_RUNTIME_DIR/MPLCONFIGDIR/TORCH_HOME must be untouched and replaced with valid 0700 dirs.
+      HOME=/proc \
+        XDG_RUNTIME_DIR="${bad_runtime}" \
+        MPLCONFIGDIR="${bad_mpl}" \
+        TORCH_HOME="${bad_torch}" \
+        TMPDIR="${tmp_base}" \
+        PYTHONPATH="${probe_dir}" \
+        CRYODRGN_PROBE_OUT="${probe_out}" \
+        cryodrgn --version >/dev/null
+
+      test "$(stat -c '%a' "${bad_runtime}")" = "755"
+      test -L "${bad_mpl}"
+      test -f "${bad_torch}"
+
+      python - "${probe_out}" "${bad_runtime}" "${bad_mpl}" "${bad_torch}" "${tmp_base}" <<'PY'
+      import json, sys
+      data = json.load(open(sys.argv[1]))
+      bad_rt, bad_mpl, bad_torch, tmp_base = sys.argv[2:6]
+      assert data["XDG_RUNTIME_DIR"] != bad_rt, data
+      assert data["XDG_RUNTIME_DIR"].startswith(tmp_base), data
+      assert data["XDG_RUNTIME_DIR_MODE"] == "0o700", data
+      assert data["MPLCONFIGDIR"] != bad_mpl and data["MPLCONFIGDIR"].startswith(tmp_base), data
+      assert data["TORCH_HOME"] != bad_torch and data["TORCH_HOME"].startswith(tmp_base), data
+      assert data["HOME"] != "/proc" and data["HOME"].startswith(tmp_base), data
+      PY
+
+      test -z "$(find "${tmp_base}" -mindepth 1 -maxdepth 1)"
+
+      # 2) Explicit CRYODRGN_CACHE_DIR with aliased runtime subdir must never mutate it.
+      explicit_cache="${workdir}/explicit-cache"
+      mkdir -p "${explicit_cache}/runtime"
+      chmod 0755 "${explicit_cache}/runtime"
+      CRYODRGN_CACHE_DIR="${explicit_cache}" \
+        XDG_RUNTIME_DIR="${explicit_cache}/runtime" \
+        TMPDIR="${tmp_base}" \
+        PYTHONPATH="${probe_dir}" \
+        CRYODRGN_PROBE_OUT="${probe_out}" \
+        cryodrgn --version >/dev/null
+
+      test "$(stat -c '%a' "${explicit_cache}/runtime")" = "755"
+      python - "${probe_out}" "${explicit_cache}/runtime" <<'PY'
+      import json, sys
+      data = json.load(open(sys.argv[1]))
+      assert data["XDG_RUNTIME_DIR"] != sys.argv[2], data
+      assert data["XDG_RUNTIME_DIR_MODE"] == "0o700", data
+      PY
+      test -z "$(find "${tmp_base}" -mindepth 1 -maxdepth 1)"
+
+      # 3) SIGINT, SIGTERM, and child SIGKILL propagation + zero temp-dir leaks.
+      python - "${tmp_base}" "${probe_dir}" <<'PY'
+      import os, signal, subprocess, sys, time
+
+      tmp_base, probe_dir = sys.argv[1:3]
+      for sig_name, sig_num, kill_child in [
+          ("SIGINT", signal.SIGINT, False),
+          ("SIGTERM", signal.SIGTERM, False),
+          ("SIGKILL", signal.SIGKILL, True),
+      ]:
+          ready_file = os.path.join(tmp_base, f"ready-{sig_name}")
+          if os.path.exists(ready_file):
+              os.unlink(ready_file)
+          env = os.environ.copy()
+          env.update({
+              "HOME": "/proc",
+              "TMPDIR": tmp_base,
+              "PYTHONPATH": probe_dir,
+              "CRYODRGN_SLEEP_READY": ready_file,
+          })
+          proc = subprocess.Popen(
+              ["cryodrgn", "--version"],
+              env=env,
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL,
+          )
+          deadline = time.monotonic() + 30.0
+          while not os.path.exists(ready_file) and time.monotonic() < deadline:
+              time.sleep(0.05)
+          assert os.path.exists(ready_file), f"{sig_name}: child never reached ready state"
+          child_pid = int(open(ready_file).read().strip())
+          os.unlink(ready_file)
+          target_pid = child_pid if kill_child else proc.pid
+          os.kill(target_pid, sig_num)
+          rc = proc.wait(timeout=15)
+          assert rc == -sig_num, f"{sig_name}: expected {-sig_num}, got {rc}"
+          leftovers = os.listdir(tmp_base)
+          assert not leftovers, f"{sig_name}: leaked temp dirs: {leftovers}"
+      print("CRYODRGN_WRAPPER_AND_SIGNALS_OK")
+      PY
+    expected_output_contains: "CRYODRGN_WRAPPER_AND_SIGNALS_OK"
 
   - name: license texts and corresponding GPL source archive present
-    description: Verify cryoDRGN and igraph licenses and bundled igraph corresponding source archive are installed.
+    description: Verify cryoDRGN and igraph licenses and bundled igraph corresponding source archive integrity and contents.
     command: |
       set -euo pipefail
       share="/opt/cryodrgn-${version}/share"
+      src_tar="${share}/src/igraph-${igraph_version}.tar.gz"
       test -s "${share}/licenses/CRYODRGN-LICENSE.txt"
       test -s "${share}/licenses/IGRAPH-GPL-2.0.txt"
       test -s "${share}/licenses/GPL-2.0.txt"
       test -s "${share}/licenses/GPL-3.0.txt"
       test -s "${share}/licenses/LICENSE-AND-SOURCE-NOTICE.txt"
-      test -s "${share}/src/igraph-${igraph_version}.tar.gz"
+      test -s "${src_tar}"
       grep -q "GNU GENERAL PUBLIC LICENSE" "${share}/licenses/CRYODRGN-LICENSE.txt"
       grep -q "GNU GENERAL PUBLIC LICENSE" "${share}/licenses/IGRAPH-GPL-2.0.txt"
+      gzip -t "${src_tar}"
+      tar_list="$(tar -tzf "${src_tar}")"
+      grep -qx "igraph-${igraph_version}/LICENSE" <<< "${tar_list}"
+      grep -qx "igraph-${igraph_version}/setup.py" <<< "${tar_list}"
+      grep -qx "igraph-${igraph_version}/vendor/source/igraph/COPYING" <<< "${tar_list}"
+      grep -q "^igraph-${igraph_version}/vendor/source/igraph/src/" <<< "${tar_list}"
       echo "CRYODRGN_LICENSES_OK"
     expected_output_contains: "CRYODRGN_LICENSES_OK"

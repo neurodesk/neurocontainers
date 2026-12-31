@@ -261,112 +261,174 @@ files:
           return True
 
 
+      def _is_valid_owned_writable_dir(path: str | None, uid: int) -> bool:
+          if not path or os.path.islink(path):
+              return False
+          try:
+              st = os.lstat(path)
+          except OSError:
+              return False
+          return (
+              stat.S_ISDIR(st.st_mode)
+              and st.st_uid == uid
+              and _is_writable_dir(path)
+          )
+
+
+      def _reraise_signal(signum: int) -> None:
+          if signum not in (signal.SIGKILL, signal.SIGSTOP):
+              try:
+                  signal.signal(signum, signal.SIG_DFL)
+              except (OSError, ValueError):
+                  pass
+          os.kill(os.getpid(), signum)
+
+
       def main() -> int:
           uid = os.getuid()
           env = os.environ.copy()
           explicit_cache = env.get("CRYODRGN_CACHE_DIR")
-          auto_cache_root = False
-          cache_root: str | None = None
+          cleanup_dirs: list[str] = []
+          proc: subprocess.Popen[bytes] | None = None
+          pending_signal: int | None = None
+          sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
 
+          def handle_signal(signum: int, _frame: object) -> None:
+              nonlocal pending_signal
+              pending_signal = signum
+              if proc is not None and proc.poll() is None:
+                  try:
+                      os.kill(proc.pid, signum)
+                  except ProcessLookupError:
+                      pass
+
+          def child_preexec() -> None:
+              if not sigint_ignored:
+                  signal.signal(signal.SIGINT, signal.SIG_DFL)
+              signal.signal(signal.SIGTERM, signal.SIG_DFL)
+              signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+          if not sigint_ignored:
+              signal.signal(signal.SIGINT, handle_signal)
+          signal.signal(signal.SIGTERM, handle_signal)
+          signal.signal(signal.SIGHUP, handle_signal)
+
+          rc = 0
           try:
-              if explicit_cache:
-                  cache_root = explicit_cache
-                  if os.path.islink(cache_root):
-                      sys.stderr.write(
-                          f"cryodrgn: refusing symlinked CRYODRGN_CACHE_DIR: {cache_root}\n"
-                      )
-                      return 1
-                  if not os.path.exists(cache_root):
-                      os.makedirs(cache_root, mode=0o700, exist_ok=True)
-                      os.chmod(cache_root, 0o700)
-                  _validate_owned_dir(cache_root, uid)
+              if pending_signal is not None:
+                  rc = -pending_signal
               else:
                   base_tmp = env.get("TMPDIR") or "/tmp"
                   os.makedirs(base_tmp, exist_ok=True)
-                  cache_root = tempfile.mkdtemp(prefix="cryodrgn-", dir=base_tmp)
-                  auto_cache_root = True
-                  os.chmod(cache_root, 0o700)
 
-              if not _is_valid_runtime_dir(env.get("XDG_RUNTIME_DIR"), uid):
-                  runtime_dir = os.path.join(cache_root, "runtime")
-                  os.makedirs(runtime_dir, mode=0o700, exist_ok=True)
-                  os.chmod(runtime_dir, 0o700)
-                  env["XDG_RUNTIME_DIR"] = runtime_dir
+                  auto_cache_root = False
+                  if explicit_cache:
+                      cache_root = explicit_cache
+                      if os.path.islink(cache_root):
+                          sys.stderr.write(
+                              f"cryodrgn: refusing symlinked CRYODRGN_CACHE_DIR: {cache_root}\n"
+                          )
+                          return 1
+                      if not os.path.exists(cache_root):
+                          os.makedirs(cache_root, mode=0o700, exist_ok=True)
+                          os.chmod(cache_root, 0o700)
+                      _validate_owned_dir(cache_root, uid)
+                      if not _is_writable_dir(cache_root):
+                          sys.stderr.write(
+                              f"cryodrgn: CRYODRGN_CACHE_DIR is not writable: {cache_root}\n"
+                          )
+                          return 1
+                  else:
+                      cache_root = tempfile.mkdtemp(prefix="cryodrgn-", dir=base_tmp)
+                      cleanup_dirs.append(cache_root)
+                      auto_cache_root = True
+                      os.chmod(cache_root, 0o700)
 
-              subdir_defaults = (
-                  ("XDG_CACHE_HOME", "cache"),
-                  ("XDG_CONFIG_HOME", "config"),
-                  ("XDG_DATA_HOME", "data"),
-                  ("TORCH_HOME", "torch"),
-                  ("MPLCONFIGDIR", "matplotlib"),
-                  ("NUMBA_CACHE_DIR", "numba"),
-                  ("IPYTHONDIR", "ipython"),
-                  ("JUPYTER_CONFIG_DIR", "jupyter-config"),
-                  ("JUPYTER_DATA_DIR", "jupyter-data"),
-                  ("JUPYTER_RUNTIME_DIR", "jupyter-runtime"),
-                  ("JOBLIB_TEMP_FOLDER", "joblib"),
-              )
-              for var_name, subdir in subdir_defaults:
-                  target = env.get(var_name) or os.path.join(cache_root, subdir)
-                  env[var_name] = target
-                  os.makedirs(target, mode=0o700, exist_ok=True)
+                  if pending_signal is not None:
+                      rc = -pending_signal
+                  else:
+                      if not _is_valid_runtime_dir(env.get("XDG_RUNTIME_DIR"), uid):
+                          runtime_parent = cache_root if auto_cache_root else base_tmp
+                          runtime_dir = tempfile.mkdtemp(
+                              prefix="cryodrgn-runtime-", dir=runtime_parent
+                          )
+                          os.chmod(runtime_dir, 0o700)
+                          if not auto_cache_root:
+                              cleanup_dirs.append(runtime_dir)
+                          env["XDG_RUNTIME_DIR"] = runtime_dir
 
-              if not _is_writable_dir(env.get("HOME")):
-                  env["HOME"] = cache_root
+                      subdir_defaults = (
+                          ("XDG_CACHE_HOME", "cache"),
+                          ("XDG_CONFIG_HOME", "config"),
+                          ("XDG_DATA_HOME", "data"),
+                          ("TORCH_HOME", "torch"),
+                          ("MPLCONFIGDIR", "matplotlib"),
+                          ("NUMBA_CACHE_DIR", "numba"),
+                          ("IPYTHONDIR", "ipython"),
+                          ("JUPYTER_CONFIG_DIR", "jupyter-config"),
+                          ("JUPYTER_DATA_DIR", "jupyter-data"),
+                          ("JUPYTER_RUNTIME_DIR", "jupyter-runtime"),
+                          ("JOBLIB_TEMP_FOLDER", "joblib"),
+                      )
+                      for var_name, subdir in subdir_defaults:
+                          inherited = env.get(var_name)
+                          if _is_valid_owned_writable_dir(inherited, uid):
+                              continue
+                          if auto_cache_root:
+                              target = tempfile.mkdtemp(
+                                  prefix=f"{subdir}-", dir=cache_root
+                              )
+                              os.chmod(target, 0o700)
+                          else:
+                              candidate = os.path.join(cache_root, subdir)
+                              if not os.path.lexists(candidate):
+                                  os.mkdir(candidate, 0o700)
+                                  os.chmod(candidate, 0o700)
+                                  target = candidate
+                              elif _is_valid_owned_writable_dir(candidate, uid):
+                                  target = candidate
+                              else:
+                                  target = tempfile.mkdtemp(
+                                      prefix=f"cryodrgn-{subdir}-", dir=base_tmp
+                                  )
+                                  os.chmod(target, 0o700)
+                                  cleanup_dirs.append(target)
+                          env[var_name] = target
 
-              launcher = os.path.basename(sys.argv[0])
-              if launcher == "cryodrgn_utils":
-                  target_bin = "{{ context.venv_path }}/bin/cryodrgn_utils"
-              else:
-                  target_bin = "{{ context.venv_path }}/bin/cryodrgn"
-              cmd = [target_bin, *sys.argv[1:]]
+                      if not _is_valid_owned_writable_dir(env.get("HOME"), uid):
+                          env["HOME"] = cache_root
 
-              if not auto_cache_root:
-                  os.execve(cmd[0], cmd, env)
+                      launcher = os.path.basename(sys.argv[0])
+                      if launcher == "cryodrgn_utils":
+                          target_bin = "{{ context.venv_path }}/bin/cryodrgn_utils"
+                      else:
+                          target_bin = "{{ context.venv_path }}/bin/cryodrgn"
+                      cmd = [target_bin, *sys.argv[1:]]
 
-              proc: subprocess.Popen[bytes] | None = None
-              received_signal: int | None = None
-              sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
-
-              def handle_signal(signum: int, _frame: object) -> None:
-                  nonlocal received_signal
-                  received_signal = signum
-                  if proc is not None and proc.poll() is None:
-                      try:
-                          os.kill(proc.pid, signum)
-                      except ProcessLookupError:
-                          pass
-
-              def child_preexec() -> None:
-                  if not sigint_ignored:
-                      signal.signal(signal.SIGINT, signal.SIG_DFL)
-                  signal.signal(signal.SIGTERM, signal.SIG_DFL)
-                  signal.signal(signal.SIGHUP, signal.SIG_DFL)
-
-              if not sigint_ignored:
-                  signal.signal(signal.SIGINT, handle_signal)
-              signal.signal(signal.SIGTERM, handle_signal)
-              signal.signal(signal.SIGHUP, handle_signal)
-
-              proc = subprocess.Popen(cmd, env=env, preexec_fn=child_preexec)
-              if received_signal is not None and proc.poll() is None:
-                  try:
-                      os.kill(proc.pid, received_signal)
-                  except ProcessLookupError:
-                      pass
-              rc = proc.wait()
+                      if pending_signal is not None:
+                          rc = -pending_signal
+                      elif not cleanup_dirs:
+                          if not sigint_ignored:
+                              signal.signal(signal.SIGINT, signal.SIG_DFL)
+                          signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                          signal.signal(signal.SIGHUP, signal.SIG_DFL)
+                          os.execve(cmd[0], cmd, env)
+                      else:
+                          proc = subprocess.Popen(
+                              cmd, env=env, preexec_fn=child_preexec
+                          )
+                          if pending_signal is not None and proc.poll() is None:
+                              try:
+                                  os.kill(proc.pid, pending_signal)
+                              except ProcessLookupError:
+                                  pass
+                          rc = proc.wait()
           finally:
-              if auto_cache_root and cache_root is not None:
-                  shutil.rmtree(cache_root, ignore_errors=True)
+              for path in reversed(cleanup_dirs):
+                  shutil.rmtree(path, ignore_errors=True)
 
           if rc < 0:
-              sig = -rc
-              if sig not in (signal.SIGKILL, signal.SIGSTOP):
-                  try:
-                      signal.signal(sig, signal.SIG_DFL)
-                  except (OSError, ValueError):
-                      pass
-              os.kill(os.getpid(), sig)
+              _reraise_signal(-rc)
           return rc
 
 
