@@ -4,7 +4,7 @@
 # and compares every returned voxel with the NIfTI files the CLI wrote.
 
 name: bison
-version: "0.3.20261219"
+version: "0.3.20261230"
 default_timeout: 3900
 
 test_data:
