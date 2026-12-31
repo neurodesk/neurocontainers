@@ -1,0 +1,587 @@
+name: warptools
+version: "2.0.0dev41"
+
+copyright:
+  - license: GPL-3.0-only
+    name: Warp / WarpTools / M license
+    url: https://github.com/warpem/warp/blob/v{{ context.warp_version }}/LICENSE
+  - license: MIT
+    name: .NET 10 runtime and TorchSharp license
+    url: https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
+  - license: BSD-3-Clause
+    name: PyTorch / LibTorch license
+    url: https://github.com/pytorch/pytorch/blob/main/LICENSE
+  - license: GPL-2.0-or-later
+    name: FFTW license
+    url: https://www.fftw.org/doc/License-and-Copyright.html
+  - license: other-closed
+    name: NVIDIA CUDA Toolkit EULA (redistributable CUDA 12.9 runtime libraries from nvidia/label/cuda-12.9.0)
+    url: https://docs.nvidia.com/cuda/eula/index.html
+
+architectures:
+  - x86_64
+
+variables:
+  warp_version: "2.0.0dev41"
+  warp_source_sha256: "5dcf13915d7ac3fb78ce078be0302b4970237dc30fc604e766c139598e3a5d72"
+  fftw_version: "3.3.11"
+  fftw_build: "nompi_ha3e756b_102"
+  fftw_source_sha256: "5630c24cdeb33b131612f7eb4b1a9934234754f9f388ff8617458d0be6f239a1"
+  fftw_feedstock_commit: "6187980976d30ca458c10ec886788c131860420a"
+  fftw_feedstock_sha256: "e15048001016291189acbc87c4ef1459eccd97e9a4148062d33d173b3643ce3b"
+  install_path: /opt/warptools
+  env_path: /opt/warptools/env
+
+auto_update:
+  method: sources
+  container_version: warp
+  sources:
+    - id: warp
+      method: webpage
+      url: https://api.anaconda.org/package/warpem/warp
+      version_regex: 'linux-64/warp-(?P<version>\d+\.\d+\.\d+(?:dev\d+)?)-py'
+      include_prereleases: true
+      target:
+        variable: warp_version
+        fulltest_variable: warp_version
+    - id: warp_source
+      method: http_digest
+      url: https://github.com/warpem/warp/archive/refs/tags/v{{ context.warp_version }}.tar.gz
+      target:
+        variable: warp_source_sha256
+        fulltest_variable: warp_source_sha256
+    - id: fftw_source
+      method: http_digest
+      url: https://www.fftw.org/fftw-{{ context.fftw_version }}.tar.gz
+      dependency: true
+      target:
+        variable: fftw_source_sha256
+        fulltest_variable: fftw_source_sha256
+    - id: fftw_feedstock
+      method: http_digest
+      url: https://github.com/conda-forge/fftw-feedstock/archive/{{ context.fftw_feedstock_commit }}.tar.gz
+      dependency: true
+      target:
+        variable: fftw_feedstock_sha256
+        fulltest_variable: fftw_feedstock_sha256
+    - id: micromamba
+      method: http_digest
+      url: https://micro.mamba.pm/api/micromamba/linux-64/2.3.2
+      dependency: true
+      target:
+        file: micromamba
+
+structured_readme:
+  description: >-
+    Warp / WarpTools / M (TeamTomo) is a comprehensive cryo-EM and cryo-ET
+    preprocessing, tomogram reconstruction, template matching, denoising, and
+    multi-particle refinement suite (`WarpTools`, `MTools`, `MCore`,
+    `Noise2Map`, `Noise2Mic`, `Noise2Tomo`, `Noise2Half`, `Frankenmap`,
+    `EstimateWeights`, `MrcConverter`). Installed from the official `warpem`
+    conda channel with CUDA 12.9 and .NET 10 runtime dependencies.
+  example: |
+    # Create a frame-series or tilt-series settings file
+    WarpTools create_settings --folder_data frames --extension "*.eer" \
+      --output warp_frameseries.settings --angpix 1.0 --exposure 2.0
+
+    # Motion correction and CTF estimation (requires NVIDIA GPU at runtime)
+    WarpTools fs_motion_and_ctf --settings warp_frameseries.settings
+
+    # Inspect available MTools commands
+    MTools --help
+  documentation: https://warpem.github.io/warp/
+  citation: |-
+    Tegunov, D., & Cramer, P. (2019). Real-time cryo-electron microscopy data
+    preprocessing with Warp. Nature Methods, 16, 1146-1152.
+    https://doi.org/10.1038/s41592-019-0580-y
+
+    Tegunov, D., Xue, L., Dienemann, C., Cramer, P., & Mahamid, J. (2021).
+    Multi-particle cryo-EM refinement with M visualizes ribosome-antibiotic
+    complex at 3.5 Å in cells. Nature Methods, 18, 186-193.
+    https://doi.org/10.1038/s41592-020-01054-7
+
+    Burt, A., Toader, B., Warshamanage, R., von Kügelgen, A., Pyle, E.,
+    Zivanov, J., Kimanius, D., Bharat, T. A. M., & Tegunov, D. (2024).
+    An image processing pipeline for electron cryo-tomography in RELION-5 /
+    WarpTools. Zenodo. https://doi.org/10.5281/zenodo.13982246
+
+readme: |-
+  ----------------------------------
+  ## warptools/{{ context.version }} ##
+
+  Warp / WarpTools / M (TeamTomo) is a suite of tools for cryo-EM and cryo-ET
+  data processing including `WarpTools`, `MTools`, `MCore`, `Noise2Map`,
+  `Noise2Mic`, `Noise2Tomo`, `Noise2Half`, `Frankenmap`, `EstimateWeights`,
+  and `MrcConverter`.
+
+  This container installs the official `warp={{ context.warp_version }}` conda
+  package from the `warpem` channel with CUDA 12.9 (`nvidia/label/cuda-12.9.0`)
+  and .NET 10 (`conda-forge`) runtime libraries. GPU-accelerated commands
+  require an NVIDIA GPU with a CUDA 12.x-compatible host driver (>= 525.60.13)
+  passed through to the container (e.g., `--nv` in Apptainer/Singularity or
+  `--gpus all` in Docker). Optional external tilt-series alignment wrappers
+  (`IMOD`, `AreTomo`) are not bundled and can be supplied from separate modules
+  on `PATH` when using `ts_etomo_*` or `ts_aretomo*`.
+
+  License texts and exact matching corresponding source archives
+  (`warp-v{{ context.warp_version }}.tar.gz`,
+  `fftw-{{ context.fftw_version }}.tar.gz`, and
+  `fftw-feedstock-{{ context.fftw_feedstock_commit }}.tar.gz`) are bundled
+  under `{{ context.install_path }}/share/licenses/` and
+  `{{ context.install_path }}/share/src/`.
+
+  Example:
+  ```
+  # Create a frame-series settings file
+  WarpTools create_settings --folder_data frames --extension "*.eer" \
+    --output warp_frameseries.settings --angpix 1.0 --exposure 2.0
+
+  # Run motion correction and CTF estimation on GPU
+  WarpTools fs_motion_and_ctf --settings warp_frameseries.settings
+
+  # Inspect MTools commands
+  MTools --help
+  ```
+
+  More documentation can be found here: https://warpem.github.io/warp/
+
+  Citation:
+  ```
+  Tegunov, D., & Cramer, P. (2019). Real-time cryo-electron microscopy data
+  preprocessing with Warp. Nature Methods, 16, 1146-1152.
+  https://doi.org/10.1038/s41592-019-0580-y
+
+  Tegunov, D., Xue, L., Dienemann, C., Cramer, P., & Mahamid, J. (2021).
+  Multi-particle cryo-EM refinement with M visualizes ribosome-antibiotic
+  complex at 3.5 Å in cells. Nature Methods, 18, 186-193.
+  https://doi.org/10.1038/s41592-020-01054-7
+
+  WarpTools Zenodo DOI: https://doi.org/10.5281/zenodo.13982246
+  ```
+
+  To run container outside of this environment: `ml warptools/{{ context.version }}`
+
+  ----------------------------------
+
+files:
+  - name: micromamba
+    url: https://micro.mamba.pm/api/micromamba/linux-64/2.3.2
+    sha256: 5512233cdd8564a671626081026dc861537a963baa06706baab08fac6f3bb9d2
+  - name: warp_source
+    url: https://github.com/warpem/warp/archive/refs/tags/v{{ context.warp_version }}.tar.gz
+    sha256: "{{ context.warp_source_sha256 }}"
+  - name: fftw_source
+    url: https://www.fftw.org/fftw-{{ context.fftw_version }}.tar.gz
+    sha256: "{{ context.fftw_source_sha256 }}"
+  - name: fftw_feedstock
+    url: https://github.com/conda-forge/fftw-feedstock/archive/{{ context.fftw_feedstock_commit }}.tar.gz
+    sha256: "{{ context.fftw_feedstock_sha256 }}"
+  - name: license_source_notice
+    contents: |
+      Warp / WarpTools / M ({{ context.warp_version }}) Container — License & Source Notice
+      ======================================================================================
+      Warp ({{ context.warp_version }}) is licensed under the GNU General Public License
+      version 3 only (GPL-3.0-only). Because binary conda packages from the `warpem`
+      channel are installed in this container, the exact matching corresponding source
+      archive from https://github.com/warpem/warp/archive/refs/tags/v{{ context.warp_version }}.tar.gz
+      is bundled inside this image at:
+        {{ context.install_path }}/share/src/warp-v{{ context.warp_version }}.tar.gz
+
+      FFTW ({{ context.fftw_version }}, pinned conda-forge build {{ context.fftw_build }})
+      is licensed under the GNU General Public License version 2 or later (GPL-2.0-or-later).
+      Its exact matching upstream source archive and conda-forge feedstock build scripts
+      (commit {{ context.fftw_feedstock_commit }}) are bundled inside this image at:
+        {{ context.install_path }}/share/src/fftw-{{ context.fftw_version }}.tar.gz
+        {{ context.install_path }}/share/src/fftw-feedstock-{{ context.fftw_feedstock_commit }}.tar.gz
+
+      License texts are installed under {{ context.install_path }}/share/licenses/:
+      - WARP-LICENSE.txt (upstream Warp GPL-3.0-only license)
+      - GPL-3.0.txt (standard GNU GPL v3 text)
+      - FFTW-COPYING.txt (upstream FFTW GPL-2.0-or-later license)
+      - GPL-2.0.txt (standard GNU GPL v2 text)
+
+      Other third-party runtime dependencies are installed in {{ context.env_path }} via
+      conda-forge and nvidia/label/cuda-12.9.0, including:
+      - .NET 10 runtime and TorchSharp (MIT)
+      - PyTorch / LibTorch (BSD-3-Clause)
+      - NVIDIA CUDA 12.9 redistributable runtime libraries (cuda-cudart, cuda-nvrtc,
+        libcublas, libcufft, libcurand) governed by the NVIDIA CUDA Toolkit EULA:
+        https://docs.nvidia.com/cuda/eula/index.html
+
+      Optional external tilt-series alignment tools (IMOD, AreTomo) are not bundled
+      in this container image.
+  - name: warptools-wrapper
+    executable: true
+    contents: |-
+      #!{{ context.env_path }}/bin/python
+      """Run WarpTools / MTools binaries safely in read-only, non-root containers."""
+
+      from __future__ import annotations
+
+      import os
+      import shutil
+      import signal
+      import stat
+      import subprocess
+      import sys
+      import tempfile
+
+
+      ENV_PATH = "{{ context.env_path }}"
+
+
+      def _strip_trailing_slashes(path: str) -> str:
+          return path.rstrip("/") or "/"
+
+
+      def _validate_owned_dir(path: str, uid: int) -> None:
+          norm = _strip_trailing_slashes(path)
+          if os.path.islink(norm):
+              sys.stderr.write(f"warptools: refusing symlinked WARPTOOLS_CACHE_DIR: {path}\n")
+              raise SystemExit(1)
+          try:
+              st = os.lstat(norm)
+          except OSError as exc:
+              sys.stderr.write(f"warptools: cannot stat WARPTOOLS_CACHE_DIR {path}: {exc}\n")
+              raise SystemExit(1)
+          if not stat.S_ISDIR(st.st_mode):
+              sys.stderr.write(f"warptools: WARPTOOLS_CACHE_DIR is not a directory: {path}\n")
+              raise SystemExit(1)
+          if st.st_uid != uid:
+              sys.stderr.write(
+                  f"warptools: WARPTOOLS_CACHE_DIR is not owned by uid {uid}: {path}\n"
+              )
+              raise SystemExit(1)
+          if not _is_writable_dir(norm):
+              sys.stderr.write(f"warptools: WARPTOOLS_CACHE_DIR is not writable: {path}\n")
+              raise SystemExit(1)
+
+
+      def _is_writable_dir(path: str) -> bool:
+          try:
+              fd, probe = tempfile.mkstemp(prefix=".writable.", dir=path)
+          except OSError:
+              return False
+          os.close(fd)
+          try:
+              os.unlink(probe)
+          except OSError:
+              pass
+          return True
+
+
+      def _is_valid_dir(path: str | None, uid: int, *, require_mode_0700: bool = False) -> bool:
+          if not path:
+              return False
+          norm = _strip_trailing_slashes(path)
+          if os.path.islink(norm):
+              return False
+          try:
+              st = os.lstat(norm)
+          except OSError:
+              return False
+          if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+              return False
+          if require_mode_0700 and stat.S_IMODE(st.st_mode) != 0o700:
+              return False
+          if not os.access(norm, os.W_OK | os.X_OK):
+              return False
+          return _is_writable_dir(norm)
+
+
+      def _paths_alias(rejected_path: str | None, candidate: str) -> bool:
+          if not rejected_path:
+              return False
+          rej_norm = _strip_trailing_slashes(rejected_path)
+          cand_norm = _strip_trailing_slashes(candidate)
+          if os.path.normpath(os.path.abspath(rej_norm)) == os.path.normpath(
+              os.path.abspath(cand_norm)
+          ):
+              return True
+          try:
+              st_rej = os.lstat(rej_norm)
+              st_cand = os.lstat(cand_norm)
+              if (st_rej.st_dev, st_rej.st_ino) == (st_cand.st_dev, st_cand.st_ino):
+                  return True
+          except OSError:
+              pass
+          try:
+              if os.path.samefile(rej_norm, cand_norm):
+                  return True
+          except OSError:
+              pass
+          try:
+              if os.path.realpath(rej_norm) == os.path.realpath(cand_norm):
+                  return True
+          except OSError:
+              pass
+          return False
+
+
+      def _mkdtemp_tracked(prefix: str, base_tmp: str, cleanup_dirs: list[str]) -> str:
+          fresh = tempfile.mkdtemp(prefix=prefix, dir=base_tmp)
+          cleanup_dirs.append(fresh)
+          os.chmod(fresh, 0o700)
+          return fresh
+
+
+      def _allocate_fallback_dir(
+          cache_root: str,
+          name: str,
+          base_tmp: str,
+          uid: int,
+          rejected_paths: list[str],
+          cleanup_dirs: list[str],
+          *,
+          require_mode_0700: bool = False,
+      ) -> str:
+          cand = os.path.join(cache_root, name)
+          # Check aliases against ALL rejected paths BEFORE mkdir and BEFORE writability probing.
+          if any(_paths_alias(rej, cand) for rej in rejected_paths):
+              return _mkdtemp_tracked(f"warptools-{name}-", base_tmp, cleanup_dirs)
+          try:
+              os.mkdir(cand, 0o700)
+          except FileExistsError:
+              if _is_valid_dir(cand, uid, require_mode_0700=require_mode_0700):
+                  return cand
+              return _mkdtemp_tracked(f"warptools-{name}-", base_tmp, cleanup_dirs)
+          except OSError:
+              return _mkdtemp_tracked(f"warptools-{name}-", base_tmp, cleanup_dirs)
+          os.chmod(cand, 0o700)
+          return cand
+
+
+      class _SignalAbort(Exception):
+          """Abort setup cleanly when a signal arrives before spawning the child."""
+
+
+      def _terminate_with_signal(sig: int) -> int:
+          if sig not in (signal.SIGKILL, signal.SIGSTOP):
+              try:
+                  signal.signal(sig, signal.SIG_DFL)
+              except (OSError, ValueError):
+                  pass
+          os.kill(os.getpid(), sig)
+          return 128 + sig
+
+
+      def main() -> int:
+          uid = os.getuid()
+          env = os.environ.copy()
+          explicit_cache = env.get("WARPTOOLS_CACHE_DIR")
+          cleanup_dirs: list[str] = []
+          proc: subprocess.Popen[bytes] | None = None
+          pending_signal: int | None = None
+
+          sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+          sighup_ignored = signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+
+          def handle_signal(signum: int, _frame: object) -> None:
+              nonlocal pending_signal
+              pending_signal = signum
+              if proc is not None and proc.poll() is None:
+                  try:
+                      os.kill(proc.pid, signum)
+                  except ProcessLookupError:
+                      pass
+
+          def child_preexec() -> None:
+              if not sigint_ignored:
+                  signal.signal(signal.SIGINT, signal.SIG_DFL)
+              if not sighup_ignored:
+                  signal.signal(signal.SIGHUP, signal.SIG_DFL)
+              signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+          # Register signal handlers BEFORE creating any temporary directories.
+          if not sigint_ignored:
+              signal.signal(signal.SIGINT, handle_signal)
+          if not sighup_ignored:
+              signal.signal(signal.SIGHUP, handle_signal)
+          signal.signal(signal.SIGTERM, handle_signal)
+
+          rc: int | None = None
+          try:
+              base_tmp = env.get("TMPDIR") or "/tmp"
+              os.makedirs(base_tmp, exist_ok=True)
+
+              if pending_signal is not None:
+                  raise _SignalAbort()
+
+              if explicit_cache:
+                  cache_root = _strip_trailing_slashes(explicit_cache)
+                  if os.path.islink(cache_root):
+                      sys.stderr.write(
+                          f"warptools: refusing symlinked WARPTOOLS_CACHE_DIR: {explicit_cache}\n"
+                      )
+                      return 1
+                  try:
+                      os.makedirs(cache_root, mode=0o700, exist_ok=False)
+                  except FileExistsError:
+                      pass
+                  else:
+                      os.chmod(cache_root, 0o700)
+                  _validate_owned_dir(cache_root, uid)
+              else:
+                  cache_root = _mkdtemp_tracked("warptools-", base_tmp, cleanup_dirs)
+
+              if pending_signal is not None:
+                  raise _SignalAbort()
+
+              # Configure .NET runtime for read-only / non-root HPC containers.
+              env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+              env.setdefault("DOTNET_NOLOGO", "1")
+              env.setdefault("DOTNET_EnableDiagnostics", "0")
+              env.setdefault("COMPlus_EnableDiagnostics", "0")
+
+              dotnet_root = os.path.join(ENV_PATH, "lib", "dotnet")
+              if os.path.isdir(dotnet_root):
+                  env.setdefault("DOTNET_ROOT", dotnet_root)
+
+              env_lib = os.path.join(ENV_PATH, "lib")
+              existing_ld = env.get("LD_LIBRARY_PATH", "")
+              ld_parts = [p for p in existing_ld.split(":") if p]
+              if env_lib not in ld_parts:
+                  ld_parts.append(env_lib)
+              env["LD_LIBRARY_PATH"] = ":".join(ld_parts)
+
+              dir_specs = (
+                  ("XDG_RUNTIME_DIR", "runtime", True),
+                  ("DOTNET_CLI_HOME", "dotnet-cli", False),
+                  ("DOTNET_BUNDLE_EXTRACT_BASE_DIR", "dotnet-bundle", False),
+                  ("NUGET_PACKAGES", "nuget", False),
+                  ("XDG_CACHE_HOME", "cache", False),
+                  ("XDG_CONFIG_HOME", "config", False),
+                  ("XDG_DATA_HOME", "data", False),
+                  ("TORCH_HOME", "torch", False),
+                  ("HOME", "home", False),
+              )
+              # Pass 1: validate all inherited dirs and collect every rejected path.
+              rejected_paths: list[str] = []
+              needs_fallback: list[tuple[str, str, bool]] = []
+              for var_name, subdir, require_0700 in dir_specs:
+                  inherited = env.get(var_name)
+                  if not _is_valid_dir(inherited, uid, require_mode_0700=require_0700):
+                      if inherited:
+                          rejected_paths.append(inherited)
+                      needs_fallback.append((var_name, subdir, require_0700))
+
+              # Pass 2: allocate fallbacks checking against ALL rejected paths before mkdir/probing.
+              for var_name, subdir, require_0700 in needs_fallback:
+                  env[var_name] = _allocate_fallback_dir(
+                      cache_root,
+                      subdir,
+                      base_tmp,
+                      uid,
+                      rejected_paths,
+                      cleanup_dirs,
+                      require_mode_0700=require_0700,
+                  )
+
+              if pending_signal is not None:
+                  raise _SignalAbort()
+
+              launcher = os.path.basename(sys.argv[0])
+              target_bin = os.path.join(ENV_PATH, "bin", launcher)
+              if not os.path.isfile(target_bin):
+                  sys.stderr.write(f"warptools: target binary not found: {target_bin}\n")
+                  return 127
+
+              cmd = [target_bin, *sys.argv[1:]]
+              if not cleanup_dirs and pending_signal is None:
+                  if not sigint_ignored:
+                      signal.signal(signal.SIGINT, signal.SIG_DFL)
+                  if not sighup_ignored:
+                      signal.signal(signal.SIGHUP, signal.SIG_DFL)
+                  signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                  os.execve(cmd[0], cmd, env)
+
+              if pending_signal is not None:
+                  raise _SignalAbort()
+
+              proc = subprocess.Popen(cmd, env=env, preexec_fn=child_preexec)
+              if pending_signal is not None and proc.poll() is None:
+                  try:
+                      os.kill(proc.pid, pending_signal)
+                  except ProcessLookupError:
+                      pass
+              rc = proc.wait()
+          except _SignalAbort:
+              rc = None
+          finally:
+              for d in reversed(cleanup_dirs):
+                  shutil.rmtree(d, ignore_errors=True)
+
+          if rc is None:
+              if pending_signal is not None:
+                  return _terminate_with_signal(pending_signal)
+              return 1
+          if rc < 0:
+              return _terminate_with_signal(-rc)
+          return rc
+
+
+      if __name__ == "__main__":
+          raise SystemExit(main())
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+        DOTNET_NOLOGO: "1"
+        DOTNET_EnableDiagnostics: "0"
+        COMPlus_EnableDiagnostics: "0"
+        PATH: /usr/local/bin:{{ context.env_path }}/bin:$PATH
+    - install:
+        - bzip2
+        - ca-certificates
+        - fontconfig
+        - libglib2.0-0
+        - libgl1
+        - libgomp1
+        - libicu74
+    - run:
+        - mkdir -p /tmp/micromamba "{{ context.install_path }}/bin" "{{ context.install_path }}/share/licenses" "{{ context.install_path }}/share/src"
+        - tar -xjf {{ get_file("micromamba") }} -C /tmp/micromamba bin/micromamba
+        - CONDA_OVERRIDE_CUDA=12.9 MAMBA_ROOT_PREFIX=/tmp/mamba /tmp/micromamba/bin/micromamba create -y -p "{{ context.env_path }}" --override-channels -c warpem -c nvidia/label/cuda-12.9.0 -c conda-forge --channel-priority flexible "warp={{ context.warp_version }}" "fftw={{ context.fftw_version }}={{ context.fftw_build }}"
+        - rm -rf /tmp/mamba /tmp/micromamba "{{ context.env_path }}/pkgs"
+        - (/opt/warptools/env/bin/fc-cache -f || fc-cache -f)
+        - install -m 0444 {{ get_file("warp_source") }} "{{ context.install_path }}/share/src/warp-v{{ context.warp_version }}.tar.gz"
+        - install -m 0444 {{ get_file("fftw_source") }} "{{ context.install_path }}/share/src/fftw-{{ context.fftw_version }}.tar.gz"
+        - install -m 0444 {{ get_file("fftw_feedstock") }} "{{ context.install_path }}/share/src/fftw-feedstock-{{ context.fftw_feedstock_commit }}.tar.gz"
+        - tar -xzOf "{{ context.install_path }}/share/src/warp-v{{ context.warp_version }}.tar.gz" "warp-{{ context.warp_version }}/LICENSE" > "{{ context.install_path }}/share/licenses/WARP-LICENSE.txt"
+        - tar -xzOf "{{ context.install_path }}/share/src/fftw-{{ context.fftw_version }}.tar.gz" "fftw-{{ context.fftw_version }}/COPYING" > "{{ context.install_path }}/share/licenses/FFTW-COPYING.txt"
+        - install -m 0644 /usr/share/common-licenses/GPL-3 "{{ context.install_path }}/share/licenses/GPL-3.0.txt"
+        - install -m 0644 /usr/share/common-licenses/GPL-2 "{{ context.install_path }}/share/licenses/GPL-2.0.txt"
+        - install -m 0644 {{ get_file("license_source_notice") }} "{{ context.install_path }}/share/licenses/LICENSE-AND-SOURCE-NOTICE.txt"
+        - install -m 0755 {{ get_file("warptools-wrapper") }} "{{ context.install_path }}/bin/warptools-wrapper"
+        - for tool in WarpTools MTools MCore Noise2Map Noise2Mic Noise2Tomo Noise2Half Frankenmap EstimateWeights MrcConverter WarpWorker WarpWorker2; do test -x "{{ context.env_path }}/bin/${tool}" && ln -sf "{{ context.install_path }}/bin/warptools-wrapper" "/usr/local/bin/${tool}" || exit 1; done
+        - chmod -R a+rX "{{ context.install_path }}"
+        - chmod 0444 "{{ context.install_path }}/share/src/"*.tar.gz
+
+deploy:
+  path: []
+  bins:
+    - WarpTools
+    - MTools
+    - MCore
+    - Noise2Map
+    - Noise2Mic
+    - Noise2Tomo
+    - Noise2Half
+    - Frankenmap
+    - EstimateWeights
+    - MrcConverter
+    - WarpWorker
+    - WarpWorker2
+
+domains:
+  - microscopy
+
+categories:
+  - cryo EM
+
+icon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAACXBIWXMAAAsTAAALEwEAmpwYAAAFHGlUWHRYTUw6Y29tLmFkb2JlLnhtcAAAAAAAPD94cGFja2V0IGJlZ2luPSLvu78iIGlkPSJXNU0wTXBDZWhpSHpyZVN6TlRjemtjOWQiPz4gPHg6eG1wbWV0YSB4bWxuczp4PSJhZG9iZTpuczptZXRhLyIgeDp4bXB0az0iQWRvYmUgWE1QIENvcmUgNS42LWMxNDIgNzkuMTYwOTI0LCAyMDE3LzA3LzEzLTAxOjA2OjM5ICAgICAgICAiPiA8cmRmOlJERiB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiPiA8cmRmOkRlc2NyaXB0aW9uIHJkZjphYm91dD0iIiB4bWxuczp4bXA9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC8iIHhtbG5zOmRjPSJodHRwOi8vcHVybC5vcmcvZGMvZWxlbWVudHMvMS4xLyIgeG1sbnM6cGhvdG9zaG9wPSJodHRwOi8vbnMuYWRvYmUuY29tL3Bob3Rvc2hvcC8xLjAvIiB4bWxuczp4bXBNTT0iaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wL21tLyIgeG1sbnM6c3RFdnQ9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9zVHlwZS9SZXNvdXJjZUV2ZW50IyIgeG1wOkNyZWF0b3JUb29sPSJBZG9iZSBQaG90b3Nob3AgQ0MgMjAxOCAoV2luZG93cykiIHhtcDpDcmVhdGVEYXRlPSIyMDE4LTA2LTA2VDE1OjUyOjQ3KzAyOjAwIiB4bXA6TW9kaWZ5RGF0ZT0iMjAxOC0wNi0wNlQxNjoyODowMyswMjowMCIgeG1wOk1ldGFkYXRhRGF0ZT0iMjAxOC0wNi0wNlQxNjoyODowMyswMjowMCIgZGM6Zm9ybWF0PSJpbWFnZS9wbmciIHBob3Rvc2hvcDpDb2xvck1vZGU9IjMiIHBob3Rvc2hvcDpJQ0NQcm9maWxlPSJzUkdCIElFQzYxOTY2LTIuMSIgeG1wTU06SW5zdGFuY2VJRD0ieG1wLmlpZDo4OTQ5NzRlYy0yNTRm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"
