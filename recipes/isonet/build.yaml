@@ -175,6 +175,13 @@ files:
 
       The standard GPL-3.0 text is also installed at:
         {{ context.install_path }}/share/licenses/GPL-3.0.txt
+
+      Third-party source files bundled inside IsoNet2 retain their upstream
+      permissive license headers in-container:
+        - frn.py (MIT License):
+          {{ context.venv_path }}/lib/python3.12/site-packages/IsoNet/models/frn.py
+        - scunet.py (Apache-2.0 License):
+          {{ context.venv_path }}/lib/python3.12/site-packages/IsoNet/models/scunet.py
   - name: isonet-wrapper
     executable: true
     contents: |-
@@ -226,14 +233,115 @@ files:
           return True
 
 
+      def _is_valid_dir(path: str | None, uid: int, *, require_0700: bool = False) -> bool:
+          if not path or os.path.islink(path):
+              return False
+          try:
+              st = os.lstat(path)
+          except OSError:
+              return False
+          if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+              return False
+          if require_0700 and stat.S_IMODE(st.st_mode) != 0o700:
+              return False
+          if not os.access(path, os.W_OK | os.X_OK):
+              return False
+          return _is_writable_dir(path)
+
+
+      def _paths_alias(rejected: str | None, cand: str) -> bool:
+          if not rejected:
+              return False
+          try:
+              st_rej = os.lstat(rejected)
+              st_cand = os.lstat(cand)
+              if st_rej.st_ino == st_cand.st_ino and st_rej.st_dev == st_cand.st_dev:
+                  return True
+          except OSError:
+              pass
+          try:
+              if os.path.samefile(rejected, cand):
+                  return True
+          except OSError:
+              pass
+          try:
+              if os.path.realpath(rejected) == os.path.realpath(cand):
+                  return True
+          except OSError:
+              pass
+          return False
+
+
+      def _allocate_fallback_dir(
+          cache_root: str,
+          subdir: str,
+          base_tmp: str,
+          uid: int,
+          cleanup_dirs: list[str],
+          *,
+          rejected: str | None = None,
+          require_0700: bool = False,
+      ) -> str:
+          cand = os.path.join(cache_root, subdir)
+          if not _paths_alias(rejected, cand):
+              try:
+                  os.mkdir(cand, 0o700)
+                  os.chmod(cand, 0o700)
+                  return cand
+              except FileExistsError:
+                  if _is_valid_dir(cand, uid, require_0700=require_0700) and not _paths_alias(
+                      rejected, cand
+                  ):
+                      return cand
+              except OSError:
+                  pass
+          fresh = tempfile.mkdtemp(prefix=f"isonet-{subdir}-", dir=base_tmp)
+          os.chmod(fresh, 0o700)
+          cleanup_dirs.append(fresh)
+          return fresh
+
+
+      def _terminate_with_signal(sig: int) -> None:
+          if sig not in (signal.SIGKILL, signal.SIGSTOP):
+              try:
+                  signal.signal(sig, signal.SIG_DFL)
+              except (OSError, ValueError):
+                  pass
+          os.kill(os.getpid(), sig)
+
+
       def main() -> int:
           uid = os.getuid()
           env = os.environ.copy()
           explicit_cache = env.get("ISONET_CACHE_DIR")
-          auto_cache_root = False
-          cache_root: str | None = None
+          cleanup_dirs: list[str] = []
+          proc: subprocess.Popen[bytes] | None = None
+          pending_signal: int | None = None
+          sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+          sighup_ignored = signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
 
+          def handle_signal(signum: int, _frame: object) -> None:
+              nonlocal pending_signal
+              if pending_signal is None:
+                  pending_signal = signum
+              if proc is not None and proc.poll() is None:
+                  try:
+                      os.kill(proc.pid, signum)
+                  except ProcessLookupError:
+                      pass
+
+          if not sigint_ignored:
+              signal.signal(signal.SIGINT, handle_signal)
+          signal.signal(signal.SIGTERM, handle_signal)
+          if not sighup_ignored:
+              signal.signal(signal.SIGHUP, handle_signal)
+
+          rc = 0
           try:
+              base_tmp = env.get("TMPDIR") or "/tmp"
+              if not _is_writable_dir(base_tmp):
+                  base_tmp = "/tmp"
+
               if explicit_cache:
                   cache_root = explicit_cache
                   if os.path.islink(cache_root):
@@ -241,83 +349,91 @@ files:
                           f"isonet: refusing symlinked ISONET_CACHE_DIR: {cache_root}\n"
                       )
                       return 1
-                  if not os.path.exists(cache_root):
+                  if not os.path.lexists(cache_root):
                       os.makedirs(cache_root, mode=0o700, exist_ok=True)
                       os.chmod(cache_root, 0o700)
                   _validate_owned_dir(cache_root, uid)
               else:
-                  base_tmp = env.get("TMPDIR") or "/tmp"
-                  os.makedirs(base_tmp, exist_ok=True)
                   cache_root = tempfile.mkdtemp(prefix="isonet-", dir=base_tmp)
-                  auto_cache_root = True
                   os.chmod(cache_root, 0o700)
+                  cleanup_dirs.append(cache_root)
 
-              subdir_defaults = (
-                  ("XDG_CACHE_HOME", "cache"),
-                  ("XDG_CONFIG_HOME", "config"),
-                  ("XDG_DATA_HOME", "data"),
-                  ("TORCH_HOME", "torch"),
-                  ("HF_HOME", "huggingface"),
-                  ("MPLCONFIGDIR", "matplotlib"),
-              )
-              for var_name, subdir in subdir_defaults:
-                  target = env.get(var_name) or os.path.join(cache_root, subdir)
-                  env[var_name] = target
-                  os.makedirs(target, mode=0o700, exist_ok=True)
+              if pending_signal is not None:
+                  rc = -pending_signal
+              else:
+                  rt_inherited = env.get("XDG_RUNTIME_DIR")
+                  if not _is_valid_dir(rt_inherited, uid, require_0700=True):
+                      env["XDG_RUNTIME_DIR"] = _allocate_fallback_dir(
+                          cache_root,
+                          "runtime",
+                          base_tmp,
+                          uid,
+                          cleanup_dirs,
+                          rejected=rt_inherited,
+                          require_0700=True,
+                      )
 
-              env.setdefault("MPLBACKEND", "Agg")
-              if not _is_writable_dir(env.get("HOME")):
-                  env["HOME"] = cache_root
+                  subdir_defaults = (
+                      ("XDG_CACHE_HOME", "cache"),
+                      ("XDG_CONFIG_HOME", "config"),
+                      ("XDG_DATA_HOME", "data"),
+                      ("TORCH_HOME", "torch"),
+                      ("HF_HOME", "huggingface"),
+                      ("MPLCONFIGDIR", "matplotlib"),
+                  )
+                  for var_name, subdir in subdir_defaults:
+                      inherited = env.get(var_name)
+                      if not _is_valid_dir(inherited, uid):
+                          env[var_name] = _allocate_fallback_dir(
+                              cache_root,
+                              subdir,
+                              base_tmp,
+                              uid,
+                              cleanup_dirs,
+                              rejected=inherited,
+                          )
 
-              target_bin = "{{ context.venv_path }}/bin/isonet.py"
-              cmd = [target_bin, *sys.argv[1:]]
+                  env.setdefault("MPLBACKEND", "Agg")
+                  home_inherited = env.get("HOME")
+                  if not _is_valid_dir(home_inherited, uid):
+                      if _is_valid_dir(cache_root, uid) and not _paths_alias(
+                          home_inherited, cache_root
+                      ):
+                          env["HOME"] = cache_root
+                      else:
+                          fresh_home = tempfile.mkdtemp(prefix="isonet-home-", dir=base_tmp)
+                          os.chmod(fresh_home, 0o700)
+                          cleanup_dirs.append(fresh_home)
+                          env["HOME"] = fresh_home
 
-              if not auto_cache_root:
-                  os.execve(cmd[0], cmd, env)
+                  target_bin = "{{ context.venv_path }}/bin/isonet.py"
+                  cmd = [target_bin, *sys.argv[1:]]
 
-              proc: subprocess.Popen[bytes] | None = None
-              received_signal: int | None = None
-              sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+                  if pending_signal is not None:
+                      rc = -pending_signal
+                  elif not cleanup_dirs:
+                      os.execve(cmd[0], cmd, env)
+                  else:
+                      def child_preexec() -> None:
+                          if not sigint_ignored:
+                              signal.signal(signal.SIGINT, signal.SIG_DFL)
+                          signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                          if not sighup_ignored:
+                              signal.signal(signal.SIGHUP, signal.SIG_DFL)
 
-              def handle_signal(signum: int, _frame: object) -> None:
-                  nonlocal received_signal
-                  received_signal = signum
-                  if proc is not None and proc.poll() is None:
-                      try:
-                          os.kill(proc.pid, signum)
-                      except ProcessLookupError:
-                          pass
-
-              def child_preexec() -> None:
-                  if not sigint_ignored:
-                      signal.signal(signal.SIGINT, signal.SIG_DFL)
-                  signal.signal(signal.SIGTERM, signal.SIG_DFL)
-                  signal.signal(signal.SIGHUP, signal.SIG_DFL)
-
-              if not sigint_ignored:
-                  signal.signal(signal.SIGINT, handle_signal)
-              signal.signal(signal.SIGTERM, handle_signal)
-              signal.signal(signal.SIGHUP, handle_signal)
-
-              proc = subprocess.Popen(cmd, env=env, preexec_fn=child_preexec)
-              if received_signal is not None and proc.poll() is None:
-                  try:
-                      os.kill(proc.pid, received_signal)
-                  except ProcessLookupError:
-                      pass
-              rc = proc.wait()
+                      proc = subprocess.Popen(cmd, env=env, preexec_fn=child_preexec)
+                      if pending_signal is not None and proc.poll() is None:
+                          try:
+                              os.kill(proc.pid, pending_signal)
+                          except ProcessLookupError:
+                              pass
+                      rc = proc.wait()
           finally:
-              if auto_cache_root and cache_root is not None:
-                  shutil.rmtree(cache_root, ignore_errors=True)
+              for d in reversed(cleanup_dirs):
+                  shutil.rmtree(d, ignore_errors=True)
 
           if rc < 0:
-              sig = -rc
-              if sig not in (signal.SIGKILL, signal.SIGSTOP):
-                  try:
-                      signal.signal(sig, signal.SIG_DFL)
-                  except (OSError, ValueError):
-                      pass
-              os.kill(os.getpid(), sig)
+              _terminate_with_signal(-rc)
           return rc
 
 

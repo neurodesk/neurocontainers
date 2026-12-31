@@ -29,8 +29,8 @@ tests:
       echo "ISONET_HELP_OK"
     expected_output_contains: "ISONET_HELP_OK"
 
-  - name: isonet read-only HOME, private cache fallback, symlink refusal, and cleanup
-    description: Verify unset ISONET_CACHE_DIR with read-only HOME=/proc creates and cleans up a private 0700 temp dir, explicit ISONET_CACHE_DIR is preserved with 0700 ownership, and symlinked ISONET_CACHE_DIR is refused.
+  - name: isonet read-only HOME, private cache fallback, alias rejection, and signal cleanup
+    description: Verify unset ISONET_CACHE_DIR creates and cleans up a private 0700 temp dir, invalid inherited paths are untouched, valid 0700 XDG_RUNTIME_DIR is preserved, explicit-cache alias/symlink cases allocate and clean up fresh private fallbacks without mutating existing paths, and setup-time SIGTERM plus child SIGINT/SIGTERM/SIGKILL preserve exact -sig exit status and clean up temp dirs.
     command: |
       set -euo pipefail
       workdir="$(mktemp -d)"
@@ -38,21 +38,17 @@ tests:
       uid="$(id -u)"
       mkdir -p "${workdir}/tmp"
 
-      # 1) Unset ISONET_CACHE_DIR + read-only HOME=/proc -> auto temp dir cleaned up
-      env -u ISONET_CACHE_DIR HOME=/proc TMPDIR="${workdir}/tmp" isonet.py --help >/dev/null 2>&1
-      shopt -s nullglob
-      leftover=("${workdir}/tmp"/isonet-*)
-      test "${#leftover[@]}" -eq 0
-
-      # 2) Explicit ISONET_CACHE_DIR + read-only HOME=/proc -> preserved 0700 owned by caller
+      # 1) Explicit ISONET_CACHE_DIR + read-only HOME=/proc -> preserved 0700 owned by caller
       explicit_dir="${workdir}/explicit-cache"
-      HOME=/proc ISONET_CACHE_DIR="${explicit_dir}" isonet.py --help >/dev/null 2>&1
+      env -u XDG_CACHE_HOME -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR \
+        -u TORCH_HOME -u HF_HOME -u MPLCONFIGDIR \
+        HOME=/proc ISONET_CACHE_DIR="${explicit_dir}" isonet.py --help >/dev/null 2>&1
       test ! -L "${explicit_dir}"
       test "$(stat -c '%a' "${explicit_dir}")" = "700"
       test "$(stat -c '%u' "${explicit_dir}")" = "${uid}"
       test -d "${explicit_dir}/matplotlib"
 
-      # 3) Symlinked ISONET_CACHE_DIR must be refused
+      # 2) Symlinked ISONET_CACHE_DIR must be refused
       ln -s "${explicit_dir}" "${workdir}/symlink-cache"
       set +e
       sym_out="$(ISONET_CACHE_DIR="${workdir}/symlink-cache" isonet.py --help 2>&1)"
@@ -61,11 +57,204 @@ tests:
       test "${sym_rc}" -ne 0
       grep -Fq "refusing symlinked ISONET_CACHE_DIR" <<< "${sym_out}"
 
+      # 3) Wrapper unit checks using installed /usr/local/bin/isonet.py with a fast stub
+      python - "${workdir}" <<'PY'
+      import glob, json, os, signal, stat, subprocess, sys, time
+
+      workdir = sys.argv[1]
+      uid = os.getuid()
+      src = open("/usr/local/bin/isonet.py").read()
+      target_bin = "/opt/isonet-${isonet_version}/venv/bin/isonet.py"
+      assert target_bin in src
+
+      stub = os.path.join(workdir, "stub_isonet.py")
+      with open(stub, "w") as f:
+          f.write(
+              "#!/opt/isonet-${isonet_version}/venv/bin/python\n"
+              "import json, os, signal, stat, sys, time\n"
+              "mode = sys.argv[1]\n"
+              "if mode == 'env':\n"
+              "    keys = ['HOME', 'XDG_RUNTIME_DIR', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME',\n"
+              "            'XDG_DATA_HOME', 'TORCH_HOME', 'HF_HOME', 'MPLCONFIGDIR']\n"
+              "    info = {}\n"
+              "    for k in keys:\n"
+              "        p = os.environ.get(k, '')\n"
+              "        st = os.lstat(p) if p and os.path.lexists(p) else None\n"
+              "        info[k] = {\n"
+              "            'path': p,\n"
+              "            'mode': oct(stat.S_IMODE(st.st_mode)) if st else None,\n"
+              "            'uid': st.st_uid if st else None,\n"
+              "            'islink': os.path.islink(p) if p else False,\n"
+              "        }\n"
+              "    print(json.dumps(info))\n"
+              "    raise SystemExit(0)\n"
+              "if mode == 'wait':\n"
+              "    ready = sys.argv[2]\n"
+              "    assert signal.getsignal(signal.SIGINT) != signal.SIG_IGN\n"
+              "    assert signal.getsignal(signal.SIGHUP) != signal.SIG_IGN\n"
+              "    open(ready, 'w').write(os.environ['HOME'])\n"
+              "    time.sleep(30)\n"
+              "if mode == 'sigkill':\n"
+              "    ready = sys.argv[2]\n"
+              "    open(ready, 'w').write(os.environ['HOME'])\n"
+              "    os.kill(os.getpid(), signal.SIGKILL)\n"
+          )
+      os.chmod(stub, 0o755)
+
+      wrapper = os.path.join(workdir, "test_wrapper.py")
+      with open(wrapper, "w") as f:
+          f.write(src.replace(target_bin, stub))
+      os.chmod(wrapper, 0o755)
+
+      def clean_env(tmp_dir):
+          env = os.environ.copy()
+          for k in (
+              "ISONET_CACHE_DIR", "HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME",
+              "XDG_CONFIG_HOME", "XDG_DATA_HOME", "TORCH_HOME", "HF_HOME", "MPLCONFIGDIR",
+          ):
+              env.pop(k, None)
+          env["TMPDIR"] = tmp_dir
+          return env
+
+      priv_tmp = os.path.join(workdir, "tmp")
+
+      # 3a) Unset cache/XDG/HOME -> creates 0700 isonet-* inside TMPDIR, passes to child, cleans up
+      env = clean_env(priv_tmp)
+      env["HOME"] = "/proc"
+      info = json.loads(subprocess.check_output([wrapper, "env"], env=env, text=True))
+      auto_home = info["HOME"]["path"]
+      assert auto_home.startswith(os.path.join(priv_tmp, "isonet-")), info
+      assert info["HOME"]["mode"] == "0o700" and info["HOME"]["uid"] == uid
+      assert info["XDG_RUNTIME_DIR"]["mode"] == "0o700"
+      assert not os.path.exists(auto_home)
+      assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
+
+      # 3b) Invalid inherited paths untouched; valid 0700 XDG_RUNTIME_DIR preserved
+      bad_rt = os.path.join(workdir, "bad-rt")
+      os.mkdir(bad_rt, 0o755)
+      os.chmod(bad_rt, 0o755)
+      good_rt = os.path.join(workdir, "good-rt")
+      os.mkdir(good_rt, 0o700)
+      os.chmod(good_rt, 0o700)
+      real_cache = os.path.join(workdir, "real-cache")
+      os.mkdir(real_cache, 0o700)
+      sym_cache = os.path.join(workdir, "sym-cache")
+      os.symlink(real_cache, sym_cache)
+
+      env = clean_env(priv_tmp)
+      env["HOME"] = "/proc"
+      env["XDG_RUNTIME_DIR"] = bad_rt
+      env["XDG_CACHE_HOME"] = sym_cache
+      info = json.loads(subprocess.check_output([wrapper, "env"], env=env, text=True))
+      assert stat.S_IMODE(os.lstat(bad_rt).st_mode) == 0o755
+      assert info["XDG_RUNTIME_DIR"]["path"] != bad_rt
+      assert info["XDG_RUNTIME_DIR"]["mode"] == "0o700"
+      assert info["XDG_CACHE_HOME"]["path"] != sym_cache
+      assert not info["XDG_CACHE_HOME"]["islink"]
+      assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
+
+      env = clean_env(priv_tmp)
+      env["HOME"] = "/proc"
+      env["XDG_RUNTIME_DIR"] = good_rt
+      info = json.loads(subprocess.check_output([wrapper, "env"], env=env, text=True))
+      assert info["XDG_RUNTIME_DIR"]["path"] == good_rt
+      assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
+
+      # 3c) Explicit-cache alias cases:
+      # - existing 0755 runtime dir inside ISONET_CACHE_DIR (untouched, fresh 0700 allocated & cleaned)
+      # - symlinked matplotlib subdir inside ISONET_CACHE_DIR (untouched, fresh 0700 allocated & cleaned)
+      # - rejected symlink XDG_RUNTIME_DIR targeting existing 0700 $ISONET_CACHE_DIR/runtime (samefile caught!)
+      exp1 = os.path.join(workdir, "exp1")
+      os.mkdir(exp1, 0o700)
+      exp1_rt = os.path.join(exp1, "runtime")
+      os.mkdir(exp1_rt, 0o755)
+      os.chmod(exp1_rt, 0o755)
+      mpl_target = os.path.join(workdir, "mpl-target")
+      os.mkdir(mpl_target, 0o755)
+      os.chmod(mpl_target, 0o755)
+      os.symlink(mpl_target, os.path.join(exp1, "matplotlib"))
+
+      env = clean_env(priv_tmp)
+      env["HOME"] = "/proc"
+      env["ISONET_CACHE_DIR"] = exp1
+      info = json.loads(subprocess.check_output([wrapper, "env"], env=env, text=True))
+      assert stat.S_IMODE(os.lstat(exp1_rt).st_mode) == 0o755
+      assert info["XDG_RUNTIME_DIR"]["path"].startswith(os.path.join(priv_tmp, "isonet-runtime-"))
+      assert info["XDG_RUNTIME_DIR"]["mode"] == "0o700"
+      assert info["MPLCONFIGDIR"]["path"].startswith(os.path.join(priv_tmp, "isonet-matplotlib-"))
+      assert stat.S_IMODE(os.lstat(mpl_target).st_mode) == 0o755
+      assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
+
+      exp2 = os.path.join(workdir, "exp2")
+      os.mkdir(exp2, 0o700)
+      exp2_rt = os.path.join(exp2, "runtime")
+      os.mkdir(exp2_rt, 0o700)
+      os.chmod(exp2_rt, 0o700)
+      sym_rt = os.path.join(workdir, "sym-rt-to-exp2")
+      os.symlink(exp2_rt, sym_rt)
+
+      env = clean_env(priv_tmp)
+      env["HOME"] = "/proc"
+      env["ISONET_CACHE_DIR"] = exp2
+      env["XDG_RUNTIME_DIR"] = sym_rt
+      info = json.loads(subprocess.check_output([wrapper, "env"], env=env, text=True))
+      assert info["XDG_RUNTIME_DIR"]["path"] != sym_rt
+      assert info["XDG_RUNTIME_DIR"]["path"] != exp2_rt
+      assert info["XDG_RUNTIME_DIR"]["path"].startswith(os.path.join(priv_tmp, "isonet-runtime-"))
+      assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
+
+      # 3d) Setup-time SIGTERM before child launch aborts cleanly with -SIGTERM and removes temp dirs
+      setup_sig_wrapper = os.path.join(workdir, "setup_sig_wrapper.py")
+      marker = '            cleanup_dirs.append(cache_root)'
+      assert marker in src
+      injected = marker + '\n            os.kill(os.getpid(), signal.SIGTERM)'
+      with open(setup_sig_wrapper, "w") as f:
+          f.write(src.replace(target_bin, stub).replace(marker, injected, 1))
+      os.chmod(setup_sig_wrapper, 0o755)
+      env = clean_env(priv_tmp)
+      env["HOME"] = "/proc"
+      proc = subprocess.Popen([setup_sig_wrapper, "env"], env=env)
+      rc = proc.wait(timeout=5.0)
+      assert rc == -signal.SIGTERM, f"expected {-signal.SIGTERM}, got {rc}"
+      assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
+
+      # 3e) Child SIGINT, SIGTERM, and SIGKILL preserve exact -sig exit status and clean up temp dirs
+      def _reset_signals():
+          signal.signal(signal.SIGINT, signal.SIG_DFL)
+          signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+      for sig in (signal.SIGINT, signal.SIGTERM):
+          ready = os.path.join(workdir, f"ready-{sig.value}")
+          env = clean_env(priv_tmp)
+          env["HOME"] = "/proc"
+          proc = subprocess.Popen(
+              [wrapper, "wait", ready], env=env, preexec_fn=_reset_signals
+          )
+          deadline = time.time() + 5.0
+          while not os.path.exists(ready):
+              assert time.time() < deadline
+              time.sleep(0.05)
+          created = open(ready).read().strip()
+          proc.send_signal(sig)
+          rc = proc.wait(timeout=5.0)
+          assert rc == -sig, f"expected {-sig}, got {rc}"
+          assert not os.path.exists(created)
+          assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
+
+      ready_kill = os.path.join(workdir, "ready-kill")
+      env = clean_env(priv_tmp)
+      env["HOME"] = "/proc"
+      proc = subprocess.Popen([wrapper, "sigkill", ready_kill], env=env)
+      rc = proc.wait(timeout=5.0)
+      assert rc == -signal.SIGKILL, f"expected {-signal.SIGKILL}, got {rc}"
+      assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
+      PY
+
       echo "ISONET_RO_HOME_OK"
     expected_output_contains: "ISONET_RO_HOME_OK"
 
   - name: isonet licenses and notices installed
-    description: Verify IsoNet2 GPL-3.0 license text and container license notice are installed.
+    description: Verify IsoNet2 GPL-3.0 license text and container license notice including frn.py and scunet.py attributions are installed.
     command: |
       set -euo pipefail
       base="/opt/isonet-${isonet_version}/share/licenses"
@@ -73,6 +262,8 @@ tests:
       test -s "${base}/GPL-3.0.txt"
       test -s "${base}/LICENSE-AND-SOURCE-NOTICE.txt"
       grep -Fq "GNU GENERAL PUBLIC LICENSE" "${base}/ISONET2-GPL-3.0.txt"
+      grep -Fq "frn.py (MIT License)" "${base}/LICENSE-AND-SOURCE-NOTICE.txt"
+      grep -Fq "scunet.py (Apache-2.0 License)" "${base}/LICENSE-AND-SOURCE-NOTICE.txt"
       echo "ISONET_LICENSES_OK"
     expected_output_contains: "ISONET_LICENSES_OK"
 
