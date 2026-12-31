@@ -46,59 +46,79 @@ tests:
     command: command -v relion_reconstruct_mpi
     expected_output_contains: "relion_reconstruct_mpi"
 
-  - name: CTFFIND binary exists and reports version
-    description: Verify CTFFIND 4.1.14 is installed and runnable
-    command: bash -lc 'echo "" | "$RELION_CTFFIND_EXECUTABLE" 2>&1 | head -5'
-    expected_output_contains: "Ctffind"
-    ignore_exit_code: true
+  - name: CTFFIND binary exists and reports exact version
+    description: Verify CTFFIND 4.1.14 is installed and reports exact version without masking exit codes
+    command: bash -lc 'set -euo pipefail; "$RELION_CTFFIND_EXECUTABLE" --version'
+    expected_output_contains: "4.1.14"
 
   - name: No proprietary MotionCor2 present
-    description: Verify proprietary MotionCor2 is not bundled
-    command: bash -lc 'test -z "${RELION_MOTIONCOR2_EXECUTABLE:-}" && ! ls /opt/motioncor2* 2>/dev/null && echo "clean"'
-    expected_output_contains: "clean"
+    description: Verify RELION_MOTIONCOR2_EXECUTABLE is unset and no MotionCor2 artifacts exist in standard paths
+    command: |-
+      bash -lc '
+      set -euo pipefail
+      test -z "${RELION_MOTIONCOR2_EXECUTABLE+x}"
+      found="$(find /opt /usr/local /usr/bin -iname "*motioncor2*")"
+      test -z "$found"
+      echo "motioncor2-absent-ok"
+      '
+    expected_output_contains: "motioncor2-absent-ok"
 
-  - name: GPL-2.0 license file present
-    description: Verify real non-empty GPL-2.0 license text is installed
-    command: head -n 5 /license.txt
-    expected_output_contains: "GNU GENERAL PUBLIC LICENSE"
+  - name: GPL-2.0 license file present and verified
+    description: Verify real GPL-2.0 license text is installed, identical in /license.txt and /neurodesk/license.txt, and matches exact SHA-256
+    command: |-
+      bash -lc '
+      set -euo pipefail
+      cmp -s /license.txt /neurodesk/license.txt
+      grep -Fq "Version 2, June 1991" /license.txt
+      echo "231f7edcc7352d7734a96eef0b8030f77982678c516876fcb81e25b32d68564c  /license.txt" | sha256sum -c -
+      '
+    expected_output_contains: "/license.txt: OK"
 
   # ==========================================================================
   # HIP / ROCM SHARED LIBRARY LINKAGE AND GPU CODE OBJECTS
   # ==========================================================================
   - name: relion_refine links libamdhip64 with zero missing libs
-    description: Verify ldd resolves libamdhip64.so and all ROCm/system libraries with zero not found
-    command: >-
+    description: Verify ldd succeeds and resolves libamdhip64.so and all ROCm/system libraries with zero not found
+    command: |-
       bash -lc '
-      out=$(ldd "$(command -v relion_refine)");
-      echo "$out" | grep -q "libamdhip64.so" || { echo "missing libamdhip64"; exit 1; };
-      if echo "$out" | grep -q "not found"; then echo "$out" | grep "not found"; exit 1; fi;
+      set -euo pipefail
+      ldd_out="$(ldd "$(command -v relion_refine)")"
+      echo "$ldd_out" | grep -Fq "libamdhip64.so"
+      ! echo "$ldd_out" | grep -Fq "not found"
       echo "hip-linkage-ok"
       '
     expected_output_contains: "hip-linkage-ok"
 
   - name: relion_refine_mpi links libamdhip64 with zero missing libs
-    description: Verify ldd on MPI refinement binary resolves all shared libraries
-    command: >-
+    description: Verify ldd succeeds on MPI refinement binary and resolves all shared libraries
+    command: |-
       bash -lc '
-      out=$(ldd "$(command -v relion_refine_mpi)");
-      echo "$out" | grep -q "libamdhip64.so" || { echo "missing libamdhip64"; exit 1; };
-      if echo "$out" | grep -q "not found"; then echo "$out" | grep "not found"; exit 1; fi;
+      set -euo pipefail
+      ldd_out="$(ldd "$(command -v relion_refine_mpi)")"
+      echo "$ldd_out" | grep -Fq "libamdhip64.so"
+      ! echo "$ldd_out" | grep -Fq "not found"
       echo "hip-mpi-linkage-ok"
       '
     expected_output_contains: "hip-mpi-linkage-ok"
 
-  - name: relion_refine contains HIP GPU code objects for target architectures
-    description: Verify compiled HIP offload bundles include gfx908, gfx90a (Setonix MI250X), and gfx1100
-    command: >-
+  - name: relion_refine contains HIP GPU offload bundles for target architectures
+    description: Verify ELF .hip_fatbin offload bundle includes gfx908, gfx90a (Setonix MI250X), and gfx1100
+    command: |-
       bash -lc '
-      bin=$(command -v relion_refine);
-      archs=$(strings "$bin" | grep -oE "amdgcn-amd-amdhsa--gfx(908|90a|1100)" | sort -u | tr "\n" " ");
-      echo "$archs";
+      set -euo pipefail
+      bin="$(command -v relion_refine)"
+      sections="$(readelf -S "$bin")"
+      echo "$sections" | grep -Fq ".hip_fatbin"
+      tmp="$(mktemp)"
+      trap "rm -f \"$tmp\"" EXIT
+      objcopy --dump-section .hip_fatbin="$tmp" "$bin"
+      targets="$(/opt/rocm/llvm/bin/clang-offload-bundler --list -type=o -input="$tmp")"
+      echo "$targets"
       for t in gfx908 gfx90a gfx1100; do
-        echo "$archs" | grep -q "$t" || { echo "missing $t"; exit 1; };
+        echo "$targets" | grep -Fq "amdgcn-amd-amdhsa--$t"
       done
       '
-    expected_output_contains: "gfx90a"
+    expected_output_contains: "amdgcn-amd-amdhsa--gfx90a"
 
   # ==========================================================================
   # STANDALONE PYTHON + ROCM PYTORCH + RELION 5 PYTHON TOOLS
@@ -187,7 +207,16 @@ tests:
       relion_image_handler --i "$workdir/vol.mrc" --o "$workdir/vol_filt.mrc" --lowpass 10 --angpix 2.0
       relion_project --i "$workdir/vol_filt.mrc" --nr_uniform 18 --o "$workdir/proj" --angpix 2.0
       relion_reconstruct --i "$workdir/proj.star" --o "$workdir/recon.mrc" --angpix 2.0
-      relion_image_handler --i "$workdir/recon.mrc" --stats | grep -q "avg="
+      /opt/relion-${version}/python/bin/python - "$workdir/recon.mrc" << "PY"
+      import sys, numpy as np, mrcfile
+      with mrcfile.open(sys.argv[1], mode="r") as m:
+          data = np.asarray(m.data, dtype=np.float32)
+      assert data.shape == (32, 32, 32), f"unexpected shape: {data.shape}"
+      assert np.isfinite(data).all(), "reconstructed volume contains non-finite values"
+      std = float(np.std(data))
+      assert std > 0.0, f"expected nonzero variance, got std={std}"
+      print(f"shape={data.shape} std={std:.6f}")
+      PY
       echo "synthetic-cpu-pipeline-ok"
       '
     expected_output_contains: "synthetic-cpu-pipeline-ok"

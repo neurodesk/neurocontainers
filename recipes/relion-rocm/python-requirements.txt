@@ -164,6 +164,8 @@ torchvision==0.22.1+rocm6.3
 tornado==6.6
 tqdm==4.66.3
 traitlets==5.16.1
+# Required unconditionally by upstream 3dem/DynaMight pyproject.toml metadata (pip check);
+# DynaMight's optional CUDA-only t-SNE path is not used on AMD ROCm.
 tsnecuda==3.0.1
 typer==0.9.0
 typing-extensions==4.16.0

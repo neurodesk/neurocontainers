@@ -5,9 +5,9 @@ copyright:
   - license: GPL-2.0-only
     url: https://github.com/3dem/relion/blob/{{ context.relion_commit }}/LICENSE
   - license: MIT
-    url: https://github.com/ROCm/ROCm/blob/rocm-{{ context.rocm_version }}/LICENSE.md
+    url: https://github.com/ROCm/clr/blob/rocm-6.3.3/hipamd/LICENSE.txt
   - license: Apache-2.0
-    url: https://github.com/ROCm/llvm-project/blob/rocm-{{ context.rocm_version }}/LICENSE.TXT
+    url: https://github.com/ROCm/llvm-project/blob/rocm-6.3.3/llvm/LICENSE.TXT
 
 architectures:
   - x86_64
@@ -175,14 +175,11 @@ build:
         - echo "Successfully downloaded model" > {{ context.torch_home }}/hub/checkpoints/relion_blush/amy-v1.0_installed.txt
 
     - run:
-        - cp {{ get_file("ctffind_archive") }} ctffind-{{ context.ctffind_version }}.tar.gz
-        - tar -xf ctffind-{{ context.ctffind_version }}.tar.gz
-
-    - copy: ctffind.cpp /tmp/ctffind-{{ context.ctffind_version }}/src/programs/ctffind/ctffind.cpp
-
-    - run:
+        - mkdir -p /tmp/ctffind-{{ context.ctffind_version }}
+        - tar -xf {{ get_file("ctffind_archive") }} --strip-components=1 -C /tmp/ctffind-{{ context.ctffind_version }}
+        - cp {{ get_file("ctffind_cpp") }} /tmp/ctffind-{{ context.ctffind_version }}/src/programs/ctffind/ctffind.cpp
         - cd /tmp/ctffind-{{ context.ctffind_version }} && ./configure --disable-debugmode --prefix=/opt/ctffind-{{ context.ctffind_version }}/ && make -j4 && make install
-        - rm -rf /tmp/ctffind-{{ context.ctffind_version }} /tmp/ctffind-{{ context.ctffind_version }}.tar.gz
+        - rm -rf /tmp/ctffind-{{ context.ctffind_version }}
 
     - environment:
         RELION_CTFFIND_EXECUTABLE: /opt/ctffind-{{ context.ctffind_version }}/bin/ctffind
@@ -221,9 +218,9 @@ readme: |-
   ## relion-rocm/{{ context.version }} ##
   RELION (REgularised LIkelihood OptimisatioN) is a stand-alone program for Maximum A Posteriori refinement of 3D reconstructions and 2D class averages in cryo-electron microscopy.
 
-  This container builds RELION {{ context.relion_version }} from source with AMD ROCm {{ context.rocm_version }} / HIP GPU acceleration targeting `gfx908` (Instinct MI100), `gfx90a` (Instinct MI210/MI250/MI250X, e.g. Pawsey Setonix), and `gfx1100` (Radeon RX 7900 / W7900). Note: CDNA3 (`gfx942` / MI300) is not included because upstream RELION {{ context.relion_version }}'s HIP projector requires hardware texture units (`tex2D`/`tex3D`). It includes CTFFIND {{ context.ctffind_version }} and uses RELION's built-in GPL-2.0 motion correction (`relion_run_motioncorr`) instead of proprietary MotionCor2.
+  This container builds RELION {{ context.relion_version }} from source with AMD ROCm {{ context.rocm_version }} / HIP GPU acceleration targeting `gfx908` (Instinct MI100), `gfx90a` (Instinct MI210/MI250/MI250X, e.g. Pawsey Setonix), and `gfx1100` (Radeon RX 7900 / W7900). Note: CDNA3 (`gfx942` / MI300) is not included because upstream RELION {{ context.relion_version }}'s HIP projector requires hardware texture units (`tex2D`/`tex3D`). It includes CTFFIND {{ context.ctffind_version }} and RELION's built-in GPL-2.0 motion correction (`relion_run_motioncorr --use_own`).
 
-  A bundled Python {{ context.python_version }} environment with ROCm PyTorch {{ context.torch_version }} provides the RELION 5 Python programs: Blush regularisation, the 2D class ranker, DynaMight, Topaz, ModelAngelo, the tomography tools and the amyloid tracer.
+  A bundled Python {{ context.python_version }} environment with ROCm PyTorch {{ context.torch_version }} provides the RELION 5 Python programs: Blush regularisation, the 2D class ranker, DynaMight, Topaz, ModelAngelo, the tomography tools and the amyloid tracer. Note: `tsnecuda` is pinned solely to satisfy upstream `3dem/DynaMight` package metadata (`pip check`); DynaMight's optional CUDA-only t-SNE visualisation path is not supported on AMD ROCm.
   The Blush and class ranker model weights are installed in `TORCH_HOME={{ context.torch_home }}`.
   ModelAngelo and the amyloid tracer download their model weights on first use, which needs a writable `TORCH_HOME`, for example `export TORCH_HOME=~/.cache/torch`. Blush and the class ranker then download their weights there too.
 
@@ -231,7 +228,7 @@ readme: |-
   ```
   relion
   relion_refine --help
-  relion_run_motioncorr --help
+  relion_run_motioncorr --use_own --help
   relion_reconstruct --help
   ```
 
@@ -296,6 +293,8 @@ files:
     sha256: "bcae2807f1f3dd778c64bcb88ca9efa49eb72f024488e505e36edadc76791cb5"
   - name: relion_source
     url: https://github.com/3dem/relion/archive/{{ context.relion_commit }}.tar.gz
+  - name: ctffind_cpp
+    filename: ctffind.cpp
   - name: ctffind_archive
     url: https://grigoriefflab.umassmed.edu/system/tdf/ctffind-{{ context.ctffind_version }}.tar.gz?file=1&id=26&type=page
     sha256: "{{ context.ctffind_sha256 }}"

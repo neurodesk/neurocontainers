@@ -31,7 +31,7 @@ const std::string ctffind_version = "4.1.14";
  * -- tweaked criteria for "fit resolution"
  * -- tweaked FRC computation
  * -- astigmatism restraint is off by default
- * -- fixed bug affecting astigmatism 
+ * -- fixed bug affecting astigmatism
  * -- tweaked background subtraction (thanks Niko!) - helps with noisy VPP spectra
  */
 
@@ -2506,7 +2506,7 @@ void RescaleSpectrumAndRotationalAverage( Image *spectrum, Image *number_of_extr
 			if (at_a_maximum && at_a_minimum)
 			{
 				MyPrintfRed("Rescale spectrum: Error. At a minimum and a maximum simultaneously.");
-				//TODO: return false instead	
+				//TODO: return false instead
 				DEBUG_ABORT;
 			}
 		}
@@ -3128,5 +3128,3 @@ float FindRotationalAlignmentBetweenTwoStacksOfImages(Image *self, Image *other_
 
 	return best_rotation;
 }
-
-
