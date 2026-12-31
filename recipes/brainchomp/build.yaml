@@ -1,5 +1,5 @@
 name: brainchomp
-version: "0.3.20261219"
+version: "0.3.20261230"
 
 copyright:
   - license: MIT
@@ -16,9 +16,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  brainchomp_version: "0.3.20261219"
-  brainchomp_descriptor_sha256: "0fba232a72534c3e1432bb71dedf9b2530bcf3455f81a35737ea8f92d5560f85"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  brainchomp_version: "0.3.20261230"
+  brainchomp_descriptor_sha256: "ea698e95d4dec5f15514199c228825e06f65c913c2437e2a66e5f3a619b7f030"
 
 auto_update:
   container_version: brainchomp
@@ -129,8 +129,8 @@ categories:
 
 files:
   - name: brainchomp_archive
-    url: https://github.com/neurodesk/webapps/releases/download/brainchomp-v{{ context.brainchomp_version }}/brainchomp-{{ context.brainchomp_version }}-linux-x64.tar.gz
-    sha256: 00cc3cd572ac0ebb78157cbc1ab4f3fb8d60505b98e9e4fee688082cd29919f9
+    url: "https://github.com/neurodesk/webapps/releases/download/brainchomp-v0.3.20261230/brainchomp-0.3.20261230-linux-x64.tar.gz"
+    sha256: "0cf6e014486006711c5ad914294b8db2fb31ecf153fd4555908fe5aa0189af52"
   - name: brainchomp.py
     filename: brainchomp.py
   - name: openrecon_profile.json
