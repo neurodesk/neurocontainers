@@ -273,6 +273,17 @@ files:
           return True
 
 
+      def _same_inode(path_a: str | None, path_b: str | None) -> bool:
+          if not path_a or not path_b:
+              return False
+          try:
+              st_a = os.lstat(path_a)
+              st_b = os.lstat(path_b)
+          except OSError:
+              return False
+          return st_a.st_dev == st_b.st_dev and st_a.st_ino == st_b.st_ino
+
+
       def _reraise_signal(signum: int) -> None:
           if signum not in (signal.SIGKILL, signal.SIGSTOP):
               try:
@@ -286,7 +297,8 @@ files:
           uid = os.getuid()
           env = os.environ.copy()
           explicit_cache = env.get("MEMBRAIN_SEG_CACHE_DIR")
-          auto_cache_root = False
+          base_tmp = env.get("TMPDIR") or "/tmp"
+          cleanup_dirs: list[str] = []
           cache_root: str | None = None
 
           allowed = {"membrain", "tomo_preprocessing", "patch_corrections"}
@@ -299,6 +311,34 @@ files:
           pending_signal: int | None = None
           sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
           sighup_ignored = signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+
+          def alloc_temp_dir(prefix: str) -> str:
+              os.makedirs(base_tmp, exist_ok=True)
+              path = tempfile.mkdtemp(prefix=prefix, dir=base_tmp)
+              cleanup_dirs.append(path)
+              os.chmod(path, 0o700)
+              return path
+
+          def ensure_fallback_subdir(
+              root: str,
+              subdir: str,
+              *,
+              require_mode_0700: bool = False,
+              rejected_path: str | None = None,
+          ) -> str:
+              cand = os.path.join(root, subdir)
+              try:
+                  os.mkdir(cand, 0o700)
+              except FileExistsError:
+                  if not _same_inode(cand, rejected_path) and _is_valid_owned_writable_dir(
+                      cand, uid, require_mode_0700=require_mode_0700
+                  ):
+                      return cand
+                  return alloc_temp_dir(f"membrain-seg-{subdir}-")
+              except OSError:
+                  return alloc_temp_dir(f"membrain-seg-{subdir}-")
+              os.chmod(cand, 0o700)
+              return cand
 
           def handle_signal(signum: int, _frame: object) -> None:
               nonlocal pending_signal
@@ -333,27 +373,26 @@ files:
                           f"membrain-seg: refusing symlinked MEMBRAIN_SEG_CACHE_DIR: {cache_root}\n"
                       )
                       return 1
-                  if not os.path.exists(cache_root):
+                  if not os.path.lexists(cache_root):
                       os.makedirs(cache_root, mode=0o700, exist_ok=True)
                       os.chmod(cache_root, 0o700)
                   _validate_owned_dir(cache_root, uid)
               else:
-                  base_tmp = env.get("TMPDIR") or "/tmp"
-                  os.makedirs(base_tmp, exist_ok=True)
-                  cache_root = tempfile.mkdtemp(prefix="membrain-seg-", dir=base_tmp)
-                  auto_cache_root = True
-                  os.chmod(cache_root, 0o700)
+                  cache_root = alloc_temp_dir("membrain-seg-")
 
               if pending_signal is not None:
                   return 128 + pending_signal
 
+              inherited_rt = env.get("XDG_RUNTIME_DIR")
               if not _is_valid_owned_writable_dir(
-                  env.get("XDG_RUNTIME_DIR"), uid, require_mode_0700=True
+                  inherited_rt, uid, require_mode_0700=True
               ):
-                  runtime_dir = os.path.join(cache_root, "runtime")
-                  os.makedirs(runtime_dir, mode=0o700, exist_ok=True)
-                  os.chmod(runtime_dir, 0o700)
-                  env["XDG_RUNTIME_DIR"] = runtime_dir
+                  env["XDG_RUNTIME_DIR"] = ensure_fallback_subdir(
+                      cache_root,
+                      "runtime",
+                      require_mode_0700=True,
+                      rejected_path=inherited_rt,
+                  )
 
               subdir_defaults = (
                   ("XDG_CACHE_HOME", "cache"),
@@ -365,13 +404,21 @@ files:
               for var_name, subdir in subdir_defaults:
                   inherited = env.get(var_name)
                   if not _is_valid_owned_writable_dir(inherited, uid):
-                      target = os.path.join(cache_root, subdir)
-                      os.makedirs(target, mode=0o700, exist_ok=True)
-                      os.chmod(target, 0o700)
-                      env[var_name] = target
+                      env[var_name] = ensure_fallback_subdir(
+                          cache_root,
+                          subdir,
+                          require_mode_0700=False,
+                          rejected_path=inherited,
+                      )
 
-              if not _is_valid_owned_writable_dir(env.get("HOME"), uid):
-                  env["HOME"] = cache_root
+              inherited_home = env.get("HOME")
+              if not _is_valid_owned_writable_dir(inherited_home, uid):
+                  if not _same_inode(cache_root, inherited_home) and _is_valid_owned_writable_dir(
+                      cache_root, uid
+                  ):
+                      env["HOME"] = cache_root
+                  else:
+                      env["HOME"] = alloc_temp_dir("membrain-seg-home-")
 
               if pending_signal is not None:
                   return 128 + pending_signal
@@ -379,7 +426,7 @@ files:
               target_bin = os.path.join("{{ context.venv_path }}/bin", launcher)
               cmd = [target_bin, *sys.argv[1:]]
 
-              if not auto_cache_root:
+              if not cleanup_dirs:
                   if not sigint_ignored:
                       signal.signal(signal.SIGINT, signal.SIG_DFL)
                   signal.signal(signal.SIGTERM, signal.SIG_DFL)
@@ -395,8 +442,8 @@ files:
                       pass
               rc = proc.wait()
           finally:
-              if auto_cache_root and cache_root is not None:
-                  shutil.rmtree(cache_root, ignore_errors=True)
+              for temp_dir in reversed(cleanup_dirs):
+                  shutil.rmtree(temp_dir, ignore_errors=True)
 
           if pending_signal is not None and rc >= 0:
               _reraise_signal(pending_signal)

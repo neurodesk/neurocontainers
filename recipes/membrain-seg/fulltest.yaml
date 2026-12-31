@@ -177,7 +177,35 @@ tests:
       assert info_val["TORCH_HOME"]["path"] == good_torch
       assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
 
-      # 4d) SIGINT and SIGTERM forwarding + child SIGKILL cleanup with zero leaked temp dirs
+      # 4d) Explicit MEMBRAIN_SEG_CACHE_DIR with pre-existing 0755 runtime (aliased by
+      #     XDG_RUNTIME_DIR) and symlinked cache -> neither mutated; fresh 0700 fallbacks
+      #     allocated in priv_tmp and cleaned up on exit
+      dirty_cache = os.path.join(workdir, "dirty-explicit-cache")
+      os.makedirs(dirty_cache, mode=0o700)
+      os.chmod(dirty_cache, 0o700)
+      dirty_rt = os.path.join(dirty_cache, "runtime")
+      os.makedirs(dirty_rt, mode=0o755)
+      os.chmod(dirty_rt, 0o755)
+      dirty_cache_sym = os.path.join(dirty_cache, "cache")
+      os.symlink(good_target, dirty_cache_sym)
+
+      env_dirty = base_env()
+      env_dirty["MEMBRAIN_SEG_CACHE_DIR"] = dirty_cache
+      env_dirty["XDG_RUNTIME_DIR"] = dirty_rt
+      info_dirty = json.loads(subprocess.check_output([sys.executable, wrapper, "env"], env=env_dirty, text=True))
+      fb_rt = info_dirty["XDG_RUNTIME_DIR"]["path"]
+      fb_cache = info_dirty["XDG_CACHE_HOME"]["path"]
+      assert fb_rt.startswith(os.path.join(priv_tmp, "membrain-seg-runtime-")), fb_rt
+      assert info_dirty["XDG_RUNTIME_DIR"]["mode"] == 0o700 and info_dirty["XDG_RUNTIME_DIR"]["uid"] == uid
+      assert fb_cache.startswith(os.path.join(priv_tmp, "membrain-seg-cache-")), fb_cache
+      assert info_dirty["XDG_CACHE_HOME"]["mode"] == 0o700 and info_dirty["XDG_CACHE_HOME"]["uid"] == uid
+      assert stat.S_IMODE(os.lstat(dirty_rt).st_mode) == 0o755, "dirty_rt mode was mutated!"
+      assert os.path.islink(dirty_cache_sym) and os.readlink(dirty_cache_sym) == good_target
+      assert not os.path.exists(fb_rt), f"fallback runtime dir leaked: {fb_rt}"
+      assert not os.path.exists(fb_cache), f"fallback cache dir leaked: {fb_cache}"
+      assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
+
+      # 4e) SIGINT and SIGTERM forwarding + child SIGKILL cleanup with exact -sig rc and zero leaked temp dirs
       for mode, sig in (("wrapper", signal.SIGINT), ("wrapper", signal.SIGTERM), ("child", signal.SIGKILL)):
           ready = os.path.join(workdir, f"ready-{mode}-{sig.value}")
           proc = subprocess.Popen([sys.executable, wrapper, "sleep", ready], env=base_env())
@@ -195,7 +223,7 @@ tests:
           else:
               os.kill(child_pid, sig)
           rc = proc.wait(timeout=5.0)
-          assert rc != 0, f"expected non-zero rc for {mode}/{sig}, got {rc}"
+          assert rc == -sig, f"expected rc={-sig} for {mode}/{sig}, got {rc}"
           assert not os.path.exists(created), f"temp dir leaked after {mode}/{sig}: {created}"
           assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
       PY
