@@ -25,6 +25,13 @@ def workflow_step(name, job="finalize"):
     )
 
 
+def test_finalize_checks_out_current_main_for_supersession_detection():
+    checkout = workflow_step("Checkout trusted main", job="finalize")
+    assert checkout["with"]["ref"] == "main"
+    assert checkout["with"]["fetch-depth"] == 0
+    assert checkout["with"]["persist-credentials"] is False
+
+
 @pytest.fixture
 def staged(tmp_path, monkeypatch):
     root = tmp_path / "repo"
