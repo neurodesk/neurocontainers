@@ -271,8 +271,7 @@ def test_candidate_promotion_retries_mandatory_ghcr_pushes() -> None:
     assert 'if docker push "${image}"; then' in publish_steps
     assert "max_attempts=8" in publish_steps
     assert (
-        "Mandatory image publish failed after ${max_attempts} attempts"
-        in publish_steps
+        "Mandatory image publish failed after ${max_attempts} attempts" in publish_steps
     )
     assert 'push_mandatory_image "${legacy_ghcr}"' in publish_steps
     assert 'push_mandatory_image "${ghcr}"' in publish_steps

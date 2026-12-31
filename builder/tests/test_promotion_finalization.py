@@ -701,7 +701,7 @@ def test_publish_mandatory_image_retries_with_capped_backoff(
         'if [ "$1" = "push" ]; then\n'
         '  printf "%s\\n" "$2" >> "$PUSHES_LOG"\n'
         '  if [ "$2" = "$FAIL_IMAGE" ]; then\n'
-        '    count=0\n'
+        "    count=0\n"
         '    [ -f "$COUNT_FILE" ] && count="$(cat "$COUNT_FILE")"\n'
         "    count=$((count + 1))\n"
         '    printf "%s" "$count" > "$COUNT_FILE"\n'
