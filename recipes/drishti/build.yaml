@@ -1,0 +1,502 @@
+name: drishti
+version: "3.2.0"
+
+variables:
+  upstream_version: "3.2"
+
+description: >-
+  Open-source scientific volumetric exploration, rendering, import, and
+  segmentation suite (Drishti, Drishti Import, Drishti Paint) developed at NCI
+  VizLab / ANU for micro-CT, tomography, and electron microscopy datasets.
+
+copyright:
+  - license: MIT
+    name: Drishti
+    url: https://github.com/nci/drishti/blob/master/LICENSE
+  - license: GPL-3.0-only
+    name: libQGLViewer 2.6.4 (GPL-2.0-only or GPL-3.0-only with GPL Exception; combined work with Qt LGPL-3.0-only distributed under GPL-3.0)
+    url: https://github.com/GillesDebunne/libQGLViewer/blob/v2.6.4/LICENCE
+  - license: GPL-2.0-only
+    name: libQGLViewer 2.6.4 (alternate GPL-2.0-only license option)
+    url: https://github.com/GillesDebunne/libQGLViewer/blob/v2.6.4/LICENCE
+  - license: LGPL-3.0-only
+    name: Qt 5.15.2 (bundled shared libraries and platform plugins)
+    url: https://www.qt.io/licensing/open-source-lgpl-obligations
+  - license: GPL-2.0-or-later
+    name: JBIG-KIT (bundled libjbig.so.0)
+    url: https://www.cl.cam.ac.uk/~mgk25/jbigkit/
+  - license: MPL-2.0
+    name: OpenVDB 10.0 (bundled libopenvdb.so.10.0)
+    url: https://github.com/AcademySoftwareFoundation/openvdb/blob/v10.0.0/LICENSE
+  - license: Apache-2.0
+    name: ITK 5.2 and oneTBB (bundled ITK/* and libtbb.so.12)
+    url: https://github.com/InsightSoftwareConsortium/ITK/blob/v5.2.1/LICENSE
+  - license: BSD-3-Clause
+    name: Assimp 5.2.0, GLEW 2.2.0, c-blosc 1.21.2, HDF5, libwebp, and zstd (bundled shared libraries)
+    url: https://github.com/assimp/assimp/blob/v5.2.0/LICENSE
+  - license: BSD-2-Clause
+    name: OpenJPEG 2.4.0 (bundled libopenjp2.so.2.4.0)
+    url: https://github.com/uclouvain/openjpeg/blob/v2.4.0/LICENSE
+  - license: NetCDF
+    name: NetCDF4 C and C++ (bundled libnetcdf.so.19 and libnetcdf_c++4.so.1)
+    url: https://github.com/Unidata/netcdf-c/blob/main/COPYRIGHT
+  - license: ICU
+    name: ICU 56.1 (bundled libicu*.so.56.1)
+    url: https://github.com/unicode-org/icu/blob/main/LICENSE
+  - license: BSL-1.0
+    name: Boost.Iostreams 1.74.0 (bundled libboost_iostreams.so.1.74.0)
+    url: https://www.boost.org/LICENSE_1_0.txt
+  - license: curl
+    name: libcurl (bundled libcurl.so.4)
+    url: https://curl.se/docs/copyright.html
+  - license: libtiff
+    name: libtiff 5.7.0 (bundled libtiff.so.5.7.0)
+    url: https://gitlab.com/libtiff/libtiff/-/blob/master/LICENSE.md
+  - license: IJG
+    name: libjpeg (bundled libjpeg.so.8)
+    url: https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/LICENSE.md
+  - license: Zlib
+    name: zlib (bundled libz.so.1)
+    url: https://zlib.net/zlib_license.html
+  - license: bzip2-1.0.6
+    name: bzip2 (bundled libbz2.so.1.0)
+    url: https://sourceware.org/git/?p=bzip2.git;a=blob;f=LICENSE
+  - license: 0BSD
+    name: XZ Utils / liblzma (bundled liblzma.so.5)
+    url: https://tukaani.org/xz/
+
+architectures:
+  - x86_64
+
+auto_update:
+  method: sources
+  container_version: drishti
+  local: []
+  sources:
+    - id: drishti
+      method: github_release_asset
+      repo: nci/drishti
+      version_regex: 'v-?(?P<version>\d+\.\d+(?:\.\d+)?)linux'
+      asset: "drishti-{version}-AppInstaller.run"
+      target:
+        file: drishti_installer
+        variables:
+          upstream_version: version
+
+build:
+  kind: neurodocker
+
+  base-image: ubuntu:22.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - binutils
+        - ca-certificates
+        - fonts-dejavu-core
+        - libbrotli1
+        - libbz2-1.0
+        - libdbus-1-3
+        - libegl-mesa0
+        - libegl1
+        - libfontconfig1
+        - libfreetype6
+        - libgl1
+        - libgl1-mesa-dri
+        - libglib2.0-0
+        - libglu1-mesa
+        - libglx-mesa0
+        - libgssapi-krb5-2
+        - libldap-2.5-0
+        - liblzma5
+        - libnghttp2-14
+        - libopengl0
+        - libpsl5
+        - libpulse-mainloop-glib0
+        - libpulse0
+        - libqt5concurrent5
+        - librtmp1
+        - libssh-4
+        - libsz2
+        - libx11-6
+        - libx11-xcb1
+        - libxcb-glx0
+        - libxcb-icccm4
+        - libxcb-image0
+        - libxcb-keysyms1
+        - libxcb-randr0
+        - libxcb-render-util0
+        - libxcb-render0
+        - libxcb-shape0
+        - libxcb-shm0
+        - libxcb-sync1
+        - libxcb-util1
+        - libxcb-xfixes0
+        - libxcb-xinerama0
+        - libxcb-xkb1
+        - libxcb1
+        - libxext6
+        - libxkbcommon-x11-0
+        - libxkbcommon0
+        - libxrender1
+        - x11-utils
+        - xauth
+        - xvfb
+        - zlib1g
+
+    - run:
+        - apt-get update -qq
+        - apt-get install -y -q --no-install-recommends patchelf
+        - cp {{ get_file("drishti_installer") }} /tmp/drishti-installer.run
+        - chmod +x /tmp/drishti-installer.run
+        - >-
+          QT_QPA_PLATFORM=minimal /tmp/drishti-installer.run
+          --root /opt/drishti
+          --accept-licenses
+          --default-answer
+          --confirm-command
+          --no-size-checking
+          install
+        - rm -rf
+            /tmp/drishti-installer.run
+            /opt/drishti/maintenancetool
+            /opt/drishti/maintenancetool.dat
+            /opt/drishti/maintenancetool.ini
+            /opt/drishti/InstallationLog.txt
+            /opt/drishti/components.xml
+            /opt/drishti/drishti.desktop
+            /opt/drishti/installer.dat
+            /opt/drishti/installerResources
+            /opt/drishti/network.xml
+            /opt/drishti/plugins/platforms/libqwebgl.so
+        # Rewrite ELF RPATH/RUNPATH across all executables, bundled libraries,
+        # and plugins so no upstream host paths (/home/acl900, /home/qt) remain.
+        - for bin in /opt/drishti/drishti /opt/drishti/drishtiimport /opt/drishti/drishtipaint; do patchelf --set-rpath '$ORIGIN/ITK:$ORIGIN/sharedlibs:$ORIGIN/lib' "$bin"; done
+        - for so in /opt/drishti/importplugins/*.so /opt/drishti/mopplugins/*.so /opt/drishti/renderplugins/*.so; do patchelf --set-rpath '$ORIGIN/../sharedlibs:$ORIGIN/../ITK:$ORIGIN/../lib' "$so"; done
+        - for so in /opt/drishti/renderplugins/ITK/*.so; do patchelf --set-rpath '$ORIGIN/../../sharedlibs:$ORIGIN/../../ITK:$ORIGIN/../../lib' "$so"; done
+        - for so in /opt/drishti/renderplugins/ITK/Smoothing/*.so; do patchelf --set-rpath '$ORIGIN/../../../sharedlibs:$ORIGIN/../../../ITK:$ORIGIN/../../../lib' "$so"; done
+        - find /opt/drishti/sharedlibs -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} +
+        - find /opt/drishti/ITK -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN:$ORIGIN/../sharedlibs' {} +
+        - find /opt/drishti/lib -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN:$ORIGIN/../sharedlibs' {} +
+        - find /opt/drishti/plugins -mindepth 2 -maxdepth 2 -type f -name '*.so' -exec patchelf --set-rpath '$ORIGIN/../../sharedlibs:$ORIGIN/../../lib' {} +
+        # Verify no residual /home/ RPATH/RUNPATH entries remain anywhere under /opt/drishti.
+        - if find /opt/drishti -type f -exec readelf -d {} + 2>/dev/null | grep -E 'RPATH|RUNPATH' | grep -F '/home/'; then echo 'Residual /home/ RPATH/RUNPATH detected' >&2; exit 1; fi
+        # Install license texts, third-party notices, and libQGLViewer 2.6.4 corresponding source.
+        - install -d -m 0755 /opt/drishti/licenses /opt/drishti/share/src
+        - install -m 0644 {{ get_file("drishti_license") }} /opt/drishti/licenses/Drishti-LICENSE.txt
+        - install -m 0644 {{ get_file("third_party_notices") }} /opt/drishti/licenses/THIRD-PARTY-NOTICES.txt
+        - install -m 0644 /usr/share/common-licenses/GPL-2 /opt/drishti/licenses/GPL-2.0.txt
+        - install -m 0644 /usr/share/common-licenses/GPL-3 /opt/drishti/licenses/GPL-3.0.txt
+        - install -m 0644 /usr/share/common-licenses/LGPL-3 /opt/drishti/licenses/LGPL-3.0.txt
+        - install -m 0644 /usr/share/common-licenses/Apache-2.0 /opt/drishti/licenses/Apache-2.0.txt
+        - install -m 0644 {{ get_file("assimp_license") }} /opt/drishti/licenses/assimp-LICENSE.txt
+        - install -m 0644 {{ get_file("glew_license") }} /opt/drishti/licenses/glew-LICENSE.txt
+        - install -m 0644 {{ get_file("blosc_license") }} /opt/drishti/licenses/blosc-LICENSE.txt
+        - install -m 0644 {{ get_file("hdf5_license") }} /opt/drishti/licenses/hdf5-COPYING.txt
+        - install -m 0644 {{ get_file("openjpeg_license") }} /opt/drishti/licenses/openjpeg-LICENSE.txt
+        - install -m 0644 {{ get_file("openvdb_license") }} /opt/drishti/licenses/openvdb-MPL-2.0.txt
+        - install -m 0644 {{ get_file("boost_license") }} /opt/drishti/licenses/boost-BSL-1.0.txt
+        - install -m 0644 {{ get_file("libwebp_license") }} /opt/drishti/licenses/libwebp-COPYING.txt
+        - install -m 0644 {{ get_file("zstd_license") }} /opt/drishti/licenses/zstd-LICENSE.txt
+        - install -m 0644 {{ get_file("netcdf_c_license") }} /opt/drishti/licenses/netcdf-c-COPYRIGHT.txt
+        - install -m 0644 {{ get_file("netcdf_cxx4_license") }} /opt/drishti/licenses/netcdf-cxx4-COPYRIGHT.txt
+        - install -m 0644 {{ get_file("icu_license") }} /opt/drishti/licenses/icu-56.1-license.html
+        - install -m 0644 {{ get_file("curl_license") }} /opt/drishti/licenses/curl-COPYING.txt
+        - install -m 0644 {{ get_file("libtiff_license") }} /opt/drishti/licenses/libtiff-COPYRIGHT.txt
+        - install -m 0644 {{ get_file("libjpeg_license") }} /opt/drishti/licenses/libjpeg-turbo-LICENSE.md
+        - install -m 0644 {{ get_file("libjpeg_ijg_license") }} /opt/drishti/licenses/libjpeg-README.ijg.txt
+        - install -m 0644 {{ get_file("zlib_license") }} /opt/drishti/licenses/zlib-README.txt
+        - install -m 0644 {{ get_file("bzip2_license") }} /opt/drishti/licenses/bzip2-LICENSE.txt
+        - install -m 0644 {{ get_file("libdeflate_license") }} /opt/drishti/licenses/libdeflate-COPYING.txt
+        - install -m 0644 {{ get_file("itk_notice") }} /opt/drishti/licenses/ITK-NOTICE.txt
+        - install -m 0644 {{ get_file("libqglviewer_source") }} /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz
+        - tar -xzf /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz -O libQGLViewer-2.6.4/LICENCE > /opt/drishti/licenses/libQGLViewer-LICENCE.txt
+        - tar -xzf /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz -O libQGLViewer-2.6.4/GPL_EXCEPTION > /opt/drishti/licenses/libQGLViewer-GPL_EXCEPTION.txt
+        - chmod -R a+rX /opt/drishti
+        - apt-get purge -y --auto-remove patchelf
+        - rm -rf /var/lib/apt/lists/*
+
+    - environment:
+        PATH: /opt/drishti:$PATH
+        QT_QPA_PLATFORM: xcb
+
+files:
+  - name: drishti_installer
+    url: https://github.com/nci/drishti/releases/download/v-3.2linux/drishti-3.2-AppInstaller.run
+    sha256: 60f24fa1c6df09a13ede65d707bc335b16390c56dec5fae1e2dd6f11691ebc34
+
+  - name: libqglviewer_source
+    url: https://github.com/GillesDebunne/libQGLViewer/archive/refs/tags/v2.6.4.tar.gz
+    sha256: 989cf2bada697934273a51e9ee2b4e71900a9efd42b0ee112f476a94a414df84
+
+  - name: assimp_license
+    url: https://raw.githubusercontent.com/assimp/assimp/v5.2.0/LICENSE
+    sha256: 147874443d242b4e2bae97036e26ec9d6b37f706174c1bd5ecfcc8c1294cef51
+
+  - name: glew_license
+    url: https://raw.githubusercontent.com/nigels-com/glew/glew-2.2.0/LICENSE.txt
+    sha256: 8991cd11befec7c6a63662700f03c0cc42e864b6e77c7e70b80297c951a7f0ff
+
+  - name: blosc_license
+    url: https://raw.githubusercontent.com/Blosc/c-blosc/v1.21.2/LICENSES/BLOSC.txt
+    sha256: 05cc09a42b9ec8ba3e8b33b605f940a302d171df103753d5809791ce3cef3271
+
+  - name: hdf5_license
+    url: https://raw.githubusercontent.com/HDFGroup/hdf5/hdf5-1_10_7/COPYING
+    sha256: 4729fd1db835f092e3720d70a81817359f8c5b9344fa70d132f028240fcf8410
+
+  - name: openjpeg_license
+    url: https://raw.githubusercontent.com/uclouvain/openjpeg/v2.4.0/LICENSE
+    sha256: a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6
+
+  - name: openvdb_license
+    url: https://raw.githubusercontent.com/AcademySoftwareFoundation/openvdb/v10.0.0/LICENSE
+    sha256: 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
+
+  - name: boost_license
+    url: https://raw.githubusercontent.com/boostorg/boost/boost-1.74.0/LICENSE_1_0.txt
+    sha256: c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566
+
+  - name: libwebp_license
+    url: https://raw.githubusercontent.com/webmproject/libwebp/v1.2.2/COPYING
+    sha256: 5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf
+
+  - name: zstd_license
+    url: https://raw.githubusercontent.com/facebook/zstd/v1.4.8/LICENSE
+    sha256: 2c1a7fa704df8f3a606f6fc010b8b5aaebf403f3aeec339a12048f1ba7331a0b
+
+  - name: netcdf_c_license
+    url: https://raw.githubusercontent.com/Unidata/netcdf-c/v4.8.1/COPYRIGHT
+    sha256: 58b3a925e82191209929dbf47891f9d661e09d8f8ee753ca90bd3f6a1262ecb7
+
+  - name: netcdf_cxx4_license
+    url: https://raw.githubusercontent.com/Unidata/netcdf-cxx4/v4.3.1/COPYRIGHT
+    sha256: 020a4eb53212bdda6f3d13b26784bda244b11ca1f426fc5e1efd8e55630aa26d
+
+  - name: icu_license
+    url: https://raw.githubusercontent.com/unicode-org/icu/release-56-1/icu4c/license.html
+    sha256: a4fd81c0bb0aee44d90376562f53c62d17ce252b93190251d172ec837ee5c6c8
+
+  - name: curl_license
+    url: https://raw.githubusercontent.com/curl/curl/curl-7_81_0/COPYING
+    sha256: 6fd1a1c008b5ef4c4741dd188c3f8af6944c14c25afa881eb064f98fb98358e7
+
+  - name: libtiff_license
+    url: https://gitlab.com/libtiff/libtiff/-/raw/v4.3.0/COPYRIGHT
+    sha256: fbd6fed7938541d2c809c0826225fc85e551fdbfa8732b10f0c87e0847acafd7
+
+  - name: libjpeg_license
+    url: https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/2.1.2/LICENSE.md
+    sha256: 7d8683a7f048e715e08b4cada8b7f0d9a6ab8afad88ed09c1143ef764ecbc0f2
+
+  - name: libjpeg_ijg_license
+    url: https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/2.1.2/README.ijg
+    sha256: 4b7b9f8c03bb8d60270dfd12684e70ab21e4abfd27e73905cd1a7c4cae6f5cdb
+
+  - name: zlib_license
+    url: https://raw.githubusercontent.com/madler/zlib/v1.2.11/README
+    sha256: 7960b6b1cc63e619abb77acaea5427159605afee8c8b362664f4effc7d7f7d15
+
+  - name: bzip2_license
+    url: https://gitlab.com/bzip2/bzip2/-/raw/bzip2-1.0.8/LICENSE
+    sha256: c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3
+
+  - name: libdeflate_license
+    url: https://raw.githubusercontent.com/ebiggers/libdeflate/v1.10/COPYING
+    sha256: 5d246dd2537307b80fed9ba5fdddf5d0fe7a8f023393a071182b9daed56b40fe
+
+  - name: itk_notice
+    url: https://raw.githubusercontent.com/InsightSoftwareConsortium/ITK/v5.2.1/NOTICE
+    sha256: a8b7bce3f31402f16d6e96218ca6da0662f70b035eefc02e27046ba783724e2d
+
+  - name: drishti_license
+    contents: |
+      MIT License
+
+      Copyright (c) 2020 NCI
+
+      Permission is hereby granted, free of charge, to any person obtaining a copy
+      of this software and associated documentation files (the "Software"), to deal
+      in the Software without restriction, including without limitation the rights
+      to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+      copies of the Software, and to permit persons to whom the Software is
+      furnished to do so, subject to the following conditions:
+
+      The above copyright notice and this permission notice shall be included in all
+      copies or substantial portions of the Software.
+
+      THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+      IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+      FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+      AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+      LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+      OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+      SOFTWARE.
+
+  - name: third_party_notices
+    contents: |
+      Drishti {{ context.upstream_version }} Container: Third-Party Licenses and Source Notice
+
+      This container packages the official upstream Drishti {{ context.upstream_version }} Linux
+      release (drishti-3.2-AppInstaller.run, tag v-3.2linux):
+        https://github.com/nci/drishti/releases/tag/v-3.2linux
+
+      License texts are installed in /opt/drishti/licenses/.
+
+      Primary software
+      ----------------
+      - Drishti {{ context.upstream_version }} (drishti, drishtiimport, drishtipaint, plugins):
+        License: MIT (see Drishti-LICENSE.txt)
+        Upstream source: https://github.com/nci/drishti/tree/v-3.2linux
+
+      Bundled third-party libraries in /opt/drishti/{sharedlibs,ITK,lib,plugins}
+      --------------------------------------------------------------------------
+      - libQGLViewer 2.6.4 (libQGLViewer-qt5.so.2.6.4, linked by drishti and drishtipaint):
+        License: GPL-2.0-only or GPL-3.0-only with libQGLViewer GPL Exception
+        (see libQGLViewer-LICENCE.txt, libQGLViewer-GPL_EXCEPTION.txt, GPL-2.0.txt, GPL-3.0.txt).
+        Because drishti and drishtipaint also link Qt 5.15.2 (LGPL-3.0-only), the combined
+        binaries are distributed under the terms of the GNU GPL v3.
+        Corresponding upstream source archive included in this image:
+          /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz
+        Upstream tag: https://github.com/GillesDebunne/libQGLViewer/releases/tag/v2.6.4
+
+      - Qt 5.15.2 (libQt5*.so.5.15.2 and plugins/):
+        License: LGPL-3.0-only (see LGPL-3.0.txt and GPL-3.0.txt)
+        Upstream notice: https://www.qt.io/licensing/open-source-lgpl-obligations
+        Corresponding upstream source:
+          https://download.qt.io/archive/qt/5.15/5.15.2/single/qt-everywhere-src-5.15.2.tar.xz
+
+      - OpenVDB 10.0 (libopenvdb.so.10.0):
+        License: MPL-2.0 (see openvdb-MPL-2.0.txt)
+        Upstream source: https://github.com/AcademySoftwareFoundation/openvdb/releases/tag/v10.0.0
+
+      - JBIG-KIT (libjbig.so.0, bundled from Ubuntu 22.04 libjbig0):
+        License: GPL-2.0-or-later (see GPL-2.0.txt)
+        Upstream source: https://www.cl.cam.ac.uk/~mgk25/jbigkit/
+        Ubuntu 22.04 source package: https://launchpad.net/ubuntu/jammy/+source/jbigkit
+
+      - ITK 5.2 (ITK/libITK*-5.2.so.1, ITK/libitk*-5.2.so.1):
+        License: Apache-2.0 (see Apache-2.0.txt and ITK-NOTICE.txt)
+        Upstream source: https://github.com/InsightSoftwareConsortium/ITK/releases/tag/v5.2.1
+
+      - oneTBB (libtbb.so.12):
+        License: Apache-2.0 (see Apache-2.0.txt)
+        Upstream source: https://github.com/oneapi-src/oneTBB
+
+      - Assimp 5.2.0 (libassimp.so.5.2.0):
+        License: BSD-3-Clause (see assimp-LICENSE.txt)
+        Upstream source: https://github.com/assimp/assimp/releases/tag/v5.2.0
+
+      - GLEW 2.2.0 (libGLEW.so.2.2.0):
+        License: Modified BSD / MIT (see glew-LICENSE.txt)
+        Upstream source: https://github.com/nigels-com/glew/releases/tag/glew-2.2.0
+
+      - c-blosc 1.21.2 (libblosc.so.1.21.2):
+        License: BSD-3-Clause (see blosc-LICENSE.txt)
+        Upstream source: https://github.com/Blosc/c-blosc/releases/tag/v1.21.2
+
+      - NetCDF4 C and C++ (libnetcdf.so.19, libnetcdf_c++4.so.1):
+        License: NetCDF (see netcdf-c-COPYRIGHT.txt and netcdf-cxx4-COPYRIGHT.txt)
+
+      - HDF5 (libhdf5_serial.so.103, libhdf5_serial_hl.so.100):
+        License: HDF5 BSD-style license (see hdf5-COPYING.txt)
+
+      - ICU 56.1 (libicudata.so.56.1, libicui18n.so.56.1, libicuuc.so.56.1):
+        License: ICU (see icu-56.1-license.html)
+
+      - Additional bundled libraries from Ubuntu 22.04 / upstream build environment:
+        - Boost.Iostreams 1.74.0 (libboost_iostreams.so.1.74.0): BSL-1.0 (see boost-BSL-1.0.txt)
+        - libcurl (libcurl.so.4): curl license (see curl-COPYING.txt)
+        - libtiff 5.7.0 (libtiff.so.5.7.0): libtiff license (see libtiff-COPYRIGHT.txt)
+        - OpenJPEG 2.4.0 (libopenjp2.so.2.4.0): BSD-2-Clause (see openjpeg-LICENSE.txt)
+        - libjpeg (libjpeg.so.8): IJG / BSD-3-Clause (see libjpeg-turbo-LICENSE.md and libjpeg-README.ijg.txt)
+        - libwebp (libwebp.so.7): BSD-3-Clause (see libwebp-COPYING.txt)
+        - libdeflate (libdeflate.so.0): MIT (see libdeflate-COPYING.txt)
+        - zlib (libz.so.1): Zlib (see zlib-README.txt)
+        - bzip2 (libbz2.so.1.0): bzip2-1.0.6 (see bzip2-LICENSE.txt)
+        - liblzma / XZ Utils (liblzma.so.5): 0BSD
+        - zstd (libzstd.so.1): BSD-3-Clause (see zstd-LICENSE.txt)
+
+      System packages installed via apt are unchanged Ubuntu 22.04 packages; their
+      licenses are in /usr/share/doc/<package>/copyright and source packages are
+      available from https://launchpad.net/ubuntu/jammy.
+
+deploy:
+  bins:
+    - drishti
+    - drishtiimport
+    - drishtipaint
+
+gui_apps:
+  - name: "Drishti"
+    exec: "drishti"
+  - name: "Drishti Import"
+    exec: "drishtiimport"
+  - name: "Drishti Paint"
+    exec: "drishtipaint"
+
+domains:
+  - microscopy
+
+categories:
+  - "visualization"
+  - "structural imaging"
+
+readme: |-
+  ----------------------------------
+  ## drishti/{{ context.version }} ##
+
+  Drishti is an open-source scientific volumetric exploration, rendering, and
+  segmentation suite developed by Ajay Limaye at the National Computational
+  Infrastructure (NCI) VizLab / Australian National University (ANU), widely
+  used for micro-CT, X-ray tomography, and electron microscopy datasets.
+
+  This container packages Drishti {{ context.upstream_version }} (the latest
+  official Linux release; upstream v4.0 releases are Windows-only).
+
+  ### Included Tools
+  ```
+  drishti         Drishti launcher and interactive 3D volume renderer
+  drishtiimport   Volume importer and converter (.pvl.nc, TIFF, NetCDF, HDF5, VDB, etc.)
+  drishtipaint    Interactive 3D volumetric segmentation and painting tool
+  ```
+
+  PDF manuals shipped with the upstream release are installed under
+  `/opt/drishti/docs/`. Licenses, third-party notices, and corresponding
+  `libQGLViewer` source are installed under `/opt/drishti/licenses/` and
+  `/opt/drishti/share/src/`.
+
+  ### Graphics, OpenGL 3.3, and VirtualGL Requirements
+  Drishti requires an OpenGL 3.3+ capable GPU (at least 2 GB VRAM recommended
+  for interactive volumetric rendering).
+
+  - **Remote desktops with GPU acceleration (VirtualGL):** Launch Drishti via
+    `vglrun` so rendering uses the host GPU rather than software Mesa:
+    ```
+    ml drishti/{{ context.version }}
+    vglrun drishti
+    vglrun drishtipaint
+    drishtiimport
+    ```
+  - **Software OpenGL / headless fallback:** When no hardware GPU is attached,
+    Mesa software rendering can be forced with `LIBGL_ALWAYS_SOFTWARE=1` (e.g.,
+    under `xvfb-run` for inspection), though interactive volume rendering of
+    large micro-CT datasets will be slow without hardware OpenGL 3.3+.
+
+  ### Citation
+  ```
+  Ajay Limaye; Drishti: a volume exploration and presentation tool.
+  Proc. SPIE 8506, Developments in X-Ray Tomography VIII, 85060X (October 17, 2012)
+
+  Hu Yuzhi, Limaye Ajay and Lu Jing (2020). Three-dimensional segmentation of
+  computed tomography data using Drishti Paint: new tools and developments.
+  R. Soc. Open Sci. 7:201033. https://doi.org/10.1098/rsos.201033
+  ```
+
+  Documentation and upstream repository: https://github.com/nci/drishti
+  ----------------------------------
+
+icon: data:image/png;base64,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

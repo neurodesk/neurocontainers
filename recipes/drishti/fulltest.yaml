@@ -1,0 +1,173 @@
+name: drishti
+version: "3.2.0"
+upstream_version: "3.2"
+
+tests:
+  - name: Drishti binaries are available on PATH
+    description: Verify drishti, drishtiimport, and drishtipaint resolve in /opt/drishti.
+    command: |
+      set -euo pipefail
+      for bin in drishti drishtiimport drishtipaint; do
+        resolved="$(command -v "$bin")"
+        echo "$bin -> $resolved"
+        test -x "$resolved"
+      done
+    expected_output_contains: "/opt/drishti/drishti"
+
+  - name: plugins, shared libraries, ELF RPATH hygiene, and licenses are verified
+    description: Verify all expected plugin directories exist, ldd finds zero missing libraries, readelf finds zero /home/ or non-$ORIGIN RPATH/RUNPATH entries under /opt/drishti, and bundled licenses/source exist.
+    command: |
+      set -euo pipefail
+      # 1. Verify all expected binaries resolve all shared libraries.
+      for bin in drishti drishtiimport drishtipaint; do
+        path="$(command -v "$bin")"
+        out="$(ldd "$path")"
+        if printf '%s\n' "$out" | grep 'not found'; then
+          echo "Missing library in $path"
+          exit 1
+        fi
+      done
+
+      # 2. Explicitly require all 7 expected plugin directories to exist and be non-empty.
+      shopt -s nullglob
+      for dir in \
+        /opt/drishti/plugins/platforms \
+        /opt/drishti/plugins/xcbglintegrations \
+        /opt/drishti/importplugins \
+        /opt/drishti/mopplugins \
+        /opt/drishti/renderplugins \
+        /opt/drishti/renderplugins/ITK \
+        /opt/drishti/renderplugins/ITK/Smoothing; do
+        test -d "$dir" || { echo "Missing plugin directory: $dir"; exit 1; }
+        dir_sos=("$dir"/*.so)
+        test "${#dir_sos[@]}" -gt 0 || { echo "No .so plugins found in directory: $dir"; exit 1; }
+      done
+      test -f /opt/drishti/plugins/platforms/libqxcb.so
+      test -f /opt/drishti/mopplugins/libitkplugin.so
+      test -f /opt/drishti/renderplugins/libmeshplugin.so
+
+      plugins=(
+        /opt/drishti/plugins/platforms/libqxcb.so
+        /opt/drishti/plugins/xcbglintegrations/*.so
+        /opt/drishti/importplugins/*.so
+        /opt/drishti/mopplugins/*.so
+        /opt/drishti/renderplugins/*.so
+        /opt/drishti/renderplugins/ITK/*.so
+        /opt/drishti/renderplugins/ITK/Smoothing/*.so
+      )
+      test "${#plugins[@]}" -eq 25 || { echo "Expected 25 plugins, found: ${#plugins[@]}"; exit 1; }
+      for so in "${plugins[@]}"; do
+        out="$(ldd "$so")"
+        if printf '%s\n' "$out" | grep 'not found'; then
+          echo "Missing library in $so"
+          exit 1
+        fi
+      done
+
+      # 3. Verify zero residual /home/ or non-$ORIGIN RPATH/RUNPATH entries anywhere under /opt/drishti.
+      bad_rpath=0
+      while IFS= read -r -d '' elf; do
+        rp_lines="$(readelf -d "$elf" 2>/dev/null | grep -E 'RPATH|RUNPATH' || true)"
+        [ -n "$rp_lines" ] || continue
+        if printf '%s\n' "$rp_lines" | grep -F '/home/'; then
+          echo "Residual /home/ RPATH/RUNPATH in $elf: $rp_lines"
+          bad_rpath=1
+        fi
+        rp_val="$(printf '%s\n' "$rp_lines" | sed -n 's/.*\[\(.*\)\].*/\1/p')"
+        IFS=':' read -ra segs <<< "$rp_val"
+        for seg in "${segs[@]}"; do
+          case "$seg" in
+            '$ORIGIN'|'$ORIGIN/'*|'${ORIGIN}'|'${ORIGIN}/'*) ;;
+            *)
+              echo "Non-\$ORIGIN RPATH/RUNPATH segment '$seg' in $elf"
+              bad_rpath=1
+              ;;
+          esac
+        done
+      done < <(find /opt/drishti -type f -print0)
+      test "$bad_rpath" -eq 0
+
+      # 4. Verify runtime assets, docs, licenses, and libQGLViewer corresponding source archive.
+      test -r /opt/drishti/assets/matcap
+      test -s /opt/drishti/docs/DrishtiPaint.pdf
+      for lic in \
+        /opt/drishti/licenses/Drishti-LICENSE.txt \
+        /opt/drishti/licenses/THIRD-PARTY-NOTICES.txt \
+        /opt/drishti/licenses/GPL-2.0.txt \
+        /opt/drishti/licenses/GPL-3.0.txt \
+        /opt/drishti/licenses/LGPL-3.0.txt \
+        /opt/drishti/licenses/Apache-2.0.txt \
+        /opt/drishti/licenses/libQGLViewer-LICENCE.txt \
+        /opt/drishti/licenses/libQGLViewer-GPL_EXCEPTION.txt \
+        /opt/drishti/licenses/assimp-LICENSE.txt \
+        /opt/drishti/licenses/glew-LICENSE.txt \
+        /opt/drishti/licenses/blosc-LICENSE.txt \
+        /opt/drishti/licenses/hdf5-COPYING.txt \
+        /opt/drishti/licenses/openjpeg-LICENSE.txt \
+        /opt/drishti/licenses/openvdb-MPL-2.0.txt \
+        /opt/drishti/licenses/boost-BSL-1.0.txt \
+        /opt/drishti/licenses/libwebp-COPYING.txt \
+        /opt/drishti/licenses/zstd-LICENSE.txt \
+        /opt/drishti/licenses/netcdf-c-COPYRIGHT.txt \
+        /opt/drishti/licenses/netcdf-cxx4-COPYRIGHT.txt \
+        /opt/drishti/licenses/icu-56.1-license.html \
+        /opt/drishti/licenses/curl-COPYING.txt \
+        /opt/drishti/licenses/libtiff-COPYRIGHT.txt \
+        /opt/drishti/licenses/libjpeg-turbo-LICENSE.md \
+        /opt/drishti/licenses/libjpeg-README.ijg.txt \
+        /opt/drishti/licenses/zlib-README.txt \
+        /opt/drishti/licenses/bzip2-LICENSE.txt \
+        /opt/drishti/licenses/libdeflate-COPYING.txt \
+        /opt/drishti/licenses/ITK-NOTICE.txt; do
+        test -s "$lic" || { echo "Missing or empty license file: $lic"; exit 1; }
+      done
+      tar -tzf /opt/drishti/share/src/libQGLViewer-2.6.4.tar.gz > /dev/null
+      echo "plugins, ldd, rpath hygiene, and licenses ok (${#plugins[@]} plugins checked)"
+    expected_output_contains: "plugins, ldd, rpath hygiene, and licenses ok"
+
+  - name: headless launch check under xvfb-run
+    description: Launch drishti, drishtiimport, and drishtipaint under Xvfb with software OpenGL and verify each maps its expected window without crashing.
+    command: |
+      set -euo pipefail
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      mkdir -p -m 0700 "$tmpdir/runtime"
+      export HOME="$tmpdir" XDG_RUNTIME_DIR="$tmpdir/runtime" LIBGL_ALWAYS_SOFTWARE=1
+      cat > "$tmpdir/check_gui.sh" <<'EOF'
+      set -euo pipefail
+      check_app() {
+        local app="$1"
+        local pattern="$2"
+        "$app" > "${app}.log" 2>&1 &
+        local pid=$!
+        local found=no
+        for _ in $(seq 60); do
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "$app exited prematurely"
+            cat "${app}.log"
+            exit 1
+          fi
+          xwininfo -root -tree > windows.txt 2>/dev/null || true
+          if grep -F -m 1 "$pattern" windows.txt; then
+            found=yes
+            break
+          fi
+          sleep 1
+        done
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        if [ "$found" != yes ]; then
+          echo "$app failed to map window matching '$pattern'"
+          cat "${app}.log"
+          cat windows.txt
+          exit 1
+        fi
+      }
+      check_app drishti "Drishti Launcher"
+      check_app drishtiimport "DrishtiImport v${upstream_version}"
+      check_app drishtipaint "DrishtiPaint v${upstream_version}"
+      EOF
+      cd "$tmpdir"
+      xvfb-run -a -s "-screen 0 1280x900x24" bash "$tmpdir/check_gui.sh"
+      echo "drishti ${upstream_version} headless gui ok"
+    expected_output_contains: "drishti ${upstream_version} headless gui ok"
