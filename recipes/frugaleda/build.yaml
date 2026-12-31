@@ -1,0 +1,278 @@
+name: frugaleda
+version: "1.0.0"
+
+copyright:
+  - license: Apache-2.0
+    url: https://gitlab.com/frugaleda/frugaleda-installer/-/blob/v1.0.0-release/LICENSE.txt
+  - license: GPL-3.0-only
+    url: https://gitlab.com/frugaleda/frugaleda-installer/-/blob/v1.0.0-release/packages/librepcb/meta/license-librepcb-gplv3.txt
+  - license: MIT
+    url: https://gitlab.com/frugaleda/frugaleda-installer/-/blob/v1.0.0-release/packages/simulators/meta/license-josim-mit.txt
+  - license: other-open
+    name: JSIM Copyright Notice
+    url: https://gitlab.com/frugaleda/frugaleda-installer/-/blob/v1.0.0-release/packages/simulators/meta/license-jsim-copyright.txt
+  - license: other-open
+    name: SuperLibre Library License
+    url: https://gitlab.com/frugaleda/frugaleda-installer/-/blob/v1.0.0-release/packages/superlibre/meta/license-superlibre.txt
+
+architectures:
+  - x86_64
+  - aarch64
+
+variables:
+  frugaleda_version: "1.0.0"
+  librepcb_version: "2.1.1"
+  superlibre_version: "v0.3"
+  joinusd_version: "v3.1.2"
+  l2spice_version: "v0.9.2"
+  frugalplot_version: "v1.2.2"
+  jsim_version: "v2.1"
+  josim_version: "v2.7"
+  base_image_digest: sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+
+auto_update:
+  method: sources
+  container_version: frugaleda
+  sources:
+    - id: frugaleda
+      method: github_release
+      repo: frugaleda/frugaleda-installer
+      version_regex: '^v(?P<version>\d+\.\d+\.\d+)-release$'
+      target:
+        variable: frugaleda_version
+        fulltest_variable: frugaleda_version
+    - id: base_image
+      dependency: true
+      method: oci_digest
+      image: ubuntu
+      tag: "24.04"
+      target:
+        variable: base_image_digest
+
+structured_readme:
+  description: |
+    FrugalEDA is an integrated open-source desktop suite for superconducting
+    electronic circuit design. It combines LibrePCB with the SuperLibre
+    superconducting component library, L2SPICE (schematic-to-SPICE netlist
+    converter), JOINUS-D (simulation and optimization cockpit), FrugalPlot
+    (waveform visualization), and the JSIM and JoSIM superconducting SPICE
+    simulators, along with tutorial examples in /opt/frugaleda/Examples.
+  example: |
+    librepcb
+    JOINUS-D
+    L2SPICE
+    FrugalPlot
+    josim-cli --version
+  documentation: https://frugaleda.gitlab.io
+  citation: |
+    Pascal Febvre, Arsenii Serebriakov, Eric K. Herman.
+    FrugalEDA-installer: one tag, seven platforms for traceable scientific software suites.
+    arXiv:2612.46542 (2026). https://doi.org/10.48550/arXiv.2612.46542
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04@{{ context.base_image_digest }}
+  pkg-manager: apt
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        LANG: C.UTF-8
+        LC_ALL: C.UTF-8
+
+    # Runtime libraries required by the portable Qt6/OpenGL Linux bundles
+    # (libsm6 and libice6 are needed by JOINUS-D, L2SPICE and FrugalPlot
+    # alongside the libraries listed in the FrugalEDA Linux manual).
+    - install:
+        - ca-certificates
+        - fonts-dejavu-core
+        - libdbus-1-3
+        - libegl1
+        - libfontconfig1
+        - libfreetype6
+        - libgl1
+        - libglx0
+        - libharfbuzz0b
+        - libice6
+        - libopengl0
+        - libsm6
+        - libx11-6
+        - libx11-xcb1
+        - libxcb1
+        - libxkbcommon-x11-0
+        - libxkbcommon0
+        - python3
+        - unzip
+        - xauth
+        - xvfb
+
+    - run:
+        - mkdir -p /opt/frugaleda/LibrePCB /opt/frugaleda/JOINUS-D /opt/frugaleda/L2SPICE /opt/frugaleda/FrugalPlot /opt/frugaleda/simulators/JSIM /opt/frugaleda/simulators/JoSIM /opt/frugaleda/library /opt/frugaleda/Examples
+        - tar -xzf {{ get_file("librepcb_tar") }} -C /opt/frugaleda/LibrePCB --strip-components=1
+        - tar -xzf {{ get_file("joinusd_tar") }} -C /opt/frugaleda/JOINUS-D --strip-components=1
+        - tar -xzf {{ get_file("l2spice_tar") }} -C /opt/frugaleda/L2SPICE --strip-components=1
+        - tar -xzf {{ get_file("frugalplot_tar") }} -C /opt/frugaleda/FrugalPlot --strip-components=1
+        - tar -xzf {{ get_file("jsim_tar") }} -C /opt/frugaleda/simulators/JSIM --strip-components=1
+        - tar -xzf {{ get_file("josim_tar") }} -C /opt/frugaleda/simulators/JoSIM --strip-components=1
+        - unzip -q {{ get_file("superlibre_zip") }} -d /opt/frugaleda/library
+        - unzip -q {{ get_file("example_dcsfq_zip") }} -d /opt/frugaleda/Examples
+        - unzip -q {{ get_file("example_sfq_zip") }} -d /opt/frugaleda/Examples
+        # Hardlink identical Qt6/runtime files across the four app bundles (~156 MB saved uncompressed).
+        - |
+          python3 - <<'PY'
+          import hashlib, os
+          seen = {}
+          for root, _, files in os.walk("/opt/frugaleda"):
+              for name in files:
+                  path = os.path.join(root, name)
+                  if os.path.islink(path) or os.path.getsize(path) < 65536:
+                      continue
+                  h = hashlib.sha256()
+                  with open(path, "rb") as fh:
+                      for chunk in iter(lambda: fh.read(1 << 20), b""):
+                          h.update(chunk)
+                  key = (os.path.getsize(path), h.hexdigest())
+                  if key in seen:
+                      os.unlink(path)
+                      os.link(seen[key], path)
+                  else:
+                      seen[key] = path
+          PY
+        - chmod -R a+rX,go-w /opt/frugaleda
+
+    - run:
+        - install -m 0755 {{ get_file("frugaleda_init") }} /usr/local/bin/frugaleda-init
+        - |
+          cat > /usr/local/bin/librepcb <<'EOF'
+          #!/usr/bin/env bash
+          /usr/local/bin/frugaleda-init
+          exec /opt/frugaleda/LibrePCB/bin/librepcb "$@"
+          EOF
+          cat > /usr/local/bin/librepcb-cli <<'EOF'
+          #!/usr/bin/env bash
+          /usr/local/bin/frugaleda-init
+          exec /opt/frugaleda/LibrePCB/bin/librepcb-cli "$@"
+          EOF
+          cat > /usr/local/bin/JOINUS-D <<'EOF'
+          #!/usr/bin/env bash
+          /usr/local/bin/frugaleda-init
+          exec /opt/frugaleda/JOINUS-D/JOINUS-D.sh "$@"
+          EOF
+          cat > /usr/local/bin/L2SPICE <<'EOF'
+          #!/usr/bin/env bash
+          /usr/local/bin/frugaleda-init
+          exec /opt/frugaleda/L2SPICE/L2SPICE.sh "$@"
+          EOF
+          cat > /usr/local/bin/FrugalPlot <<'EOF'
+          #!/usr/bin/env bash
+          /usr/local/bin/frugaleda-init
+          exec /opt/frugaleda/FrugalPlot/FrugalPlot.sh "$@"
+          EOF
+          chmod 0755 /usr/local/bin/librepcb /usr/local/bin/librepcb-cli /usr/local/bin/JOINUS-D /usr/local/bin/L2SPICE /usr/local/bin/FrugalPlot
+          ln -sfn /opt/frugaleda/simulators/JoSIM/josim-cli /usr/local/bin/josim-cli
+          ln -sfn /opt/frugaleda/simulators/JSIM/jsim_n /usr/local/bin/jsim_n
+
+    - environment:
+        FRUGALEDA_ROOT: /opt/frugaleda
+        PATH: $PATH:/opt/frugaleda/LibrePCB/bin:/opt/frugaleda/simulators/JoSIM:/opt/frugaleda/simulators/JSIM
+
+deploy:
+  bins:
+    - librepcb
+    - librepcb-cli
+    - JOINUS-D
+    - L2SPICE
+    - FrugalPlot
+    - josim-cli
+    - jsim_n
+
+gui_apps:
+  - name: LibrePCB (FrugalEDA)
+    exec: librepcb
+  - name: JOINUS-D
+    exec: JOINUS-D
+  - name: L2SPICE
+    exec: L2SPICE
+  - name: FrugalPlot
+    exec: FrugalPlot
+
+domains:
+  - engineering
+
+categories:
+  - visualization
+  - programming
+
+# Unmodified FrugalEDA logo from v1.0.0-release (config/logo.png); permitted
+# unmodified to refer to the FrugalEDA project per config/LOGO-LICENSE.txt.
+icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAWfmNhQlgAABZ+anVtYgAAAB5qdW1kYzJwYQARABCAAACqADibcQNjMnBhAAAAFlhqdW1iAAAAR2p1bWRjMm1hABEAEIAAAKoAOJtxA3VybjpjMnBhOmY1MDYzY2QyLWIwNTktNGNjOS1hNWYzLWJjMzQ0YmE2MGRjNgAAAAOTanVtYgAAAClqdW1kYzJhcwARABCAAACqADibcQNjMnBhLmFzc2VydGlvbnMAAAAAuGp1bWIAAABEanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5pbmdyZWRpZW50LnYzAAAAABhjMnNoBPGUJkEIlu6b1Cpk5O+XFQAAAGxjYm9yo2lkYzpmb3JtYXRpaW1hZ2UvcG5namluc3RhbmNlSUR4LHhtcDppaWQ6NTQ5MDk3ZGQtZWMxYS00ZDNiLThjNDgtOWIyY2I3NmFkYTBjbHJlbGF0aW9uc2hpcGhwYXJlbnRPZgAAAeJqdW1iAAAAQWp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuYWN0aW9ucy52MgAAAAAYYzJzaLTJ/qfpt91RWk1KfQ3Bp/sAAAGZY2JvcqJnYWN0aW9uc4KiZmFjdGlvbmtjMnBhLm9wZW5lZGpwYXJhbWV0ZXJzoWtpbmdyZWRpZW50c4GiY3VybHgtc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5pbmdyZWRpZW50LnYzZGhhc2hYIAer57HL4+MKdo91M2dV36hndt+FjtdwZSiXJDDhTyuEpGZhY3Rpb254HWNvbS5hbnRocm9waWMuY2xhdWRlLnByb3ZpZGVkanBhcmFtZXRlcnOheB9jb20uYW50aHJvcGljLm9yaWdpbi1jb25maWRlbmNlZ3Vua25vd25rZGVzY3JpcHRpb254ZkNsYXVkZSBwcm92aWRlZCB0aGlzIGZpbGUgYXQgdGhlIHJlcXVlc3Qgb2YgYSB1c2VyIGFuZCBtYXkgaGF2ZSBjcmVhdGVkIG9yIG1vZGlmaWVkIHRoZSBmaWxlIGNvbnRlbnRzLm1zb2Z0d2FyZUFnZW50oWRuYW1lZkNsYXVkZXJhbGxBY3Rpb25zSW5jbHVkZWT1AAAAyGp1bWIAAABAanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5oYXNoLmRhdGEAAAAAGGMyc2h7an03iJ99c83sePzhh4U/AAAAgGNib3KlY2FsZ2ZzaGEyNTZjcGFkTQAAAAAAAAAAAAAAAABkaGFzaFgg1nBD8c4te4xolLxQFO4itZH39WbJ0zT4YC5fm7po58pkbmFtZW5qdW1iZiBtYW5pZmVzdGpleGNsdXNpb25zgaJlc3RhcnQYIWZsZW5ndGgZFooAAAI+anVtYgAAACdqdW1kYzJjbAARABCAAACqADibcQNjMnBhLmNsYWltLnYyAAAAAg9jYm9ypWNhbGdmc2hhMjU2aXNpZ25hdHVyZXhNc2VsZiNqdW1iZj0vYzJwYS91cm46YzJwYTpmNTA2M2NkMi1iMDU5LTRjYzktYTVmMy1iYzM0NGJhNjBkYzYvYzJwYS5zaWduYXR1cmVqaW5zdGFuY2VJRHgseG1wOmlpZDplZDE1ZTU2NC05ZGI3LTRmNTctOThjOS03MDVhZDUyZmI2ZDByY3JlYXRlZF9hc3NlcnRpb25zg6JjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggB6vnscvj4wp2j3UzZ1XfqGd234WO13BlKJckMOFPK4SiY3VybHgqc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5hY3Rpb25zLnYyZGhhc2hYIKgCmLLCGqC6tRkF/Xs8a1xFoNFb4pcJ0T5G/w4iATM/omN1cmx4KXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaGFzaC5kYXRhZGhhc2hYIOkVEjLcMEpVZwXwqhiZ61qDp1doLF99jYcPt9TlAH+zdGNsYWltX2dlbmVyYXRvcl9pbmZvo2RuYW1lb0FudGhyb3BpYyBGaWxlc2d2ZXJzaW9uZTEuMC4wa3NwZWNWZXJzaW9uZTIuNC4wAAAQOGp1bWIAAAAoanVtZGMyY3MAEQAQgAAAqgA4m3EDYzJwYS5zaWduYXR1cmUAAAAQCGNib3LShFkCEqIBJhghWQIKMIICBjCCAY2gAwIBAgIUQOWgCu7COdC+uIP6BkIFPWdVEwAwCgYIKoZIzj0EAwMwSTEXMBUGA1UEChMOQW50aHJvcGljLCBQQkMxLjAsBgNVBAMTJUFudGhyb3BpYyBDb250ZW50IENyZWRlbnRpYWxzIFJvb3QgQ0EwHhcNMjYwODA3MTg0MzU2WhcNMjgwODA2MTk0MzU2WjBEMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEpMCcGA1UEAxMgQW50aHJvcGljIENsYXVkZSBDb250ZW50IFNpZ25pbmcwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASYegpry1AYBRTVNL1CpTlbROnY3dey+UrsF9C3phYrATN3ZHf93Mo8RQN0KOUuOn19P4oWNFWe5n2/She9N7eTo1gwVjAOBgNVHQ8BAf8EBAMCB4AwFQYDVR0lBA4wDAYKKwYBBAGD6F4CATAMBgNVHRMBAf8EAjAAMB8GA1UdIwQYMBaAFM5R4gSBTmRbI/jjxM+aPpzB11zCMAoGCCqGSM49BAMDA2cAMGQCMDFzHRSeAXrSy1WOzkbhPZ6Km2wGTmZ/2gK18k8BQGXyqz88Rdrz6CTX9flAnYNVxgIwcF9c3fVhqmJKpi+UhasNUMko69cyX6STPfta3Q8EjyzDjzoyrol46FP6VFHhvUcJoWNwYWRZDZ4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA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
+
+files:
+  - name: frugaleda_init
+    filename: frugaleda-init.sh
+    executable: true
+
+  - name: librepcb_tar
+    condition: arch == "x86_64"
+    url: https://download.librepcb.org/releases/{{ context.librepcb_version }}/librepcb-{{ context.librepcb_version }}-linux-x86_64.tar.gz
+    sha256: d4165a0822c3e76bf15de5bd06e5a2070766458654a4e0a9f9637c9089fd8f03
+  - name: librepcb_tar
+    condition: arch == "aarch64"
+    url: https://gitlab.com/api/v4/projects/frugaleda%2Ffrugaleda-installer/packages/generic/librepcb-mirror/{{ context.librepcb_version }}/librepcb-{{ context.librepcb_version }}-linux-aarch64.tar.gz
+    sha256: 499fd8cb704ff6f3643ced472b0928a14e57e6b5cd09275dc9df3d3d83a732ba
+
+  - name: joinusd_tar
+    condition: arch == "x86_64"
+    url: https://gitlab.com/api/v4/projects/frugaleda%2Fjoinus-d/packages/generic/joinus-d-app/{{ context.joinusd_version }}/joinus-d-{{ context.joinusd_version }}-ubuntu2404-x64.tar.gz
+    sha256: bcb87f849810e217c03a715a4141ebd8bf8fbbb98864e5f0a96e00ba2efae9db
+  - name: joinusd_tar
+    condition: arch == "aarch64"
+    url: https://gitlab.com/api/v4/projects/frugaleda%2Fjoinus-d/packages/generic/joinus-d-app/{{ context.joinusd_version }}/joinus-d-{{ context.joinusd_version }}-ubuntu2404-arm64.tar.gz
+    sha256: 4b37b39c342ba5ee6f32288f4160a1a2a53dc8a813b25c4007e75e6892b8dff8
+
+  - name: l2spice_tar
+    condition: arch == "x86_64"
+    url: https://gitlab.com/api/v4/projects/frugaleda%2Fl2spice/packages/generic/l2spice-app/{{ context.l2spice_version }}/l2spice-{{ context.l2spice_version }}-ubuntu2404-x64.tar.gz
+    sha256: c432ef2680954dfa9643abcb8b9a702e3274dc0e5b5c7f00c4f5b9e93b89cc66
+  - name: l2spice_tar
+    condition: arch == "aarch64"
+    url: https://gitlab.com/api/v4/projects/frugaleda%2Fl2spice/packages/generic/l2spice-app/{{ context.l2spice_version }}/l2spice-{{ context.l2spice_version }}-ubuntu2404-arm64.tar.gz
+    sha256: 8e0dbe2af67fed60dcdd692c67e1815795c888d77ce14f8235d1cc9153fbe0ae
+
+  - name: frugalplot_tar
+    condition: arch == "x86_64"
+    url: https://gitlab.com/api/v4/projects/frugaleda%2Ffrugalplot/packages/generic/frugalplot-app/{{ context.frugalplot_version }}/frugalplot-{{ context.frugalplot_version }}-ubuntu2404-x64.tar.gz
+    sha256: fa43d6ef5585912affab96b76fdaa9c638c7b91088026ee89085d59e5d9556d5
+  - name: frugalplot_tar
+    condition: arch == "aarch64"
+    url: https://gitlab.com/api/v4/projects/frugaleda%2Ffrugalplot/packages/generic/frugalplot-app/{{ context.frugalplot_version }}/frugalplot-{{ context.frugalplot_version }}-ubuntu2404-arm64.tar.gz
+    sha256: d41615a5fe1a437d112e32bac2c3437695a3bbade957ab177abf85e3b9d3ff09
+
+  - name: jsim_tar
+    condition: arch == "x86_64"
+    url: https://gitlab.com/api/v4/projects/frugaleda%2FJSIM/packages/generic/JSIM-2026/{{ context.jsim_version }}/jsim-{{ context.jsim_version }}-ubuntu2404-x64.tar.gz
+    sha256: 9e5a0a3d3ceeded1ec96957cceab400aa67dba50572630aebca4508329fee7f0
+  - name: jsim_tar
+    condition: arch == "aarch64"
+    url: https://gitlab.com/api/v4/projects/frugaleda%2FJSIM/packages/generic/JSIM-2026/{{ context.jsim_version }}/jsim-{{ context.jsim_version }}-ubuntu2404-arm64.tar.gz
+    sha256: 19118f1448e2b677a55053fcd1e2a8ff2cb26bdfe2372dfa7403571a3dc68776
+
+  - name: josim_tar
+    condition: arch == "x86_64"
+    url: https://gitlab.com/api/v4/projects/frugaleda%2Fjosim/packages/generic/josim/{{ context.josim_version }}/josim-{{ context.josim_version }}-ubuntu2404-x64.tar.gz
+    sha256: 12b50bddd959f1271ea71aa8e3528fb832286c39953f7b265cd0a4649d025eef
+  - name: josim_tar
+    condition: arch == "aarch64"
+    url: https://gitlab.com/api/v4/projects/frugaleda%2Fjosim/packages/generic/josim/{{ context.josim_version }}/josim-{{ context.josim_version }}-ubuntu2404-arm64.tar.gz
+    sha256: 82f1b02fc5ce19d204d1f6b03a59b6ccc91de58642e0bd4f83b090dd9b3dfc3c
+
+  - name: superlibre_zip
+    url: https://gitlab.com/api/v4/projects/frugaleda%2Fsuperlibre/packages/generic/superlibre/{{ context.superlibre_version }}/superlibre-{{ context.superlibre_version }}.zip
+    sha256: d2f68fe109e395bdf81945f32a14778fada09ea0cc82d3b9d1228689da71300a
+
+  - name: example_dcsfq_zip
+    url: https://gitlab.com/frugaleda/frugaleda-installer/-/raw/v{{ context.frugaleda_version }}-release/examples/DCSFQ-inductor-network-example.zip
+    sha256: c222779f4293070f6961df6103429fb42a5959893b1018713c746ffae21c5355
+
+  - name: example_sfq_zip
+    url: https://gitlab.com/frugaleda/frugaleda-installer/-/raw/v{{ context.frugaleda_version }}-release/examples/SFQ-generator-example.zip
+    sha256: b43209d0d84f4f928e15f2766280cabaaa165d1a3f41a6f585194ed7a9fba1b7
