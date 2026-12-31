@@ -1,0 +1,249 @@
+name: cellpose3
+version: "3.1.1.3"
+cellpose_version: "3.1.1.3"
+torch_version: "2.14.1"
+torchvision_version: "0.29.1"
+fastremap_version: "1.22.0"
+
+tests:
+  - name: cellpose3 launchers available
+    description: Verify cellpose3, cellpose3-3d, cellpose, and cellpose-3d wrappers are installed on PATH.
+    command: |
+      set -euo pipefail
+      command -v cellpose3
+      command -v cellpose3-3d
+      command -v cellpose
+      command -v cellpose-3d
+    expected_output_contains: "cellpose3-3d"
+
+  - name: cellpose3 reports packaged version without HOME
+    description: Verify cellpose3 and cellpose CLI entrypoints report the packaged Cellpose 3 version when HOME is unset.
+    command: |
+      set -euo pipefail
+      env -u HOME cellpose3 --version
+      env -u HOME cellpose --version
+    expected_output_contains: "${cellpose_version}"
+
+  - name: cellpose3 CLI help includes 3D Zstack and restoration options
+    description: Verify cellpose3 CLI prints usage help including --Zstack and Cellpose 3 --restore_type.
+    command: |
+      set -euo pipefail
+      help_out="$(env -u HOME cellpose3 --help)"
+      grep -Fq -- "--Zstack" <<< "${help_out}"
+      grep -Fq -- "--restore_type" <<< "${help_out}"
+      echo "CELLPOSE3_HELP_OK"
+    expected_output_contains: "CELLPOSE3_HELP_OK"
+
+  - name: cellpose3 private cache fallback, cleanup, runtime dir validation, and signal handling
+    description: Verify unset CELLPOSE3_CACHE_DIR uses a private mktemp cache dir and cleans it up on normal/error/setup-failure/SIGINT/SIGTERM exit, explicit CELLPOSE3_CACHE_DIR is preserved with 0700 caller ownership, symlinked CELLPOSE3_CACHE_DIR is refused, and XDG_RUNTIME_DIR validation preserves valid 0700 dirs while falling back safely for invalid ones.
+    command: |
+      set -euo pipefail
+      workdir="$(mktemp -d)"
+      trap 'rm -rf "${workdir}"' EXIT
+      uid="$(id -u)"
+      mkdir -p "${workdir}/empty" "${workdir}/tmp"
+
+      # 1) Unset CELLPOSE3_CACHE_DIR + read-only HOME=/proc -> private mktemp -d cleaned up on exit
+      set +e
+      out="$(env -u CELLPOSE3_CACHE_DIR HOME=/proc TMPDIR="${workdir}/tmp" cellpose3 --verbose --dir "${workdir}/empty" 2>&1)"
+      rc=$?
+      set -e
+      test "${rc}" -ne 0
+      grep -Fq "ERROR: no files in --dir folder" <<< "${out}"
+      grep -Fq "WRITING LOG OUTPUT TO ${workdir}/tmp/cellpose3-" <<< "${out}"
+
+      shopt -s nullglob
+      leftover=("${workdir}/tmp"/cellpose3-*)
+      test "${#leftover[@]}" -eq 0
+
+      # 2) Setup failure before child launch still cleans up auto-created temp dir
+      set +e
+      env -u CELLPOSE3_CACHE_DIR HOME=/proc TMPDIR="${workdir}/tmp" XDG_CACHE_HOME="/proc/nonexistent/cache" cellpose3 --version >/dev/null 2>&1
+      setup_rc=$?
+      set -e
+      test "${setup_rc}" -ne 0
+      leftover_setup=("${workdir}/tmp"/cellpose3-*)
+      test "${#leftover_setup[@]}" -eq 0
+
+      # 3) Explicit CELLPOSE3_CACHE_DIR + read-only HOME=/proc -> preserved 0700 owned by caller
+      explicit_dir="${workdir}/explicit-cache"
+      set +e
+      out2="$(HOME=/proc CELLPOSE3_CACHE_DIR="${explicit_dir}" cellpose3 --verbose --dir "${workdir}/empty" 2>&1)"
+      rc2=$?
+      set -e
+      test "${rc2}" -ne 0
+      grep -Fq "ERROR: no files in --dir folder" <<< "${out2}"
+      test ! -L "${explicit_dir}"
+      test "$(stat -c '%a' "${explicit_dir}")" = "700"
+      test "$(stat -c '%u' "${explicit_dir}")" = "${uid}"
+      test -f "${explicit_dir}/.cellpose/run.log"
+      test -d "${explicit_dir}/models"
+
+      # 4) Symlinked CELLPOSE3_CACHE_DIR must be refused
+      ln -s "${explicit_dir}" "${workdir}/symlink-cache"
+      set +e
+      sym_out="$(CELLPOSE3_CACHE_DIR="${workdir}/symlink-cache" cellpose3 --version 2>&1)"
+      sym_rc=$?
+      set -e
+      test "${sym_rc}" -ne 0
+      grep -Fq "refusing symlinked CELLPOSE3_CACHE_DIR" <<< "${sym_out}"
+
+      # 5) XDG_RUNTIME_DIR validation: invalid ('/', 0755 dir) falls back; valid 0700 caller-owned dir preserved
+      rt_cache="${workdir}/rt-cache"
+      XDG_RUNTIME_DIR="/" CELLPOSE3_CACHE_DIR="${rt_cache}" cellpose3 --version >/dev/null
+      test "$(stat -c '%a' "${rt_cache}/runtime")" = "700"
+      test "$(stat -c '%u' "${rt_cache}/runtime")" = "${uid}"
+
+      bad_rt="${workdir}/bad-runtime"
+      mkdir -m 0755 "${bad_rt}"
+      rt_cache2="${workdir}/rt-cache2"
+      XDG_RUNTIME_DIR="${bad_rt}" CELLPOSE3_CACHE_DIR="${rt_cache2}" cellpose3 --version >/dev/null
+      test "$(stat -c '%a' "${bad_rt}")" = "755"
+      test "$(stat -c '%a' "${rt_cache2}/runtime")" = "700"
+      test "$(stat -c '%u' "${rt_cache2}/runtime")" = "${uid}"
+
+      good_rt="${workdir}/good-runtime"
+      mkdir -m 0700 "${good_rt}"
+      rt_cache3="${workdir}/rt-cache3"
+      XDG_RUNTIME_DIR="${good_rt}" CELLPOSE3_CACHE_DIR="${rt_cache3}" cellpose3 --version >/dev/null
+      test ! -d "${rt_cache3}/runtime"
+
+      # 6) SIGINT and SIGTERM forwarding + auto-created temp dir cleanup via installed wrapper
+      python - "${workdir}" <<'PY'
+      import glob, os, signal, stat, subprocess, sys, time
+
+      workdir = sys.argv[1]
+      src = open("/usr/local/bin/cellpose3").read()
+      target_bin = "/opt/cellpose3-${cellpose_version}/venv/bin/cellpose"
+      assert target_bin in src
+
+      stub = os.path.join(workdir, "stub_cellpose.py")
+      with open(stub, "w") as f:
+          f.write(
+              "#!/opt/cellpose3-${cellpose_version}/venv/bin/python\n"
+              "import os, signal, sys, time\n"
+              "if sys.argv[1] == 'env':\n"
+              "    print('XDG_RUNTIME_DIR=' + os.environ.get('XDG_RUNTIME_DIR', ''))\n"
+              "    raise SystemExit(0)\n"
+              "ready = sys.argv[1]\n"
+              "assert signal.getsignal(signal.SIGINT) != signal.SIG_IGN, 'SIGINT ignored!'\n"
+              "open(ready, 'w').write(os.environ['HOME'])\n"
+              "time.sleep(30)\n"
+          )
+      os.chmod(stub, 0o755)
+
+      wrapper = os.path.join(workdir, "test_wrapper.py")
+      with open(wrapper, "w") as f:
+          f.write(src.replace(target_bin, stub))
+      os.chmod(wrapper, 0o755)
+
+      # Verify valid 0700 XDG_RUNTIME_DIR is actually passed through unchanged
+      good_rt = os.path.join(workdir, "good-runtime")
+      env_pass = os.environ.copy()
+      env_pass.pop("CELLPOSE3_CACHE_DIR", None)
+      env_pass["TMPDIR"] = os.path.join(workdir, "tmp")
+      env_pass["XDG_RUNTIME_DIR"] = good_rt
+      out = subprocess.check_output([wrapper, "env"], env=env_pass, text=True)
+      assert f"XDG_RUNTIME_DIR={good_rt}" in out, out
+      assert not glob.glob(os.path.join(workdir, "tmp", "cellpose3-*"))
+
+      # Verify SIGINT and SIGTERM terminate promptly without hanging and remove auto-created dir
+      for sig in (signal.SIGINT, signal.SIGTERM):
+          ready = os.path.join(workdir, f"ready-{sig.value}")
+          env = os.environ.copy()
+          env.pop("CELLPOSE3_CACHE_DIR", None)
+          env["HOME"] = "/proc"
+          env["TMPDIR"] = os.path.join(workdir, "tmp")
+          proc = subprocess.Popen([wrapper, ready], env=env)
+          deadline = time.time() + 5.0
+          while not os.path.exists(ready):
+              assert time.time() < deadline, f"stub not ready for {sig}"
+              time.sleep(0.05)
+          created = open(ready).read().strip()
+          st = os.lstat(created)
+          assert stat.S_IMODE(st.st_mode) == 0o700
+          assert st.st_uid == os.getuid()
+          proc.send_signal(sig)
+          rc = proc.wait(timeout=5.0)
+          assert rc != 0, f"expected non-zero rc for {sig}, got {rc}"
+          assert not os.path.exists(created), f"temp dir leaked after {sig}: {created}"
+          assert not glob.glob(os.path.join(workdir, "tmp", "cellpose3-*"))
+      PY
+
+      echo "CELLPOSE3_RO_HOME_LOG_OK"
+    expected_output_contains: "CELLPOSE3_RO_HOME_LOG_OK"
+
+  - name: cellpose3 licenses and corresponding LGPL source installed
+    description: Verify Cellpose, fastremap LGPL-3.0, GPL-3.0, LGPL-3.0 license notices and matching fastremap corresponding source archive are installed.
+    command: |
+      set -euo pipefail
+      base="/opt/cellpose3-${cellpose_version}/share"
+      test -s "${base}/licenses/CELLPOSE-LICENSE.txt"
+      test -s "${base}/licenses/FASTREMAP-LGPL-3.0.txt"
+      test -s "${base}/licenses/GPL-3.0.txt"
+      test -s "${base}/licenses/LGPL-3.0.txt"
+      test -s "${base}/licenses/LICENSE-AND-SOURCE-NOTICE.txt"
+      test -s "${base}/src/fastremap-${fastremap_version}.tar.gz"
+      test -s "/usr/share/doc/python3-pyqt6/copyright"
+      echo "CELLPOSE3_LICENSES_OK"
+    expected_output_contains: "CELLPOSE3_LICENSES_OK"
+
+  - name: cellpose3 Python API, arch-specific PyTorch wheel, system PyQt6, cyto3 registry, and offline 2D segmentation
+    description: Verify pip consistency, exact arch-specific PyTorch wheel channel (cu126 on x86_64, cpu on aarch64), Ubuntu APT PyQt6 without PyPI PyQt6-Qt6, cyto3 model registration, offline CellposeModel 2D inference, and offscreen Qt6 GUI dependencies without requiring network downloads.
+    command: |
+      set -euo pipefail
+      python -m pip check
+      env -u HOME QT_QPA_PLATFORM=offscreen python - <<'PY'
+      import platform
+      from importlib.metadata import distributions, version
+      import numpy as np
+      import cellpose
+      from cellpose import models
+      from cellpose.gui import gui as cp_gui, gui3d as cp_gui3d
+      import fastremap
+      import torch
+      import torchvision
+      import pyqtgraph
+      import PyQt6
+      from PyQt6.QtWidgets import QApplication
+
+      assert cellpose.version == "${cellpose_version}", cellpose.version
+      assert cellpose.version.startswith("3."), cellpose.version
+      assert version("cellpose") == "${cellpose_version}", version("cellpose")
+      assert version("fastremap") == "${fastremap_version}", version("fastremap")
+
+      # Verify Ubuntu system PyQt6 is used (no PyPI PyQt6-Qt6 wheel)
+      assert PyQt6.__file__.startswith("/usr/lib/python3/dist-packages/"), PyQt6.__file__
+      dists = {d.metadata["Name"].lower() for d in distributions()}
+      assert "pyqt6-qt6" not in dists, dists
+
+      # Verify architecture-specific PyTorch wheel channel
+      arch = platform.machine()
+      if arch == "x86_64":
+          assert version("torch") == "${torch_version}+cu126", version("torch")
+          assert version("torchvision") == "${torchvision_version}+cu126", version("torchvision")
+          assert torch.version.cuda is not None, torch.version.cuda
+      elif arch == "aarch64":
+          assert version("torch") == "${torch_version}+cpu", version("torch")
+          assert version("torchvision") == "${torchvision_version}+cpu", version("torchvision")
+          assert torch.version.cuda is None, torch.version.cuda
+      else:
+          raise AssertionError(f"Unsupported architecture: {arch}")
+
+      assert "cyto3" in models.MODEL_NAMES, models.MODEL_NAMES
+      assert hasattr(models, "Cellpose")
+      assert hasattr(models, "CellposeModel")
+
+      # Exercise offline 2D segmentation pipeline with an uninitialized CPnet (no model download)
+      img = np.zeros((64, 64), dtype=np.float32)
+      yy, xx = np.ogrid[:64, :64]
+      img[(yy - 32) ** 2 + (xx - 32) ** 2 <= 12 ** 2] = 1.0
+      model = models.CellposeModel(gpu=False, pretrained_model=False)
+      masks, flows, styles = model.eval(img, channels=[0, 0], diameter=30)
+      assert masks.shape == (64, 64), masks.shape
+      assert len(flows) >= 3, len(flows)
+
+      app = QApplication.instance() or QApplication([])
+      print("CELLPOSE3_IMPORTS_OK=" + version("cellpose"))
+      PY
+    expected_output_contains: "CELLPOSE3_IMPORTS_OK=${cellpose_version}"
