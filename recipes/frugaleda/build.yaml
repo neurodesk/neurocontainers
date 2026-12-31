@@ -116,60 +116,8 @@ build:
         - unzip -q {{ get_file("superlibre_zip") }} -d /opt/frugaleda/library
         - unzip -q {{ get_file("example_dcsfq_zip") }} -d /opt/frugaleda/Examples
         - unzip -q {{ get_file("example_sfq_zip") }} -d /opt/frugaleda/Examples
-        # Hardlink identical Qt6/runtime files across the four app bundles (~156 MB saved uncompressed).
-        - |
-          python3 - <<'PY'
-          import hashlib, os
-          seen = {}
-          for root, _, files in os.walk("/opt/frugaleda"):
-              for name in files:
-                  path = os.path.join(root, name)
-                  if os.path.islink(path) or os.path.getsize(path) < 65536:
-                      continue
-                  h = hashlib.sha256()
-                  with open(path, "rb") as fh:
-                      for chunk in iter(lambda: fh.read(1 << 20), b""):
-                          h.update(chunk)
-                  key = (os.path.getsize(path), h.hexdigest())
-                  if key in seen:
-                      os.unlink(path)
-                      os.link(seen[key], path)
-                  else:
-                      seen[key] = path
-          PY
-        - chmod -R a+rX,go-w /opt/frugaleda
-
-    - run:
         - install -m 0755 {{ get_file("frugaleda_init") }} /usr/local/bin/frugaleda-init
-        - |
-          cat > /usr/local/bin/librepcb <<'EOF'
-          #!/usr/bin/env bash
-          /usr/local/bin/frugaleda-init
-          exec /opt/frugaleda/LibrePCB/bin/librepcb "$@"
-          EOF
-          cat > /usr/local/bin/librepcb-cli <<'EOF'
-          #!/usr/bin/env bash
-          /usr/local/bin/frugaleda-init
-          exec /opt/frugaleda/LibrePCB/bin/librepcb-cli "$@"
-          EOF
-          cat > /usr/local/bin/JOINUS-D <<'EOF'
-          #!/usr/bin/env bash
-          /usr/local/bin/frugaleda-init
-          exec /opt/frugaleda/JOINUS-D/JOINUS-D.sh "$@"
-          EOF
-          cat > /usr/local/bin/L2SPICE <<'EOF'
-          #!/usr/bin/env bash
-          /usr/local/bin/frugaleda-init
-          exec /opt/frugaleda/L2SPICE/L2SPICE.sh "$@"
-          EOF
-          cat > /usr/local/bin/FrugalPlot <<'EOF'
-          #!/usr/bin/env bash
-          /usr/local/bin/frugaleda-init
-          exec /opt/frugaleda/FrugalPlot/FrugalPlot.sh "$@"
-          EOF
-          chmod 0755 /usr/local/bin/librepcb /usr/local/bin/librepcb-cli /usr/local/bin/JOINUS-D /usr/local/bin/L2SPICE /usr/local/bin/FrugalPlot
-          ln -sfn /opt/frugaleda/simulators/JoSIM/josim-cli /usr/local/bin/josim-cli
-          ln -sfn /opt/frugaleda/simulators/JSIM/jsim_n /usr/local/bin/jsim_n
+        - bash {{ get_file("install_frugaleda") }}
 
     - environment:
         FRUGALEDA_ROOT: /opt/frugaleda
@@ -209,6 +157,9 @@ icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAWfmNh
 files:
   - name: frugaleda_init
     filename: frugaleda-init.sh
+    executable: true
+  - name: install_frugaleda
+    filename: install-frugaleda.sh
     executable: true
 
   - name: librepcb_tar
