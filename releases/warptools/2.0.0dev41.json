@@ -1,0 +1,12 @@
+{
+  "apps": {
+    "warptools 2.0.0dev41": {
+      "version": "20261231",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "cryo EM"
+  ]
+}
