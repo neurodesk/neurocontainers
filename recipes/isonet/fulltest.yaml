@@ -1,0 +1,209 @@
+name: isonet
+version: "2.1.0"
+isonet_version: "2.1.0"
+torch_version: "2.14.1"
+torchvision_version: "0.29.1"
+
+tests:
+  - name: isonet launchers available
+    description: Verify isonet.py and isonet wrappers are installed on PATH.
+    command: |
+      set -euo pipefail
+      command -v isonet.py
+      command -v isonet
+    expected_output_contains: "isonet.py"
+
+  - name: isonet CLI help and subcommands without HOME
+    description: Verify isonet.py and isonet print CLI help listing core subcommands when HOME is unset.
+    command: |
+      set -euo pipefail
+      help_out="$(env -u HOME isonet.py --help 2>&1)"
+      grep -Fq "prepare_star" <<< "${help_out}"
+      grep -Fq "deconv" <<< "${help_out}"
+      grep -Fq "make_mask" <<< "${help_out}"
+      grep -Fq "denoise" <<< "${help_out}"
+      grep -Fq "refine" <<< "${help_out}"
+      grep -Fq "predict" <<< "${help_out}"
+      help_alias="$(env -u HOME isonet --help 2>&1)"
+      grep -Fq "prepare_star" <<< "${help_alias}"
+      echo "ISONET_HELP_OK"
+    expected_output_contains: "ISONET_HELP_OK"
+
+  - name: isonet read-only HOME, private cache fallback, symlink refusal, and cleanup
+    description: Verify unset ISONET_CACHE_DIR with read-only HOME=/proc creates and cleans up a private 0700 temp dir, explicit ISONET_CACHE_DIR is preserved with 0700 ownership, and symlinked ISONET_CACHE_DIR is refused.
+    command: |
+      set -euo pipefail
+      workdir="$(mktemp -d)"
+      trap 'rm -rf "${workdir}"' EXIT
+      uid="$(id -u)"
+      mkdir -p "${workdir}/tmp"
+
+      # 1) Unset ISONET_CACHE_DIR + read-only HOME=/proc -> auto temp dir cleaned up
+      env -u ISONET_CACHE_DIR HOME=/proc TMPDIR="${workdir}/tmp" isonet.py --help >/dev/null 2>&1
+      shopt -s nullglob
+      leftover=("${workdir}/tmp"/isonet-*)
+      test "${#leftover[@]}" -eq 0
+
+      # 2) Explicit ISONET_CACHE_DIR + read-only HOME=/proc -> preserved 0700 owned by caller
+      explicit_dir="${workdir}/explicit-cache"
+      HOME=/proc ISONET_CACHE_DIR="${explicit_dir}" isonet.py --help >/dev/null 2>&1
+      test ! -L "${explicit_dir}"
+      test "$(stat -c '%a' "${explicit_dir}")" = "700"
+      test "$(stat -c '%u' "${explicit_dir}")" = "${uid}"
+      test -d "${explicit_dir}/matplotlib"
+
+      # 3) Symlinked ISONET_CACHE_DIR must be refused
+      ln -s "${explicit_dir}" "${workdir}/symlink-cache"
+      set +e
+      sym_out="$(ISONET_CACHE_DIR="${workdir}/symlink-cache" isonet.py --help 2>&1)"
+      sym_rc=$?
+      set -e
+      test "${sym_rc}" -ne 0
+      grep -Fq "refusing symlinked ISONET_CACHE_DIR" <<< "${sym_out}"
+
+      echo "ISONET_RO_HOME_OK"
+    expected_output_contains: "ISONET_RO_HOME_OK"
+
+  - name: isonet licenses and notices installed
+    description: Verify IsoNet2 GPL-3.0 license text and container license notice are installed.
+    command: |
+      set -euo pipefail
+      base="/opt/isonet-${isonet_version}/share/licenses"
+      test -s "${base}/ISONET2-GPL-3.0.txt"
+      test -s "${base}/GPL-3.0.txt"
+      test -s "${base}/LICENSE-AND-SOURCE-NOTICE.txt"
+      grep -Fq "GNU GENERAL PUBLIC LICENSE" "${base}/ISONET2-GPL-3.0.txt"
+      echo "ISONET_LICENSES_OK"
+    expected_output_contains: "ISONET_LICENSES_OK"
+
+  - name: isonet Python imports, arch-specific PyTorch wheel, and CPU 3D U-Net forward pass
+    description: Verify pip consistency, exact arch-specific PyTorch wheel channel (cu126 on x86_64, cpu on aarch64), IsoNet2 module imports, CTF/missing-wedge helpers, and offline CPU 3D U-Net forward pass.
+    command: |
+      set -euo pipefail
+      python -m pip check
+      env -u HOME python - <<'PY'
+      import platform
+      from importlib.metadata import version
+      import mrcfile
+      import numpy as np
+      import starfile
+      import torch
+      import torchvision
+      import IsoNet
+      from IsoNet.models.network import Net  # noqa: F401
+      from IsoNet.models.unet import Unet
+      from IsoNet.utils.CTF import get_ctf_3d
+      from IsoNet.utils.missing_wedge import mw3D
+
+      assert version("IsoNet2") == "${isonet_version}", version("IsoNet2")
+      arch = platform.machine()
+      if arch == "x86_64":
+          assert torch.__version__ == "${torch_version}+cu126", torch.__version__
+          assert torchvision.__version__ == "${torchvision_version}+cu126", torchvision.__version__
+          assert torch.version.cuda == "12.6", torch.version.cuda
+      elif arch == "aarch64":
+          assert torch.__version__ == "${torch_version}+cpu", torch.__version__
+          assert torchvision.__version__ == "${torchvision_version}+cpu", torchvision.__version__
+          assert torch.version.cuda is None, torch.version.cuda
+      else:
+          raise AssertionError(f"Unexpected arch: {arch}")
+
+      mw = mw3D(dim=32, missingAngle=[30, 30])
+      assert mw.shape == (32, 32, 32), mw.shape
+      assert np.isfinite(mw).all()
+
+      ctf = get_ctf_3d(
+          angpix=10.0,
+          voltage=300.0,
+          cs=2.7,
+          defocus=30000.0,
+          phaseflipped=False,
+          phaseshift=0.0,
+          amplitude=0.1,
+          length=32,
+      )
+      assert ctf.shape == (32, 32, 32), ctf.shape
+      assert np.isfinite(ctf).all()
+
+      model = Unet(filter_base=16, unet_depth=4, add_last=True)
+      model.eval()
+      with torch.no_grad():
+          x = torch.randn(1, 1, 32, 32, 32, dtype=torch.float32)
+          y = model(x)
+      assert tuple(y.shape) == (1, 1, 32, 32, 32), y.shape
+      assert torch.isfinite(y).all()
+      print("ISONET_PYTHON_CPU_OK")
+      PY
+    expected_output_contains: "ISONET_PYTHON_CPU_OK"
+
+  - name: isonet synthetic 3D MRC CLI smoke test (prepare_star, deconv, make_mask)
+    description: Create a synthetic 32x32x32 MRC tomogram and run isonet.py prepare_star, deconv, and make_mask offline on CPU with read-only HOME.
+    command: |
+      set -euo pipefail
+      workdir="$(mktemp -d)"
+      trap 'rm -rf "${workdir}"' EXIT
+      mkdir -p "${workdir}/tomos"
+
+      python - "${workdir}/tomos/synth_01.mrc" <<'PY'
+      import sys
+      import mrcfile
+      import numpy as np
+
+      rng = np.random.default_rng(42)
+      grid = np.mgrid[-16:16, -16:16, -16:16].astype(np.float32)
+      r2 = grid[0] ** 2 + grid[1] ** 2 + grid[2] ** 2
+      vol = rng.normal(0.0, 0.25, size=(32, 32, 32)).astype(np.float32)
+      vol[r2 <= 8.0 ** 2] -= 2.0
+
+      with mrcfile.new(sys.argv[1], overwrite=True) as mrc:
+          mrc.set_data(vol)
+          mrc.voxel_size = 10.0
+      PY
+
+      cd "${workdir}"
+      HOME=/proc isonet.py prepare_star \
+        --full "${workdir}/tomos" \
+        --star_name "${workdir}/tomograms.star" \
+        --pixel_size 10 \
+        --defocus 30000
+
+      test -s "${workdir}/tomograms.star"
+
+      HOME=/proc isonet.py deconv \
+        "${workdir}/tomograms.star" \
+        --output_dir "${workdir}/deconv" \
+        --ncpus 2
+
+      HOME=/proc isonet.py make_mask \
+        "${workdir}/tomograms.star" \
+        --output_dir "${workdir}/mask" \
+        --patch_size 4 \
+        --density_percentage 50 \
+        --std_percentage 50
+
+      python - "${workdir}" <<'PY'
+      import glob
+      import os
+      import sys
+      import mrcfile
+      import numpy as np
+
+      workdir = sys.argv[1]
+      deconv_files = glob.glob(os.path.join(workdir, "deconv", "*.mrc"))
+      mask_files = glob.glob(os.path.join(workdir, "mask", "*.mrc"))
+      assert len(deconv_files) == 1, deconv_files
+      assert len(mask_files) == 1, mask_files
+
+      with mrcfile.open(deconv_files[0], permissive=True) as m:
+          assert m.data.shape == (32, 32, 32), m.data.shape
+          assert np.isfinite(m.data).all()
+          assert np.std(m.data) > 0
+
+      with mrcfile.open(mask_files[0], permissive=True) as m:
+          assert m.data.shape == (32, 32, 32), m.data.shape
+          assert np.isfinite(m.data).all()
+          assert np.sum(m.data > 0) > 0
+
+      print("ISONET_CLI_SMOKE_OK")
+      PY
+    expected_output_contains: "ISONET_CLI_SMOKE_OK"

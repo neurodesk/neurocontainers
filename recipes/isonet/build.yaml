@@ -1,0 +1,397 @@
+name: isonet
+version: "2.1.0"
+
+copyright:
+  - license: GPL-3.0-only
+    name: IsoNet2 license
+    url: https://github.com/IsoNet-cryoET/IsoNet2/blob/IsoNet-{{ context.isonet_version }}/LICENSE
+  - license: BSD-3-Clause
+    name: PyTorch license
+    url: https://github.com/pytorch/pytorch/blob/v{{ context.torch_version }}/LICENSE
+  - license: other-closed
+    name: NVIDIA CUDA Toolkit EULA (redistributable CUDA 12.6 runtime libraries bundled in x86_64 PyTorch cu126 wheels)
+    url: https://docs.nvidia.com/cuda/eula/index.html
+
+architectures:
+  - x86_64
+  - aarch64
+
+variables:
+  isonet_version: "2.1.0"
+  isonet_source_sha256: "a6b8e3d603835d81669a32ac6cbdcff541d99236bda8e4ddd6fc6f134ad7f6f6"
+  install_path: /opt/isonet-{{ context.version }}
+  venv_path: /opt/isonet-{{ context.version }}/venv
+  pip_version: "26.3.1"
+  setuptools_version: "84.2.1"
+  wheel_version: "0.48.0"
+  torch_version: "2.14.1"
+  torchvision_version: "0.29.1"
+  numpy_version: "2.6.0"
+  scipy_version: "1.18.1"
+  pandas_version: "3.1.2"
+  pyarrow_version: "23.0.1"
+  scikit_image_version: "0.26.0"
+  pillow_version: "13.0.0"
+  mrcfile_version: "1.5.4"
+  starfile_version: "0.7.0"
+  fire_version: "0.7.1"
+  einops_version: "0.8.2"
+  timm_version: "1.0.32"
+  tqdm_version: "4.70.2"
+  matplotlib_version: "3.11.2"
+  joblib_version: "1.6.0"
+  numexpr_version: "2.14.2"
+  packaging_version: "26.4"
+  pyyaml_version: "6.0.5"
+  tifffile_version: "2026.12.12"
+  pytorch_wheel_channel:
+    try:
+      - value: cu126
+        condition: arch == "x86_64"
+      - value: cpu
+        condition: arch == "aarch64"
+
+auto_update:
+  method: sources
+  container_version: isonet
+  sources:
+    - id: isonet
+      method: github_release
+      repo: IsoNet-cryoET/IsoNet2
+      version_regex: '^IsoNet-(?P<version>\d+\.\d+\.\d+)$'
+      target:
+        variable: isonet_version
+        fulltest_variable: isonet_version
+    - id: isonet_source_digest
+      method: http_digest
+      url: https://github.com/IsoNet-cryoET/IsoNet2/archive/refs/tags/IsoNet-{{ context.isonet_version }}.tar.gz
+      target:
+        variable: isonet_source_sha256
+    - id: torch
+      dependency: true
+      method: webpage
+      url: https://download.pytorch.org/whl/cu126/torch/
+      version_regex: 'torch-(?P<version>\d+\.\d+\.\d+)(?:\+|%2B)cu126-cp312-cp312-manylinux_2_28_x86_64\.whl'
+      target:
+        variable: torch_version
+        fulltest_variable: torch_version
+    - id: torchvision
+      dependency: true
+      method: webpage
+      url: https://download.pytorch.org/whl/cu126/torchvision/
+      version_regex: 'torchvision-(?P<version>\d+\.\d+\.\d+)(?:\+|%2B)cu126-cp312-cp312-manylinux_2_28_x86_64\.whl'
+      target:
+        variable: torchvision_version
+        fulltest_variable: torchvision_version
+
+structured_readme:
+  description: >-
+    IsoNet (IsoNet2) is a PyTorch deep-learning package for cryo-electron
+    tomography (cryo-ET) that performs self-supervised isotropic reconstruction,
+    missing-wedge correction, CTF correction, and Noise2Noise denoising of
+    3D tomograms. This container packages IsoNet2 {{ context.isonet_version }}
+    with CUDA 12.6-enabled PyTorch on x86_64 and CPU PyTorch on aarch64,
+    exposing the `isonet.py` and `isonet` CLI entrypoints.
+  example: |
+    # Show available IsoNet2 commands
+    isonet.py -h
+
+    # Prepare tomograms.star from a folder of MRC tomograms
+    isonet.py prepare_star --full /path/to/tomos --star_name tomograms.star --pixel_size 10
+
+    # Perform CTF deconvolution and generate tomogram masks
+    isonet.py deconv tomograms.star
+    isonet.py make_mask tomograms.star
+
+    # Train missing-wedge correction model on GPU
+    isonet.py refine tomograms.star --CTF_mode network
+  documentation: https://github.com/IsoNet-cryoET/IsoNet2
+  citation: |-
+    Liu, Y.-T., Zhang, H., Wang, H., Tao, C.-L., Bi, G.-Q., & Zhou, Z. H. (2022).
+    Isotropic reconstruction for electron tomography with deep learning.
+    Nature Communications, 13, 6482. https://doi.org/10.1038/s41467-022-33957-8
+
+readme: |-
+  ----------------------------------
+  ## isonet/{{ context.version }} ##
+
+  IsoNet (IsoNet2) is a PyTorch deep-learning package for cryo-electron
+  tomography (cryo-ET) that performs self-supervised isotropic reconstruction,
+  missing-wedge correction, CTF correction, and Noise2Noise denoising of
+  3D tomograms. This container includes CUDA 12.6-enabled PyTorch on x86_64
+  and official CPU PyTorch wheels on aarch64.
+
+  License texts and notices are installed under
+  `{{ context.install_path }}/share/licenses/`.
+
+  Example:
+  ```
+  # Show available IsoNet2 commands
+  isonet.py -h
+
+  # Prepare tomograms.star from a folder of MRC tomograms
+  isonet.py prepare_star --full /path/to/tomos --star_name tomograms.star --pixel_size 10
+
+  # Perform CTF deconvolution and generate tomogram masks
+  isonet.py deconv tomograms.star
+  isonet.py make_mask tomograms.star
+
+  # Train missing-wedge correction model on GPU
+  isonet.py refine tomograms.star --CTF_mode network
+  ```
+
+  More documentation can be found here: https://github.com/IsoNet-cryoET/IsoNet2
+
+  Citation:
+  ```
+  Liu, Y.-T., Zhang, H., Wang, H., Tao, C.-L., Bi, G.-Q., & Zhou, Z. H. (2022).
+  Isotropic reconstruction for electron tomography with deep learning.
+  Nature Communications, 13, 6482. https://doi.org/10.1038/s41467-022-33957-8
+  ```
+
+  To run container outside of this environment: `ml isonet/{{ context.version }}`
+
+  ----------------------------------
+
+files:
+  - name: isonet_source
+    url: https://github.com/IsoNet-cryoET/IsoNet2/archive/refs/tags/IsoNet-{{ context.isonet_version }}.tar.gz
+    sha256: "{{ context.isonet_source_sha256 }}"
+  - name: license_source_notice
+    contents: |
+      IsoNet2 ({{ context.isonet_version }}) Container — License & Source Notice
+      ===========================================================================
+      IsoNet2 {{ context.isonet_version }} is licensed under the GNU General
+      Public License v3.0 (GPL-3.0-only). Its complete Python source code is
+      installed under {{ context.venv_path }}/lib/python3.12/site-packages/IsoNet/
+      and its upstream license text is installed at:
+        {{ context.install_path }}/share/licenses/ISONET2-GPL-3.0.txt
+
+      PyTorch {{ context.torch_version }} and torchvision {{ context.torchvision_version }}
+      (BSD-3-Clause) on x86_64 use official cu126 wheels bundling redistributable
+      NVIDIA CUDA 12.6 runtime libraries governed by the NVIDIA CUDA Toolkit EULA
+      (https://docs.nvidia.com/cuda/eula/index.html); aarch64 builds use official
+      CPU-only PyTorch wheels.
+
+      The standard GPL-3.0 text is also installed at:
+        {{ context.install_path }}/share/licenses/GPL-3.0.txt
+  - name: isonet-wrapper
+    executable: true
+    contents: |-
+      #!{{ context.venv_path }}/bin/python
+      """Run IsoNet2 with private cache fallback and clean non-root/read-only HOME handling."""
+
+      from __future__ import annotations
+
+      import os
+      import shutil
+      import signal
+      import stat
+      import subprocess
+      import sys
+      import tempfile
+
+
+      def _validate_owned_dir(path: str, uid: int) -> None:
+          if os.path.islink(path):
+              sys.stderr.write(f"isonet: refusing symlinked ISONET_CACHE_DIR: {path}\n")
+              raise SystemExit(1)
+          try:
+              st = os.lstat(path)
+          except OSError as exc:
+              sys.stderr.write(f"isonet: cannot stat ISONET_CACHE_DIR {path}: {exc}\n")
+              raise SystemExit(1)
+          if not stat.S_ISDIR(st.st_mode):
+              sys.stderr.write(f"isonet: ISONET_CACHE_DIR is not a directory: {path}\n")
+              raise SystemExit(1)
+          if st.st_uid != uid:
+              sys.stderr.write(
+                  f"isonet: ISONET_CACHE_DIR is not owned by uid {uid}: {path}\n"
+              )
+              raise SystemExit(1)
+
+
+      def _is_writable_dir(path: str | None) -> bool:
+          if not path or not os.path.isdir(path):
+              return False
+          try:
+              fd, probe = tempfile.mkstemp(prefix=".writable.", dir=path)
+          except OSError:
+              return False
+          os.close(fd)
+          try:
+              os.unlink(probe)
+          except OSError:
+              pass
+          return True
+
+
+      def main() -> int:
+          uid = os.getuid()
+          env = os.environ.copy()
+          explicit_cache = env.get("ISONET_CACHE_DIR")
+          auto_cache_root = False
+          cache_root: str | None = None
+
+          try:
+              if explicit_cache:
+                  cache_root = explicit_cache
+                  if os.path.islink(cache_root):
+                      sys.stderr.write(
+                          f"isonet: refusing symlinked ISONET_CACHE_DIR: {cache_root}\n"
+                      )
+                      return 1
+                  if not os.path.exists(cache_root):
+                      os.makedirs(cache_root, mode=0o700, exist_ok=True)
+                      os.chmod(cache_root, 0o700)
+                  _validate_owned_dir(cache_root, uid)
+              else:
+                  base_tmp = env.get("TMPDIR") or "/tmp"
+                  os.makedirs(base_tmp, exist_ok=True)
+                  cache_root = tempfile.mkdtemp(prefix="isonet-", dir=base_tmp)
+                  auto_cache_root = True
+                  os.chmod(cache_root, 0o700)
+
+              subdir_defaults = (
+                  ("XDG_CACHE_HOME", "cache"),
+                  ("XDG_CONFIG_HOME", "config"),
+                  ("XDG_DATA_HOME", "data"),
+                  ("TORCH_HOME", "torch"),
+                  ("HF_HOME", "huggingface"),
+                  ("MPLCONFIGDIR", "matplotlib"),
+              )
+              for var_name, subdir in subdir_defaults:
+                  target = env.get(var_name) or os.path.join(cache_root, subdir)
+                  env[var_name] = target
+                  os.makedirs(target, mode=0o700, exist_ok=True)
+
+              env.setdefault("MPLBACKEND", "Agg")
+              if not _is_writable_dir(env.get("HOME")):
+                  env["HOME"] = cache_root
+
+              target_bin = "{{ context.venv_path }}/bin/isonet.py"
+              cmd = [target_bin, *sys.argv[1:]]
+
+              if not auto_cache_root:
+                  os.execve(cmd[0], cmd, env)
+
+              proc: subprocess.Popen[bytes] | None = None
+              received_signal: int | None = None
+              sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+
+              def handle_signal(signum: int, _frame: object) -> None:
+                  nonlocal received_signal
+                  received_signal = signum
+                  if proc is not None and proc.poll() is None:
+                      try:
+                          os.kill(proc.pid, signum)
+                      except ProcessLookupError:
+                          pass
+
+              def child_preexec() -> None:
+                  if not sigint_ignored:
+                      signal.signal(signal.SIGINT, signal.SIG_DFL)
+                  signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                  signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+              if not sigint_ignored:
+                  signal.signal(signal.SIGINT, handle_signal)
+              signal.signal(signal.SIGTERM, handle_signal)
+              signal.signal(signal.SIGHUP, handle_signal)
+
+              proc = subprocess.Popen(cmd, env=env, preexec_fn=child_preexec)
+              if received_signal is not None and proc.poll() is None:
+                  try:
+                      os.kill(proc.pid, received_signal)
+                  except ProcessLookupError:
+                      pass
+              rc = proc.wait()
+          finally:
+              if auto_cache_root and cache_root is not None:
+                  shutil.rmtree(cache_root, ignore_errors=True)
+
+          if rc < 0:
+              sig = -rc
+              if sig not in (signal.SIGKILL, signal.SIGSTOP):
+                  try:
+                      signal.signal(sig, signal.SIG_DFL)
+                  except (OSError, ValueError):
+                      pass
+              os.kill(os.getpid(), sig)
+          return rc
+
+
+      if __name__ == "__main__":
+          raise SystemExit(main())
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        PYTHONNOUSERSITE: "1"
+        MPLBACKEND: Agg
+        PATH: /usr/local/bin:{{ context.venv_path }}/bin:$PATH
+    - install:
+        - ca-certificates
+        - fonts-dejavu-core
+        - libfontconfig1
+        - libfreetype6
+        - libglib2.0-0
+        - libgomp1
+        - python3
+        - python3-venv
+    - run:
+        - python3 -m venv "{{ context.venv_path }}"
+        - . "{{ context.venv_path }}/bin/activate"
+        - python -m pip install --no-cache-dir --upgrade pip=={{ context.pip_version }} setuptools=={{ context.setuptools_version }} wheel=={{ context.wheel_version }}
+        - python -m pip install --no-cache-dir torch=={{ context.torch_version }} torchvision=={{ context.torchvision_version }} --index-url https://download.pytorch.org/whl/{{ context.pytorch_wheel_channel }}
+        - >-
+          python -m pip install --no-cache-dir
+          "numpy=={{ context.numpy_version }}"
+          "scipy=={{ context.scipy_version }}"
+          "pandas=={{ context.pandas_version }}"
+          "pyarrow=={{ context.pyarrow_version }}"
+          "scikit-image=={{ context.scikit_image_version }}"
+          "pillow=={{ context.pillow_version }}"
+          "mrcfile=={{ context.mrcfile_version }}"
+          "starfile=={{ context.starfile_version }}"
+          "fire=={{ context.fire_version }}"
+          "einops=={{ context.einops_version }}"
+          "timm=={{ context.timm_version }}"
+          "tqdm=={{ context.tqdm_version }}"
+          "matplotlib=={{ context.matplotlib_version }}"
+          "joblib=={{ context.joblib_version }}"
+          "numexpr=={{ context.numexpr_version }}"
+          "packaging=={{ context.packaging_version }}"
+          "pyyaml=={{ context.pyyaml_version }}"
+          "tifffile=={{ context.tifffile_version }}"
+        - >-
+          build_src="$(mktemp -d)" &&
+          tar -xzf {{ get_file("isonet_source") }} -C "${build_src}" &&
+          python -m pip install --no-cache-dir --no-deps --no-build-isolation "${build_src}/IsoNet2-IsoNet-{{ context.isonet_version }}" &&
+          mkdir -p "{{ context.install_path }}/share/licenses" &&
+          install -m 0644 "${build_src}/IsoNet2-IsoNet-{{ context.isonet_version }}/LICENSE" "{{ context.install_path }}/share/licenses/ISONET2-GPL-3.0.txt" &&
+          rm -rf "${build_src}"
+        - python -m pip check
+        - install -m 0644 /usr/share/common-licenses/GPL-3 "{{ context.install_path }}/share/licenses/GPL-3.0.txt"
+        - install -m 0644 {{ get_file("license_source_notice") }} "{{ context.install_path }}/share/licenses/LICENSE-AND-SOURCE-NOTICE.txt"
+        - chmod -R a+rX "{{ context.install_path }}"
+        - install -m 0755 {{ get_file("isonet-wrapper") }} /usr/local/bin/isonet.py
+        - ln -sf isonet.py /usr/local/bin/isonet
+
+deploy:
+  path: []
+  bins:
+    - isonet.py
+    - isonet
+
+domains:
+  - microscopy
+
+categories:
+  - cryo EM
+
+icon: data:image/png;base64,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
