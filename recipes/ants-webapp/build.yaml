@@ -1,5 +1,5 @@
 name: ants-webapp
-version: "0.7.20261219"
+version: "0.7.20261230"
 
 copyright:
   - license: Apache-2.0
@@ -14,9 +14,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  ants_version: "0.7.20261219"
-  ants_descriptor_sha256: "62e630e118c34061e086195aa0065afb0c159b27e454eee9ff1a27beb77f4120"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  ants_version: "0.7.20261230"
+  ants_descriptor_sha256: "242df745687911bca6dcde5844a2276f972be73a64c923d8fb14a229d6052b8d"
 
 auto_update:
   container_version: ants
@@ -124,8 +124,8 @@ categories:
 
 files:
   - name: ants_archive
-    url: https://github.com/neurodesk/webapps/releases/download/ants-v{{ context.ants_version }}/ants-{{ context.ants_version }}-linux-x64.tar.gz
-    sha256: 9daf4240717928819f746280edc7be938a29c3fd460d73824fe1acf5b331495f
+    url: "https://github.com/neurodesk/webapps/releases/download/ants-v0.7.20261230/ants-0.7.20261230-linux-x64.tar.gz"
+    sha256: "59ece2ef2947c9b7dc0efaddea03e8a4575307c6aa63956795e37628afc443c2"
   - name: ants.py
     filename: ants.py
   - name: openrecon_profile.json
