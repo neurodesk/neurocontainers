@@ -1,0 +1,101 @@
+name: warptools
+version: "2.0.0dev41"
+warp_version: "2.0.0dev41"
+
+tests:
+  - name: warptools launchers available
+    description: Verify core WarpTools and MTools wrappers are installed on PATH.
+    command: |
+      set -euo pipefail
+      for tool in WarpTools MTools MCore Noise2Map Noise2Mic Noise2Tomo Noise2Half Frankenmap EstimateWeights MrcConverter WarpWorker WarpWorker2; do
+        command -v "${tool}"
+      done
+    expected_output_contains: "/usr/local/bin/WarpTools"
+
+  - name: WarpTools and MTools top-level help without HOME
+    description: Verify WarpTools, MTools, and MCore report usage help cleanly when HOME is unset.
+    command: |
+      set -euo pipefail
+      wt_help="$(env -u HOME WarpTools --help 2>&1)"
+      grep -Fq "create_settings" <<< "${wt_help}"
+      grep -Fq "fs_motion_and_ctf" <<< "${wt_help}"
+      grep -Fq "ts_import" <<< "${wt_help}"
+
+      mt_help="$(env -u HOME MTools --help 2>&1)"
+      grep -Fq "create_population" <<< "${mt_help}"
+
+      mc_help="$(env -u HOME MCore --help 2>&1)"
+      test -n "${mc_help}"
+      echo "WARP_TOPLEVEL_HELP_OK"
+    expected_output_contains: "WARP_TOPLEVEL_HELP_OK"
+
+  - name: WarpTools subcommand help works without GPU
+    description: Verify key WarpTools subcommands print help cleanly on CPU-only hosts.
+    command: |
+      set -euo pipefail
+      env -u HOME WarpTools create_settings --help 2>&1 | grep -Fq -- "--output"
+      env -u HOME WarpTools fs_motion_and_ctf --help 2>&1 | grep -Fq -- "--settings"
+      env -u HOME WarpTools ts_import --help 2>&1 | grep -Fq -- "--mdocs"
+      echo "WARP_SUBCOMMANDS_OK"
+    expected_output_contains: "WARP_SUBCOMMANDS_OK"
+
+  - name: native shared libraries resolve cleanly
+    description: Verify ldd on Warp native shared libraries has zero missing libraries (except optional host NVIDIA driver libcuda.so.1 on GPU-less hosts).
+    command: |
+      set -euo pipefail
+      export LD_LIBRARY_PATH="/opt/warptools/env/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+      for lib in /opt/warptools/env/lib/libNativeAcceleration.so /opt/warptools/env/lib/libLibTorchSharp.so /opt/warptools/env/lib/libSkiaSharp.so; do
+        test -f "${lib}"
+        missing="$(ldd "${lib}" | awk '/=> not found/ {print $1}' | grep -v '^libcuda\.so\.1$' || true)"
+        if [ -n "${missing}" ]; then
+          echo "MISSING LIBRARIES for ${lib}:" >&2
+          echo "${missing}" >&2
+          exit 1
+        fi
+      done
+      echo "WARP_LDD_OK"
+    expected_output_contains: "WARP_LDD_OK"
+
+  - name: offline CPU smoke test creating settings XML with read-only HOME
+    description: Run WarpTools create_settings with read-only HOME=/proc and verify a valid XML settings file is generated and private temp cache is cleaned up.
+    command: |
+      set -euo pipefail
+      workdir="$(mktemp -d)"
+      trap 'rm -rf "${workdir}"' EXIT
+      mkdir -p "${workdir}/frames" "${workdir}/tmp"
+
+      out_xml="${workdir}/warp_frameseries.settings"
+      env -u WARPTOOLS_CACHE_DIR HOME=/proc TMPDIR="${workdir}/tmp" \
+        WarpTools create_settings \
+          --folder_data "${workdir}/frames" \
+          --extension "*.eer" \
+          --output "${out_xml}" \
+          --angpix 1.0 \
+          --exposure 2.0
+
+      test -s "${out_xml}"
+      grep -Fq "<Settings>" "${out_xml}"
+      grep -Fq '<Param Name="PixelSize" Value="1.0" />' "${out_xml}"
+      grep -Fq '<Param Name="Extension" Value="*.eer" />' "${out_xml}"
+
+      shopt -s nullglob
+      leftover=("${workdir}/tmp"/warptools-*)
+      test "${#leftover[@]}" -eq 0
+      echo "WARP_CREATE_SETTINGS_OK"
+    expected_output_contains: "WARP_CREATE_SETTINGS_OK"
+
+  - name: bundled GPL-3.0 license and corresponding source archive present
+    description: Verify GPL-3.0 license texts, notice, and matching corresponding source tarball for ${warp_version} are bundled in the image.
+    command: |
+      set -euo pipefail
+      test -s /opt/warptools/share/licenses/WARP-LICENSE.txt
+      test -s /opt/warptools/share/licenses/GPL-3.0.txt
+      test -s /opt/warptools/share/licenses/LICENSE-AND-SOURCE-NOTICE.txt
+      grep -Fq "GNU GENERAL PUBLIC LICENSE" /opt/warptools/share/licenses/WARP-LICENSE.txt
+      grep -Fq "Version 3" /opt/warptools/share/licenses/WARP-LICENSE.txt
+
+      src_tar="/opt/warptools/share/src/warp-v${warp_version}.tar.gz"
+      test -s "${src_tar}"
+      tar -tzf "${src_tar}" "warp-${warp_version}/LICENSE" >/dev/null
+      echo "WARP_LICENSE_SOURCE_OK"
+    expected_output_contains: "WARP_LICENSE_SOURCE_OK"
