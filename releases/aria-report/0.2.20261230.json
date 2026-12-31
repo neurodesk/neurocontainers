@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "aria-report 0.2.20261230": {
+      "version": "20261230",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "quantitative imaging"
+  ]
+}
