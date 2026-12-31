@@ -1,12 +1,12 @@
 {
   "apps": {
     "qupath_arm64 0.7.1": {
-      "version": "20261211",
+      "version": "20261230",
       "exec": "",
       "apptainer_args": []
     },
     "qupathGUI-qupath_arm64 0.7.1": {
-      "version": "20261211",
+      "version": "20261230",
       "exec": "QuPath",
       "apptainer_args": []
     }
