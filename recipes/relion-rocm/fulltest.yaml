@@ -1,0 +1,230 @@
+# RELION-ROCm container test suite
+# Tests for RELION 5.1.1 built with AMD ROCm / HIP GPU acceleration
+# Runnable without an AMD GPU attached.
+
+name: relion-rocm
+version: 5.1.1
+relion_version: 5.1.1
+torch_version: 2.7.1+rocm6.3
+
+tests:
+  # ==========================================================================
+  # VERSION AND CORE CLI / MPI BINARIES
+  # ==========================================================================
+  - name: RELION version check
+    description: Verify RELION binary runs and reports version
+    command: relion --version
+    expected_output_contains: "RELION version: ${relion_version}"
+
+  - name: relion_refine help and GPU flag
+    description: Verify relion_refine exposes GPU acceleration options
+    command: relion_refine --help 2>&1
+    expected_output_contains: "--gpu"
+
+  - name: relion_refine MPI binary exists
+    description: Check MPI version of relion_refine is installed
+    command: command -v relion_refine_mpi
+    expected_output_contains: "relion_refine_mpi"
+
+  - name: relion_run_motioncorr help
+    description: Verify RELION built-in GPL-2.0 motion correction is available
+    command: relion_run_motioncorr --use_own --help 2>&1
+    expected_output_contains: "--use_own"
+
+  - name: relion_run_motioncorr MPI binary exists
+    description: Check MPI version of relion_run_motioncorr is installed
+    command: command -v relion_run_motioncorr_mpi
+    expected_output_contains: "relion_run_motioncorr_mpi"
+
+  - name: relion_reconstruct help
+    description: Verify relion_reconstruct runs
+    command: relion_reconstruct --help 2>&1
+    expected_output_contains: "--sym"
+
+  - name: relion_reconstruct MPI binary exists
+    description: Check MPI version of relion_reconstruct is installed
+    command: command -v relion_reconstruct_mpi
+    expected_output_contains: "relion_reconstruct_mpi"
+
+  - name: CTFFIND binary exists and reports exact version
+    description: Verify CTFFIND 4.1.14 is executable and its banner reports exact version 4.1.14
+    command: |-
+      bash -lc '
+      set -euo pipefail
+      test -x "$RELION_CTFFIND_EXECUTABLE"
+      banner="$(printf "\n" | "$RELION_CTFFIND_EXECUTABLE" 2>&1 || true)"
+      printf "%s\n" "$banner" | head -n 5
+      printf "%s\n" "$banner" | grep -Eq "(^|[^0-9.])4\.1\.14([^0-9.]|$)"
+      echo "ctffind-version-ok"
+      '
+    expected_output_contains: "ctffind-version-ok"
+
+  - name: No proprietary MotionCor2 present
+    description: Verify RELION_MOTIONCOR2_EXECUTABLE is unset and no MotionCor2 artifacts exist in standard paths
+    command: |-
+      bash -lc '
+      set -euo pipefail
+      test -z "${RELION_MOTIONCOR2_EXECUTABLE+x}"
+      found="$(find /opt /usr/local /usr/bin -iname "*motioncor2*")"
+      test -z "$found"
+      echo "motioncor2-absent-ok"
+      '
+    expected_output_contains: "motioncor2-absent-ok"
+
+  - name: GPL-2.0 license file present and verified
+    description: Verify real GPL-2.0 license text is installed, identical in /license.txt and /neurodesk/license.txt, and matches exact SHA-256
+    command: |-
+      bash -lc '
+      set -euo pipefail
+      cmp -s /license.txt /neurodesk/license.txt
+      grep -Fq "Version 2, June 1991" /license.txt
+      echo "231f7edcc7352d7734a96eef0b8030f77982678c516876fcb81e25b32d68564c  /license.txt" | sha256sum -c -
+      '
+    expected_output_contains: "/license.txt: OK"
+
+  # ==========================================================================
+  # HIP / ROCM SHARED LIBRARY LINKAGE AND GPU CODE OBJECTS
+  # ==========================================================================
+  - name: relion_refine links libamdhip64 with zero missing libs
+    description: Verify ldd succeeds and resolves libamdhip64.so and all ROCm/system libraries with zero not found
+    command: |-
+      bash -lc '
+      set -euo pipefail
+      ldd_out="$(ldd "$(command -v relion_refine)")"
+      printf "%s\n" "$ldd_out" | grep -Fq "libamdhip64.so"
+      if printf "%s\n" "$ldd_out" | grep -Fq "not found"; then printf "%s\n" "$ldd_out" >&2; exit 1; fi
+      echo "hip-linkage-ok"
+      '
+    expected_output_contains: "hip-linkage-ok"
+
+  - name: relion_refine_mpi links libamdhip64 with zero missing libs
+    description: Verify ldd succeeds on MPI refinement binary and resolves all shared libraries
+    command: |-
+      bash -lc '
+      set -euo pipefail
+      ldd_out="$(ldd "$(command -v relion_refine_mpi)")"
+      printf "%s\n" "$ldd_out" | grep -Fq "libamdhip64.so"
+      if printf "%s\n" "$ldd_out" | grep -Fq "not found"; then printf "%s\n" "$ldd_out" >&2; exit 1; fi
+      echo "hip-mpi-linkage-ok"
+      '
+    expected_output_contains: "hip-mpi-linkage-ok"
+
+  - name: relion_refine contains HIP GPU offload bundles for target architectures
+    description: Verify ELF .hip_fatbin offload bundle includes gfx908, gfx90a (Setonix MI250X), and gfx1100
+    command: |-
+      bash -lc '
+      set -euo pipefail
+      bin="$(command -v relion_refine)"
+      sections="$(readelf -S "$bin")"
+      echo "$sections" | grep -Fq ".hip_fatbin"
+      tmp="$(mktemp)"
+      trap "rm -f \"$tmp\"" EXIT
+      objcopy --dump-section .hip_fatbin="$tmp" "$bin" /dev/null
+      targets="$(/opt/rocm/llvm/bin/clang-offload-bundler --list -type=o -input="$tmp")"
+      echo "$targets"
+      for t in gfx908 gfx90a gfx1100; do
+        echo "$targets" | grep -Fq "amdgcn-amd-amdhsa--$t"
+      done
+      '
+    expected_output_contains: "amdgcn-amd-amdhsa--gfx90a"
+
+  # ==========================================================================
+  # STANDALONE PYTHON + ROCM PYTORCH + RELION 5 PYTHON TOOLS
+  # ==========================================================================
+  - name: Python dependency consistency
+    description: Verify bundled Python packages have compatible dependencies
+    command: /opt/relion-${version}/python/bin/pip check
+    expected_output_contains: "No broken requirements found"
+
+  - name: ROCm PyTorch build
+    description: Verify bundled PyTorch is the ROCm build (torch.version.hip non-empty) and runs CPU tensor ops
+    command: >-
+      /opt/relion-${version}/python/bin/python -c
+      "import torch; assert torch.version.hip, 'torch.version.hip is empty';
+      assert torch.ones(2).sum().item() == 2;
+      print(torch.__version__, 'hip=' + str(torch.version.hip))"
+    expected_output_contains: "${torch_version} hip="
+
+  - name: RELION Python package imports
+    description: Verify classranker, blush, topaz, dynamight, model_angelo, and tomography_python_programs import cleanly
+    command: >-
+      /opt/relion-${version}/python/bin/python -c
+      "import relion_classranker, relion_blush, topaz, dynamight, model_angelo, tomography_python_programs;
+      print('all-imports-ok')"
+    expected_output_contains: "all-imports-ok"
+
+  - name: Class ranker loads bundled weights
+    description: Verify class ranker loads pre-bundled checkpoint without downloading
+    command: relion_python_classranker 2>&1
+    expected_output_contains: "loaded successfully from checkpoint /opt/relion-${version}/torch/hub/checkpoints/relion_class_ranker/v1.0.ckpt"
+
+  - name: Blush loads bundled weights
+    description: Verify Blush loads pre-bundled v1.0 and amy-v1.0 checkpoints without downloading
+    command: >-
+      /opt/relion-${version}/python/bin/python -c
+      "from relion_blush.util import install_and_load_model;
+      print(install_and_load_model('v1.0')[1]);
+      print(install_and_load_model('amy-v1.0')[1])"
+    expected_output_contains: "/opt/relion-${version}/torch/hub/checkpoints/relion_blush/v1.0.ckpt"
+
+  - name: relion_python_dynamight help
+    description: Verify DynaMight CLI wrapper works
+    command: TERM=dumb COLUMNS=160 relion_python_dynamight --help 2>&1
+    expected_output_contains: "optimize-deformations"
+
+  - name: relion_python_topaz help
+    description: Verify Topaz CLI wrapper works
+    command: relion_python_topaz --help 2>&1
+    expected_output_contains: "extract"
+
+  - name: Topaz bundled pretrained detector CPU inference
+    description: Verify Topaz loads bundled resnet16 weights and runs CPU inference
+    command: >-
+      /opt/relion-${version}/python/bin/python -c
+      "import torch; from topaz.model.factory import load_model;
+      torch.set_num_threads(1); torch.set_grad_enabled(False);
+      model = load_model('resnet16').eval(); output = model(torch.zeros((1, 1, 256, 256)));
+      assert torch.isfinite(output).all(); print(tuple(output.shape))"
+    expected_output_contains: "(1, 1, 42, 42)"
+
+  - name: relion_python_modelangelo help
+    description: Verify ModelAngelo CLI wrapper works
+    command: relion_python_modelangelo --help 2>&1
+    expected_output_contains: "build"
+
+  # ==========================================================================
+  # SYNTHETIC CPU FUNCTIONAL SMOKE TEST (NO GPU REQUIRED)
+  # ==========================================================================
+  - name: Synthetic CPU volume projection and 3D reconstruction
+    description: Create a synthetic 3D MRC volume, project 2D images with relion_project, and reconstruct with relion_reconstruct
+    command: |-
+      bash -lc '
+      set -euo pipefail
+      workdir=$(mktemp -d)
+      trap "rm -rf $workdir" EXIT
+      /opt/relion-${version}/python/bin/python - "$workdir" << "PY"
+      import os, sys, numpy as np, mrcfile
+      wd = sys.argv[1]
+      n = 32
+      z, y, x = np.ogrid[-1:1:n*1j, -1:1:n*1j, -1:1:n*1j]
+      vol = ((x*x + y*y + z*z) < 0.35).astype(np.float32)
+      with mrcfile.new(os.path.join(wd, "vol.mrc"), overwrite=True) as m:
+          m.set_data(vol)
+          m.voxel_size = 2.0
+      PY
+      relion_image_handler --i "$workdir/vol.mrc" --o "$workdir/vol_filt.mrc" --lowpass 10 --angpix 2.0
+      relion_project --i "$workdir/vol_filt.mrc" --nr_uniform 18 --o "$workdir/proj" --angpix 2.0
+      relion_reconstruct --i "$workdir/proj.star" --o "$workdir/recon.mrc" --angpix 2.0
+      /opt/relion-${version}/python/bin/python - "$workdir/recon.mrc" << "PY"
+      import sys, numpy as np, mrcfile
+      with mrcfile.open(sys.argv[1], mode="r") as m:
+          data = np.asarray(m.data, dtype=np.float32)
+      assert data.shape == (32, 32, 32), f"unexpected shape: {data.shape}"
+      assert np.isfinite(data).all(), "reconstructed volume contains non-finite values"
+      std = float(np.std(data))
+      assert std > 0.0, f"expected nonzero variance, got std={std}"
+      print(f"shape={data.shape} std={std:.6f}")
+      PY
+      echo "synthetic-cpu-pipeline-ok"
+      '
+    expected_output_contains: "synthetic-cpu-pipeline-ok"
