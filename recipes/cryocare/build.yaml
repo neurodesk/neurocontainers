@@ -274,6 +274,15 @@ files:
       def _paths_alias(rejected: str | None, candidate: str) -> bool:
           if not rejected:
               return False
+          norm_rej = os.path.normpath(os.path.abspath(rejected))
+          norm_cand = os.path.normpath(os.path.abspath(candidate))
+          if norm_rej == norm_cand:
+              return True
+          try:
+              if os.path.realpath(rejected) == os.path.realpath(candidate):
+                  return True
+          except OSError:
+              pass
           try:
               st1 = os.lstat(rejected)
               st2 = os.lstat(candidate)
@@ -289,6 +298,13 @@ files:
           return False
 
 
+      def _alloc_fresh_dir(base_tmp: str, name: str, cleanup_dirs: list[str]) -> str:
+          fresh = tempfile.mkdtemp(prefix=f"cryocare-{name}-", dir=base_tmp)
+          cleanup_dirs.append(fresh)
+          os.chmod(fresh, 0o700)
+          return fresh
+
+
       def _resolve_fallback_subdir(
           cache_root: str,
           base_tmp: str,
@@ -300,17 +316,18 @@ files:
           require_mode_0700: bool = False,
       ) -> str:
           cand = os.path.join(cache_root, name)
+          if _paths_alias(rejected_inherited, cand):
+              return _alloc_fresh_dir(base_tmp, name, cleanup_dirs)
           try:
               os.mkdir(cand, 0o700)
           except FileExistsError:
-              if _is_valid_owned_writable_dir(
+              if not _paths_alias(
+                  rejected_inherited, cand
+              ) and _is_valid_owned_writable_dir(
                   cand, uid, require_mode_0700=require_mode_0700
-              ) and not _paths_alias(rejected_inherited, cand):
+              ):
                   return cand
-              fresh = tempfile.mkdtemp(prefix=f"cryocare-{name}-", dir=base_tmp)
-              os.chmod(fresh, 0o700)
-              cleanup_dirs.append(fresh)
-              return fresh
+              return _alloc_fresh_dir(base_tmp, name, cleanup_dirs)
           else:
               os.chmod(cand, 0o700)
               return cand
@@ -391,8 +408,8 @@ files:
                   if not _is_writable_dir(base_tmp):
                       os.makedirs(base_tmp, exist_ok=True)
                   cache_root = tempfile.mkdtemp(prefix="cryocare-", dir=base_tmp)
-                  os.chmod(cache_root, 0o700)
                   cleanup_dirs.append(cache_root)
+                  os.chmod(cache_root, 0o700)
 
               if pending_signal is not None:
                   raise _AbortedBySignal()
@@ -487,6 +504,90 @@ files:
 
       if __name__ == "__main__":
           raise SystemExit(main())
+  - name: relink_gnu_libs
+    contents: |-
+      """Relink vendored GNU runtime libraries in a venv against system libraries."""
+
+      from __future__ import annotations
+
+      import pathlib
+      import re
+      import subprocess
+      import sys
+
+
+      VENDORED_PREFIXES = ("libgomp", "libgfortran", "libquadmath")
+      RELINK_MAP = (
+          ("libgomp-", "libgomp.so.1"),
+          ("libgfortran-", "libgfortran.so.5"),
+          ("libquadmath-", "libquadmath.so.0"),
+      )
+
+
+      def main(argv: list[str]) -> int:
+          if len(argv) != 2:
+              sys.stderr.write(f"usage: {argv[0]} <venv_path>\n")
+              return 2
+
+          venv_path = pathlib.Path(argv[1])
+          site_dirs = sorted((venv_path / "lib").glob("python*/site-packages"))
+          if len(site_dirs) != 1:
+              raise RuntimeError(f"Expected 1 site-packages dir under {venv_path}, found {site_dirs}")
+          site = site_dirs[0]
+
+          relinked: set[pathlib.Path] = set()
+          deleted: set[pathlib.Path] = set()
+
+          for path in sorted(site.rglob("*.so*")):
+              if not path.is_file() or path.is_symlink():
+                  continue
+              if path.name.startswith(VENDORED_PREFIXES):
+                  continue
+              with path.open("rb") as fh:
+                  if fh.read(4) != b"\x7fELF":
+                      continue
+              needed = subprocess.run(
+                  ["patchelf", "--print-needed", str(path)],
+                  check=True,
+                  text=True,
+                  capture_output=True,
+              ).stdout.splitlines()
+              for need in needed:
+                  for prefix, target in RELINK_MAP:
+                      if need.startswith(prefix):
+                          subprocess.run(
+                              ["patchelf", "--replace-needed", need, target, str(path)],
+                              check=True,
+                          )
+                          relinked.add(path)
+
+          for path in list(site.rglob("*.so*")):
+              if path.is_file() and path.name.startswith(VENDORED_PREFIXES):
+                  path.unlink()
+                  deleted.add(path)
+
+          for path in sorted(relinked - deleted):
+              if not path.exists():
+                  continue
+              ldd_out = subprocess.run(
+                  ["ldd", str(path)],
+                  check=True,
+                  text=True,
+                  capture_output=True,
+              ).stdout
+              bad = [
+                  line
+                  for line in ldd_out.splitlines()
+                  if re.search(r"lib(gomp|gfortran|quadmath).*not found", line)
+              ]
+              if bad:
+                  raise RuntimeError(f"Unresolved GNU runtime deps in {path}: {bad}")
+
+          return 0
+
+
+      if __name__ == "__main__":
+          raise SystemExit(main(sys.argv))
 
 build:
   kind: neurodocker
@@ -533,30 +634,7 @@ build:
           && ldconfig
         # Relink any vendored GNU runtime libraries against Debian system libraries
         # (fail-fast on patchelf errors and verify zero unresolved GNU runtime deps via ldd).
-        - >-
-          python -c "import pathlib, re, subprocess, sys;
-          site = next(pathlib.Path('{{ context.venv_path }}/lib').glob('python*/site-packages'));
-          mapping = (('libgomp-', 'libgomp.so.1'), ('libgfortran-', 'libgfortran.so.5'), ('libquadmath-', 'libquadmath.so.0'));
-          relinked = set();
-          for p in sorted(site.rglob('*.so*')):
-              if not p.is_file() or p.is_symlink():
-                  continue
-              with p.open('rb') as fh:
-                  if fh.read(4) != b'\x7fELF':
-                      continue
-              needed = subprocess.run(['patchelf', '--print-needed', str(p)], check=True, text=True, capture_output=True).stdout.splitlines();
-              for need in needed:
-                  for prefix, target in mapping:
-                      if need.startswith(prefix):
-                          subprocess.run(['patchelf', '--replace-needed', need, target, str(p)], check=True);
-                          relinked.add(p);
-          for p in list(site.rglob('*.so*')):
-              if p.is_file() and p.name.startswith(('libgomp', 'libgfortran', 'libquadmath')):
-                  p.unlink();
-          for p in sorted(relinked):
-              out = subprocess.run(['ldd', str(p)], check=True, text=True, capture_output=True).stdout;
-              bad = [line for line in out.splitlines() if re.search(r'lib(gomp|gfortran|quadmath).*not found', line)];
-              assert not bad, f'Unresolved GNU runtime deps in {p}: {bad}'"
+        - python3 {{ get_file("relink_gnu_libs") }} "{{ context.venv_path }}"
         - >-
           python -c "import importlib.metadata as md, pathlib, cryocare, csbdeep, mrcfile, numpy, psutil, scipy, tensorflow;
           assert md.version('cryoCARE') == '{{ context.cryocare_version }}', md.version('cryoCARE');
