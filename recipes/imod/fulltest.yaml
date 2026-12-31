@@ -164,19 +164,26 @@ tests:
     expected_output_contains: "IMOD GUI and license prerequisites OK"
 
   - name: bundled corresponding GPL source archive is valid and verified
-    description: Verify the pinned IMOD corresponding source tarball is installed at /opt/imod/share/src with mode 0444, owned root:root, >1 MB, linked from $IMOD_DIR/share/src, valid gzip tar containing build files, copyright, and core sources, and that build-only mercurial and python3-requests were purged.
+    description: Verify the pinned IMOD corresponding source tarball is installed at /opt/imod/share/src with mode 0444, root-mapped ownership, >1 MB, linked from $IMOD_DIR/share/src, valid gzip tar containing build files, copyright, and core sources, and that build-only mercurial and python3-requests were purged.
     command: |-
       set -euo pipefail
       src="/opt/imod/share/src/imod-${upstream_version}-src.tar.gz"
       linked_src="$IMOD_DIR/share/src/imod-${upstream_version}-src.tar.gz"
-      test -f "$src"
-      test -L "$IMOD_DIR/share/src"
-      test "$linked_src" -ef "$src"
-      test "$(stat -c '%a' "$src")" = "444"
-      test "$(stat -c '%U:%G' "$src")" = "root:root"
+      test -f "$src" || { echo "Missing source archive: $src" >&2; exit 1; }
+      test -r "$src" || { echo "Source archive not readable: $src" >&2; exit 1; }
+      test -L "$IMOD_DIR/share/src" || { echo "Expected symlink at $IMOD_DIR/share/src" >&2; exit 1; }
+      test "$linked_src" -ef "$src" || { echo "$linked_src does not resolve to $src" >&2; exit 1; }
+      mode="$(stat -c '%a' "$src")"
+      test "$mode" = "444" || { echo "Expected mode 444 for $src, got $mode" >&2; exit 1; }
+      src_owner="$(stat -c '%u:%g' "$src")"
+      root_owner="$(stat -c '%u:%g' /etc/passwd)"
+      test "$src_owner" = "$root_owner" || {
+        echo "Expected root-mapped ownership ($root_owner) for $src, got $src_owner" >&2
+        exit 1
+      }
       size="$(stat -c '%s' "$src")"
-      echo "Source archive size: $size bytes"
-      test "$size" -gt 1048576
+      echo "Source archive size: $size bytes (mode=$mode, owner=$src_owner)"
+      test "$size" -gt 1048576 || { echo "Source archive too small: $size bytes" >&2; exit 1; }
       gzip -t "$src"
       listing="$(tar -tzf "$src")"
       for expected in \
