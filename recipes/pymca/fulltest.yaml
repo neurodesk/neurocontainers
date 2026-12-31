@@ -1,0 +1,306 @@
+name: pymca
+version: "5.9.7"
+upstream_version: "5.9.7"
+silx_version: "3.1.3"
+
+tests:
+  - name: pymca launchers available on PATH
+    description: Verify all deployed PyMca5 GUI and CLI launchers resolve to the container wrappers on PATH.
+    command: |
+      set -e
+      for tool in pymca pymcabatch pymcapostbatch pymcaroitool rgbcorrelator edfviewer elementsinfo mca2edf peakidentifier; do
+        resolved="$(command -v "$tool")"
+        test "$resolved" = "/opt/pymca/wrappers/$tool"
+      done
+      echo "launchers ok"
+    expected_output_contains: "launchers ok"
+
+  - name: package versions match recipe, system APT libs used, and no PyQt5 or bundled Qt/GNU libs
+    description: Verify PyMca5 and silx versions match, pip check passes, PySide6/fisx/h5py/numpy/scipy/matplotlib come from Ubuntu APT, PyQt5 is absent, and no bundled Qt or GNU runtime shared libs exist under /opt/pymca.
+    command: |
+      set -e
+      /opt/pymca/bin/python -m pip check
+      /opt/pymca/bin/python - <<'PY'
+      import importlib.metadata as md
+      import importlib.util
+      import pathlib
+      import fisx
+      import h5py
+      import matplotlib
+      import numpy
+      import PyMca5
+      import PySide6
+      import scipy
+      import silx
+      from PyMca5.PyMcaGui import PyMcaQt
+
+      assert md.version("PyMca5") == "${upstream_version}", md.version("PyMca5")
+      assert md.version("silx") == "${silx_version}", md.version("silx")
+      assert PyMcaQt.BINDING == "PySide6", PyMcaQt.BINDING
+      assert importlib.util.find_spec("PyQt5") is None, "PyQt5 (GPL) should not be installed"
+      for mod in (fisx, h5py, matplotlib, numpy, PySide6, scipy):
+          assert mod.__file__.startswith("/usr/lib/python3/dist-packages/"), mod.__file__
+      bad_libs = [
+          str(p)
+          for p in pathlib.Path("/opt/pymca").rglob("*.so*")
+          if p.name.startswith(("libquadmath", "libgfortran", "libgomp", "libzmq", "libQt"))
+      ]
+      assert not bad_libs, bad_libs
+      print(f"pymca={md.version('PyMca5')} silx={md.version('silx')} binding={PyMcaQt.BINDING}")
+      PY
+    expected_output_contains: "pymca=${upstream_version}"
+
+  - name: license notices and complete corresponding source archive installed
+    description: Verify MIT, LGPL-2.0-or-later, and BSD-3-Clause notices and the complete mode-0444 PyMca5 corresponding source tarball (with setup.py, pyproject.toml, and specfile sources) are installed.
+    command: |
+      set -e
+      test -s /opt/pymca/share/licenses/PYMCA-LICENSE.txt
+      test -s /opt/pymca/share/licenses/PYMCA-LICENSE.LGPL
+      test -s /opt/pymca/share/licenses/PYMCA-COPYRIGHT.txt
+      test -s /opt/pymca/share/licenses/SILX-LICENSE.txt
+      test -s /opt/pymca/share/licenses/FISX-LICENSE.txt
+      test -s /opt/pymca/share/licenses/LICENSE-SOURCE-NOTICE.txt
+      /usr/bin/python3 - <<'PY'
+      import os, stat, tarfile
+
+      tarball = "/opt/pymca/share/src/pymca5-${upstream_version}.tar.gz"
+      st = os.stat(tarball)
+      assert st.st_size > 1_000_000, st.st_size
+      assert stat.S_IMODE(st.st_mode) == 0o444, oct(stat.S_IMODE(st.st_mode))
+      with tarfile.open(tarball, "r:gz") as tf:
+          names = set(tf.getnames())
+      prefix = "pymca5-${upstream_version}"
+      for rel in ("setup.py", "pyproject.toml", "src/PyMca5/PyMcaIO/specfile/src/specfile_py3.c"):
+          member = f"{prefix}/{rel}"
+          assert member in names, f"Missing {member} in {tarball}"
+      print("licenses and source archive ok")
+      PY
+    expected_output_contains: "licenses and source archive ok"
+
+  - name: pymca and pymcabatch real CliUtils help and --binding=pyside6 work with read-only or unset HOME
+    description: Verify upstream PyMca5 CliUtils parsing for pymca --binding=pyside6 --help, pymca --binding=pyside6 --cli-test, and pymcabatch --help under unset/read-only HOME.
+    command: |
+      set -e
+      HOME=/sys XDG_CONFIG_HOME=/sys/unwritable XDG_CACHE_HOME=/sys/unwritable \
+        QT_QPA_PLATFORM=offscreen pymca --binding=pyside6 --help | grep -q -- "pyside6"
+      env -u HOME -u USER -u LOGNAME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR -u MPLCONFIGDIR \
+        QT_QPA_PLATFORM=offscreen pymcabatch --help | grep -q -- "--concentrations"
+      env -u HOME -u USER -u LOGNAME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR -u MPLCONFIGDIR \
+        QT_QPA_PLATFORM=offscreen pymca --binding=pyside6 --cli-test
+      /opt/pymca/bin/python - <<'PY'
+      from PyMca5.PyMcaMisc import CliUtils
+      parser = CliUtils.create_parser(add_qt_options=True)
+      ns = parser.parse_args(["--binding=pyside6"])
+      assert ns.binding == "pyside6", ns.binding
+      PY
+      echo "cli help ok"
+    expected_output_contains: "cli help ok"
+
+  - name: headless XRF physics calculation, ClassMcaTheory spectral fitting, and HDF5 I/O
+    description: Run real PyMca5 Elements, fisx excitation calculation, and ClassMcaTheory Fe/Cu K-line XRF spectral fit with HDF5 round-trip under read-only/unset HOME.
+    command: |
+      set -e
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      env -u HOME -u USER -u LOGNAME \
+        MPLCONFIGDIR=/sys/unwritable-mpl XDG_CACHE_HOME=/sys/unwritable-cache XDG_CONFIG_HOME=/sys/unwritable-cfg \
+        /opt/pymca/bin/python - "$tmpdir" <<'PY'
+      import os
+      import sys
+      import h5py
+      import numpy as np
+      from fisx import Elements as FisxElements
+      import PyMca5
+      from PyMca5.PyMcaPhysics.xrf import ClassMcaTheory, Elements
+
+      td = sys.argv[1]
+
+      # Verify getDefaultSettingsDirectory works cleanly even when HOME was unset
+      settings_dir = PyMca5.getDefaultSettingsDirectory()
+      assert os.path.isdir(settings_dir), settings_dir
+
+      # Verify Elements database (Fe K-alpha1 / KL3 ~ 6.404 keV, Cu K-alpha1 / KL3 ~ 8.048 keV)
+      fe_ka1 = float(Elements.Element["Fe"]["KL3"]["energy"])
+      cu_ka1 = float(Elements.Element["Cu"]["KL3"]["energy"])
+      assert 6.39 < fe_ka1 < 6.42, fe_ka1
+      assert 8.03 < cu_ka1 < 8.06, cu_ka1
+
+      # Verify fisx fundamental-parameters excitation factors
+      fe = FisxElements()
+      fe.initializeAsPyMca()
+      ef = fe.getExcitationFactors("Fe", [20.0])
+      assert any("KL3" in k for k in ef), list(ef.keys())
+
+      # Synthesize a realistic 2-element (Fe + Cu) XRF spectrum (10 eV/channel)
+      channels = np.arange(2048, dtype=np.float64)
+      energy_kev = channels * 0.01
+      sigma = 0.065  # ~153 eV FWHM SDD resolution
+      spectrum = (
+          25.0
+          + 8000.0 * np.exp(-0.5 * ((energy_kev - fe_ka1) / sigma) ** 2)
+          + 1100.0 * np.exp(-0.5 * ((energy_kev - 7.058) / sigma) ** 2)
+          + 5000.0 * np.exp(-0.5 * ((energy_kev - cu_ka1) / sigma) ** 2)
+          + 680.0 * np.exp(-0.5 * ((energy_kev - 8.905) / sigma) ** 2)
+      )
+
+      # Persist and reload via HDF5 (typical mineral EDS/XRF stack storage)
+      h5_path = os.path.join(td, "mineral_xrf.h5")
+      with h5py.File(h5_path, "w") as hf:
+          ds = hf.create_dataset("measurement/mca", data=spectrum)
+          ds.attrs["gain_keV_per_channel"] = 0.01
+      with h5py.File(h5_path, "r") as hf:
+          loaded = hf["measurement/mca"][:]
+          assert np.allclose(loaded, spectrum)
+
+      # Fit synthetic XRF spectrum with PyMca5 ClassMcaTheory
+      mca = ClassMcaTheory.McaTheory()
+      mca.setData(channels, loaded)
+      cfg = mca.configure()
+      cfg["detector"]["zero"] = 0.0
+      cfg["detector"]["gain"] = 0.01
+      cfg["fit"]["xmin"] = 200
+      cfg["fit"]["xmax"] = 1200
+      cfg["peaks"] = {"Fe": ["K"], "Cu": ["K"]}
+      mca.configure(cfg)
+      mca.estimate()
+      _fitresult, result = mca.startfit(digest=1)
+
+      fe_area = float(result["Fe K"]["fitarea"])
+      cu_area = float(result["Cu K"]["fitarea"])
+      assert fe_area > 50000.0, fe_area
+      assert cu_area > 30000.0, cu_area
+      assert fe_area > cu_area, (fe_area, cu_area)
+      print(f"xrf fit ok fe_ka1={fe_ka1:.3f} fe_area={fe_area:.1f} cu_area={cu_area:.1f}")
+      PY
+    expected_output_contains: "xrf fit ok"
+
+  - name: headless Qt6 offscreen startup for PyMca and silx GUIs
+    description: Verify PyMcaMain, McaBatchGUI, PyMcaPostBatch (rgbcorrelator), QStackWidget (pymcaroitool), and silx.gui.plot instantiate cleanly under QT_QPA_PLATFORM=offscreen with PySide6 and read-only HOME.
+    command: |
+      set -e
+      env -u USER -u LOGNAME \
+        HOME=/sys \
+        XDG_CONFIG_HOME=/sys/unwritable-cfg \
+        XDG_CACHE_HOME=/sys/unwritable-cache \
+        XDG_DATA_HOME=/sys/unwritable-data \
+        XDG_RUNTIME_DIR=/sys/unwritable-run \
+        MPLCONFIGDIR=/sys/unwritable-mpl \
+        QT_QPA_PLATFORM=offscreen \
+        /opt/pymca/bin/python - <<'PY'
+      from PyMca5.PyMcaGui import PyMcaQt
+      from PyMca5.PyMcaGui.pymca import PyMcaBatch, PyMcaMain, PyMcaPostBatch, QStackWidget
+      from silx.gui import plot as silx_plot
+      from silx.gui import qt as silx_qt
+
+      assert PyMcaQt.BINDING == "PySide6", PyMcaQt.BINDING
+      assert silx_qt.BINDING == "PySide6", silx_qt.BINDING
+      app = PyMcaQt.QApplication([])
+      win = PyMcaMain.PyMcaMain()
+      win.show()
+      batch_win = PyMcaBatch.McaBatchGUI(actions=1)
+      rgb_win = PyMcaPostBatch.PyMcaPostBatch()
+      roi_win = QStackWidget.QStackWidget()
+      plot_win = silx_plot.Plot1D()
+      app.processEvents()
+      title = win.windowTitle()
+      assert "PyMca" in title, title
+      for widget in (plot_win, roi_win, rgb_win, batch_win, win):
+          widget.close()
+      app.quit()
+      print(f"pymca qt offscreen ok title={title} silx_qt={silx_qt.BINDING}")
+      PY
+    expected_output_contains: "pymca qt offscreen ok"
+
+  - name: wrapper isolates signals, cleans up scratch dirs on SIGHUP, and preserves inherited SIG_IGN
+    description: Verify the installed pymca-launcher wrapper forwards SIGHUP cleanly, removes its temporary scratch dir, and preserves inherited nohup SIG_IGN.
+    command: |
+      set -e
+      /usr/bin/python3 - <<'PY'
+      import os, signal, subprocess, sys, tempfile, time
+
+      src = open("/opt/pymca/wrappers/pymca-launcher").read()
+      py = sys.executable
+
+      def make_wrapper(path, stub_path):
+          patched = src.replace(
+              'cmd = [f"/opt/pymca/bin/{tool}", *sys.argv[1:]]',
+              f'cmd = [{py!r}, {stub_path!r}, *sys.argv[1:]]',
+          )
+          assert patched != src
+          open(path, "w").write(patched)
+
+      with tempfile.TemporaryDirectory() as td:
+          stub = os.path.join(td, "stub.py")
+          open(stub, "w").write(
+              "import os, signal, sys, time\n"
+              "log, ready = sys.argv[1], sys.argv[2]\n"
+              "seen = []\n"
+              "def h(sig, _):\n"
+              "    seen.append(sig)\n"
+              "    open(log, 'a').write(f'{sig}\\n')\n"
+              "signal.signal(signal.SIGHUP, h)\n"
+              "open(ready, 'w').write(os.environ.get('XDG_CACHE_HOME', '') + '\\n')\n"
+              "dl = time.time() + 5.0\n"
+              "while not seen and time.time() < dl:\n"
+              "    time.sleep(0.02)\n"
+              "time.sleep(0.2)\n"
+              "raise SystemExit(128 + seen[0] if seen else 0)\n"
+          )
+          wrapper = os.path.join(td, "pymca")
+          make_wrapper(wrapper, stub)
+
+          env = os.environ.copy()
+          for k in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "MPLCONFIGDIR"):
+              env.pop(k, None)
+
+          # 1. Ordinary SIGHUP forwards once to child and cleans up temporary scratch dir
+          log_hup, ready_hup = os.path.join(td, "hup.log"), os.path.join(td, "hup.ready")
+          p = subprocess.Popen([py, wrapper, log_hup, ready_hup], env=env, start_new_session=True)
+          dl = time.time() + 5.0
+          while not os.path.exists(ready_hup) and time.time() < dl:
+              time.sleep(0.02)
+          assert os.path.exists(ready_hup), "stub did not become ready"
+          scratch_cache = open(ready_hup).read().strip()
+          assert scratch_cache and os.path.isdir(scratch_cache), scratch_cache
+          os.kill(p.pid, signal.SIGHUP)
+          rc = p.wait(timeout=10)
+          sigs = [int(x) for x in open(log_hup).read().splitlines() if x.strip()]
+          assert rc == 128 + signal.SIGHUP.value and sigs == [signal.SIGHUP.value], (rc, sigs)
+          assert not os.path.exists(os.path.dirname(scratch_cache)), scratch_cache
+
+          # 2. Under nohup, inherited SIG_IGN for SIGHUP is preserved and child survives SIGHUP
+          stub_nohup = os.path.join(td, "stub_nohup.py")
+          open(stub_nohup, "w").write(
+              "import os, signal, sys, time\n"
+              "ready, go = sys.argv[1], sys.argv[2]\n"
+              "assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN, signal.getsignal(signal.SIGHUP)\n"
+              "open(ready, 'w').write('ready\\n')\n"
+              "dl = time.time() + 5.0\n"
+              "while not os.path.exists(go) and time.time() < dl:\n"
+              "    time.sleep(0.02)\n"
+              "assert os.path.exists(go), 'go file not seen'\n"
+          )
+          wrapper_nohup = os.path.join(td, "pymca_nohup")
+          make_wrapper(wrapper_nohup, stub_nohup)
+          ready_nh, go_nh = os.path.join(td, "nh.ready"), os.path.join(td, "nh.go")
+          p_nh = subprocess.Popen(
+              ["nohup", py, wrapper_nohup, ready_nh, go_nh],
+              env=env,
+              start_new_session=True,
+              stdin=subprocess.DEVNULL,
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.PIPE,
+          )
+          dl = time.time() + 5.0
+          while not os.path.exists(ready_nh) and time.time() < dl:
+              time.sleep(0.02)
+          assert os.path.exists(ready_nh), f"nohup stub not ready: {p_nh.stderr.read().decode()}"
+          os.killpg(p_nh.pid, signal.SIGHUP)
+          time.sleep(0.1)
+          open(go_nh, "w").write("go\n")
+          rc_nh = p_nh.wait(timeout=10)
+          err_nh = p_nh.stderr.read().decode()
+          assert rc_nh == 0, (rc_nh, err_nh)
+      print("wrapper signal cleanup and SIG_IGN ok")
+      PY
+    expected_output_contains: "wrapper signal cleanup and SIG_IGN ok"
