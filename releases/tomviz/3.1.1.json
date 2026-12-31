@@ -1,0 +1,19 @@
+{
+  "apps": {
+    "tomviz 3.1.1": {
+      "version": "20261230",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "Tomviz-tomviz 3.1.1": {
+      "version": "20261230",
+      "exec": "tomviz",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "visualization",
+    "image reconstruction",
+    "cryo EM"
+  ]
+}
