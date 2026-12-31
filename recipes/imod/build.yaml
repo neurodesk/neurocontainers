@@ -108,6 +108,7 @@ build:
         - install -m 0644 {{ get_file("third_party_licenses") }} /opt/imod-{{ context.upstream_version }}/share/licenses/THIRD-PARTY-LICENSES.txt
         - chmod -R a+rX /opt/imod-{{ context.upstream_version }} /opt/imod
         - chmod 0444 /opt/imod/share/src/imod-{{ context.upstream_version }}-src.tar.gz
+        - cd /
         - rm -rf /tmp/imod-install
         - test -s /opt/imod/share/src/imod-{{ context.upstream_version }}-src.tar.gz
         - tar -tzf /opt/imod/share/src/imod-{{ context.upstream_version }}-src.tar.gz >/dev/null
@@ -155,14 +156,60 @@ files:
       import tempfile
       import urllib.parse
 
-      import requests
-      from mercurial import store
-      from urllib3.util.retry import Retry
-
       REPO_BASE = "https://bio3d.colorado.edu/imod/nightlyBuilds/IMOD"
+      HEX_CHARS = frozenset("0123456789abcdef")
+
+
+      def validate_manifest_path(rel_path: str) -> None:
+          """Ensure a manifest or store relative path has no traversal or unsafe segments."""
+          if not rel_path or "\x00" in rel_path or "\\" in rel_path or rel_path.startswith("/"):
+              raise ValueError(f"Unsafe repository path: {rel_path!r}")
+          for part in rel_path.split("/"):
+              if part in ("", ".", ".."):
+                  raise ValueError(f"Unsafe path segment {part!r} in {rel_path!r}")
+
+
+      def safe_store_dest(
+          hg_dir: pathlib.Path, rel: str, *, require_store: bool = False
+      ) -> pathlib.Path:
+          """Resolve destination inside hg_dir (and hg_dir/store when required) before any write."""
+          validate_manifest_path(rel)
+          hg_root = hg_dir.resolve()
+          dest = (hg_root / rel).resolve(strict=False)
+          if dest == hg_root or not dest.is_relative_to(hg_root):
+              raise ValueError(f"Path escapes Mercurial directory: {rel!r}")
+          if require_store or rel.startswith("store/"):
+              store_root = (hg_root / "store").resolve()
+              if dest == store_root or not dest.is_relative_to(store_root):
+                  raise ValueError(f"Path escapes Mercurial store directory: {rel!r}")
+          return dest
+
+
+      def resolve_hgtag_commit(hgtags_text: str, expected_tag: str) -> str | None:
+          """Return the latest 40-hex commit matching expected_tag exactly in .hgtags."""
+          matches: list[str] = []
+          for line in hgtags_text.splitlines():
+              stripped = line.strip()
+              if not stripped:
+                  continue
+              parts = stripped.split(None, 1)
+              if len(parts) != 2:
+                  continue
+              node, tag_name = parts[0].lower(), parts[1]
+              if (
+                  len(node) == 40
+                  and all(ch in HEX_CHARS for ch in node)
+                  and tag_name == expected_tag
+              ):
+                  matches.append(node)
+          return matches[-1] if matches else None
 
 
       def main() -> None:
+          import requests
+          from mercurial import store
+          from urllib3.util.retry import Retry
+
           parser = argparse.ArgumentParser()
           parser.add_argument("--commit", required=True)
           parser.add_argument("--version", required=True)
@@ -186,17 +233,13 @@ files:
           )
           session.mount("https://", adapter)
 
-          # Verify the official .hgtags file maps IMOD_<version> to the pinned commit.
+          # Verify the official .hgtags file maps IMOD_<version> exactly to the pinned commit.
           tags_resp = session.get(f"{REPO_BASE}/.hgtags", timeout=60)
           tags_resp.raise_for_status()
-          tag_nodes = [
-              parts[0].lower()
-              for line in tags_resp.text.splitlines()
-              if len((parts := line.split())) >= 2 and parts[1] == tag
-          ]
-          if not tag_nodes or tag_nodes[-1] != commit:
+          resolved = resolve_hgtag_commit(tags_resp.text, tag)
+          if resolved != commit:
               raise RuntimeError(
-                  f"Tag {tag} resolved to {tag_nodes!r}, expected pinned commit {commit}"
+                  f"Tag {tag!r} resolved to {resolved!r}, expected pinned commit {commit!r}"
               )
 
           tmp_root = pathlib.Path(tempfile.mkdtemp(prefix="imod-hg-"))
@@ -204,13 +247,13 @@ files:
               hg_dir = tmp_root / ".hg"
               (hg_dir / "store").mkdir(parents=True, exist_ok=True)
 
-              def fetch(rel: str) -> None:
+              def fetch(rel: str, *, require_store: bool = False) -> None:
+                  dst = safe_store_dest(hg_dir, rel, require_store=require_store)
                   quoted = urllib.parse.quote(rel, safe="/")
                   url = f"{REPO_BASE}/.hg/{quoted}"
-                  dst = hg_dir / rel
-                  dst.parent.mkdir(parents=True, exist_ok=True)
                   resp = session.get(url, timeout=60)
                   resp.raise_for_status()
+                  dst.parent.mkdir(parents=True, exist_ok=True)
                   dst.write_bytes(resp.content)
 
               meta = [
@@ -247,20 +290,25 @@ files:
 
               to_fetch: list[str] = []
               for fpath in manifest_files:
+                  validate_manifest_path(fpath)
                   raw_i = f"data/{fpath}.i"
                   raw_d = f"data/{fpath}.d"
                   enc_i = store._hybridencode(
                       raw_i.encode("utf-8"), use_dotencode
                   ).decode("ascii")
-                  to_fetch.append(f"store/{enc_i}")
+                  rel_i = f"store/{enc_i}"
+                  safe_store_dest(hg_dir, rel_i, require_store=True)
+                  to_fetch.append(rel_i)
                   if raw_d in fncache:
                       enc_d = store._hybridencode(
                           raw_d.encode("utf-8"), use_dotencode
                       ).decode("ascii")
-                      to_fetch.append(f"store/{enc_d}")
+                      rel_d = f"store/{enc_d}"
+                      safe_store_dest(hg_dir, rel_d, require_store=True)
+                      to_fetch.append(rel_d)
 
               with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
-                  list(pool.map(fetch, to_fetch))
+                  list(pool.map(lambda rel: fetch(rel, require_store=True), to_fetch))
 
               # Stream Mercurial archive directly through deterministic gzip (-n).
               with output.open("wb") as out_fh:

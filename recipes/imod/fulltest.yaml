@@ -164,12 +164,14 @@ tests:
     expected_output_contains: "IMOD GUI and license prerequisites OK"
 
   - name: bundled corresponding GPL source archive is valid and verified
-    description: Verify the pinned IMOD corresponding source tarball is installed at /opt/imod/share/src with mode 0444, owned root:root, >1 MB, valid gzip tar containing build files, copyright, and core sources, and that build-only mercurial was purged.
+    description: Verify the pinned IMOD corresponding source tarball is installed at /opt/imod/share/src with mode 0444, owned root:root, >1 MB, linked from $IMOD_DIR/share/src, valid gzip tar containing build files, copyright, and core sources, and that build-only mercurial and python3-requests were purged.
     command: |-
       set -euo pipefail
       src="/opt/imod/share/src/imod-${upstream_version}-src.tar.gz"
+      linked_src="$IMOD_DIR/share/src/imod-${upstream_version}-src.tar.gz"
       test -f "$src"
       test -L "$IMOD_DIR/share/src"
+      test "$linked_src" -ef "$src"
       test "$(stat -c '%a' "$src")" = "444"
       test "$(stat -c '%U:%G' "$src")" = "root:root"
       size="$(stat -c '%s' "$src")"
@@ -191,11 +193,11 @@ tests:
           exit 1
         }
       done
-      grep -Eq "^imod-${upstream_version}/imodutil/" <<< "$listing" || {
+      awk -v p="imod-${upstream_version}/imodutil/" 'index($0, p) == 1 {found=1; exit} END {exit !found}' <<< "$listing" || {
         echo "Missing imodutil/ source files in archive"
         exit 1
       }
-      if grep -q '/\.hg/' <<< "$listing"; then
+      if grep -Fq '/.hg/' <<< "$listing"; then
         echo "Unexpected .hg metadata directory inside source archive"
         exit 1
       fi
@@ -203,8 +205,15 @@ tests:
       grep -Fxq "node: ${imod_source_commit}" <<< "$archival"
       grep -Fxq "tag: IMOD_$(printf '%s' "${upstream_version}" | tr '.' '-')" <<< "$archival"
       if command -v hg >/dev/null 2>&1; then
-        echo "Build-only mercurial should not remain in runtime image"
+        echo "Build-only mercurial binary should not remain in runtime image"
         exit 1
       fi
+      for pkg in mercurial python3-requests; do
+        status="$(dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null || true)"
+        if [ "$status" = "install ok installed" ]; then
+          echo "Build-only package $pkg should have been purged"
+          exit 1
+        fi
+      done
       echo "IMOD corresponding source archive verified"
     expected_output_contains: "IMOD corresponding source archive verified"
