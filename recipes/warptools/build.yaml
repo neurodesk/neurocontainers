@@ -23,6 +23,12 @@ architectures:
 
 variables:
   warp_version: "2.0.0dev41"
+  warp_source_sha256: "5dcf13915d7ac3fb78ce078be0302b4970237dc30fc604e766c139598e3a5d72"
+  fftw_version: "3.3.11"
+  fftw_build: "nompi_ha3e756b_102"
+  fftw_source_sha256: "5630c24cdeb33b131612f7eb4b1a9934234754f9f388ff8617458d0be6f239a1"
+  fftw_feedstock_commit: "6187980976d30ca458c10ec886788c131860420a"
+  fftw_feedstock_sha256: "e15048001016291189acbc87c4ef1459eccd97e9a4148062d33d173b3643ce3b"
   install_path: /opt/warptools
   env_path: /opt/warptools/env
 
@@ -42,7 +48,22 @@ auto_update:
       method: http_digest
       url: https://github.com/warpem/warp/archive/refs/tags/v{{ context.warp_version }}.tar.gz
       target:
-        file: warp_source
+        variable: warp_source_sha256
+        fulltest_variable: warp_source_sha256
+    - id: fftw_source
+      method: http_digest
+      url: https://www.fftw.org/fftw-{{ context.fftw_version }}.tar.gz
+      dependency: true
+      target:
+        variable: fftw_source_sha256
+        fulltest_variable: fftw_source_sha256
+    - id: fftw_feedstock
+      method: http_digest
+      url: https://github.com/conda-forge/fftw-feedstock/archive/{{ context.fftw_feedstock_commit }}.tar.gz
+      dependency: true
+      target:
+        variable: fftw_feedstock_sha256
+        fulltest_variable: fftw_feedstock_sha256
     - id: micromamba
       method: http_digest
       url: https://micro.mamba.pm/api/micromamba/linux-64/2.3.2
@@ -102,9 +123,11 @@ readme: |-
   (`IMOD`, `AreTomo`) are not bundled and can be supplied from separate modules
   on `PATH` when using `ts_etomo_*` or `ts_aretomo*`.
 
-  License texts and the exact matching GPL-3.0 corresponding source archive
-  (`warp-v{{ context.warp_version }}.tar.gz`) are bundled under
-  `{{ context.install_path }}/share/licenses/` and
+  License texts and exact matching corresponding source archives
+  (`warp-v{{ context.warp_version }}.tar.gz`,
+  `fftw-{{ context.fftw_version }}.tar.gz`, and
+  `fftw-feedstock-{{ context.fftw_feedstock_commit }}.tar.gz`) are bundled
+  under `{{ context.install_path }}/share/licenses/` and
   `{{ context.install_path }}/share/src/`.
 
   Example:
@@ -146,7 +169,13 @@ files:
     sha256: 5512233cdd8564a671626081026dc861537a963baa06706baab08fac6f3bb9d2
   - name: warp_source
     url: https://github.com/warpem/warp/archive/refs/tags/v{{ context.warp_version }}.tar.gz
-    sha256: 5dcf13915d7ac3fb78ce078be0302b4970237dc30fc604e766c139598e3a5d72
+    sha256: "{{ context.warp_source_sha256 }}"
+  - name: fftw_source
+    url: https://www.fftw.org/fftw-{{ context.fftw_version }}.tar.gz
+    sha256: "{{ context.fftw_source_sha256 }}"
+  - name: fftw_feedstock
+    url: https://github.com/conda-forge/fftw-feedstock/archive/{{ context.fftw_feedstock_commit }}.tar.gz
+    sha256: "{{ context.fftw_feedstock_sha256 }}"
   - name: license_source_notice
     contents: |
       Warp / WarpTools / M ({{ context.warp_version }}) Container — License & Source Notice
@@ -158,16 +187,23 @@ files:
       is bundled inside this image at:
         {{ context.install_path }}/share/src/warp-v{{ context.warp_version }}.tar.gz
 
-      The upstream Warp license text is installed at:
-        {{ context.install_path }}/share/licenses/WARP-LICENSE.txt
-      and the standard GPL-3.0 text is installed at:
-        {{ context.install_path }}/share/licenses/GPL-3.0.txt
+      FFTW ({{ context.fftw_version }}, pinned conda-forge build {{ context.fftw_build }})
+      is licensed under the GNU General Public License version 2 or later (GPL-2.0-or-later).
+      Its exact matching upstream source archive and conda-forge feedstock build scripts
+      (commit {{ context.fftw_feedstock_commit }}) are bundled inside this image at:
+        {{ context.install_path }}/share/src/fftw-{{ context.fftw_version }}.tar.gz
+        {{ context.install_path }}/share/src/fftw-feedstock-{{ context.fftw_feedstock_commit }}.tar.gz
 
-      Third-party runtime dependencies are installed in {{ context.env_path }} via
+      License texts are installed under {{ context.install_path }}/share/licenses/:
+      - WARP-LICENSE.txt (upstream Warp GPL-3.0-only license)
+      - GPL-3.0.txt (standard GNU GPL v3 text)
+      - FFTW-COPYING.txt (upstream FFTW GPL-2.0-or-later license)
+      - GPL-2.0.txt (standard GNU GPL v2 text)
+
+      Other third-party runtime dependencies are installed in {{ context.env_path }} via
       conda-forge and nvidia/label/cuda-12.9.0, including:
       - .NET 10 runtime and TorchSharp (MIT)
       - PyTorch / LibTorch (BSD-3-Clause)
-      - FFTW (GPL-2.0-or-later)
       - NVIDIA CUDA 12.9 redistributable runtime libraries (cuda-cudart, cuda-nvrtc,
         libcublas, libcufft, libcurand) governed by the NVIDIA CUDA Toolkit EULA:
         https://docs.nvidia.com/cuda/eula/index.html
@@ -211,11 +247,12 @@ files:
                   f"warptools: WARPTOOLS_CACHE_DIR is not owned by uid {uid}: {path}\n"
               )
               raise SystemExit(1)
+          if not _is_writable_dir(path):
+              sys.stderr.write(f"warptools: WARPTOOLS_CACHE_DIR is not writable: {path}\n")
+              raise SystemExit(1)
 
 
-      def _is_writable_dir(path: str | None) -> bool:
-          if not path or not os.path.isdir(path):
-              return False
+      def _is_writable_dir(path: str) -> bool:
           try:
               fd, probe = tempfile.mkstemp(prefix=".writable.", dir=path)
           except OSError:
@@ -228,14 +265,132 @@ files:
           return True
 
 
+      def _is_valid_dir(path: str | None, uid: int, *, require_mode_0700: bool = False) -> bool:
+          if not path or os.path.islink(path):
+              return False
+          try:
+              st = os.lstat(path)
+          except OSError:
+              return False
+          if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+              return False
+          if require_mode_0700 and stat.S_IMODE(st.st_mode) != 0o700:
+              return False
+          if not os.access(path, os.W_OK | os.X_OK):
+              return False
+          return _is_writable_dir(path)
+
+
+      def _paths_alias(rejected_path: str | None, candidate: str) -> bool:
+          if not rejected_path:
+              return False
+          try:
+              st_rej = os.lstat(rejected_path)
+              st_cand = os.lstat(candidate)
+              if (st_rej.st_dev, st_rej.st_ino) == (st_cand.st_dev, st_cand.st_ino):
+                  return True
+          except OSError:
+              pass
+          try:
+              if os.path.samefile(rejected_path, candidate):
+                  return True
+          except OSError:
+              pass
+          try:
+              if os.path.realpath(rejected_path) == os.path.realpath(candidate):
+                  return True
+          except OSError:
+              pass
+          return False
+
+
+      def _allocate_fallback_dir(
+          cache_root: str,
+          name: str,
+          base_tmp: str,
+          uid: int,
+          rejected_path: str | None,
+          cleanup_dirs: list[str],
+          *,
+          require_mode_0700: bool = False,
+      ) -> str:
+          cand = os.path.join(cache_root, name)
+          try:
+              os.mkdir(cand, 0o700)
+          except FileExistsError:
+              if _is_valid_dir(cand, uid, require_mode_0700=require_mode_0700) and not _paths_alias(
+                  rejected_path, cand
+              ):
+                  return cand
+              fresh = tempfile.mkdtemp(prefix=f"warptools-{name}-", dir=base_tmp)
+              os.chmod(fresh, 0o700)
+              cleanup_dirs.append(fresh)
+              return fresh
+          except OSError:
+              fresh = tempfile.mkdtemp(prefix=f"warptools-{name}-", dir=base_tmp)
+              os.chmod(fresh, 0o700)
+              cleanup_dirs.append(fresh)
+              return fresh
+          os.chmod(cand, 0o700)
+          return cand
+
+
+      class _SignalAbort(Exception):
+          """Abort setup cleanly when a signal arrives before spawning the child."""
+
+
+      def _terminate_with_signal(sig: int) -> int:
+          if sig not in (signal.SIGKILL, signal.SIGSTOP):
+              try:
+                  signal.signal(sig, signal.SIG_DFL)
+              except (OSError, ValueError):
+                  pass
+          os.kill(os.getpid(), sig)
+          return 128 + sig
+
+
       def main() -> int:
           uid = os.getuid()
           env = os.environ.copy()
           explicit_cache = env.get("WARPTOOLS_CACHE_DIR")
-          auto_cache_root = False
-          cache_root: str | None = None
+          cleanup_dirs: list[str] = []
+          proc: subprocess.Popen[bytes] | None = None
+          pending_signal: int | None = None
 
+          sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+          sighup_ignored = signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+
+          def handle_signal(signum: int, _frame: object) -> None:
+              nonlocal pending_signal
+              pending_signal = signum
+              if proc is not None and proc.poll() is None:
+                  try:
+                      os.kill(proc.pid, signum)
+                  except ProcessLookupError:
+                      pass
+
+          def child_preexec() -> None:
+              if not sigint_ignored:
+                  signal.signal(signal.SIGINT, signal.SIG_DFL)
+              if not sighup_ignored:
+                  signal.signal(signal.SIGHUP, signal.SIG_DFL)
+              signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+          # Register signal handlers BEFORE creating any temporary directories.
+          if not sigint_ignored:
+              signal.signal(signal.SIGINT, handle_signal)
+          if not sighup_ignored:
+              signal.signal(signal.SIGHUP, handle_signal)
+          signal.signal(signal.SIGTERM, handle_signal)
+
+          rc: int | None = None
           try:
+              base_tmp = env.get("TMPDIR") or "/tmp"
+              os.makedirs(base_tmp, exist_ok=True)
+
+              if pending_signal is not None:
+                  raise _SignalAbort()
+
               if explicit_cache:
                   cache_root = explicit_cache
                   if os.path.islink(cache_root):
@@ -243,16 +398,20 @@ files:
                           f"warptools: refusing symlinked WARPTOOLS_CACHE_DIR: {cache_root}\n"
                       )
                       return 1
-                  if not os.path.exists(cache_root):
-                      os.makedirs(cache_root, mode=0o700, exist_ok=True)
+                  try:
+                      os.makedirs(cache_root, mode=0o700, exist_ok=False)
+                  except FileExistsError:
+                      pass
+                  else:
                       os.chmod(cache_root, 0o700)
                   _validate_owned_dir(cache_root, uid)
               else:
-                  base_tmp = env.get("TMPDIR") or "/tmp"
-                  os.makedirs(base_tmp, exist_ok=True)
                   cache_root = tempfile.mkdtemp(prefix="warptools-", dir=base_tmp)
-                  auto_cache_root = True
+                  cleanup_dirs.append(cache_root)
                   os.chmod(cache_root, 0o700)
+
+              if pending_signal is not None:
+                  raise _SignalAbort()
 
               # Configure .NET runtime for read-only / non-root HPC containers.
               env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
@@ -271,23 +430,42 @@ files:
                   ld_parts.append(env_lib)
               env["LD_LIBRARY_PATH"] = ":".join(ld_parts)
 
+              inherited_runtime = env.get("XDG_RUNTIME_DIR")
+              if not _is_valid_dir(inherited_runtime, uid, require_mode_0700=True):
+                  env["XDG_RUNTIME_DIR"] = _allocate_fallback_dir(
+                      cache_root,
+                      "runtime",
+                      base_tmp,
+                      uid,
+                      inherited_runtime,
+                      cleanup_dirs,
+                      require_mode_0700=True,
+                  )
+
               subdir_defaults = (
                   ("DOTNET_CLI_HOME", "dotnet-cli"),
                   ("DOTNET_BUNDLE_EXTRACT_BASE_DIR", "dotnet-bundle"),
+                  ("NUGET_PACKAGES", "nuget"),
                   ("XDG_CACHE_HOME", "cache"),
                   ("XDG_CONFIG_HOME", "config"),
                   ("XDG_DATA_HOME", "data"),
                   ("TORCH_HOME", "torch"),
+                  ("HOME", "home"),
               )
               for var_name, subdir in subdir_defaults:
-                  target = env.get(var_name)
-                  if not _is_writable_dir(target):
-                      target = os.path.join(cache_root, subdir)
-                      os.makedirs(target, mode=0o700, exist_ok=True)
-                      env[var_name] = target
+                  inherited = env.get(var_name)
+                  if not _is_valid_dir(inherited, uid):
+                      env[var_name] = _allocate_fallback_dir(
+                          cache_root,
+                          subdir,
+                          base_tmp,
+                          uid,
+                          inherited,
+                          cleanup_dirs,
+                      )
 
-              if not _is_writable_dir(env.get("HOME")):
-                  env["HOME"] = cache_root
+              if pending_signal is not None:
+                  raise _SignalAbort()
 
               launcher = os.path.basename(sys.argv[0])
               target_bin = os.path.join(ENV_PATH, "bin", launcher)
@@ -296,52 +474,36 @@ files:
                   return 127
 
               cmd = [target_bin, *sys.argv[1:]]
-              if not auto_cache_root:
-                  os.execve(cmd[0], cmd, env)
-
-              proc: subprocess.Popen[bytes] | None = None
-              received_signal: int | None = None
-              sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
-
-              def handle_signal(signum: int, _frame: object) -> None:
-                  nonlocal received_signal
-                  received_signal = signum
-                  if proc is not None and proc.poll() is None:
-                      try:
-                          os.kill(proc.pid, signum)
-                      except ProcessLookupError:
-                          pass
-
-              def child_preexec() -> None:
+              if not cleanup_dirs and pending_signal is None:
                   if not sigint_ignored:
                       signal.signal(signal.SIGINT, signal.SIG_DFL)
+                  if not sighup_ignored:
+                      signal.signal(signal.SIGHUP, signal.SIG_DFL)
                   signal.signal(signal.SIGTERM, signal.SIG_DFL)
-                  signal.signal(signal.SIGHUP, signal.SIG_DFL)
+                  os.execve(cmd[0], cmd, env)
 
-              if not sigint_ignored:
-                  signal.signal(signal.SIGINT, handle_signal)
-              signal.signal(signal.SIGTERM, handle_signal)
-              signal.signal(signal.SIGHUP, handle_signal)
+              if pending_signal is not None:
+                  raise _SignalAbort()
 
               proc = subprocess.Popen(cmd, env=env, preexec_fn=child_preexec)
-              if received_signal is not None and proc.poll() is None:
+              if pending_signal is not None and proc.poll() is None:
                   try:
-                      os.kill(proc.pid, received_signal)
+                      os.kill(proc.pid, pending_signal)
                   except ProcessLookupError:
                       pass
               rc = proc.wait()
+          except _SignalAbort:
+              rc = None
           finally:
-              if auto_cache_root and cache_root is not None:
-                  shutil.rmtree(cache_root, ignore_errors=True)
+              for d in reversed(cleanup_dirs):
+                  shutil.rmtree(d, ignore_errors=True)
 
+          if rc is None:
+              if pending_signal is not None:
+                  return _terminate_with_signal(pending_signal)
+              return 1
           if rc < 0:
-              sig = -rc
-              if sig not in (signal.SIGKILL, signal.SIGSTOP):
-                  try:
-                      signal.signal(sig, signal.SIG_DFL)
-                  except (OSError, ValueError):
-                      pass
-              os.kill(os.getpid(), sig)
+              return _terminate_with_signal(-rc)
           return rc
 
 
@@ -371,16 +533,21 @@ build:
     - run:
         - mkdir -p /tmp/micromamba "{{ context.install_path }}/bin" "{{ context.install_path }}/share/licenses" "{{ context.install_path }}/share/src"
         - tar -xjf {{ get_file("micromamba") }} -C /tmp/micromamba bin/micromamba
-        - CONDA_OVERRIDE_CUDA=12.9 MAMBA_ROOT_PREFIX=/tmp/mamba /tmp/micromamba/bin/micromamba create -y -p "{{ context.env_path }}" --override-channels -c warpem -c nvidia/label/cuda-12.9.0 -c conda-forge --channel-priority flexible "warp={{ context.warp_version }}"
+        - CONDA_OVERRIDE_CUDA=12.9 MAMBA_ROOT_PREFIX=/tmp/mamba /tmp/micromamba/bin/micromamba create -y -p "{{ context.env_path }}" --override-channels -c warpem -c nvidia/label/cuda-12.9.0 -c conda-forge --channel-priority flexible "warp={{ context.warp_version }}" "fftw={{ context.fftw_version }}={{ context.fftw_build }}"
         - rm -rf /tmp/mamba /tmp/micromamba "{{ context.env_path }}/pkgs"
         - (/opt/warptools/env/bin/fc-cache -f || fc-cache -f)
-        - install -m 0644 {{ get_file("warp_source") }} "{{ context.install_path }}/share/src/warp-v{{ context.warp_version }}.tar.gz"
+        - install -m 0444 {{ get_file("warp_source") }} "{{ context.install_path }}/share/src/warp-v{{ context.warp_version }}.tar.gz"
+        - install -m 0444 {{ get_file("fftw_source") }} "{{ context.install_path }}/share/src/fftw-{{ context.fftw_version }}.tar.gz"
+        - install -m 0444 {{ get_file("fftw_feedstock") }} "{{ context.install_path }}/share/src/fftw-feedstock-{{ context.fftw_feedstock_commit }}.tar.gz"
         - tar -xzOf "{{ context.install_path }}/share/src/warp-v{{ context.warp_version }}.tar.gz" "warp-{{ context.warp_version }}/LICENSE" > "{{ context.install_path }}/share/licenses/WARP-LICENSE.txt"
+        - tar -xzOf "{{ context.install_path }}/share/src/fftw-{{ context.fftw_version }}.tar.gz" "fftw-{{ context.fftw_version }}/COPYING" > "{{ context.install_path }}/share/licenses/FFTW-COPYING.txt"
         - install -m 0644 /usr/share/common-licenses/GPL-3 "{{ context.install_path }}/share/licenses/GPL-3.0.txt"
+        - install -m 0644 /usr/share/common-licenses/GPL-2 "{{ context.install_path }}/share/licenses/GPL-2.0.txt"
         - install -m 0644 {{ get_file("license_source_notice") }} "{{ context.install_path }}/share/licenses/LICENSE-AND-SOURCE-NOTICE.txt"
         - install -m 0755 {{ get_file("warptools-wrapper") }} "{{ context.install_path }}/bin/warptools-wrapper"
         - for tool in WarpTools MTools MCore Noise2Map Noise2Mic Noise2Tomo Noise2Half Frankenmap EstimateWeights MrcConverter WarpWorker WarpWorker2; do test -x "{{ context.env_path }}/bin/${tool}" && ln -sf "{{ context.install_path }}/bin/warptools-wrapper" "/usr/local/bin/${tool}" || exit 1; done
         - chmod -R a+rX "{{ context.install_path }}"
+        - chmod 0444 "{{ context.install_path }}/share/src/"*.tar.gz
 
 deploy:
   path: []

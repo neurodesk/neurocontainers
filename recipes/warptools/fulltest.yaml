@@ -1,6 +1,11 @@
 name: warptools
 version: "2.0.0dev41"
 warp_version: "2.0.0dev41"
+warp_source_sha256: "5dcf13915d7ac3fb78ce078be0302b4970237dc30fc604e766c139598e3a5d72"
+fftw_version: "3.3.11"
+fftw_source_sha256: "5630c24cdeb33b131612f7eb4b1a9934234754f9f388ff8617458d0be6f239a1"
+fftw_feedstock_commit: "6187980976d30ca458c10ec886788c131860420a"
+fftw_feedstock_sha256: "e15048001016291189acbc87c4ef1459eccd97e9a4148062d33d173b3643ce3b"
 
 tests:
   - name: warptools launchers available
@@ -40,13 +45,14 @@ tests:
     expected_output_contains: "WARP_SUBCOMMANDS_OK"
 
   - name: native shared libraries resolve cleanly
-    description: Verify ldd on Warp native shared libraries has zero missing libraries (except optional host NVIDIA driver libcuda.so.1 on GPU-less hosts).
+    description: Verify ldd succeeds and resolves all required shared libraries for Warp native .so files (allowing only optional host NVIDIA driver libcuda.so.1 on GPU-less hosts).
     command: |
       set -euo pipefail
       export LD_LIBRARY_PATH="/opt/warptools/env/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
       for lib in /opt/warptools/env/lib/libNativeAcceleration.so /opt/warptools/env/lib/libLibTorchSharp.so /opt/warptools/env/lib/libSkiaSharp.so; do
         test -f "${lib}"
-        missing="$(ldd "${lib}" | awk '/=> not found/ {print $1}' | grep -v '^libcuda\.so\.1$' || true)"
+        ldd_out="$(ldd "${lib}")"
+        missing="$(awk '/=> not found/ {print $1}' <<< "${ldd_out}" | grep -v '^libcuda\.so\.1$' || true)"
         if [ -n "${missing}" ]; then
           echo "MISSING LIBRARIES for ${lib}:" >&2
           echo "${missing}" >&2
@@ -84,18 +90,198 @@ tests:
       echo "WARP_CREATE_SETTINGS_OK"
     expected_output_contains: "WARP_CREATE_SETTINGS_OK"
 
-  - name: bundled GPL-3.0 license and corresponding source archive present
-    description: Verify GPL-3.0 license texts, notice, and matching corresponding source tarball for ${warp_version} are bundled in the image.
+  - name: wrapper directory validation, alias isolation, and signal propagation
+    description: Verify warptools-wrapper leaves rejected inherited dirs untouched (including 0755 XDG_RUNTIME_DIR), isolates symlinked XDG_RUNTIME_DIR aliasing explicit WARPTOOLS_CACHE_DIR/runtime into a fresh cleaned-up dir, cleans up on setup-time SIGTERM, and preserves exact -SIGINT/-SIGTERM/-SIGKILL exit status.
+    command: |
+      set -euo pipefail
+      /opt/warptools/env/bin/python - <<'PY'
+      import glob, json, os, signal, stat, subprocess, sys, tempfile, time
+
+      wrapper_src = open("/opt/warptools/bin/warptools-wrapper", encoding="utf-8").read()
+      assert 'ENV_PATH = "/opt/warptools/env"' in wrapper_src
+
+      with tempfile.TemporaryDirectory() as workdir:
+          fake_env = os.path.join(workdir, "fake-env")
+          fake_bin = os.path.join(fake_env, "bin")
+          os.makedirs(fake_bin)
+
+          stub_wrapper = os.path.join(workdir, "WarpTools")
+          with open(stub_wrapper, "w", encoding="utf-8") as fh:
+              fh.write(wrapper_src.replace('ENV_PATH = "/opt/warptools/env"', f"ENV_PATH = {fake_env!r}"))
+          os.chmod(stub_wrapper, 0o755)
+
+          stub_target = os.path.join(fake_bin, "WarpTools")
+          with open(stub_target, "w", encoding="utf-8") as fh:
+              fh.write(
+                  f"#!{sys.executable}\n"
+                  "import json, os, signal, sys, time\n"
+                  "mode = sys.argv[1] if len(sys.argv) > 1 else 'dump'\n"
+                  "if mode == 'dump':\n"
+                  "    print(json.dumps({k: os.environ.get(k) for k in ("
+                  "'HOME','XDG_RUNTIME_DIR','XDG_CACHE_HOME','XDG_CONFIG_HOME',"
+                  "'XDG_DATA_HOME','DOTNET_CLI_HOME','DOTNET_BUNDLE_EXTRACT_BASE_DIR',"
+                  "'NUGET_PACKAGES','TORCH_HOME')}))\n"
+                  "elif mode == 'wait':\n"
+                  "    open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+                  "    time.sleep(30)\n"
+                  "elif mode == 'sigkill_self':\n"
+                  "    os.kill(os.getpid(), signal.SIGKILL)\n"
+              )
+          os.chmod(stub_target, 0o755)
+
+          # 1) Rejected inherited dirs (0755 XDG_RUNTIME_DIR, symlinked HOME, read-only DOTNET_CLI_HOME) untouched
+          tmp1 = os.path.join(workdir, "tmp1")
+          os.makedirs(tmp1)
+          bad_rt = os.path.join(workdir, "bad-rt")
+          os.mkdir(bad_rt, 0o755)
+          os.chmod(bad_rt, 0o755)
+          sym_home = os.path.join(workdir, "sym-home")
+          os.symlink(tmp1, sym_home)
+
+          env1 = os.environ.copy()
+          env1.pop("WARPTOOLS_CACHE_DIR", None)
+          env1.update({
+              "TMPDIR": tmp1,
+              "XDG_RUNTIME_DIR": bad_rt,
+              "HOME": sym_home,
+              "DOTNET_CLI_HOME": "/proc",
+              "NUGET_PACKAGES": "/proc",
+          })
+          res1 = subprocess.run([stub_wrapper, "dump"], env=env1, capture_output=True, text=True, check=True)
+          dumped1 = json.loads(res1.stdout)
+          assert stat.S_IMODE(os.lstat(bad_rt).st_mode) == 0o755, "0755 XDG_RUNTIME_DIR was mutated"
+          assert dumped1["XDG_RUNTIME_DIR"] != bad_rt
+          assert dumped1["HOME"] != sym_home
+          assert dumped1["DOTNET_CLI_HOME"] != "/proc"
+          assert dumped1["NUGET_PACKAGES"] != "/proc"
+          assert glob.glob(os.path.join(tmp1, "warptools-*")) == []
+
+          # 2) Explicit WARPTOOLS_CACHE_DIR + symlinked XDG_RUNTIME_DIR aliasing $WARPTOOLS_CACHE_DIR/runtime
+          tmp2 = os.path.join(workdir, "tmp2")
+          os.makedirs(tmp2)
+          explicit_cache = os.path.join(workdir, "explicit-cache")
+          os.mkdir(explicit_cache, 0o700)
+          os.chmod(explicit_cache, 0o700)
+          existing_rt = os.path.join(explicit_cache, "runtime")
+          os.mkdir(existing_rt, 0o700)
+          os.chmod(existing_rt, 0o700)
+          alias_rt = os.path.join(workdir, "alias-runtime")
+          os.symlink(existing_rt, alias_rt)
+
+          env2 = os.environ.copy()
+          env2.update({
+              "TMPDIR": tmp2,
+              "WARPTOOLS_CACHE_DIR": explicit_cache,
+              "XDG_RUNTIME_DIR": alias_rt,
+          })
+          res2 = subprocess.run([stub_wrapper, "dump"], env=env2, capture_output=True, text=True, check=True)
+          dumped2 = json.loads(res2.stdout)
+          assert dumped2["XDG_RUNTIME_DIR"] != alias_rt
+          assert dumped2["XDG_RUNTIME_DIR"] != existing_rt
+          assert dumped2["XDG_RUNTIME_DIR"].startswith(os.path.join(tmp2, "warptools-runtime-"))
+          assert glob.glob(os.path.join(tmp2, "warptools-*")) == [], "fresh fallback dir leaked"
+          assert os.path.isdir(existing_rt) and stat.S_IMODE(os.lstat(existing_rt).st_mode) == 0o700
+
+          # 3) Exact -SIGINT and -SIGTERM propagation + temp dir cleanup
+          for sig in (signal.SIGINT, signal.SIGTERM):
+              tmp_sig = os.path.join(workdir, f"tmp-{sig.name}")
+              os.makedirs(tmp_sig)
+              ready = os.path.join(workdir, f"ready-{sig.name}")
+              env_sig = os.environ.copy()
+              env_sig.pop("WARPTOOLS_CACHE_DIR", None)
+              env_sig["TMPDIR"] = tmp_sig
+              proc = subprocess.Popen([stub_wrapper, "wait", ready], env=env_sig)
+              deadline = time.time() + 10
+              while not os.path.exists(ready) and time.time() < deadline:
+                  time.sleep(0.05)
+              assert os.path.exists(ready)
+              proc.send_signal(sig)
+              rc = proc.wait(timeout=10)
+              assert rc == -sig, f"expected {-sig}, got {rc}"
+              assert glob.glob(os.path.join(tmp_sig, "warptools-*")) == []
+
+          # 4) Exact -SIGKILL propagation + temp dir cleanup
+          tmp_kill = os.path.join(workdir, "tmp-SIGKILL")
+          os.makedirs(tmp_kill)
+          env_kill = os.environ.copy()
+          env_kill.pop("WARPTOOLS_CACHE_DIR", None)
+          env_kill["TMPDIR"] = tmp_kill
+          rc_kill = subprocess.run([stub_wrapper, "sigkill_self"], env=env_kill).returncode
+          assert rc_kill == -signal.SIGKILL, f"expected {-signal.SIGKILL}, got {rc_kill}"
+          assert glob.glob(os.path.join(tmp_kill, "warptools-*")) == []
+
+          # 5) Setup-time SIGTERM before child spawn cleans up mkdtemp dir and exits -SIGTERM
+          tmp_setup = os.path.join(workdir, "tmp-setup-sigterm")
+          os.makedirs(tmp_setup)
+          setup_wrapper = os.path.join(workdir, "WarpTools-setup-sig")
+          needle = "cleanup_dirs.append(cache_root)\n            os.chmod(cache_root, 0o700)"
+          assert needle in wrapper_src
+          injected = wrapper_src.replace(
+              'ENV_PATH = "/opt/warptools/env"', f"ENV_PATH = {fake_env!r}"
+          ).replace(
+              needle,
+              needle + "\n            os.kill(os.getpid(), signal.SIGTERM)",
+              1,
+          )
+          assert injected != wrapper_src
+          with open(setup_wrapper, "w", encoding="utf-8") as fh:
+              fh.write(injected)
+          os.chmod(setup_wrapper, 0o755)
+          env_setup = os.environ.copy()
+          env_setup.pop("WARPTOOLS_CACHE_DIR", None)
+          env_setup["TMPDIR"] = tmp_setup
+          rc_setup = subprocess.run([setup_wrapper, "dump"], env=env_setup).returncode
+          assert rc_setup == -signal.SIGTERM, f"expected {-signal.SIGTERM}, got {rc_setup}"
+          assert glob.glob(os.path.join(tmp_setup, "warptools-*")) == []
+
+      print("WARP_WRAPPER_REGRESSION_OK")
+      PY
+    expected_output_contains: "WARP_WRAPPER_REGRESSION_OK"
+
+  - name: bundled GPL licenses and corresponding source archives verified
+    description: Verify GPL-3.0 (Warp) and GPL-2.0-or-later (FFTW + conda-forge feedstock) license texts, permissions, exact SHA-256 digests, and archive contents.
     command: |
       set -euo pipefail
       test -s /opt/warptools/share/licenses/WARP-LICENSE.txt
       test -s /opt/warptools/share/licenses/GPL-3.0.txt
+      test -s /opt/warptools/share/licenses/FFTW-COPYING.txt
+      test -s /opt/warptools/share/licenses/GPL-2.0.txt
       test -s /opt/warptools/share/licenses/LICENSE-AND-SOURCE-NOTICE.txt
       grep -Fq "GNU GENERAL PUBLIC LICENSE" /opt/warptools/share/licenses/WARP-LICENSE.txt
       grep -Fq "Version 3" /opt/warptools/share/licenses/WARP-LICENSE.txt
+      grep -Fq "GNU GENERAL PUBLIC LICENSE" /opt/warptools/share/licenses/FFTW-COPYING.txt
 
-      src_tar="/opt/warptools/share/src/warp-v${warp_version}.tar.gz"
-      test -s "${src_tar}"
-      tar -tzf "${src_tar}" "warp-${warp_version}/LICENSE" >/dev/null
+      warp_tar="/opt/warptools/share/src/warp-v${warp_version}.tar.gz"
+      fftw_tar="/opt/warptools/share/src/fftw-${fftw_version}.tar.gz"
+      feedstock_tar="/opt/warptools/share/src/fftw-feedstock-${fftw_feedstock_commit}.tar.gz"
+
+      for tarf in "${warp_tar}" "${fftw_tar}" "${feedstock_tar}"; do
+        test -s "${tarf}"
+        test "$(stat -c '%a' "${tarf}")" = "444"
+      done
+
+      printf '%s  %s\n%s  %s\n%s  %s\n' \
+        "${warp_source_sha256}" "${warp_tar}" \
+        "${fftw_source_sha256}" "${fftw_tar}" \
+        "${fftw_feedstock_sha256}" "${feedstock_tar}" \
+        | sha256sum -c -
+
+      tar -tzf "${warp_tar}" \
+        "warp-${warp_version}/LICENSE" \
+        "warp-${warp_version}/conda-recipe/meta.yaml" \
+        "warp-${warp_version}/WarpTools/Program.cs" \
+        "warp-${warp_version}/NativeAcceleration/CMakeLists.txt" \
+        "warp-${warp_version}/NativeAcceleration/src/Backprojection.cu" >/dev/null
+      test -n "$(tar -xzOf "${warp_tar}" "warp-${warp_version}/LICENSE")"
+
+      tar -tzf "${fftw_tar}" \
+        "fftw-${fftw_version}/COPYING" \
+        "fftw-${fftw_version}/api/fftw3.h" \
+        "fftw-${fftw_version}/configure" >/dev/null
+
+      tar -tzf "${feedstock_tar}" \
+        "fftw-feedstock-${fftw_feedstock_commit}/recipe/build_fftw.sh" \
+        "fftw-feedstock-${fftw_feedstock_commit}/recipe/meta.yaml" >/dev/null
+
       echo "WARP_LICENSE_SOURCE_OK"
     expected_output_contains: "WARP_LICENSE_SOURCE_OK"
