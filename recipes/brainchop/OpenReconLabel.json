@@ -20,7 +20,7 @@
       "udi": "(01)00860000171212(21)VERSION_WILL_BE_REPLACED_BY_SCRIPT",
       "safety_advices": "Research use only. Automated brain parcellation may contain segmentation errors and must be reviewed alongside original T1w images.",
       "special_operating_instructions": "OpenRecon Brainchop T1-weighted brain parcellation on a single reconstructed magnitude 3D/2D-stack series.",
-      "additional_relevant_information": "Runs the Neurodesk webapps portable Brainchop CLI (@brainchop/core threaded CPU WASM) with saveConform disabled so labels return strictly on the source geometry."
+      "additional_relevant_information": "Runs the Neurodesk webapps portable Brainchop CLI (@brainchop/core threaded CPU WASM) returning labels strictly on the source geometry."
     }
   },
   "reconstruction": {

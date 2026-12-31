@@ -18,8 +18,8 @@ python3 workflows/openrecon_webapp.py render-label recipes/brainchop/openrecon_p
 | `sendoriginal` | boolean | `true` | Emits restamped original images before invoking `brainchop` |
 | `bcmodel` | choice | `mindmap` | Selects `mindmap`, `mindmap-fast`, or `mindsnap` |
 
-`saveConform` is locked to `false` in `openrecon_profile.json` so returned label
-maps always match the acquired source voxel grid.
+Scanner runs always return label maps on the acquired source voxel grid
+(conformed output is not exposed in the scanner descriptor).
 
 ## Output Contract
 

@@ -2,7 +2,7 @@
 #
 # Uses the pinned T1w cropped brain MRI from neurodesk/webapps to verify CLI
 # self-check, canonical scanner.json verification, and OpenRecon MRD round-trip
-# label parity with saveConform locked off.
+# label parity on the acquired source voxel grid.
 
 name: brainchop
 version: "0.2.20261230"
