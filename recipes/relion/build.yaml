@@ -31,7 +31,6 @@ variables:
   relion_commit: "c8a33f568bc47a00408db3f4e602514fde839007"
   ctffind_version: 4.1.14
   ctffind_sha256: "db17b2ebeb3c3b2b3764e42b820cd50d19ccccf6956c64257bfe5d5ba6b40cb5"
-  motioncor2_version: 1.6.4
   cuda_version: "11.8"
   cuda_package: cuda-toolkit-11-8
   cuda_repo_deb: cuda-repo-ubuntu2204-11-8-local_11.8.0-520.61.05-1_amd64.deb
@@ -180,15 +179,8 @@ build:
     - run:
         - cd ctffind-{{ context.ctffind_version }} && ./configure --disable-debugmode --enable-mkl --prefix=/opt/ctffind-{{ context.ctffind_version }}/ && make && make install
 
-    - run:
-        - cp {{ get_file("motioncor2_zip") }} MotionCor2_{{ context.motioncor2_version }}.zip
-        - mkdir -p /opt/motioncor2-{{ context.motioncor2_version }}/bin/
-        - unzip MotionCor2_{{ context.motioncor2_version }}.zip -d /opt/motioncor2-{{ context.motioncor2_version }}/bin/
-        - rm -f MotionCor2_{{ context.motioncor2_version }}.zip
-
     - environment:
         RELION_CTFFIND_EXECUTABLE: /opt/ctffind-{{ context.ctffind_version }}/bin/ctffind
-        RELION_MOTIONCOR2_EXECUTABLE: /opt/motioncor2-{{ context.motioncor2_version }}/bin/MotionCor2_{{ context.motioncor2_version }}_Cuda118_Mar312023
         TORCH_HOME: "{{ context.torch_home }}"
         PATH: $PATH:/opt/relion-{{ context.version }}/bin:/opt/relion-{{ context.version }}/python/bin
 
@@ -232,7 +224,9 @@ readme: |-
   ## relion/{{ context.version }} ##
   RELION (REgularised LIkelihood OptimisatioN) is a stand-alone program for Maximum A Posteriori refinement of 3D reconstructions and 2D class averages in cryo-electron microscopy.
 
-  This container builds RELION {{ context.relion_version }} from source for CUDA compute capabilities 7.0, 7.5, 8.0, 8.6, 8.9 and 9.0, with PTX for newer GPUs, and includes helper integrations for CTFFIND and MotionCor2.
+  This container builds RELION {{ context.relion_version }} from source for CUDA compute capabilities 7.0, 7.5, 8.0, 8.6, 8.9 and 9.0, with PTX for newer GPUs, and includes CTFFIND for CTF estimation.
+
+  RELION 5 includes its own fast, open-source (GPL-2.0) CPU motion correction implementation (`relion_motioncor`, invoked via `relion_run_motioncorr --use_own`) built in. Proprietary UCSF MotionCor2 is not bundled in this container; users who hold an individual UCSF MotionCor2 license can bind-mount their own MotionCor2 binary at runtime and set `RELION_MOTIONCOR2_EXECUTABLE` to its path if needed.
 
   A bundled Python environment with CUDA PyTorch {{ context.torch_version }} provides the RELION Python programs: Blush regularisation, the 2D class ranker, DynaMight, Topaz, ModelAngelo, the tomography tools and the amyloid tracer.
   The Blush and class ranker model weights are installed in `TORCH_HOME={{ context.torch_home }}`.
@@ -248,12 +242,10 @@ readme: |-
   Installed tools and paths:
   - relion - {{ context.version }} - /opt/relion-{{ context.version }}
   - ctffind - {{ context.ctffind_version }} - /opt/ctffind-{{ context.ctffind_version }}
-  - motioncor2 - {{ context.motioncor2_version }} - /opt/motioncor2-{{ context.motioncor2_version }}
   - cudatoolkit - {{ context.cuda_version }} - /usr/local/cuda-{{ context.cuda_version }}
 
   Environment variables configured in the container:
   - RELION_CTFFIND_EXECUTABLE=/opt/ctffind-{{ context.ctffind_version }}/bin/ctffind
-  - RELION_MOTIONCOR2_EXECUTABLE=/opt/motioncor2-{{ context.motioncor2_version }}/bin/MotionCor2_{{ context.motioncor2_version }}_Cuda118_Mar312023
   - TORCH_HOME={{ context.torch_home }}
 
   More documentation:
@@ -313,8 +305,6 @@ files:
   - name: ctffind_archive
     url: https://grigoriefflab.umassmed.edu/system/tdf/ctffind-{{ context.ctffind_version }}.tar.gz?file=1&id=26&type=page
     sha256: "{{ context.ctffind_sha256 }}"
-  - name: motioncor2_zip
-    url: https://drive.google.com/uc?export=download&id=1hskY_AbXVgrl_BUIjWokDNLZK0c1FLxF
   - name: go_archive
     url: https://dl.google.com/go/go{{ context.go_version }}.linux-amd64.tar.gz
   - name: singularity_archive

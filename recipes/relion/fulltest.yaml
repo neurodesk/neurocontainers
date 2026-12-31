@@ -7,7 +7,7 @@
 #
 # This container also includes:
 #   - CTFFIND 4.1.14 for CTF estimation
-#   - MotionCor2 1.6.4 for motion correction
+#   - RELION built-in CPU motion correction (relion_run_motioncorr --use_own)
 #   - CUDA Toolkit 11.8
 
 name: relion
@@ -759,22 +759,33 @@ tests:
     expected_output_contains: "ctffind_plot_results.sh"
 
   # ==========================================================================
-  # MOTIONCOR2 (BUNDLED)
+  # RELION BUILT-IN MOTION CORRECTION (NO PROPRIETARY MOTIONCOR2 BUNDLED)
   # ==========================================================================
-  - name: MotionCor2 binaries exist
-    description: Check MotionCor2 CUDA binaries directory
-    command: "bash -lc 'ls /opt/motioncor2-1.6.4/bin/ | head -5'"
-    expected_output_contains: "MotionCor2"
+  - name: relion_run_motioncorr help
+    description: Verify RELION motion correction wrapper runs and exposes built-in implementation
+    command: relion_run_motioncorr --use_own --help 2>&1
+    expected_output_contains: "Own motion correction options"
 
-  - name: MotionCor2 CUDA 11.8 binary exists
-    description: Check MotionCor2 for CUDA 11.8
-    command: "bash -lc 'ls /opt/motioncor2-1.6.4/bin/MotionCor2_1.6.4_Cuda118_Mar312023'"
-    expected_output_contains: "MotionCor2"
+  - name: relion_run_motioncorr MPI version exists
+    description: Check MPI version of run_motioncorr exists
+    command: which relion_run_motioncorr_mpi
+    expected_output_contains: "relion_run_motioncorr_mpi"
 
-  - name: MotionCor2 manual exists
-    description: Check MotionCor2 user manual
-    command: "bash -lc 'ls /opt/motioncor2-1.6.4/bin/MotionCor2-UserManual-02-18-2023.pdf'"
-    expected_output_contains: "UserManual"
+  - name: No proprietary MotionCor2 binary bundled
+    description: Verify proprietary UCSF MotionCor2 is not bundled and RELION_MOTIONCOR2_EXECUTABLE is unset
+    command: >-
+      bash -lc 'test -z "${RELION_MOTIONCOR2_EXECUTABLE:-}" &&
+      test -z "$(find /opt /usr/local /usr/bin -iname "*motioncor2*" 2>/dev/null)" &&
+      echo "no-motioncor2-bundled"'
+    expected_output_contains: "no-motioncor2-bundled"
+
+  # ==========================================================================
+  # LICENSE FILE
+  # ==========================================================================
+  - name: GPL-2.0 license file installed
+    description: Verify official RELION GPL-2.0 license text is installed and non-empty
+    command: "bash -lc 'test -s /license.txt && cmp -s /license.txt /neurodesk/license.txt && head -n 5 /license.txt'"
+    expected_output_contains: "GNU GENERAL PUBLIC LICENSE"
 
   # ==========================================================================
   # RELION STAR FILE UTILITIES
