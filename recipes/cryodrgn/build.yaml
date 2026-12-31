@@ -212,12 +212,17 @@ files:
       import tempfile
 
 
+      def _strip_trailing(path: str) -> str:
+          return path.rstrip("/") or "/"
+
+
       def _validate_owned_dir(path: str, uid: int) -> None:
-          if os.path.islink(path):
+          p = _strip_trailing(path)
+          if os.path.islink(p):
               sys.stderr.write(f"cryodrgn: refusing symlinked CRYODRGN_CACHE_DIR: {path}\n")
               raise SystemExit(1)
           try:
-              st = os.lstat(path)
+              st = os.lstat(p)
           except OSError as exc:
               sys.stderr.write(f"cryodrgn: cannot stat CRYODRGN_CACHE_DIR {path}: {exc}\n")
               raise SystemExit(1)
@@ -232,17 +237,20 @@ files:
 
 
       def _is_valid_runtime_dir(path: str | None, uid: int) -> bool:
-          if not path or os.path.islink(path):
+          if not path:
+              return False
+          p = _strip_trailing(path)
+          if os.path.islink(p):
               return False
           try:
-              st = os.lstat(path)
+              st = os.lstat(p)
           except OSError:
               return False
           return (
               stat.S_ISDIR(st.st_mode)
               and st.st_uid == uid
               and stat.S_IMODE(st.st_mode) == 0o700
-              and os.access(path, os.W_OK | os.X_OK)
+              and os.access(p, os.W_OK | os.X_OK)
           )
 
 
@@ -262,17 +270,45 @@ files:
 
 
       def _is_valid_owned_writable_dir(path: str | None, uid: int) -> bool:
-          if not path or os.path.islink(path):
+          if not path:
+              return False
+          p = _strip_trailing(path)
+          if os.path.islink(p):
               return False
           try:
-              st = os.lstat(path)
+              st = os.lstat(p)
           except OSError:
               return False
           return (
               stat.S_ISDIR(st.st_mode)
               and st.st_uid == uid
-              and _is_writable_dir(path)
+              and _is_writable_dir(p)
           )
+
+
+      def _paths_alias(a: str, b: str) -> bool:
+          na = os.path.abspath(_strip_trailing(a))
+          nb = os.path.abspath(_strip_trailing(b))
+          if na == nb:
+              return True
+          try:
+              if os.path.realpath(na) == os.path.realpath(nb):
+                  return True
+          except OSError:
+              pass
+          try:
+              sa = os.lstat(na)
+              sb = os.lstat(nb)
+              if (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino):
+                  return True
+          except OSError:
+              pass
+          try:
+              if os.path.samefile(na, nb):
+                  return True
+          except OSError:
+              pass
+          return False
 
 
       def _reraise_signal(signum: int) -> None:
@@ -292,6 +328,13 @@ files:
           proc: subprocess.Popen[bytes] | None = None
           pending_signal: int | None = None
           sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+
+          def _make_private_dir(prefix: str, parent: str, track: bool) -> str:
+              d = tempfile.mkdtemp(prefix=prefix, dir=parent)
+              if track:
+                  cleanup_dirs.append(d)
+              os.chmod(d, 0o700)
+              return d
 
           def handle_signal(signum: int, _frame: object) -> None:
               nonlocal pending_signal
@@ -323,40 +366,28 @@ files:
 
                   auto_cache_root = False
                   if explicit_cache:
-                      cache_root = explicit_cache
+                      cache_root = _strip_trailing(explicit_cache)
                       if os.path.islink(cache_root):
                           sys.stderr.write(
-                              f"cryodrgn: refusing symlinked CRYODRGN_CACHE_DIR: {cache_root}\n"
+                              f"cryodrgn: refusing symlinked CRYODRGN_CACHE_DIR: {explicit_cache}\n"
                           )
                           return 1
-                      if not os.path.exists(cache_root):
+                      if not os.path.lexists(cache_root):
                           os.makedirs(cache_root, mode=0o700, exist_ok=True)
                           os.chmod(cache_root, 0o700)
                       _validate_owned_dir(cache_root, uid)
                       if not _is_writable_dir(cache_root):
                           sys.stderr.write(
-                              f"cryodrgn: CRYODRGN_CACHE_DIR is not writable: {cache_root}\n"
+                              f"cryodrgn: CRYODRGN_CACHE_DIR is not writable: {explicit_cache}\n"
                           )
                           return 1
                   else:
-                      cache_root = tempfile.mkdtemp(prefix="cryodrgn-", dir=base_tmp)
-                      cleanup_dirs.append(cache_root)
+                      cache_root = _make_private_dir("cryodrgn-", base_tmp, track=True)
                       auto_cache_root = True
-                      os.chmod(cache_root, 0o700)
 
                   if pending_signal is not None:
                       rc = -pending_signal
                   else:
-                      if not _is_valid_runtime_dir(env.get("XDG_RUNTIME_DIR"), uid):
-                          runtime_parent = cache_root if auto_cache_root else base_tmp
-                          runtime_dir = tempfile.mkdtemp(
-                              prefix="cryodrgn-runtime-", dir=runtime_parent
-                          )
-                          os.chmod(runtime_dir, 0o700)
-                          if not auto_cache_root:
-                              cleanup_dirs.append(runtime_dir)
-                          env["XDG_RUNTIME_DIR"] = runtime_dir
-
                       subdir_defaults = (
                           ("XDG_CACHE_HOME", "cache"),
                           ("XDG_CONFIG_HOME", "config"),
@@ -370,33 +401,70 @@ files:
                           ("JUPYTER_RUNTIME_DIR", "jupyter-runtime"),
                           ("JOBLIB_TEMP_FOLDER", "joblib"),
                       )
+
+                      # Pass 1: validate all inherited env vars and collect all rejected paths.
+                      rejected_paths: list[str] = []
+
+                      inherited_rt = env.get("XDG_RUNTIME_DIR")
+                      needs_runtime = not _is_valid_runtime_dir(inherited_rt, uid)
+                      if needs_runtime and inherited_rt:
+                          rejected_paths.append(inherited_rt)
+
+                      needs_subdirs: list[tuple[str, str]] = []
                       for var_name, subdir in subdir_defaults:
                           inherited = env.get(var_name)
-                          if _is_valid_owned_writable_dir(inherited, uid):
-                              continue
+                          if not _is_valid_owned_writable_dir(inherited, uid):
+                              if inherited:
+                                  rejected_paths.append(inherited)
+                              needs_subdirs.append((var_name, subdir))
+
+                      inherited_home = env.get("HOME")
+                      needs_home = not _is_valid_owned_writable_dir(inherited_home, uid)
+                      if needs_home and inherited_home:
+                          rejected_paths.append(inherited_home)
+
+                      def _is_rejected(cand: str) -> bool:
+                          return any(_paths_alias(rej, cand) for rej in rejected_paths)
+
+                      # Pass 2: assign fallbacks, never reusing/mutating/creating any rejected path.
+                      if needs_runtime:
+                          runtime_parent = cache_root if auto_cache_root else base_tmp
+                          env["XDG_RUNTIME_DIR"] = _make_private_dir(
+                              "cryodrgn-runtime-",
+                              runtime_parent,
+                              track=not auto_cache_root,
+                          )
+
+                      for var_name, subdir in needs_subdirs:
                           if auto_cache_root:
-                              target = tempfile.mkdtemp(
-                                  prefix=f"{subdir}-", dir=cache_root
+                              target = _make_private_dir(
+                                  f"{subdir}-", cache_root, track=False
                               )
-                              os.chmod(target, 0o700)
                           else:
                               candidate = os.path.join(cache_root, subdir)
-                              if not os.path.lexists(candidate):
+                              if _is_rejected(candidate):
+                                  target = _make_private_dir(
+                                      f"cryodrgn-{subdir}-", base_tmp, track=True
+                                  )
+                              elif not os.path.lexists(candidate):
                                   os.mkdir(candidate, 0o700)
                                   os.chmod(candidate, 0o700)
                                   target = candidate
                               elif _is_valid_owned_writable_dir(candidate, uid):
                                   target = candidate
                               else:
-                                  target = tempfile.mkdtemp(
-                                      prefix=f"cryodrgn-{subdir}-", dir=base_tmp
+                                  target = _make_private_dir(
+                                      f"cryodrgn-{subdir}-", base_tmp, track=True
                                   )
-                                  os.chmod(target, 0o700)
-                                  cleanup_dirs.append(target)
                           env[var_name] = target
 
-                      if not _is_valid_owned_writable_dir(env.get("HOME"), uid):
-                          env["HOME"] = cache_root
+                      if needs_home:
+                          if auto_cache_root or not _is_rejected(cache_root):
+                              env["HOME"] = cache_root
+                          else:
+                              env["HOME"] = _make_private_dir(
+                                  "cryodrgn-home-", base_tmp, track=True
+                              )
 
                       launcher = os.path.basename(sys.argv[0])
                       if launcher == "cryodrgn_utils":
