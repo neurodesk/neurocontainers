@@ -1,5 +1,5 @@
 name: b1-b0-mapping
-version: "0.2.20261225"
+version: "0.2.20261230"
 default_timeout: 1200
 
 test_data:

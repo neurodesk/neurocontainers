@@ -1,5 +1,5 @@
 name: b1-b0-mapping
-version: "0.2.20261225"
+version: "0.2.20261230"
 
 copyright:
   - license: MIT
@@ -14,9 +14,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  b1_b0_mapping_version: "0.2.20261225"
-  b1_b0_mapping_descriptor_sha256: "b9e09c51017d29f53f4d797cb88ff75b74e41d6b971ae00b3299904d126fc457"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  b1_b0_mapping_version: "0.2.20261230"
+  b1_b0_mapping_descriptor_sha256: "5e4af0e3d84e77f7d10a614a7915c9d5a28e819d8be58810fb26dbc579b1e6ad"
 
 auto_update:
   container_version: b1-b0-mapping
@@ -124,8 +124,8 @@ categories:
 
 files:
   - name: b1_b0_mapping_archive
-    url: https://github.com/neurodesk/webapps/releases/download/b1-b0-mapping-v{{ context.b1_b0_mapping_version }}/b1-b0-mapping-{{ context.b1_b0_mapping_version }}-linux-x64.tar.gz
-    sha256: 087d6271c2972223b71681038bcdab28bdbb3cf908a77a0627dd63f4da7553c2
+    url: "https://github.com/neurodesk/webapps/releases/download/b1-b0-mapping-v0.2.20261230/b1-b0-mapping-0.2.20261230-linux-x64.tar.gz"
+    sha256: "c3c229a6e8e5ad5a50df9c1a4e6e411d5ca2c33c68d812fe43dfe6e7dfede5cc"
   - name: b1b0mapping.py
     filename: b1b0mapping.py
   - name: openrecon_profile.json
