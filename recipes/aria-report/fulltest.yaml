@@ -6,7 +6,7 @@
 # signal loss in white matter, as in the upstream validation) to the real scan.
 
 name: aria-report
-version: "0.2.20261219"
+version: "0.2.20261230"
 default_timeout: 2100
 
 test_data:
