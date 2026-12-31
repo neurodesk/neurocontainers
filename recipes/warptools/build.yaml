@@ -230,12 +230,17 @@ files:
       ENV_PATH = "{{ context.env_path }}"
 
 
+      def _strip_trailing_slashes(path: str) -> str:
+          return path.rstrip("/") or "/"
+
+
       def _validate_owned_dir(path: str, uid: int) -> None:
-          if os.path.islink(path):
+          norm = _strip_trailing_slashes(path)
+          if os.path.islink(norm):
               sys.stderr.write(f"warptools: refusing symlinked WARPTOOLS_CACHE_DIR: {path}\n")
               raise SystemExit(1)
           try:
-              st = os.lstat(path)
+              st = os.lstat(norm)
           except OSError as exc:
               sys.stderr.write(f"warptools: cannot stat WARPTOOLS_CACHE_DIR {path}: {exc}\n")
               raise SystemExit(1)
@@ -247,7 +252,7 @@ files:
                   f"warptools: WARPTOOLS_CACHE_DIR is not owned by uid {uid}: {path}\n"
               )
               raise SystemExit(1)
-          if not _is_writable_dir(path):
+          if not _is_writable_dir(norm):
               sys.stderr.write(f"warptools: WARPTOOLS_CACHE_DIR is not writable: {path}\n")
               raise SystemExit(1)
 
@@ -266,42 +271,58 @@ files:
 
 
       def _is_valid_dir(path: str | None, uid: int, *, require_mode_0700: bool = False) -> bool:
-          if not path or os.path.islink(path):
+          if not path:
+              return False
+          norm = _strip_trailing_slashes(path)
+          if os.path.islink(norm):
               return False
           try:
-              st = os.lstat(path)
+              st = os.lstat(norm)
           except OSError:
               return False
           if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
               return False
           if require_mode_0700 and stat.S_IMODE(st.st_mode) != 0o700:
               return False
-          if not os.access(path, os.W_OK | os.X_OK):
+          if not os.access(norm, os.W_OK | os.X_OK):
               return False
-          return _is_writable_dir(path)
+          return _is_writable_dir(norm)
 
 
       def _paths_alias(rejected_path: str | None, candidate: str) -> bool:
           if not rejected_path:
               return False
+          rej_norm = _strip_trailing_slashes(rejected_path)
+          cand_norm = _strip_trailing_slashes(candidate)
+          if os.path.normpath(os.path.abspath(rej_norm)) == os.path.normpath(
+              os.path.abspath(cand_norm)
+          ):
+              return True
           try:
-              st_rej = os.lstat(rejected_path)
-              st_cand = os.lstat(candidate)
+              st_rej = os.lstat(rej_norm)
+              st_cand = os.lstat(cand_norm)
               if (st_rej.st_dev, st_rej.st_ino) == (st_cand.st_dev, st_cand.st_ino):
                   return True
           except OSError:
               pass
           try:
-              if os.path.samefile(rejected_path, candidate):
+              if os.path.samefile(rej_norm, cand_norm):
                   return True
           except OSError:
               pass
           try:
-              if os.path.realpath(rejected_path) == os.path.realpath(candidate):
+              if os.path.realpath(rej_norm) == os.path.realpath(cand_norm):
                   return True
           except OSError:
               pass
           return False
+
+
+      def _mkdtemp_tracked(prefix: str, base_tmp: str, cleanup_dirs: list[str]) -> str:
+          fresh = tempfile.mkdtemp(prefix=prefix, dir=base_tmp)
+          cleanup_dirs.append(fresh)
+          os.chmod(fresh, 0o700)
+          return fresh
 
 
       def _allocate_fallback_dir(
@@ -309,28 +330,23 @@ files:
           name: str,
           base_tmp: str,
           uid: int,
-          rejected_path: str | None,
+          rejected_paths: list[str],
           cleanup_dirs: list[str],
           *,
           require_mode_0700: bool = False,
       ) -> str:
           cand = os.path.join(cache_root, name)
+          # Check aliases against ALL rejected paths BEFORE mkdir and BEFORE writability probing.
+          if any(_paths_alias(rej, cand) for rej in rejected_paths):
+              return _mkdtemp_tracked(f"warptools-{name}-", base_tmp, cleanup_dirs)
           try:
               os.mkdir(cand, 0o700)
           except FileExistsError:
-              if _is_valid_dir(cand, uid, require_mode_0700=require_mode_0700) and not _paths_alias(
-                  rejected_path, cand
-              ):
+              if _is_valid_dir(cand, uid, require_mode_0700=require_mode_0700):
                   return cand
-              fresh = tempfile.mkdtemp(prefix=f"warptools-{name}-", dir=base_tmp)
-              os.chmod(fresh, 0o700)
-              cleanup_dirs.append(fresh)
-              return fresh
+              return _mkdtemp_tracked(f"warptools-{name}-", base_tmp, cleanup_dirs)
           except OSError:
-              fresh = tempfile.mkdtemp(prefix=f"warptools-{name}-", dir=base_tmp)
-              os.chmod(fresh, 0o700)
-              cleanup_dirs.append(fresh)
-              return fresh
+              return _mkdtemp_tracked(f"warptools-{name}-", base_tmp, cleanup_dirs)
           os.chmod(cand, 0o700)
           return cand
 
@@ -392,10 +408,10 @@ files:
                   raise _SignalAbort()
 
               if explicit_cache:
-                  cache_root = explicit_cache
+                  cache_root = _strip_trailing_slashes(explicit_cache)
                   if os.path.islink(cache_root):
                       sys.stderr.write(
-                          f"warptools: refusing symlinked WARPTOOLS_CACHE_DIR: {cache_root}\n"
+                          f"warptools: refusing symlinked WARPTOOLS_CACHE_DIR: {explicit_cache}\n"
                       )
                       return 1
                   try:
@@ -406,9 +422,7 @@ files:
                       os.chmod(cache_root, 0o700)
                   _validate_owned_dir(cache_root, uid)
               else:
-                  cache_root = tempfile.mkdtemp(prefix="warptools-", dir=base_tmp)
-                  cleanup_dirs.append(cache_root)
-                  os.chmod(cache_root, 0o700)
+                  cache_root = _mkdtemp_tracked("warptools-", base_tmp, cleanup_dirs)
 
               if pending_signal is not None:
                   raise _SignalAbort()
@@ -430,39 +444,38 @@ files:
                   ld_parts.append(env_lib)
               env["LD_LIBRARY_PATH"] = ":".join(ld_parts)
 
-              inherited_runtime = env.get("XDG_RUNTIME_DIR")
-              if not _is_valid_dir(inherited_runtime, uid, require_mode_0700=True):
-                  env["XDG_RUNTIME_DIR"] = _allocate_fallback_dir(
+              dir_specs = (
+                  ("XDG_RUNTIME_DIR", "runtime", True),
+                  ("DOTNET_CLI_HOME", "dotnet-cli", False),
+                  ("DOTNET_BUNDLE_EXTRACT_BASE_DIR", "dotnet-bundle", False),
+                  ("NUGET_PACKAGES", "nuget", False),
+                  ("XDG_CACHE_HOME", "cache", False),
+                  ("XDG_CONFIG_HOME", "config", False),
+                  ("XDG_DATA_HOME", "data", False),
+                  ("TORCH_HOME", "torch", False),
+                  ("HOME", "home", False),
+              )
+              # Pass 1: validate all inherited dirs and collect every rejected path.
+              rejected_paths: list[str] = []
+              needs_fallback: list[tuple[str, str, bool]] = []
+              for var_name, subdir, require_0700 in dir_specs:
+                  inherited = env.get(var_name)
+                  if not _is_valid_dir(inherited, uid, require_mode_0700=require_0700):
+                      if inherited:
+                          rejected_paths.append(inherited)
+                      needs_fallback.append((var_name, subdir, require_0700))
+
+              # Pass 2: allocate fallbacks checking against ALL rejected paths before mkdir/probing.
+              for var_name, subdir, require_0700 in needs_fallback:
+                  env[var_name] = _allocate_fallback_dir(
                       cache_root,
-                      "runtime",
+                      subdir,
                       base_tmp,
                       uid,
-                      inherited_runtime,
+                      rejected_paths,
                       cleanup_dirs,
-                      require_mode_0700=True,
+                      require_mode_0700=require_0700,
                   )
-
-              subdir_defaults = (
-                  ("DOTNET_CLI_HOME", "dotnet-cli"),
-                  ("DOTNET_BUNDLE_EXTRACT_BASE_DIR", "dotnet-bundle"),
-                  ("NUGET_PACKAGES", "nuget"),
-                  ("XDG_CACHE_HOME", "cache"),
-                  ("XDG_CONFIG_HOME", "config"),
-                  ("XDG_DATA_HOME", "data"),
-                  ("TORCH_HOME", "torch"),
-                  ("HOME", "home"),
-              )
-              for var_name, subdir in subdir_defaults:
-                  inherited = env.get(var_name)
-                  if not _is_valid_dir(inherited, uid):
-                      env[var_name] = _allocate_fallback_dir(
-                          cache_root,
-                          subdir,
-                          base_tmp,
-                          uid,
-                          inherited,
-                          cleanup_dirs,
-                      )
 
               if pending_signal is not None:
                   raise _SignalAbort()
