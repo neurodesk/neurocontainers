@@ -1,5 +1,5 @@
 name: aurora
-version: "0.2.20261226"
+version: "0.2.20261230"
 
 copyright:
   - license: Apache-2.0
@@ -28,9 +28,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  aurora_version: "0.2.20261226"
-  aurora_descriptor_sha256: "91138b1f3f9e73060f4f6923e31b58458fa4059c0385beddee609a7c4b8130bd"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  aurora_version: "0.2.20261230"
+  aurora_descriptor_sha256: "bc2a625e0b424784b46c5d72ae443a0f72dd17ebb2df5e95023677ffb3039917"
 
 auto_update:
   container_version: aurora
@@ -141,8 +141,8 @@ categories:
 
 files:
   - name: aurora_archive
-    url: https://github.com/neurodesk/webapps/releases/download/aurora-v{{ context.aurora_version }}/aurora-{{ context.aurora_version }}-linux-x64.tar.gz
-    sha256: "ae6d95fdfa181f55976f4837eddf986492b8ccc79a6a0710b83fae5eb678a3ff"
+    url: "https://github.com/neurodesk/webapps/releases/download/aurora-v0.2.20261230/aurora-0.2.20261230-linux-x64.tar.gz"
+    sha256: "4ada9d3aa4af6e09e9c835cf1cc3c033af340120d1bfd6b401f93fe940f8fdcc"
   - name: aurora.py
     filename: aurora.py
   - name: scan_metadata.py

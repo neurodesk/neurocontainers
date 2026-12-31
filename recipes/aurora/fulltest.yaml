@@ -6,7 +6,7 @@
 # agreement, non-empty native brain mask, source provenance and report rendering.
 
 name: aurora
-version: "0.2.20261226"
+version: "0.2.20261230"
 default_timeout: 2100
 
 test_data:
