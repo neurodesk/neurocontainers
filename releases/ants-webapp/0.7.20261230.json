@@ -1,0 +1,12 @@
+{
+  "apps": {
+    "ants-webapp 0.7.20261230": {
+      "version": "20261230",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image registration"
+  ]
+}
