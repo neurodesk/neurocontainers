@@ -210,10 +210,13 @@ tests:
       fi
       for pkg in mercurial python3-requests; do
         status="$(dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null || true)"
-        if [ "$status" = "install ok installed" ]; then
-          echo "Build-only package $pkg should have been purged"
-          exit 1
-        fi
+        case "$status" in
+          ""|"unknown ok not-installed"|"deinstall ok not-installed") ;;
+          *)
+            echo "Unexpected dpkg status for $pkg: $status" >&2
+            exit 1
+            ;;
+        esac
       done
       echo "IMOD corresponding source archive verified"
     expected_output_contains: "IMOD corresponding source archive verified"
