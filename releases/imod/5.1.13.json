@@ -1,0 +1,24 @@
+{
+  "apps": {
+    "imod 5.1.13": {
+      "version": "20261231",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "3dmod-imod 5.1.13": {
+      "version": "20261231",
+      "exec": "3dmod",
+      "apptainer_args": []
+    },
+    "eTomo-imod 5.1.13": {
+      "version": "20261231",
+      "exec": "etomo --fg",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "cryo EM",
+    "visualization",
+    "image reconstruction"
+  ]
+}
