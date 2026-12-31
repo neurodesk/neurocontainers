@@ -1,0 +1,856 @@
+name: tomopy
+version: "1.15.3"
+
+description: TomoPy and ASTRA Toolbox (CPU/FFTW build) with DXchange for synchrotron and laboratory Micro-CT / X-ray tomography data I/O, preprocessing, and reconstruction.
+
+copyright:
+  - license: BSD-3-Clause
+    name: TomoPy license
+    url: https://github.com/tomopy/tomopy/blob/{{ context.upstream_version }}/LICENSE.txt
+  - license: GPL-3.0-or-later
+    name: ASTRA Toolbox license
+    url: https://github.com/astra-toolbox/astra-toolbox/blob/v{{ context.astra_version }}/COPYING
+  - license: BSD-3-Clause
+    name: DXchange license
+    url: https://github.com/data-exchange/dxchange/blob/v{{ context.dxchange_version }}/LICENSE.txt
+
+architectures:
+  - x86_64
+  - aarch64
+
+variables:
+  upstream_version: "1.15.3"
+  tomopy_license_sha256: "d5b1f7e449968fdea766a541dba50da9116ac3b1b246921037d20e14c132cb40"
+  # ASTRA Toolbox (GPL-3.0-or-later) and FFTW (GPL-2.0-or-later) compiled libraries
+  # are paired with both their upstream source tarballs and their exact pinned
+  # conda-forge feedstock commits (including cmake.patch and build scripts).
+  astra_version: "2.5.0"
+  astra_license_sha256: "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+  astra_source_sha256: "267fbd65633c7b3cf9edb535e7ec756ee5a36f75d76dc9c691cc9fbb386e3a9f"
+  astra_feedstock_commit: "6087cb04ea1aa0c9f576964a0ce2e3a438ee15c6"
+  astra_feedstock_sha256: "183802c6b2a5bcb5fad29d6df0ba3904ae4f66d5e8d6893cf3d345fb9e4ff8ee"
+  dxchange_version: "0.2.1"
+  dxchange_license_sha256: "bc3843942170d140007bd7bb7889b23b40c6b0ad613a07ca7d77c7451e314e03"
+  fftw_version: "3.3.11"
+  fftw_source_sha256: "5630c24cdeb33b131612f7eb4b1a9934234754f9f388ff8617458d0be6f239a1"
+  # Exact conda-forge/fftw-feedstock commit recorded in info/about.json extra.sha for build 102
+  fftw_feedstock_commit: "6187980976d30ca458c10ec886788c131860420a"
+  fftw_feedstock_sha256: "e15048001016291189acbc87c4ef1459eccd97e9a4148062d33d173b3643ce3b"
+  python_version: "3.12.16"
+  numpy_version: "2.2.6"
+  scipy_version: "1.13.1"
+  scikit_image_version: "0.25.2"
+  tifffile_version: "2025.1.10"
+  h5py_version: "3.16.0"
+  matplotlib_version: "3.11.2"
+  libopencv_version: "5.1.0"
+  ffmpeg_version: "9.1.0"
+  libtomo_build: "h1234567_2"
+  astra_build:
+    try:
+      - value: "py312hed7edcd_4"
+        condition: arch=="x86_64"
+      - value: "py312h5444675_4"
+        condition: arch=="aarch64"
+  libastra_build:
+    try:
+      - value: "h0046b94_4"
+        condition: arch=="x86_64"
+      - value: "h2c9e4cb_4"
+        condition: arch=="aarch64"
+  fftw_build:
+    try:
+      - value: "nompi_ha3e756b_102"
+        condition: arch=="x86_64"
+      - value: "nompi_h4874141_102"
+        condition: arch=="aarch64"
+  libopencv_build:
+    try:
+      - value: "headless_haabe59e_2"
+        condition: arch=="x86_64"
+      - value: "headless_h7881e70_2"
+        condition: arch=="aarch64"
+  ffmpeg_build:
+    try:
+      - value: "lgpl_he4ad88b_804"
+        condition: arch=="x86_64"
+      - value: "lgpl_h702a5c8_804"
+        condition: arch=="aarch64"
+  micromamba_version: "2.3.2"
+  micromamba_x86_64_sha256: "5512233cdd8564a671626081026dc861537a963baa06706baab08fac6f3bb9d2"
+  micromamba_aarch64_sha256: "7ded447a291cd1a05efe42c895a43f11fa3446011957cffe899aeabda8c3ee25"
+
+auto_update:
+  method: sources
+  container_version: tomopy
+  sources:
+    - id: tomopy
+      method: webpage
+      url: https://api.anaconda.org/package/conda-forge/tomopy
+      version_regex: 'noarch/tomopy-(?P<version>\d+\.\d+\.\d+)-'
+      target:
+        variable: upstream_version
+        fulltest_variable: upstream_version
+    - id: tomopy_license_digest
+      method: http_digest
+      url: https://raw.githubusercontent.com/tomopy/tomopy/{{ context.upstream_version }}/LICENSE.txt
+      dependency: true
+      target:
+        variable: tomopy_license_sha256
+    - id: astra_toolbox
+      method: webpage
+      url: https://api.anaconda.org/package/conda-forge/astra-toolbox
+      version_regex: 'linux-64/astra-toolbox-(?P<version>\d+\.\d+\.\d+)-py'
+      dependency: true
+      target:
+        variable: astra_version
+        fulltest_variable: astra_version
+    - id: astra_license_digest
+      method: http_digest
+      url: https://raw.githubusercontent.com/astra-toolbox/astra-toolbox/v{{ context.astra_version }}/COPYING
+      dependency: true
+      target:
+        variable: astra_license_sha256
+    - id: astra_source_digest
+      method: http_digest
+      url: https://github.com/astra-toolbox/astra-toolbox/archive/refs/tags/v{{ context.astra_version }}.tar.gz
+      dependency: true
+      target:
+        variable: astra_source_sha256
+    - id: astra_feedstock
+      method: github_commit
+      repo: conda-forge/astra-toolbox-feedstock
+      ref: main
+      dependency: true
+      target:
+        variable: astra_feedstock_commit
+        fulltest_variable: astra_feedstock_commit
+    - id: astra_feedstock_digest
+      method: http_digest
+      url: https://github.com/conda-forge/astra-toolbox-feedstock/archive/{{ context.astra_feedstock_commit }}.tar.gz
+      dependency: true
+      target:
+        variable: astra_feedstock_sha256
+    - id: dxchange
+      method: webpage
+      url: https://api.anaconda.org/package/conda-forge/dxchange
+      version_regex: 'noarch/dxchange-(?P<version>\d+\.\d+\.\d+)-'
+      dependency: true
+      target:
+        variable: dxchange_version
+        fulltest_variable: dxchange_version
+    - id: dxchange_license_digest
+      method: http_digest
+      url: https://raw.githubusercontent.com/data-exchange/dxchange/v{{ context.dxchange_version }}/LICENSE.txt
+      dependency: true
+      target:
+        variable: dxchange_license_sha256
+    - id: fftw
+      method: webpage
+      url: https://api.anaconda.org/package/conda-forge/fftw
+      version_regex: 'linux-64/fftw-(?P<version>\d+\.\d+\.\d+)-nompi'
+      dependency: true
+      target:
+        variable: fftw_version
+        fulltest_variable: fftw_version
+    - id: fftw_source_digest
+      method: http_digest
+      url: https://www.fftw.org/fftw-{{ context.fftw_version }}.tar.gz
+      dependency: true
+      target:
+        variable: fftw_source_sha256
+    - id: fftw_feedstock_digest
+      method: http_digest
+      url: https://github.com/conda-forge/fftw-feedstock/archive/{{ context.fftw_feedstock_commit }}.tar.gz
+      dependency: true
+      target:
+        variable: fftw_feedstock_sha256
+    - id: micromamba_x86_64
+      method: http_digest
+      url: https://micro.mamba.pm/api/micromamba/linux-64/{{ context.micromamba_version }}
+      dependency: true
+      target:
+        variable: micromamba_x86_64_sha256
+    - id: micromamba_aarch64
+      method: http_digest
+      url: https://micro.mamba.pm/api/micromamba/linux-aarch64/{{ context.micromamba_version }}
+      dependency: true
+      target:
+        variable: micromamba_aarch64_sha256
+
+build:
+  kind: neurodocker
+
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        MPLBACKEND: Agg
+        PYTHONNOUSERSITE: "1"
+        PATH: /opt/tomopy-{{ context.version }}/wrappers:/opt/tomopy-{{ context.version }}/bin:$PATH
+
+    - install:
+        - bzip2
+        - ca-certificates
+        - python3
+
+    - run:
+        # Install CPU/FFTW TomoPy + ASTRA Toolbox + DXchange into /opt/tomopy-{{ context.version }}
+        # using micromamba from conda-forge with exact build-string pins for
+        # libtomo, fftw, astra-toolbox, libastra, headless OpenCV, and LGPL FFmpeg.
+        # CPU-only libastra/libtomo with nomkl avoids proprietary CUDA/MKL bloat
+        # and GPL-3.0-vs-CUDA linking issues while supporting x86_64 and aarch64.
+        - mkdir -p /tmp/micromamba
+        - tar -xjf {{ get_file("micromamba") }} -C /tmp/micromamba bin/micromamba
+        - >-
+          MAMBA_ROOT_PREFIX=/tmp/mamba /tmp/micromamba/bin/micromamba create -y -q
+          -p /opt/tomopy-{{ context.version }}
+          --override-channels -c conda-forge
+          "python={{ context.python_version }}"
+          "tomopy={{ context.upstream_version }}"
+          "libtomo={{ context.upstream_version }}={{ context.libtomo_build }}"
+          "fftw={{ context.fftw_version }}={{ context.fftw_build }}"
+          "nomkl"
+          "astra-toolbox={{ context.astra_version }}={{ context.astra_build }}"
+          "libastra={{ context.astra_version }}={{ context.libastra_build }}"
+          "dxchange={{ context.dxchange_version }}"
+          "tifffile={{ context.tifffile_version }}"
+          "h5py={{ context.h5py_version }}"
+          "scikit-image={{ context.scikit_image_version }}"
+          "matplotlib-base={{ context.matplotlib_version }}"
+          "scipy={{ context.scipy_version }}"
+          "numpy={{ context.numpy_version }}"
+          "libopencv={{ context.libopencv_version }}={{ context.libopencv_build }}"
+          "ffmpeg={{ context.ffmpeg_version }}={{ context.ffmpeg_build }}"
+        - find /opt/tomopy-{{ context.version }} -name "*.a" -delete
+        - rm -rf /tmp/mamba /tmp/micromamba
+        - /opt/tomopy-{{ context.version }}/bin/python {{ get_file("install_runtime_hook") }}
+        - >-
+          /opt/tomopy-{{ context.version }}/bin/python -c "import astra, dxchange, h5py, matplotlib, numpy, scipy, skimage, tifffile, tomopy;
+          assert tomopy.__version__ == '{{ context.upstream_version }}', tomopy.__version__;
+          assert astra.__version__ == '{{ context.astra_version }}', astra.__version__"
+        - mkdir -p /opt/tomopy-{{ context.version }}/wrappers /opt/tomopy-{{ context.version }}/share/licenses /opt/tomopy-{{ context.version }}/share/src
+        - install -m 0755 {{ get_file("tomopy_info_cli") }} /opt/tomopy-{{ context.version }}/bin/tomopy-info
+        - install -m 0755 {{ get_file("tomopy_launcher") }} /opt/tomopy-{{ context.version }}/wrappers/_tomopy_launcher.py
+        - ln -sf _tomopy_launcher.py /opt/tomopy-{{ context.version }}/wrappers/tomopy-python
+        - ln -sf _tomopy_launcher.py /opt/tomopy-{{ context.version }}/wrappers/tomopy-info
+        - install -m 0644 {{ get_file("tomopy_license") }} /opt/tomopy-{{ context.version }}/share/licenses/TOMOPY-LICENSE.txt
+        - install -m 0644 {{ get_file("astra_license") }} /opt/tomopy-{{ context.version }}/share/licenses/ASTRA-COPYING.txt
+        - install -m 0644 {{ get_file("dxchange_license") }} /opt/tomopy-{{ context.version }}/share/licenses/DXCHANGE-LICENSE.txt
+        - install -m 0644 /usr/share/common-licenses/GPL-3 /opt/tomopy-{{ context.version }}/share/licenses/GPL-3.0.txt
+        - install -m 0644 /usr/share/common-licenses/GPL-2 /opt/tomopy-{{ context.version }}/share/licenses/GPL-2.0.txt
+        - install -m 0644 {{ get_file("astra_source") }} /opt/tomopy-{{ context.version }}/share/src/astra-toolbox-v{{ context.astra_version }}.tar.gz
+        - install -m 0644 {{ get_file("astra_feedstock_source") }} /opt/tomopy-{{ context.version }}/share/src/astra-toolbox-feedstock-{{ context.astra_feedstock_commit }}.tar.gz
+        - install -m 0644 {{ get_file("fftw_source") }} /opt/tomopy-{{ context.version }}/share/src/fftw-{{ context.fftw_version }}.tar.gz
+        - install -m 0644 {{ get_file("fftw_feedstock_source") }} /opt/tomopy-{{ context.version }}/share/src/fftw-feedstock-{{ context.fftw_feedstock_commit }}.tar.gz
+        - install -m 0644 {{ get_file("gpl_source_notice") }} /opt/tomopy-{{ context.version }}/share/licenses/GPL-SOURCE-NOTICE.txt
+        - /opt/tomopy-{{ context.version }}/bin/python {{ get_file("write_build_provenance") }}
+        - printf '%s\n' '#!/usr/bin/env bash' 'set -e' 'if [ -z "${USER:-}" ]; then export USER="$(whoami 2>/dev/null || echo "uid$(id -u)")"; fi' 'if [ -n "${1:-}" ]; then exec "$@"; else exec /usr/bin/env bash; fi' > /neurodocker/startup.sh && chmod 0755 /neurodocker/startup.sh
+        - chmod -R a+rX /opt/tomopy-{{ context.version }}
+
+files:
+  - name: micromamba
+    condition: arch=="x86_64"
+    url: https://micro.mamba.pm/api/micromamba/linux-64/{{ context.micromamba_version }}
+    sha256: "{{ context.micromamba_x86_64_sha256 }}"
+  - name: micromamba
+    condition: arch=="aarch64"
+    url: https://micro.mamba.pm/api/micromamba/linux-aarch64/{{ context.micromamba_version }}
+    sha256: "{{ context.micromamba_aarch64_sha256 }}"
+  - name: tomopy_license
+    url: https://raw.githubusercontent.com/tomopy/tomopy/{{ context.upstream_version }}/LICENSE.txt
+    sha256: "{{ context.tomopy_license_sha256 }}"
+  - name: astra_license
+    url: https://raw.githubusercontent.com/astra-toolbox/astra-toolbox/v{{ context.astra_version }}/COPYING
+    sha256: "{{ context.astra_license_sha256 }}"
+  - name: dxchange_license
+    url: https://raw.githubusercontent.com/data-exchange/dxchange/v{{ context.dxchange_version }}/LICENSE.txt
+    sha256: "{{ context.dxchange_license_sha256 }}"
+  - name: astra_source
+    url: https://github.com/astra-toolbox/astra-toolbox/archive/refs/tags/v{{ context.astra_version }}.tar.gz
+    sha256: "{{ context.astra_source_sha256 }}"
+  - name: astra_feedstock_source
+    url: https://github.com/conda-forge/astra-toolbox-feedstock/archive/{{ context.astra_feedstock_commit }}.tar.gz
+    sha256: "{{ context.astra_feedstock_sha256 }}"
+  - name: fftw_source
+    url: https://www.fftw.org/fftw-{{ context.fftw_version }}.tar.gz
+    sha256: "{{ context.fftw_source_sha256 }}"
+  - name: fftw_feedstock_source
+    url: https://github.com/conda-forge/fftw-feedstock/archive/{{ context.fftw_feedstock_commit }}.tar.gz
+    sha256: "{{ context.fftw_feedstock_sha256 }}"
+  - name: gpl_source_notice
+    contents: |
+      TomoPy {{ context.upstream_version }} + ASTRA Toolbox {{ context.astra_version }} Container — License & Source Notice
+      ====================================================================================================================
+      TomoPy {{ context.upstream_version }} (BSD-3-Clause; includes PTL under MIT) and
+      DXchange {{ context.dxchange_version }} (BSD-3-Clause) are installed in
+      /opt/tomopy-{{ context.version }}/.
+
+      ASTRA Toolbox {{ context.astra_version }} (GPL-3.0-or-later, CPU-only build without
+      proprietary CUDA libraries) includes the compiled C++/Cython libraries
+      libastra and astra/*.so. Its complete Corresponding Source (GPLv3 section 1)
+      is bundled inside this image — both the upstream release tarball and the exact
+      conda-forge feedstock commit containing cmake.patch and build scripts:
+        /opt/tomopy-{{ context.version }}/share/src/astra-toolbox-v{{ context.astra_version }}.tar.gz
+        /opt/tomopy-{{ context.version }}/share/src/astra-toolbox-feedstock-{{ context.astra_feedstock_commit }}.tar.gz
+
+      FFTW {{ context.fftw_version }} (GPL-2.0-or-later, nompi build used by libtomo
+      instead of proprietary Intel MKL) has both its upstream source tarball and its
+      exact conda-forge feedstock commit (build_fftw.sh and recipe metadata) bundled at:
+        /opt/tomopy-{{ context.version }}/share/src/fftw-{{ context.fftw_version }}.tar.gz
+        /opt/tomopy-{{ context.version }}/share/src/fftw-feedstock-{{ context.fftw_feedstock_commit }}.tar.gz
+
+      License texts (TOMOPY-LICENSE.txt, ASTRA-COPYING.txt, DXCHANGE-LICENSE.txt,
+      GPL-3.0.txt, GPL-2.0.txt) and the complete installed conda-meta build
+      provenance manifest (BUILD-PROVENANCE.txt) are installed under:
+        /opt/tomopy-{{ context.version }}/share/licenses/
+  - name: write_build_provenance
+    contents: |
+      from __future__ import annotations
+
+      import json
+      import pathlib
+      import platform
+
+      prefix = pathlib.Path("/opt/tomopy-{{ context.version }}")
+      meta_dir = prefix / "conda-meta"
+      rows = []
+      for meta_file in sorted(meta_dir.glob("*.json")):
+          data = json.loads(meta_file.read_text(encoding="utf-8"))
+          rows.append(
+              (
+                  str(data.get("name", "")),
+                  str(data.get("version", "")),
+                  str(data.get("build", "")),
+                  str(data.get("subdir", "")),
+                  str(data.get("license", "")),
+                  str(data.get("sha256", "")),
+                  str(data.get("url", "")),
+              )
+          )
+      rows.sort(key=lambda item: item[0])
+      out = prefix / "share" / "licenses" / "BUILD-PROVENANCE.txt"
+      lines = [
+          "# TomoPy {{ context.version }} conda-forge build provenance manifest",
+          f"# architecture={platform.machine()} packages={len(rows)}",
+          "# astra_feedstock_commit={{ context.astra_feedstock_commit }}",
+          "# fftw_feedstock_commit={{ context.fftw_feedstock_commit }}",
+          "name\tversion\tbuild\tsubdir\tlicense\tsha256\turl",
+      ]
+      lines.extend("\t".join(row) for row in rows)
+      out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+      out.chmod(0o644)
+  - name: install_runtime_hook
+    contents: |
+      from __future__ import annotations
+
+      import pathlib
+      import sysconfig
+      import textwrap
+
+      site_packages = pathlib.Path(sysconfig.get_path("purelib"))
+      assert site_packages.is_dir(), site_packages
+      (site_packages / "_tomopy_runtime.py").write_text(
+          textwrap.dedent(
+              '''\
+              """Container runtime defaults for TomoPy/ASTRA caches, PID 1 signals, and unlisted UIDs."""
+
+              from __future__ import annotations
+
+              import atexit
+              import errno
+              import getpass
+              import os
+              import shutil
+              import signal
+              import tempfile
+              from pathlib import Path
+
+              _CACHE_ROOT: Path | None = None
+              _CACHE_OWNER_PID: int | None = None
+              _CLEANUP_REGISTERED = False
+
+
+              def is_writable_dir(path_str: str | None) -> bool:
+                  if not path_str:
+                      return False
+                  blocked = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+                  prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
+                  try:
+                      os.makedirs(path_str, exist_ok=True)
+                      if hasattr(os, "O_TMPFILE"):
+                          try:
+                              fd = os.open(path_str, os.O_TMPFILE | os.O_RDWR, 0o600)
+                              os.close(fd)
+                              return True
+                          except OSError as exc:
+                              if exc.errno not in (errno.EOPNOTSUPP, errno.EISDIR, errno.EINVAL, errno.ENOSYS):
+                                  return False
+                      fd, probe = tempfile.mkstemp(prefix=".tomopy-write-check-", dir=path_str)
+                      try:
+                          os.close(fd)
+                      finally:
+                          os.unlink(probe)
+                      return True
+                  except OSError:
+                      return False
+                  finally:
+                      signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+
+
+              def _cleanup_cache() -> None:
+                  if _CACHE_ROOT is not None and _CACHE_OWNER_PID == os.getpid():
+                      shutil.rmtree(_CACHE_ROOT, ignore_errors=True)
+
+
+              def _signal_cleanup(signum: int, _frame: object) -> None:
+                  _cleanup_cache()
+                  if os.getpid() == 1:
+                      os._exit(128 + signum)
+                  signal.signal(signum, signal.SIG_DFL)
+                  os.kill(os.getpid(), signum)
+
+
+              def _install_signal_handlers() -> None:
+                  try:
+                      for sig in (signal.SIGTERM, signal.SIGHUP):
+                          if signal.getsignal(sig) == signal.SIG_DFL:
+                              signal.signal(sig, _signal_cleanup)
+                  except ValueError:
+                      pass
+
+
+              def _private_subdir(sub: str) -> Path:
+                  global _CACHE_ROOT, _CACHE_OWNER_PID, _CLEANUP_REGISTERED
+                  if _CACHE_ROOT is None or _CACHE_OWNER_PID != os.getpid():
+                      blocked = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+                      prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
+                      try:
+                          _CACHE_ROOT = Path(tempfile.mkdtemp(prefix="tomopy-cache."))
+                          _CACHE_OWNER_PID = os.getpid()
+                          if not _CLEANUP_REGISTERED:
+                              atexit.register(_cleanup_cache)
+                              _CLEANUP_REGISTERED = True
+                          _install_signal_handlers()
+                      finally:
+                          signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+                  subdir = _CACHE_ROOT / sub
+                  subdir.mkdir(mode=0o700, exist_ok=True)
+                  return subdir
+
+
+              def ensure_runtime_env() -> None:
+                  try:
+                      getpass.getuser()
+                  except Exception:
+                      os.environ["USER"] = f"uid{os.getuid()}"
+
+                  for key, sub in (
+                      ("MPLCONFIGDIR", "mpl"),
+                      ("XDG_CACHE_HOME", "cache"),
+                      ("XDG_CONFIG_HOME", "config"),
+                  ):
+                      if not is_writable_dir(os.environ.get(key)):
+                          os.environ[key] = str(_private_subdir(sub))
+
+                  if not os.environ.get("HOME"):
+                      os.environ["HOME"] = str(_private_subdir("home"))
+
+                  if os.getpid() == 1:
+                      _install_signal_handlers()
+              '''
+          ),
+          encoding="utf-8",
+      )
+      (site_packages / "zzz_tomopy_runtime.pth").write_text(
+          "import _tomopy_runtime; _tomopy_runtime.ensure_runtime_env()\n",
+          encoding="utf-8",
+      )
+  - name: tomopy_info_cli
+    executable: true
+    contents: |
+      #!/opt/tomopy-{{ context.version }}/bin/python
+      """Report installed TomoPy, ASTRA Toolbox, DXchange, and scientific stack versions."""
+
+      from __future__ import annotations
+
+      import argparse
+      import importlib.metadata as md
+      import json
+      import platform
+
+      import astra
+      import h5py
+      import matplotlib
+      import numpy
+      import scipy
+      import skimage
+      import tifffile
+      import tomopy
+
+
+      def main(argv: list[str] | None = None) -> int:
+          parser = argparse.ArgumentParser(
+              prog="tomopy-info",
+              description="Print installed TomoPy + ASTRA Toolbox environment versions as JSON.",
+          )
+          parser.add_argument(
+              "--version",
+              action="version",
+              version=f"tomopy {tomopy.__version__} (astra-toolbox {astra.__version__})",
+          )
+          parser.parse_args(argv)
+
+          info = {
+              "architecture": platform.machine(),
+              "python": platform.python_version(),
+              "tomopy": tomopy.__version__,
+              "astra_toolbox": astra.__version__,
+              "astra_cuda_enabled": bool(astra.use_cuda()),
+              "dxchange": md.version("dxchange"),
+              "numpy": numpy.__version__,
+              "scipy": scipy.__version__,
+              "scikit_image": skimage.__version__,
+              "tifffile": tifffile.__version__,
+              "h5py": h5py.__version__,
+              "matplotlib": matplotlib.__version__,
+          }
+          print(json.dumps(info, indent=2))
+          return 0
+
+
+      if __name__ == "__main__":
+          raise SystemExit(main())
+  - name: tomopy_launcher
+    executable: true
+    contents: |
+      #!/usr/bin/python3
+      """Run tomopy-python / tomopy-info with isolated Python env, non-/home caches, and POSIX job control."""
+
+      from __future__ import annotations
+
+      import errno
+      import getpass
+      import os
+      import shutil
+      import signal
+      import subprocess
+      import sys
+      import tempfile
+
+      TARGET_MAP = {
+          "tomopy-python": "/opt/tomopy-{{ context.version }}/bin/python",
+          "tomopy-info": "/opt/tomopy-{{ context.version }}/bin/tomopy-info",
+      }
+      ENV_SUBDIRS = (
+          ("MPLCONFIGDIR", "mpl"),
+          ("XDG_CACHE_HOME", "cache"),
+          ("XDG_CONFIG_HOME", "config"),
+      )
+
+
+      def _is_writable_dir(path_str: str | None) -> bool:
+          if not path_str:
+              return False
+          blocked = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+          prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
+          try:
+              os.makedirs(path_str, exist_ok=True)
+              if hasattr(os, "O_TMPFILE"):
+                  try:
+                      fd = os.open(path_str, os.O_TMPFILE | os.O_RDWR, 0o600)
+                      os.close(fd)
+                      return True
+                  except OSError as exc:
+                      if exc.errno not in (errno.EOPNOTSUPP, errno.EISDIR, errno.EINVAL, errno.ENOSYS):
+                          return False
+              fd, probe = tempfile.mkstemp(prefix=".tomopy-write-check-", dir=path_str)
+              try:
+                  os.close(fd)
+              finally:
+                  os.unlink(probe)
+              return True
+          except OSError:
+              return False
+          finally:
+              signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+
+
+      def main() -> int:
+          prog = os.path.basename(sys.argv[0])
+          target = TARGET_MAP.get(prog, TARGET_MAP["tomopy-python"])
+          cmd = [target, *sys.argv[1:]]
+          env = os.environ.copy()
+          env.pop("PYTHONHOME", None)
+          env.pop("PYTHONPATH", None)
+          env["PYTHONNOUSERSITE"] = "1"
+          env.setdefault("MPLBACKEND", "Agg")
+          try:
+              getpass.getuser()
+          except Exception:
+              env["USER"] = f"uid{os.getuid()}"
+
+          tmp_root: str | None = None
+          proc: subprocess.Popen[bytes] | None = None
+          received_signal: int | None = None
+          pending_signal: int | None = None
+          pending_tstp = False
+          tty_fd: int | None = None
+          orig_pgrp: int | None = None
+          handed_tty = False
+
+          def set_tty_pgrp(pgrp: int) -> bool:
+              if tty_fd is None:
+                  return False
+              prev = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+              try:
+                  os.tcsetpgrp(tty_fd, pgrp)
+                  return True
+              except OSError:
+                  return False
+              finally:
+                  signal.signal(signal.SIGTTOU, prev)
+
+          def owns_tty() -> bool:
+              if tty_fd is None or orig_pgrp is None:
+                  return False
+              try:
+                  return os.tcgetpgrp(tty_fd) == orig_pgrp
+              except OSError:
+                  return False
+
+          def child_owns_tty() -> bool:
+              if tty_fd is None or proc is None:
+                  return False
+              try:
+                  return os.tcgetpgrp(tty_fd) == proc.pid
+              except OSError:
+                  return False
+
+          def hand_tty_to_child() -> None:
+              nonlocal handed_tty
+              if proc is None or tty_fd is None or not owns_tty():
+                  return
+              if set_tty_pgrp(proc.pid):
+                  handed_tty = True
+
+          def reclaim_tty() -> None:
+              nonlocal handed_tty
+              if handed_tty and tty_fd is not None and orig_pgrp is not None:
+                  if child_owns_tty():
+                      set_tty_pgrp(orig_pgrp)
+                  handed_tty = False
+
+          def forward(signum: int) -> None:
+              if proc is not None and proc.returncode is None:
+                  try:
+                      os.killpg(proc.pid, signum)
+                      if signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                          os.killpg(proc.pid, signal.SIGCONT)
+                  except ProcessLookupError:
+                      pass
+
+          def handle_signal(signum: int, _frame: object) -> None:
+              nonlocal received_signal, pending_signal
+              received_signal = signum
+              if proc is None:
+                  pending_signal = signum
+              else:
+                  forward(signum)
+
+          def handle_cont(_signum: int, _frame: object) -> None:
+              if proc is not None and proc.returncode is None and received_signal is None:
+                  hand_tty_to_child()
+
+          def handle_tstp(_signum: int, _frame: object) -> None:
+              nonlocal pending_tstp
+              if proc is None:
+                  pending_tstp = True
+              elif proc.returncode is None:
+                  try:
+                      os.killpg(proc.pid, signal.SIGTSTP)
+                  except ProcessLookupError:
+                      pass
+
+          def stop_self(stop_sig: int) -> None:
+              prev_tstp = signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+              try:
+                  os.kill(os.getpid(), stop_sig)
+              finally:
+                  signal.signal(signal.SIGTSTP, prev_tstp)
+
+          try:
+              for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                  if signal.getsignal(sig) != signal.SIG_IGN:
+                      signal.signal(sig, handle_signal)
+              signal.signal(signal.SIGCONT, handle_cont)
+              signal.signal(signal.SIGTSTP, handle_tstp)
+              if received_signal is not None:
+                  return 128 + received_signal
+
+              missing = [item for item in ENV_SUBDIRS if not _is_writable_dir(env.get(item[0]))]
+              if not env.get("HOME"):
+                  missing.append(("HOME", "home"))
+              if received_signal is not None:
+                  return 128 + received_signal
+              if not missing:
+                  os.execve(cmd[0], cmd, env)
+
+              tmp_root = tempfile.mkdtemp(prefix="tomopy.")
+              for key, subdir in missing:
+                  path = os.path.join(tmp_root, subdir)
+                  os.mkdir(path, 0o700)
+                  env[key] = path
+              if received_signal is not None:
+                  return 128 + received_signal
+
+              try:
+                  tty_fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY | os.O_CLOEXEC)
+                  os.tcgetpgrp(tty_fd)
+                  orig_pgrp = os.getpgrp()
+              except OSError:
+                  if tty_fd is not None:
+                      try:
+                          os.close(tty_fd)
+                      except OSError:
+                          pass
+                  tty_fd = None
+
+              proc = subprocess.Popen(cmd, env=env, process_group=0)
+              if received_signal is None and owns_tty():
+                  hand_tty_to_child()
+                  if handed_tty:
+                      try:
+                          os.killpg(proc.pid, signal.SIGCONT)
+                      except ProcessLookupError:
+                          pass
+
+              sig_to_replay, pending_signal = pending_signal, None
+              if sig_to_replay is not None:
+                  forward(sig_to_replay)
+              elif pending_tstp:
+                  pending_tstp = False
+                  try:
+                      os.killpg(proc.pid, signal.SIGTSTP)
+                  except ProcessLookupError:
+                      pass
+
+              rc = 0
+              while True:
+                  try:
+                      _, status = os.waitpid(proc.pid, os.WUNTRACED)
+                  except InterruptedError:
+                      continue
+                  except ChildProcessError:
+                      break
+                  if os.WIFSTOPPED(status):
+                      stop_sig = os.WSTOPSIG(status)
+                      if received_signal is not None:
+                          try:
+                              os.killpg(proc.pid, signal.SIGCONT)
+                          except ProcessLookupError:
+                              pass
+                          continue
+                      if stop_sig in (signal.SIGTTIN, signal.SIGTTOU) and (
+                          owns_tty() or child_owns_tty()
+                      ):
+                          hand_tty_to_child()
+                          try:
+                              os.killpg(proc.pid, signal.SIGCONT)
+                          except ProcessLookupError:
+                              pass
+                          continue
+                      reclaim_tty()
+                      stop_self(stop_sig)
+                      if received_signal is not None:
+                          try:
+                              os.killpg(proc.pid, signal.SIGCONT)
+                          except ProcessLookupError:
+                              pass
+                          continue
+                      hand_tty_to_child()
+                      try:
+                          os.killpg(proc.pid, signal.SIGCONT)
+                      except ProcessLookupError:
+                          pass
+                      continue
+                  if os.WIFSIGNALED(status):
+                      rc = -os.WTERMSIG(status)
+                  elif os.WIFEXITED(status):
+                      rc = os.WEXITSTATUS(status)
+                  else:
+                      continue
+                  proc.returncode = rc
+                  break
+              if received_signal is not None:
+                  return 128 + received_signal
+              return 128 - rc if rc < 0 else rc
+          finally:
+              reclaim_tty()
+              if tty_fd is not None:
+                  try:
+                      os.close(tty_fd)
+                  except OSError:
+                      pass
+              if tmp_root is not None:
+                  shutil.rmtree(tmp_root, ignore_errors=True)
+
+
+      if __name__ == "__main__":
+          raise SystemExit(main())
+
+deploy:
+  bins:
+    - tomopy-python
+    - tomopy-info
+
+domains:
+  - microscopy
+  - preclinical
+
+categories:
+  - "image reconstruction"
+  - "optical imaging"
+  - "quantitative imaging"
+
+readme: |-
+  ----------------------------------
+  ## tomopy/{{ context.version }} ##
+
+  TomoPy {{ context.upstream_version }} paired with the ASTRA Toolbox
+  {{ context.astra_version }} (CPU/FFTW build) and DXchange
+  {{ context.dxchange_version }} provides an open-source Python environment for
+  synchrotron and laboratory Micro-CT / X-ray tomography data I/O, preprocessing,
+  phase retrieval, ring-artifact removal, and analytical or iterative tomographic
+  image reconstruction (Gridrec, FBP, SIRT, SART, CGLS, and ASTRA 2D projectors).
+
+  ### Included Entrypoints
+  ```
+  tomopy-python    Isolated Python {{ context.python_version }} interpreter with TomoPy, ASTRA Toolbox, DXchange, SciPy, scikit-image, tifffile, h5py, and Matplotlib
+  tomopy-info      Print JSON summary of installed TomoPy + ASTRA Toolbox environment versions
+  ```
+
+  ### Example
+  ```
+  ml tomopy/{{ context.version }}
+  tomopy-info
+  tomopy-python -c "import tomopy, astra; print(tomopy.__version__, astra.__version__)"
+  ```
+
+  Documentation: https://tomopy.readthedocs.io/ and https://www.astra-toolbox.com/
+  Citation: Gursoy D, De Carlo F, Xiao X, Jacobsen C. TomoPy: a framework for
+  the analysis of synchrotron tomographic data. Journal of Synchrotron Radiation.
+  2014;21(5):1188-1193. doi:10.1107/S1600577514013939
+
+  License texts (`TOMOPY-LICENSE.txt`, `ASTRA-COPYING.txt`, `DXCHANGE-LICENSE.txt`,
+  `GPL-3.0.txt`, `GPL-2.0.txt`, `GPL-SOURCE-NOTICE.txt`) and the complete conda
+  package provenance manifest (`BUILD-PROVENANCE.txt`) are installed under
+  `/opt/tomopy-{{ context.version }}/share/licenses/`. Matching upstream source
+  tarballs and pinned conda-forge feedstock commits (including patches and build
+  scripts) for ASTRA Toolbox and FFTW are bundled under
+  `/opt/tomopy-{{ context.version }}/share/src/`.
+  ----------------------------------
+
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MDAiIGhlaWdodD0iNTAwIiB2aWV3Qm94PSIwIDAgMTMyLjI5MTY3IDEzMi4yOTE2NyI+CiAgPGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMCwtMTY0LjcwODM0KSI+CiAgICA8ZyB0cmFuc2Zvcm09Im1hdHJpeCgwLjAyMTMyNjU4LDAsMCwwLjAyMTMyNjU4LC0xLjc1MDY1NCwyODUuMjE1NjkpIj4KICAgICAgPHBhdGggZD0iTSA0NTEwLjkzOSwtMjI1MC42NzQ5IEEgMTM1OS43MzM0LDEzNTkuNzMzNCAwIDAgMSAzNDc0LjY5NzMsLTEyMTUuMjM0MiBWIDU1Mi41NjQ3NiBBIDMxMDguODU0MiwzMTA4Ljg1NDIgMCAwIDAgNjI3Ni4xMDI2LC0yMjUwLjY3NDkgWiIgZmlsbD0iIzRmOGZiOCIvPgogICAgICA8Y2lyY2xlIHI9Ijc5My4xNTgxNCIgY3k9Ii0yNTQxLjcwNzgiIGN4PSIzMTgzLjY0MzEiIGZpbGw9IiM0ZjhmYjgiLz4KICAgICAgPHBhdGggZD0iTSA4OS4zNzQyMDYsLTIyNTAuNjc0OSBBIDMxMDguODU0MiwzMTA4Ljg1NDIgMCAwIDAgMjg5Mi42MTM5LDU1MC43MzAyNyBWIC0xMjE0LjQwNzQgQSAxMzU5LjczMzQsMTM1OS43MzM0IDAgMCAxIDE4NTcuMTczMywtMjI1MC42NzQ5IFoiIGZpbGw9IiNhN2FhYTkiLz4KICAgICAgPHBhdGggZD0iTSAzMTgzLjY1NTYsLTU2NTAuNTcwOCBBIDMxMDguODU0MiwzMTA4Ljg1NDIgMCAwIDAgOTEuMjA4NzIxLC0yODMyLjc1ODIgSCAxODU2LjM0NjUgYSAxMzU5LjczMzQsMTM1OS43MzM0IDAgMCAxIDEzMjcuMzA5MSwtMTA2OC42OTQ2IDEzNTkuNzMzNCwxMzU5LjczMzQgMCAwIDEgMTMyNi40NTY1LDEwNjguNjk0NiBoIDE3NjcuODI1IEEgMzEwOC44NTQyLDMxMDguODU0MiAwIDAgMCAzMTgzLjY1NTYsLTU2NTAuNTcwOCBaIiBmaWxsPSIjYTdhYWE5Ii8+CiAgICA8L2c+CiAgPC9nPgo8L3N2Zz4=

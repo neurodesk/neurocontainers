@@ -1,0 +1,303 @@
+name: tomopy
+version: "1.15.3"
+upstream_version: "1.15.3"
+astra_version: "2.5.0"
+astra_feedstock_commit: "6087cb04ea1aa0c9f576964a0ce2e3a438ee15c6"
+dxchange_version: "0.2.1"
+fftw_version: "3.3.11"
+fftw_feedstock_commit: "6187980976d30ca458c10ec886788c131860420a"
+
+tests:
+  - name: tomopy wrappers available on PATH and report versions cleanly
+    description: Verify tomopy-python and tomopy-info resolve on PATH and emit clean JSON without HOME/USER.
+    command: |
+      set -e
+      command -v tomopy-python
+      command -v tomopy-info
+      env -u HOME -u USER -u LOGNAME tomopy-info --version | grep -q "tomopy ${upstream_version} (astra-toolbox ${astra_version})"
+      env -u HOME -u USER -u LOGNAME tomopy-info | /usr/bin/python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["tomopy"] == "'"${upstream_version}"'" and d["astra_toolbox"] == "'"${astra_version}"'" and d["dxchange"] == "'"${dxchange_version}"'" and d["astra_cuda_enabled"] is False, d'
+    expected_output_contains: "/opt/tomopy-${version}/wrappers/tomopy-python"
+
+  - name: pinned package versions match recipe with zero proprietary CUDA or MKL packages
+    description: Verify tomopy, astra-toolbox, dxchange, and core scientific packages match expected pins and no CUDA or MKL artifacts are bundled.
+    command: |
+      set -e
+      tomopy-python - <<'PY'
+      import pathlib
+      import astra
+      import dxchange
+      import h5py
+      import matplotlib
+      import numpy
+      import scipy
+      import skimage
+      import tifffile
+      import tomopy
+
+      assert tomopy.__version__ == "${upstream_version}", tomopy.__version__
+      assert astra.__version__ == "${astra_version}", astra.__version__
+      assert not astra.use_cuda(), "Expected CPU-only ASTRA build"
+
+      env_root = pathlib.Path("/opt/tomopy-${version}")
+      conda_meta = list((env_root / "conda-meta").glob("*.json"))
+      pkg_names = {p.name.rsplit("-", 2)[0] for p in conda_meta}
+      assert "fftw" in pkg_names, "Expected FFTW in conda-meta"
+      assert "mkl" not in pkg_names, "Unexpected proprietary MKL package"
+      bad_cuda = sorted(n for n in pkg_names if n.startswith(("cuda-", "libcufft", "libnpp")))
+      assert not bad_cuda, f"Unexpected CUDA packages: {bad_cuda}"
+      assert any(p.name.startswith("dxchange-${dxchange_version}-") for p in conda_meta), "dxchange pin mismatch"
+      assert any(p.name.startswith("fftw-${fftw_version}-") for p in conda_meta), "fftw pin mismatch"
+
+      print(
+          f"tomopy={tomopy.__version__} astra={astra.__version__} "
+          f"numpy={numpy.__version__} scipy={scipy.__version__} "
+          f"skimage={skimage.__version__} tifffile={tifffile.__version__} "
+          f"h5py={h5py.__version__} matplotlib={matplotlib.__version__}"
+      )
+      PY
+    expected_output_contains: "tomopy=${upstream_version} astra=${astra_version}"
+
+  - name: license notices, GPL corresponding sources, feedstock patches, and build provenance verified
+    description: Verify BSD-3-Clause and GPL license files, matching upstream and conda-forge feedstock tarballs (including cmake.patch and build scripts), and BUILD-PROVENANCE.txt matching installed conda-meta build strings.
+    command: |
+      set -e
+      prefix="/opt/tomopy-${version}"
+      test -s "${prefix}/share/licenses/TOMOPY-LICENSE.txt"
+      grep -q "UChicago Argonne" "${prefix}/share/licenses/TOMOPY-LICENSE.txt"
+      test -s "${prefix}/share/licenses/ASTRA-COPYING.txt"
+      grep -q "GNU GENERAL PUBLIC LICENSE" "${prefix}/share/licenses/ASTRA-COPYING.txt"
+      test -s "${prefix}/share/licenses/DXCHANGE-LICENSE.txt"
+      test -s "${prefix}/share/licenses/GPL-3.0.txt"
+      test -s "${prefix}/share/licenses/GPL-2.0.txt"
+      test -s "${prefix}/share/licenses/GPL-SOURCE-NOTICE.txt"
+      test -s "${prefix}/share/licenses/BUILD-PROVENANCE.txt"
+
+      # Upstream corresponding source tarballs
+      test -s "${prefix}/share/src/astra-toolbox-v${astra_version}.tar.gz"
+      test -s "${prefix}/share/src/fftw-${fftw_version}.tar.gz"
+      tar -tzf "${prefix}/share/src/astra-toolbox-v${astra_version}.tar.gz" | grep -q '/COPYING$'
+      tar -tzf "${prefix}/share/src/fftw-${fftw_version}.tar.gz" | grep -q '/COPYING$'
+
+      # Pinned conda-forge feedstock tarballs (patches + build scripts required by GPLv3 section 1)
+      astra_fs="${prefix}/share/src/astra-toolbox-feedstock-${astra_feedstock_commit}.tar.gz"
+      fftw_fs="${prefix}/share/src/fftw-feedstock-${fftw_feedstock_commit}.tar.gz"
+      test -s "${astra_fs}"
+      test -s "${fftw_fs}"
+      tar -tzf "${astra_fs}" | grep -q '/recipe/cmake\.patch$'
+      tar -tzf "${astra_fs}" | grep -q '/recipe/build_libastra\.sh$'
+      tar -tzf "${astra_fs}" | grep -q '/recipe/build_python_interface\.sh$'
+      tar -tzf "${astra_fs}" | grep -q '/recipe/meta\.yaml$'
+      tar -tzf "${fftw_fs}" | grep -q '/recipe/build_fftw\.sh$'
+      tar -tzf "${fftw_fs}" | grep -q '/recipe/meta\.yaml$'
+
+      # Cross-check BUILD-PROVENANCE.txt against live conda-meta/*.json build strings
+      /usr/bin/python3 - "${prefix}" <<'PY'
+      import json, pathlib, sys
+
+      prefix = pathlib.Path(sys.argv[1])
+      prov_path = prefix / "share" / "licenses" / "BUILD-PROVENANCE.txt"
+      prov_lines = prov_path.read_text(encoding="utf-8").splitlines()
+      assert any("astra_feedstock_commit=${astra_feedstock_commit}" in l for l in prov_lines), "missing astra feedstock commit"
+      assert any("fftw_feedstock_commit=${fftw_feedstock_commit}" in l for l in prov_lines), "missing fftw feedstock commit"
+
+      recorded = {}
+      for line in prov_lines:
+          if not line or line.startswith("#") or line.startswith("name\t"):
+              continue
+          cols = line.split("\t")
+          assert len(cols) >= 7, cols
+          recorded[cols[0]] = (cols[1], cols[2])
+
+      installed = {}
+      for mf in (prefix / "conda-meta").glob("*.json"):
+          data = json.loads(mf.read_text(encoding="utf-8"))
+          installed[data["name"]] = (str(data["version"]), str(data["build"]))
+
+      assert recorded == installed, f"Provenance mismatch: {set(recorded.items()) ^ set(installed.items())}"
+      for pkg in ("libastra", "astra-toolbox", "fftw", "tomopy", "libtomo", "dxchange"):
+          assert pkg in recorded and recorded[pkg][1], f"Missing build string for {pkg}"
+      print(
+          f"license and provenance ok "
+          f"libastra={recorded['libastra'][0]}-{recorded['libastra'][1]} "
+          f"fftw={recorded['fftw'][0]}-{recorded['fftw'][1]}"
+      )
+      PY
+    expected_output_contains: "license and provenance ok"
+
+  - name: synthetic Shepp-Logan tomography reconstruction with TomoPy Gridrec and ASTRA FBP plus HDF5/TIFF I/O
+    description: Project a synthetic Shepp-Logan phantom with tomopy.project, reconstruct using both gridrec and ASTRA linear FBP, verify shape, finiteness, and phantom correlation, and test HDF5/TIFF/Matplotlib I/O without /home.
+    command: |
+      set -e
+      tmpdir="$(mktemp -d)"
+      trap 'rm -rf "$tmpdir"' EXIT
+      env -u HOME -u USER -u LOGNAME \
+        MPLCONFIGDIR=/sys/unwritable-mpl XDG_CACHE_HOME=/sys/unwritable-cache XDG_CONFIG_HOME=/sys/unwritable-cfg \
+        tomopy-python - "$tmpdir" <<'PY'
+      import os
+      import sys
+      import h5py
+      import matplotlib.pyplot as plt
+      import numpy as np
+      import tifffile
+      import tomopy
+      import dxchange
+
+      td = sys.argv[1]
+
+      # 1. Synthetic Shepp-Logan phantom (1 slice x 256 x 256)
+      n = 256
+      phantom = tomopy.shepp2d(n).astype(np.float32)
+      assert phantom.shape == (1, n, n), phantom.shape
+
+      # 2. Forward projection (sinogram generation)
+      theta = tomopy.angles(180)
+      sino = tomopy.project(phantom, theta, pad=False)
+      assert sino.shape == (180, 1, n), sino.shape
+      assert np.isfinite(sino).all(), "Non-finite sinogram values"
+
+      # 3. Reconstruct with TomoPy Gridrec
+      rec_gridrec = tomopy.recon(sino, theta, algorithm="gridrec")
+      rec_gridrec = tomopy.circ_mask(rec_gridrec, axis=0, ratio=0.95)
+      assert rec_gridrec.shape == phantom.shape, rec_gridrec.shape
+      assert np.isfinite(rec_gridrec).all(), "Non-finite gridrec reconstruction"
+
+      # 4. Reconstruct with ASTRA Toolbox (CPU linear projector + FBP)
+      rec_astra = tomopy.recon(
+          sino,
+          theta,
+          algorithm=tomopy.astra,
+          options={"proj_type": "linear", "method": "FBP"},
+      )
+      rec_astra = tomopy.circ_mask(rec_astra, axis=0, ratio=0.95)
+      assert rec_astra.shape == phantom.shape, rec_astra.shape
+      assert np.isfinite(rec_astra).all(), "Non-finite ASTRA FBP reconstruction"
+
+      # 5. Verify quantitative correlation with ground-truth phantom inside circular FOV
+      yy, xx = np.ogrid[:n, :n]
+      fov = (yy - (n - 1) / 2.0) ** 2 + (xx - (n - 1) / 2.0) ** 2 <= (0.90 * n / 2.0) ** 2
+      gt = phantom[0][fov].ravel()
+      corr_gridrec = float(np.corrcoef(gt, rec_gridrec[0][fov].ravel())[0, 1])
+      corr_astra = float(np.corrcoef(gt, rec_astra[0][fov].ravel())[0, 1])
+      assert corr_gridrec > 0.90, f"Low gridrec correlation: {corr_gridrec:.4f}"
+      assert corr_astra > 0.95, f"Low ASTRA FBP correlation: {corr_astra:.4f}"
+
+      # 6. Verify TIFF, HDF5, DXchange, and headless Matplotlib Agg output without /home
+      tif_path = os.path.join(td, "recon_astra.tiff")
+      dxchange.write_tiff(rec_astra[0], fname=tif_path, overwrite=True)
+      loaded_tif = tifffile.imread(tif_path)
+      assert loaded_tif.shape == (n, n) and np.allclose(loaded_tif, rec_astra[0], atol=1e-5)
+
+      h5_path = os.path.join(td, "recon.h5")
+      with h5py.File(h5_path, "w") as f:
+          f.create_dataset("gridrec", data=rec_gridrec)
+          f.create_dataset("astra_fbp", data=rec_astra)
+      with h5py.File(h5_path, "r") as f:
+          assert f["astra_fbp"].shape == (1, n, n)
+
+      png_path = os.path.join(td, "slice.png")
+      fig, ax = plt.subplots(figsize=(3, 3))
+      ax.imshow(rec_astra[0], cmap="gray")
+      fig.savefig(png_path, dpi=72)
+      plt.close(fig)
+      assert os.path.getsize(png_path) > 0
+
+      print(f"tomopy recon ok corr_gridrec={corr_gridrec:.4f} corr_astra={corr_astra:.4f}")
+      PY
+    expected_output_contains: "tomopy recon ok"
+
+  - name: runtime hook preserves cache across fork and cleans up on SIGTERM/SIGHUP (including PID 1)
+    description: Verify direct /opt/tomopy-${version}/bin/python keeps parent cache across os.fork()+sys.exit(0), cleans up on SIGTERM/SIGHUP, and exits cleanly under the PID 1 signal path.
+    command: |
+      set -e
+      /usr/bin/python3 - <<'PY'
+      import os, pathlib, signal, subprocess, tempfile
+
+      py = "/opt/tomopy-${version}/bin/python"
+
+      def reset_signals():
+          # CI runners (e.g. ARC pods) may inherit SIGHUP as SIG_IGN or blocked;
+          # reset to SIG_DFL in the child before exec so the runtime hook's
+          # SIG_DFL -> _signal_cleanup installation is tested deterministically.
+          signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGHUP})
+          signal.signal(signal.SIGTERM, signal.SIG_DFL)
+          signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+      with tempfile.TemporaryDirectory() as td:
+          env = {"PATH": os.environ["PATH"], "TMPDIR": td}
+
+          fork_code = (
+              "import os, sys, _tomopy_runtime as rt\n"
+              "root = rt._CACHE_ROOT\n"
+              "assert root is not None and root.is_dir(), root\n"
+              "pid = os.fork()\n"
+              "if pid == 0:\n"
+              "    sys.exit(0)\n"
+              "_, st = os.waitpid(pid, 0)\n"
+              "assert os.WIFEXITED(st) and os.WEXITSTATUS(st) == 0, st\n"
+              "assert root.is_dir(), root\n"
+              "print(root)\n"
+          )
+          r = subprocess.run([py, "-c", fork_code], env=env, capture_output=True, text=True, timeout=30)
+          assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+          assert not pathlib.Path(r.stdout.strip()).exists(), r.stdout
+
+          for sig in (signal.SIGTERM, signal.SIGHUP):
+              sp = subprocess.Popen(
+                  [
+                      py,
+                      "-c",
+                      "import signal, time, _tomopy_runtime as rt; "
+                      "assert signal.getsignal(signal.SIGTERM) is rt._signal_cleanup; "
+                      "assert signal.getsignal(signal.SIGHUP) is rt._signal_cleanup; "
+                      "print(rt._CACHE_ROOT, flush=True); time.sleep(30)",
+                  ],
+                  env=env,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+                  preexec_fn=reset_signals,
+              )
+              try:
+                  cdir = sp.stdout.readline().strip()
+                  assert cdir and os.path.isdir(cdir), (cdir, sp.stderr.read())
+                  os.kill(sp.pid, sig)
+                  rc = sp.wait(timeout=10)
+                  assert rc == -sig.value, (sig, rc, sp.stderr.read())
+                  assert not os.path.exists(cdir), cdir
+              finally:
+                  if sp.poll() is None:
+                      sp.kill()
+                      sp.wait(timeout=5)
+
+              pid1_code = (
+                  "import os, signal, time, _tomopy_runtime as rt\n"
+                  "assert signal.getsignal(signal.SIGTERM) is rt._signal_cleanup\n"
+                  "assert signal.getsignal(signal.SIGHUP) is rt._signal_cleanup\n"
+                  "rt._CACHE_OWNER_PID = 1\n"
+                  "os.getpid = lambda: 1\n"
+                  "print(rt._CACHE_ROOT, flush=True)\n"
+                  "time.sleep(30)\n"
+              )
+              sp1 = subprocess.Popen(
+                  [py, "-c", pid1_code],
+                  env=env,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+                  preexec_fn=reset_signals,
+              )
+              try:
+                  cdir1 = sp1.stdout.readline().strip()
+                  assert cdir1 and os.path.isdir(cdir1), (cdir1, sp1.stderr.read())
+                  os.kill(sp1.pid, sig)
+                  rc1 = sp1.wait(timeout=10)
+                  assert rc1 == 128 + sig.value, (sig, rc1, sp1.stderr.read())
+                  assert not os.path.exists(cdir1), cdir1
+              finally:
+                  if sp1.poll() is None:
+                      sp1.kill()
+                      sp1.wait(timeout=5)
+          assert os.listdir(td) == [], os.listdir(td)
+      print("runtime hook signal and fork ok")
+      PY
+    expected_output_contains: "runtime hook signal and fork ok"
