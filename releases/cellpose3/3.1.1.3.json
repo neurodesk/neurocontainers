@@ -1,0 +1,24 @@
+{
+  "apps": {
+    "cellpose3 3.1.1.3": {
+      "version": "20261230",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "Cellpose 3-cellpose3 3.1.1.3": {
+      "version": "20261230",
+      "exec": "cellpose3",
+      "apptainer_args": []
+    },
+    "Cellpose 3 3D-cellpose3 3.1.1.3": {
+      "version": "20261230",
+      "exec": "cellpose3-3d",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image segmentation",
+    "machine learning",
+    "visualization"
+  ]
+}
