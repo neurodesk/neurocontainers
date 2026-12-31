@@ -1,0 +1,17 @@
+{
+  "apps": {
+    "tomopy_arm64 1.15.3": {
+      "version": "20261231",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "image reconstruction",
+    "optical imaging",
+    "quantitative imaging"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "tomopy"
+}
