@@ -1,0 +1,220 @@
+name: tomviz
+version: "3.1.1"
+description: >-
+  Cross-platform open-source application for 3D electron tomography and
+  microscopy volume processing, reconstruction, and visualization.
+
+variables:
+  tomviz_version: "3.1.1"
+  tomviz_pipeline_version: "3.2.2"
+
+copyright:
+  - license: BSD-3-Clause
+    url: https://github.com/OpenChemistry/tomviz/blob/master/LICENSE
+
+architectures:
+  - x86_64
+
+structured_readme:
+  description: >-
+    Tomviz is an open-source application built on ParaView and VTK for the
+    processing, 3D reconstruction, segmentation, and interactive volumetric
+    visualization of electron microscopy and tomography datasets.
+  example: |
+    # Launch the Tomviz GUI
+    tomviz
+
+    # Inspect tomviz-pipeline CLI options
+    tomviz-pipeline --help
+
+    # Execute a Tomviz pipeline state file headlessly
+    tomviz-pipeline -s pipeline.tvh5 -o output/
+  documentation: https://tomviz.readthedocs.io/
+  citation: |-
+    Schwartz, J., Harris, C., Pietryga, J., Zheng, H., Kumar, P., Visheratin, A.,
+    Kasdorf, N., Chen, Y., Hanwell, M., Hovden, R., & Jiang, Y. (2022). Real-time
+    3D analysis during electron tomography using tomviz. Nature Communications, 13,
+    4458. https://doi.org/10.1038/s41467-022-32046-0
+
+auto_update:
+  method: sources
+  container_version: tomviz
+  sources:
+    - id: tomviz
+      method: webpage
+      url: https://api.anaconda.org/package/conda-forge/tomviz
+      version_regex: '"latest_version"\s*:\s*"(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"'
+      target:
+        variable: tomviz_version
+    - id: tomviz_pipeline
+      dependency: true
+      method: webpage
+      url: https://api.anaconda.org/package/conda-forge/tomviz-pipeline
+      version_regex: '"latest_version"\s*:\s*"(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"'
+      target:
+        variable: tomviz_pipeline_version
+        fulltest_variable: tomviz_pipeline_version
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - install:
+        - fontconfig
+        - libdbus-1-3
+        - libegl1
+        - libegl-mesa0
+        - libfontconfig1
+        - libfreetype6
+        - libgl1
+        - libgl1-mesa-dri
+        - libglib2.0-0
+        - libglu1-mesa
+        - libglx-mesa0
+        - libice6
+        - libopengl0
+        - libsm6
+        - libx11-6
+        - libx11-xcb1
+        - libxcb-cursor0
+        - libxcb-glx0
+        - libxcb-icccm4
+        - libxcb-image0
+        - libxcb-keysyms1
+        - libxcb-randr0
+        - libxcb-render-util0
+        - libxcb-render0
+        - libxcb-shape0
+        - libxcb-shm0
+        - libxcb-sync1
+        - libxcb-util1
+        - libxcb-xfixes0
+        - libxcb-xinerama0
+        - libxcb-xkb1
+        - libxcb1
+        - libxcomposite1
+        - libxcursor1
+        - libxdamage1
+        - libxext6
+        - libxfixes3
+        - libxi6
+        - libxkbcommon-x11-0
+        - libxkbcommon0
+        - libxrandr2
+        - libxrender1
+        - libxtst6
+        - mesa-vulkan-drivers
+        - x11-utils
+        - xauth
+        - xvfb
+
+    - template:
+        name: miniconda
+        version: py312_25.5.1-0
+        install_path: /opt/miniconda
+        env_name: tomviz
+        env_exists: "false"
+        conda_opts: "-q --override-channels -c conda-forge"
+        conda_install: "python=3.12 tomviz=={{ context.tomviz_version }} tomviz-pipeline=={{ context.tomviz_pipeline_version }}"
+
+    - copy:
+        - tomviz-wrapper
+        - /usr/local/bin/tomviz
+
+    - run:
+        - chmod 0755 /usr/local/bin/tomviz
+
+    - environment:
+        PATH: /usr/local/bin:/opt/miniconda/envs/tomviz/bin:/opt/miniconda/bin:$PATH
+
+files:
+  - name: tomviz-wrapper
+    executable: true
+    contents: |-
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      cleanup_dir=""
+      child_pid=""
+      cleanup() {
+        if [ -n "${cleanup_dir}" ]; then
+          rm -rf "${cleanup_dir}"
+        fi
+      }
+      forward_signal() {
+        if [ -n "${child_pid}" ]; then
+          kill -TERM "${child_pid}" 2>/dev/null || true
+          wait "${child_pid}" 2>/dev/null || true
+        fi
+        cleanup
+        exit 143
+      }
+
+      if [ -z "${HOME:-}" ] || ! [ -d "${HOME}" ] || ! [ -w "${HOME}" ]; then
+        if [ -n "${TOMVIZ_CACHE_DIR:-}" ]; then
+          runtime_root="${TOMVIZ_CACHE_DIR}"
+          mkdir -p "${runtime_root}"
+        else
+          runtime_root="$(mktemp -d "${TMPDIR:-/tmp}/tomviz-XXXXXX")"
+          chmod 0700 "${runtime_root}"
+          cleanup_dir="${runtime_root}"
+          trap cleanup EXIT
+          trap forward_signal INT TERM
+        fi
+        export HOME="${runtime_root}/home"
+        mkdir -p "${HOME}"
+        chmod 0700 "${HOME}"
+        if [ -z "${XDG_CACHE_HOME:-}" ]; then
+          export XDG_CACHE_HOME="${runtime_root}/cache"
+          mkdir -p "${XDG_CACHE_HOME}"
+          chmod 0700 "${XDG_CACHE_HOME}"
+        fi
+        if [ -z "${XDG_CONFIG_HOME:-}" ]; then
+          export XDG_CONFIG_HOME="${runtime_root}/config"
+          mkdir -p "${XDG_CONFIG_HOME}"
+          chmod 0700 "${XDG_CONFIG_HOME}"
+        fi
+        if [ -z "${XDG_DATA_HOME:-}" ]; then
+          export XDG_DATA_HOME="${runtime_root}/data"
+          mkdir -p "${XDG_DATA_HOME}"
+          chmod 0700 "${XDG_DATA_HOME}"
+        fi
+        if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+          export XDG_RUNTIME_DIR="${runtime_root}/runtime"
+          mkdir -p "${XDG_RUNTIME_DIR}"
+          chmod 0700 "${XDG_RUNTIME_DIR}"
+        fi
+      fi
+
+      if [ -n "${cleanup_dir}" ]; then
+        /opt/miniconda/envs/tomviz/bin/tomviz "$@" &
+        child_pid=$!
+        wait "${child_pid}"
+      else
+        exec /opt/miniconda/envs/tomviz/bin/tomviz "$@"
+      fi
+
+deploy:
+  path: []
+  bins:
+    - tomviz
+    - tomviz-pipeline
+
+gui_apps:
+  - name: "Tomviz"
+    exec: "tomviz"
+
+domains:
+  - microscopy
+
+categories:
+  - visualization
+  - image reconstruction
+  - cryo EM
+
+icon: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAg6UlEQVR42r17eZhV1ZXvb+29z7m35gmKuYqxkEJULERE5IJhUOQzxnjN9GJMd9rY6RjzutMveb4kRWmSbl+/TgeSr1/HTn9tBrsN19YYg4Ki5U0cGKw4QSFQQhVQRVFFzcMdzt5rvT/uvUWBiiSad77717nnnL3X2nuv9Vtr/RbhQ7oEoOcjEb0qHncESO7+nmsWzqjwQ5fmKVrMkAWAzNKkZmhCuYDCBBAgSRb0BSLtCnRUEd5KMr82JPa1S55988hZ40QiBueM8UEu+jAERzSqKBZzuXtHVl92aaFvbgBhrTAuDWkq85UCADgRWBZYkTEJCIAmgqcImggEIM2CpOMhAvYL4dlRx7+ZtfP3u8bGjUY1YjH+oIr4QAqQaFTnBN+1dG5xdUlJNKTU7UJYUWI0AhEkHCMQEYhwdkgCgeicsQUQCAQQyT6mDBGFlUJIEYadgxP5fcrJL4YT7hc1L7zWfe4c/r8poB5Qm+oBagDvi9QWVobz7tBEXy40epZlwYhjCMRCQCBS9EeOk1GKCAgMkC7QinylMGJtJws90J3kH14UbzotAKEeRA3gP7kCxmv8xNolnywwtKlQ6/kjziHp2BEAItL4E1wiYJCwR8oUGY0ha9udyHcm7mj6lz92N9AfI/yb1yycMaMw//thpW5Js2DUOUcgIoLKPsqSWTkhZA+pkBr3//tJ6uSsd8/eSZL5OV8pU6AVhqxr7E0Fd81rfH1/do6MC7QN9IcauhPrLt9YpPWPw1pN7U9bhzOCi4gwQBTSpMJKQROBM7NHwjESzrEiUueXXbjQaOUrBcm+a0Uw6hiW2WU2WOYbDAhBXLExJuV4aNjau6fvfPXfJfMaLsRA0gUJX19P1NDAJ9fVfaPQ6L9zIkgxWwKZ7KQdEelio8EiGHbcziK7LcvracZAnqYZRuFjBcbMHgzs+ZTAhUar4cDtSjNvd4x+T2MKES3RREtKPV0SsGDIOs5aUpXdbs5TpAu1xpBz35+w/ZW/kaxs76cEulDhT62r21zhe1/pDSyLAERQWSPFxZ7RCcewLI878E/eSrkXVsdf7x//rUPXLS0uYf6PIk/f8G5KYBEuNkYNOXvvpB1N9efO5fXIoukVodC6sMIX8rW+ymaPnsraGwZEQVyF75metH3ksdPy6TubmoJvA6oB720c6UK2ffe6Jf9aHjJfOJ0OLEBaAcQCVgqqWGsMWftsUty3pz/92ktn+emuLqJ43ObuvbKmrmSmUQc0YXLAIkBmBUXEFXlaDwVu56Snm9a+A/isinPOwkcBvWVt3c1hTfcWaH1Rf+CcEM7YB0FQETJeX8pu+9GJ0ZsRbbabGiDvtRPeWwGRiKF43HasvXzLpLB/V0/aBgA8yoAZV6C1tsJWQH9dvn3vDwHgxZnzv6IIXzkejCyKnjiRJEBenrZgnvblnkHjvrnm8OH2U9cv/U6Zov/VZ+34I8SFWqth419f+cQLO56ZP39KaZq+69L0vavaDxwWgGLTp4ervII308KbV7Ye/uGh65YWlxP+vlDRX45aRlqEFeUUimBCyHjdqeDRyU833SLRqHov0KTOJ3z7mrqvV4b9uzIrD5NFcq7YGA2FA6ay6LLy7Xt/uK+21t8ajeoUZF6p1nMMezMog2hIPPdgkVa3I5HdVX7oyVFmAGOukn2t1DDzKV1c/RIBMjoKFGl1u3juwcxpgxj2ZpRoPScA5ks0qudt3zM84ak9X0qH9C2eR31hRYqzYIsI3umUDSpD3s2da5dsoVjMIRJ5V9es3unqoCket0evvez6El//fX9gbXayxCKu1DPaKtnzRmvix7t2Hp8FApJ5eXJrLOZIpGmEGeKoHwAeq553UbnxlvewrV9z4nA7APils5tTLKd9IhJARCAhRSCl3pzw0EOD+2pr/ZuOH+zoYVtfbrzlj1XPuwgAxFH/CDOU4BWKxVysttYAwN6Xu4YOtY8+rBRO5WmlWHBGCWkbVITMl4+vufwvKB63Eo3q8ypAAIUYuHV93ZRi33vQiohlUSorfLHROmFds51avC45OFpzWXHBE7+bVXN9XVOT3Vdb66dc4tdDzn365pVHeiQa1RTwcFdg/2zFkUP3NkYihgAp+9nP+pXSbR5RBvySiAEBxhwCgIubm9MC6BVHDt3bFdg/I8PDEo3qm1ce6Rly7tMhl/j1vtpaP9rcHPyuuub6S0sKdvScSiRtob8egpGQIiXZnSCAGbLWFXl6y9tr6hZRLOa2nqMEejegc3Jt3WMVIe+m3iCwGmScCBdorQKRw8O6aHXVtufa4wvnzChO+PERZrOi9WDVheCJR6dOrfhYx9X9Xde3PVpMdOOgtQ4EKfOMGWD6H41P7vp+uKam7MZDh05fyPdemFnTVqS1GwzRqmuam4+dvP6qa/Nht1kWPwBobOE8owcD+8qBVOFVqyorZbw9oHOFb1172S2T/VBs0FoLkBGAfSICpG8A6pqZ2/c076ut9S9ubk4/MX3etALCGrNw0pOX+vJp5+zVNrDF2vcPM+GxiU+8/FwjYFBTUxoO6B9LtPrMyQR/avGVE5cWp4Kv9VprRUDlvtGJ4sKbmp5r8yYX+g/3O/dQoN3XVra0dP/4jjrvE6dCN8NifTqVmuaFQ51MavsjHYlHLuoeuq1P6Kmbjh/saIxUh1fH25In1l75yVJP/jPp2DIwdnQn+J7uSAZfq9rZ9I/jITONuTyAOjbWhb003gxrPSvhnFAGfrqwVrrP2euqdvx+x7kKG/3smip7erAxX9PsIGtjNQArghGWn7VVLf7C6I7GX1R6/q0DbB9vS+s/u7au/G9LbPCNXmstBFTsGZ3IL9r4xIvNuy4KFf2kVJubTgXph2qXzvi6Hhx8pMDTy0QAlz2zhoABJ89OfHrvGnYCARSN8/Wd1y2trzBqU086cIpICyAekbDIYLdzCy/a+erJjJkAGwB4PhLRq+Nx256WO8p8f3buxZzmTqeDv/u3p38ff2n2/DsJQiOCFzfFYvtORaOFg6eOPlfm6dk9aZcGRGcPlgBAZci/jU+8cTqeTH1jBOmvX9/W1goAXQvqRsQ3ueiYAma45Ejicx0dPQA+9sjMmdUmXBTmoeFYuWeWdQU2UBASARFBRIgrQ+YjJ9dc8dCkHXs/g4ioncdqLi4AVggR/3JPyz998orZkRLPrB4MrCMiHQi7cs8rTYt8nYC7s64RlIOMz0dqC2rDec0hpaanWIREJC9j9A5O3NG0oLG65tpKz+wMK0KPs709Xe6iqz4y+eoCFzzWG1irsj59nEHlEJGkRXombt87lYjcoevmhuZtb0l333D1V0rJ/qAv62F8InJaX1mxbddeXDfXp+0tqdSn1yxK9Q2+kXDOnRtdCiAqu+ITZk6qfjb2OgpLCl6fYExFSgQnRpIr6lYUtfrD/uG0SMhJRkZNBIiM9CZTC2rib54QQClEIpoAmeeFomWemZF0zAQoyRgRJB1/lQgS//ynGluDYM5JF1zTb2XJhuGWbufcVRDwe6ApsiJagKL+22+aUQ+odJEvBAgVFVo5E/0QKwUzZYYjQPYX+VIPqP4RW6PpPdEbsQjytVKne0fr1vSeaO9jLDnpgmuOpoM561bU7ZoQe719yMr3S4xRIsIEkBN2JZ4pLPL9vwAARCLKIP68A4i0UndYlkwIesZy7qx69tXtEo1qamhwAI4AOEKUEZlBg8go612VkE3thDQHeZsAOTyUJqmH6n5l2KPcC0SihCl5qsPL7caF9UDPq0GBJjovVGcBSSADAHD9sYOtELQCgBw7TAKoY37qHwcCfCGkVGWQiVTVqGOA8Lmjkeq/QzyeUgSSAyvrLg4pWjrsGMgEKeREMBLgH8bPoDESyUHXjLHzvMeHHcMDkUCsjIOa2VVyRYbUaF/ffAIk3J9U1AAWCWaOPSnCYaVgSE8hQI4fH9TUAA5S6cvUOHtydtyEdKHRatS51sAW7h2nbeTwxvORiKre9mZfIPJAodEkECZAJZ3jEs9Uw5SvosxRAop83FjsGSUQBxHJN1oNWXegjQufY4CQSTBgdTxuH50xd84zVfNu2Dp9el7FY/F9KdL3lHhaF2ptPCISOSvyIssQz9pvDv23tZVVu9oTp29aucCw3DLiWAiksrEFkE58uf/TN5RV7WpPdN+4fIkPuX3IseQgczZZKL4iVeYp3zHS8ENfnPab34xuXTY975mqeTc8OmPunNXZ4GvVqjgLQMMp/tlAYFMKpLOOnz0iCSl185gb7FxX93yJZyJDgXVCkHLPM92pYPPUZ5q+KpGI2RSP85Vz53qFTt0/SXt3d1n7dnNq8JI7amrSFI/b7o1X3eQL/1XgeGFY0ZSE47FlY0AKlKJR5nYofYTYXe4rKkhljlvODSNPERIsHSDVQsxLfE35uWcEgJfNFjPR25ro1bRR36v89cuvNiJiuqe/7U01BW9MNGbuKRdsHtb89etbWgIgEwV2rl2yu8hTS4etYxAhTys1Yt3hV9XAItW0fPFUAJcmHEMyfh8MQYLlEADa392tGgBWIjPyoD4/6OxTQ8atuvPkyVGKx+2vqqpqf/Sblp0l23avVVUzFyRJf9Uj4pxfVgCNOmafaFoRyTWKcJbwuVVIsLBPNLVIYaVSyE+eEV68TNjQE4TybihfuuDi0id3R7f9uuPo4zPmLFyNuP3EiROJQeNWDzr7VB7U5w1zFQGMujojAKXAb3uZgJkJUCnH0KDZsxJFi1RFHl0e1qo0kDPaViAYgif1oIUTJzIAXPf22y3tgzL9iqMHN2xoaTnBAO2smls728vfE5lV8lEB1OYHYkMTtr28OUn0X4VGKxFx2cBEBSI8ZNk5gbxblphw9jMq94wI52tFKaXvrXz8t082NfzUSRS6qtrbMNP3du+smlvLAG1oaTlxxdGDG9oHZfq6I0cOAwBmz2bK7AJ/LLeYNfIFRusCD8uUr2hxSCmM5e0FZEXgkVpLDWDMHyaJQgtAN/UcHBJANSJjaMJKb/FIFaRYv0gAr6qu9iUSMVr7z5tM5n+8AVNE0O+TIn/nM0Qq4Rha+S9INKrr6upAMbg09Es+qYKw0lsIkEZEjAAqO0eSSMQgFuN/j1SH85S6MuE4k73MHjkiQEPVKYYsGD9LItJD1nGBoQ0d6+puoweaAorB5eL7TQBWReMiUWgFFJ92dst1tx88tq+21p85E6B43LJLz88khT+UXDiHNUFEZlMs5loLC/W+2lr/utsPHjvt7BYFFEsUehXivOnMbhKKxy0BsjE88R8KjZ6edMxnol8iJwKtsIBOrF38connLRu1zLkkowCiCTBEFLD860jaPnhaT9i/5LnnBsBy3oxz+8Y1VXl2oAlARZBRwgerPom4QqN1gvFixVO7VxLRexc/SEHYqbfXLZ8QkvQVnqKvFHt63bB1PD70F0BCimjUuhPUua7ueEip6Wk52zDlRCz1NEYsw4p0QulTIAyLDQaVHx4C0M9AAsyDSCQHKRQqB9ynQkQzEyxnzvEHvBiQfEWUFHoJwtskcBb5+SUELiJQvjCXSmCLyTNFIq4YTqYUGFWmiDAUOH63eoQiwLIMU/e6JSMg5Mt5VgBEyiciQ5lDqohAEKhM+v1MYC3AKDOSH6Lw45VQqBX5is5eocx/kCxCciKwAgQsDIi8V5UqM12xhgl555tp7gNpEUnzGB4BUa6K+c59qHCBFaA/4FIAjVp2I3T2sBnonqsBECSzJtliDZ0v5Q+AjLmQMyoCJhIWOntQAiAZy5rJvmTrBCDCn+LKVorMmfIYRLK4PLMgMu4xIlzAQhhAkgQKy3sVIwHkGaVCWZCErDvgrCICZgQgWAH7EBXSSg85xoetAgJQZLQeYQGD4EPIIyKTPRI0DlYygCQzUo7d+avTYo0T9IcUTQ7OMYIsInlaKUWEUefeSijdRNoco1S6D8XFQ+LcQLisqEO6e9POM1aXTU6kejuLXCr1l3lKfTbBmbD6w1p8BZIhok0oKPoNl5a65MkTebog7AUF+X6yb3QaFBXb4cFiFQpXKGdni+OlJZ6ZluEVvFMDCoAVShsnOGEUTQ5srqSYUWK+VsqKtCYCufvxPjz1xaY9wbmz+lVF9eqOnuTbX8KprnFGc9fp66+8OqxodsoJgz6oEsQWG2MGmP990rbd943/ZzMmT5xWEbr4lp62n5/7VmPk0tKFpG4zRPcTIWTHuWQBRCuilOUBA5FWQ7Qki3NyGIBY0N8XpNfPefaNQwJQTSRiZra2mgOeJ5UlJTxUWCj+sc6tE0tCvU+qokvypk3LwF6tbef6JQM6Zyk+MA4iFbBAKf/nEo3q/YDu7uriRHu7LmX1ggiVN14cmVI0PExdAwNqQRDQzKVLA4rF+gFsObF2cVeJ5/2ndcJjSWCBaBBpQocihbfO3h7iio2hEecenvPsG4ckGvUJkNXxuJ3V1pbc0NKSOpJI0Op43LJg80wTqtGWrly1ahWvjsftyVs+cnFIZOEoswhBfxiHnyEghWQMMRQfP65XxeNOW7qy2oRqWLB5dTxujyQStKGlJTWrrS1JsZirB5REImb6M68+PGzdawVaqTOhuohRBCs4aJJOXktrzhryMf+IhJPX6wHVdOSIAEBjdXWpIv8Tw9a9dENz85sCqAdaC+/3Zg8vyicpoYYGBgBvcOD/hBT5actn5fIyeAICIaL3UMy4Z86QKUQkRBppaz9/awy7gF0JAPgdqZJjNr21uaLwfmmFoubm9LbpsxcVGr2cJf3L1W1t/Zuyqb0TzPt9ZS4boUxWaByCaDJpy00JzcOeUoU251IyVdC8TYDsTyQocytcmq/oX6aEfbw8c/5XN7Ue/OEmNDk6gk8AQNeN16xU6cQ9YcL6Icd8lvCAFHtGawICFgw7fteIsMQzWhGQyvCMRGXIEHrQOfGJ7ujacGXgeeFHEn7e/qmx7U8AeCIbn9CLM+ffPdGYHwyww7AL7yCgP+e02knlnWGaZLDNqHWcDHi3WhB/vQ2g/Xk6W6rKPucrVUeALFy40AmA1W0HW3udWzzs+FEH+ezC2bOLCODT1y0t7ll/xc/zglQ8T6n1w+dYfwEkTxENWvcffWn3tyNCjWGVCfDHL74GeIDlod40fy3h5MVCrYjHMenSIigm/JVOJxoLhnv2d61fek/u5fLyuYUC+eyw40d7nVu8uu1gKwOK4nH747o6TxEWpTkTA2bjAFiR42/3ymsEAB1rF3+3Mhy6pydb//eJKM1yejQVzJsZf31g3HE8k8ytr1cAcOql3zw+Kext7EoFDucQpCRbSR5i/lnl9r2fywUs3evrduUpunLEMhMJFxtjBh1+VLl9910AcPRzkXBR5+geX2FRwsmZIE3EAURGQZV7Bt1p/l+VO/Z871xyVI7bgFiMj117+YrSkPltih0DpARiyzxP96SDh6Y83fRZBQAJx4+PWAeANAGUYnZlvpmgPPMpAiRXWt5XW+vvq631pTbqU0MDdzftXF/mm41daRuASL0DdxNRIALJL3hAACVrLymAMJjU9pAigIQFpCwLWNPjW6PQpyK1hbN+Gk86Yx4KawWQ8HhYTgRlGa43sAzwN7tvXDMVsRhLJGJy86NxC+Zp/GWePgMTISCBUMrxr5BNaVPTc683jTp+s0ArQOCIQEnHElL0N0cjkTBWrWIC5OLm5vTFzc1pao6lc0wCynKV3o34qAA1ymzJy+smgPeX2iDDEQj3jItpKQ1A+wUDt8bgKiuRFoCU8Y47OZPFOVuv0AEL8rXKE08uz8X/ufkBEMRi3HHt0tp8rT8+EGTKfAA4pJTuT9tTnUPeMxkoHInoW+Nx287ybyGlfjAMBwVSo865Ct+b08XDd1NDw/2Nc+dO952+S4CZinBkaKT/OyAawXnyHpSpsCR1np9ojESMP9ROBEhvXpgxnBzD2yACygoEAFq7JqrWSEQvIBpxIu/L4/K0jDxZPre4pFR/QwRzNNB62vAWOny4vVO7+8Pa+MnAZmuE4gqMUcMp+/CyPU2DEokYg3jcCUAHZPQXXqC+6StVYUWYiNSgtZxv1LdGblz+892vna4Oa3W3zdQTXwqSIT/k09M2IfdmI+FzLLu4EGmdBDoqHnz8ePamFYC6B3pDpMeSM1DM4GMnjABE8XgSAOR/Rl/qebU1V/U827AKXEgpGrHcXzmhYq/2WvO16KsJuNojZU2f/WXHhsWLyshs7M8KnzG0pAatS6et/b/I5M5ZESCIRlXts2/1OJZ/LjaaOFNEIMsiYa0KhlPpX1x77NCLr1Bq0hvBSOWVRw6u3DhwrO/3p3XTkHMPT/Q9kyG1ihMRx5lih/EVSDTVP1M17ytNc+Zv2jZrVg0BIkKl43yAaEVweUWlBMijs2bV/H72RfXPPvTaJ0TR9yf4RmtCNsEqVkScJuhSoxUUfXvTP8dG13cd6Vp29GDkrdTQpMeHTk9YtKK8Lcz6wQQzZ6PCDAvNMyrp+JezG988mK12cUarsRgLQAF5m/sC2xVWGdRERHrQWlvu6dUd6+q++8UjRwbuaD/RK4DaGoVeHY/bARq4vdfygyGtXIlndIlndKHRikAtfYF8pnLb7ofzlSquUF79HJN3sHFGzQq/IEzjllN8IhQUerJzyqxrak3+wQptNoU1iic+tedvTqddgyHVU2S0LjHGFBmjPaX6Oq37xqTte3/YkMmDKIlG9ec6OnoaTp8e9kfxcL7Wk5IZvKEEEENEw9YmE+LuE4BQG5MxikxuF1Q9vas3KfytAq1VzvoSSA8EzpYafc/xdXW3iQCHr5vr3RqDa6yee2f7W/RUxVN7Pk/lZYtGQ/m3jfgFd9pw3tpDMy67dPLTe/9DolF9devB7xxMja4A8C9p1oEwTxh/uhURrJMJlpGC8I/fSo2uWHH08PdEoCbu2LspVTjh4lQofPNIKP9Lw6HwranysoVTtu+9//lZNc83Vs+9kwDev3+/BoDOtUt+VOarNQPW2hyHUCCu1Ddq1MoP5u587TCiUZWj3Y23MCTRqNoUi8md65bESz29YmDMeEAMIIbAw+RFpz318q9+N3d+dJ4ObW1JJR+9uvVQlN6FjJhjm517/9T6pTuLND4yZN0YRabP4d5JT+1+B0Hylbo6b0lT0zsiUamHeuGnNVtrQuGPv5UevSVytOW/Tm1Ydm8p8bcGrLPIJk44S+9JMrdYTl82efnHEmhoGOMNqrM8V22t3AuwI3whxTziZREbAWQBWJAuhIv1fmpVJDFqV3S5oKWHgi/lgNHzcxcsfmFWzfbGSHVYAPp1y7HaXbMuerGxev5MAZQgYqS+3oBkqs1Yf6IxR6Cq6wF1bNmyPAHUU9XzZ+6addGL7Z29CwSgrcum570wq2b783MXLJb6eoUGYEDMl0/Z4GDSqlX9t6y4q0LJtwYtWxlXTzSKWAiSYPfnU555YwTNzTQe0J0Vq1NDA3M0qqfveOXgQJr/qshoRZAcl0ZZFnEiWvePbK+5qOzQJS0Haj569Oipw9fN9aihgcXyDWXarO884k0jQKylzpCi5T7hlw/U1WlC3B4/+sokEqkKcmGHEFkRCNsFDUS8a9eu9AN1dbqY8MuQouXWUicB4trDU8u0WS+Wb6CGBm6NRPyNbc2dl7xNlyyqKQ6HEsGW/sBaxlmFFVvmGTMYuPqqZ179bWMkYs6l078jWUGxmJNIxFQ/2/TT0yn7gwm+Z0QQ5DxWmgUBS7gsRFv6N1x5D0Co2d6SkmhUM3iKAlAolASAj5860jVk7X0lRi+d1dc3UwDKGxi6vECrAsviCCAhqCQzlEjt6c9umBYFeGLXQFWJ0UuHrL3v46eOdCH7TQVAwFOlvl7NiseTRz8aKR24oejBsrD+wlDgnAON5TgZYis843Wn7CPTn2m6rzESMavjcXdBTFHE406iUT31mab/3pUO/muCb7ycEhSBHCApFsonfKdvwxVPHli9ZD7FYk4sftpp7Xc3/vnhk5JFmSvbDn+7LZ1cke95nQSITSY/aYhANJZNp4DFFXu6MH2qeyMBUpmvu06lU1evbDv8bQFoK6A3XnVZ50lnvxOk+N+ooYE71y9ZU5YefSkMfGowcA6Zkhpywpd7xvQH9oX0oLlN6uvVqozw8oeRpetBm2K15q6q/EdLPXNDT8oGRPDG0spZJknCukEn2JzKp83Tf7W3Z/zHuR5jFvfYtZcuLQn5v02z5NgguWIlh7WmgF1rb5++rGbPnsGcXcnlGXLXifVL5ucB92hFtynQWYzx7LyCMs94w4F95a2B0fXLdzX3nssiu2C6fD2gNgESq631Vk3P+8+KkHdzjjF+hp0tziili4zGYGD7ApFfO8gjbUN2z9Uvv9EFAPW1tf4dU8Or8z39EwWannyXhCmLcJHRKsn82xErX67a2bQ/W/OgA5FLq0s87xqt8ElNWF/kad0fOMmkV86U85Clyw8F9rcHePRjy59u7pVxC/BHNUzUA+pegAWg7vVLNpd45q5Ba+FYxjI+ku0W8ZXShUYjzYwR53pZcEQBAwJMCWtVCwBJJ6Lo3cfNKMGoEWctC15TwICFTNKgOSWeyQOAIevgRM5adRZhRYRy36i+wMYO95vPLd+1K/F+wv9BLTObAGoAuGPt4i/ma/NPvlZ5Qxk2qT63lwdCylOkQipTRsu2vIhk9uJ5x2QR1kQqXysoIjgRJFngMu0yOLd3SCCuQGvDIpJgrp+8o+m+HO+Z8P5dZOoC85KyCZCMYXz1x32BXJ1it6vc8zK8oCxBijJNgSZLiJBh63gwsG7UMhNA7yd8FhUqBsbeHbHMTjI1PqIxZQuLOEWgCZ5nnEjzoHVrJu9ouk/q61U2vuQLlO0Pu7LuxNZHYL4cWvJVo/CNQmMqBqyFE7EZOT/82uD4HaZApsTTGHU8kna8pSuV+N7F8ebhP3nb3HgYmjtbb16zcMbUwvBfK1GfLzS6ZNQxks4xCPwHtcqd91RkUFNIK12gNYatSzLk4UHr/vesna8e+CAdpB+khEcyrme4Y/Xias/Tfw6SzxQYM9ujTKtcihnZTg55r7bZd2ufFYAUkQophTytwCIYsa6dga0jgf3JzOdeax7rTfoAPcQfevP01mXT81YUTlrtaXxUgVYyMDdfK0NZg2azNXwZlxamHGeHMs3TJltdHrFOADoKyO9Y8ERzKng2142WFVwu9Kz/yRRwFmaIRNT46G9fba1fPj28iATLWGiJVljAItMUUakihHF232HSigxooIMFBwloSpLbfbCTX1//xhsj79VF9kGv/we+P2VDIHWXJgAAAABJRU5ErkJggg==
