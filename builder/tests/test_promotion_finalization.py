@@ -759,3 +759,159 @@ def test_publish_mandatory_image_retries_with_capped_backoff(
             in result.stdout
         )
         assert archive.exists()
+
+
+@pytest.mark.parametrize("failures,expect_success", [(3, True), (8, False)])
+def test_attach_mandatory_sif_retries_with_capped_backoff(
+    tmp_path, failures, expect_success
+):
+    step = workflow_step("Attach tested SIF to staged OCI images", job="publish")
+    head_sha = "5" * 40
+    sif_sha256 = "a" * 64
+    digest = f"sha256:{'b' * 64}"
+    work = tmp_path / "work"
+    runner_temp = tmp_path / "runner-temp"
+    runner_temp.mkdir()
+    bundle = work / "promotion-bundle" / "drishti"
+    bundle.mkdir(parents=True)
+    (work / "promotion-metadata").mkdir()
+    sif_file = bundle / "drishti_3.2.0_20261230.simg"
+    sif_file.write_bytes(b"sif")
+    (work / "verified-manifests.json").write_text(
+        json.dumps(
+            [
+                {
+                    "container": "drishti",
+                    "version": "3.2.0",
+                    "sif": sif_file.name,
+                    "sif_sha256": sif_sha256,
+                    "architecture": "x86_64",
+                }
+            ]
+        )
+    )
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    counter = tmp_path / "ghcr-attach-count"
+    sleeps = tmp_path / "sleeps.log"
+    attaches = tmp_path / "attaches.log"
+    resolves = tmp_path / "resolves.log"
+    ghcr_subject = f"ghcr.io/example/drishti@{digest}"
+    quay_subject = f"quay.io/neurodesk/drishti@{digest}"
+
+    curl_cmd = commands / "curl"
+    curl_cmd.write_text(
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'out=""\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  if [ "$1" = "-o" ]; then\n'
+        '    out="$2"\n'
+        "    shift 2\n"
+        "  else\n"
+        "    shift\n"
+        "  fi\n"
+        "done\n"
+        'touch "$out"\n'
+    )
+    curl_cmd.chmod(0o755)
+
+    sha256sum_cmd = commands / "sha256sum"
+    sha256sum_cmd.write_text("#!/bin/bash\nexit 0\n")
+    sha256sum_cmd.chmod(0o755)
+
+    sudo_cmd = commands / "sudo"
+    sudo_cmd.write_text("#!/bin/bash\nexit 0\n")
+    sudo_cmd.chmod(0o755)
+
+    python_cmd = commands / "python"
+    python_cmd.write_text(
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'if [ "${1:-}" = "-m" ] && [ "${2:-}" = "builder.oci_labels" ]; then\n'
+        '  printf -- "--annotation\\0org.opencontainers.image.title=drishti\\0"\n'
+        'elif [ "${1:-}" = "-m" ] && [ "${2:-}" = "tools.v2_registry" ]; then\n'
+        '  printf "%s\\n" "$*" >> "$RESOLVES_LOG"\n'
+        "else\n"
+        '  echo "unexpected python invocation: $*" >&2\n'
+        "  exit 1\n"
+        "fi\n"
+    )
+    python_cmd.chmod(0o755)
+
+    oras_cmd = commands / "oras"
+    oras_cmd.write_text(
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'if [ "$1" = "resolve" ]; then\n'
+        '  printf "%s\\n" "$STUB_DIGEST"\n'
+        'elif [ "$1" = "attach" ]; then\n'
+        '  printf "%s\\n" "$*" >> "$ATTACHES_LOG"\n'
+        '  for arg in "$@"; do\n'
+        '    if [ "$arg" = "$FAIL_SUBJECT" ]; then\n'
+        "      count=0\n"
+        '      [ -f "$COUNT_FILE" ] && count="$(cat "$COUNT_FILE")"\n'
+        "      count=$((count + 1))\n"
+        '      printf "%s" "$count" > "$COUNT_FILE"\n'
+        '      if [ "$count" -le "$FAIL_LIMIT" ]; then\n'
+        '        echo "Error response from registry: denied: requested access to the resource is denied" >&2\n'
+        "        exit 1\n"
+        "      fi\n"
+        "    fi\n"
+        "  done\n"
+        "else\n"
+        '  echo "unexpected oras subcommand: $1" >&2\n'
+        "  exit 1\n"
+        "fi\n"
+    )
+    oras_cmd.chmod(0o755)
+
+    sleep_cmd = commands / "sleep"
+    sleep_cmd.write_text('#!/bin/bash\nprintf "%s\\n" "$1" >> "$SLEEPS_LOG"\n')
+    sleep_cmd.chmod(0o755)
+
+    env = {
+        **os.environ,
+        "PATH": f"{commands}:{os.environ['PATH']}",
+        "GH_REGISTRY": "example",
+        "HEAD_SHA": head_sha,
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_WORKSPACE": str(work),
+        "STUB_DIGEST": digest,
+        "FAIL_SUBJECT": ghcr_subject,
+        "FAIL_LIMIT": str(failures),
+        "COUNT_FILE": str(counter),
+        "SLEEPS_LOG": str(sleeps),
+        "ATTACHES_LOG": str(attaches),
+        "RESOLVES_LOG": str(resolves),
+    }
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", step["run"]],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    recorded_sleeps = sleeps.read_text().splitlines()
+    recorded_attaches = attaches.read_text().splitlines()
+    if expect_success:
+        assert result.returncode == 0, result.stderr
+        assert recorded_sleeps == ["15", "30", "45"]
+        assert len(recorded_attaches) == 5
+        assert all(
+            "--annotation org.opencontainers.image.title=drishti" in line
+            for line in recorded_attaches
+        )
+        assert quay_subject in recorded_attaches[-1]
+        assert not (runner_temp / sif_file.name).exists()
+        assert f"ghcr.io/example/drishti:candidate-{head_sha}" in resolves.read_text()
+        assert f"quay.io/neurodesk/drishti:candidate-{head_sha}" in resolves.read_text()
+    else:
+        assert result.returncode != 0
+        assert recorded_sleeps == ["15", "30", "45", "60", "60", "60", "60"]
+        assert len(recorded_attaches) == 8
+        assert (
+            f"::error::Mandatory SIF attachment failed after 8 attempts for {ghcr_subject}"
+            in result.stdout
+        )
+        assert not resolves.exists()

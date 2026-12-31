@@ -845,6 +845,36 @@ jobs:
           GH_REGISTRY: ${{ secrets.GH_REGISTRY }}
           HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
         run: |
+          attach_mandatory_sif() {
+            local subject="$1"
+            local sif="$2"
+            shift 2
+            local max_attempts=8
+            local attempt
+            local delay
+            # Large SIF uploads can hit transient blob-commit timeouts, and
+            # newly created GHCR packages can still return a transient "denied"
+            # on the OCI referrer manifest PUT right after the SIF blob uploads.
+            for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+              if oras attach --artifact-type application/vnd.sylabs.sif.layer.v1.sif \
+                "$@" \
+                "${subject}" \
+                "${sif}:application/vnd.sylabs.sif.layer.v1.sif"; then
+                return 0
+              fi
+              if [ "${attempt}" -eq "${max_attempts}" ]; then
+                echo "::error::Mandatory SIF attachment failed after ${max_attempts} attempts for ${subject}"
+                return 1
+              fi
+              delay=$((attempt * 15))
+              if [ "${delay}" -gt 60 ]; then
+                delay=60
+              fi
+              echo "::warning::Mandatory SIF attachment attempt ${attempt}/${max_attempts} failed for ${subject}; retrying in ${delay} seconds"
+              sleep "${delay}"
+            done
+          }
+
           oras_archive="${RUNNER_TEMP}/oras_1.2.0_linux_amd64.tar.gz"
           curl -fsSL \
             https://github.com/oras-project/oras/releases/download/v1.2.0/oras_1.2.0_linux_amd64.tar.gz \
@@ -876,14 +906,8 @@ jobs:
           mapfile -d '' -t SIF_ANNOTATION_ARGS < "$RUNNER_TEMP/sif-annotation-args"
           cp "promotion-bundle/${container}/${sif}" "${RUNNER_TEMP}/${sif}"
           cd "${RUNNER_TEMP}"
-          oras attach --artifact-type application/vnd.sylabs.sif.layer.v1.sif \
-            "${SIF_ANNOTATION_ARGS[@]}" \
-            "${ghcr_subject}" \
-            "${sif}:application/vnd.sylabs.sif.layer.v1.sif"
-          oras attach --artifact-type application/vnd.sylabs.sif.layer.v1.sif \
-            "${SIF_ANNOTATION_ARGS[@]}" \
-            "${quay_subject}" \
-            "${sif}:application/vnd.sylabs.sif.layer.v1.sif"
+          attach_mandatory_sif "${ghcr_subject}" "${sif}" "${SIF_ANNOTATION_ARGS[@]}"
+          attach_mandatory_sif "${quay_subject}" "${sif}" "${SIF_ANNOTATION_ARGS[@]}"
           rm -f "${RUNNER_TEMP}/${sif}"
           cd "$GITHUB_WORKSPACE"
           sif_sha256="$(echo "${manifest}" | jq -r .sif_sha256)"
