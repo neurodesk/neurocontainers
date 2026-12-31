@@ -1,0 +1,507 @@
+name: membrain-seg
+version: "0.0.10"
+
+copyright:
+  - license: BSD-3-Clause
+    name: MemBrain-seg license
+    url: https://github.com/teamtomo/membrain-seg/blob/v{{ context.membrain_seg_version }}/LICENSE
+  - license: BSD-3-Clause
+    name: PyTorch license
+    url: https://github.com/pytorch/pytorch/blob/v{{ context.torch_version }}/LICENSE
+  - license: Apache-2.0
+    name: MONAI license
+    url: https://github.com/Project-MONAI/MONAI/blob/{{ context.monai_version }}/LICENSE
+  - license: Apache-2.0
+    name: PyTorch Lightning license
+    url: https://github.com/Lightning-AI/pytorch-lightning/blob/{{ context.pytorch_lightning_version }}/LICENSE
+  - license: Apache-2.0
+    name: SimpleITK license
+    url: https://github.com/SimpleITK/SimpleITK/blob/v{{ context.simpleitk_version }}/LICENSE
+  - license: other-closed
+    name: NVIDIA CUDA Toolkit EULA (redistributable CUDA 12.6 runtime libraries bundled in x86_64 PyTorch cu126 wheels only; aarch64 uses CPU-only PyTorch wheels)
+    url: https://docs.nvidia.com/cuda/eula/index.html
+
+architectures:
+  - x86_64
+  - aarch64
+
+variables:
+  membrain_seg_version: "0.0.10"
+  install_path: /opt/membrain-seg-{{ context.version }}
+  venv_path: /opt/membrain-seg-{{ context.version }}/venv
+  pip_version: "26.3.1"
+  setuptools_version: "84.2.1"
+  wheel_version: "0.48.0"
+  torch_version: "2.14.1"
+  monai_version: "1.6.2"
+  pytorch_lightning_version: "2.6.6"
+  simpleitk_version: "2.6.0"
+  scikit_image_version: "0.26.0"
+  mrcfile_version: "1.5.4"
+  # typer 0.25.1 is the latest click-backed release providing typer.core.TyperGroup
+  # required by membrain-seg 0.0.10 CLI modules (typer >=0.26 removed click).
+  typer_version: "0.25.1"
+  click_version: "8.5.1"
+  imageio_version: "2.39.0"
+  pandas_version: "3.1.2"
+  scipy_version: "1.18.1"
+  numpy_version: "2.6.0"
+  membrain_seg_license_sha256: "75c057ce4f2da3b4739d77f1287d07e0939a388dd60762eb657410c91893e1db"
+  pytorch_wheel_channel:
+    try:
+      - value: cu126
+        condition: arch == "x86_64"
+      - value: cpu
+        condition: arch == "aarch64"
+
+auto_update:
+  method: sources
+  container_version: membrain-seg
+  sources:
+    - id: membrain-seg
+      method: pypi
+      package: membrain-seg
+      target:
+        variable: membrain_seg_version
+        fulltest_variable: membrain_seg_version
+    - id: membrain_seg_license_digest
+      dependency: true
+      method: http_digest
+      url: https://raw.githubusercontent.com/teamtomo/membrain-seg/v{{ context.membrain_seg_version }}/LICENSE
+      target:
+        variable: membrain_seg_license_sha256
+    - id: torch
+      dependency: true
+      method: webpage
+      url: https://download.pytorch.org/whl/cu126/torch/
+      version_regex: 'torch-(?P<version>\d+\.\d+\.\d+)(?:\+|%2B)cu126-cp312-cp312-manylinux_2_28_x86_64\.whl'
+      target:
+        variable: torch_version
+        fulltest_variable: torch_version
+    - id: monai
+      dependency: true
+      method: pypi
+      package: monai
+      target:
+        variable: monai_version
+        fulltest_variable: monai_version
+    - id: pytorch-lightning
+      dependency: true
+      method: pypi
+      package: pytorch-lightning
+      target:
+        variable: pytorch_lightning_version
+        fulltest_variable: pytorch_lightning_version
+    - id: simpleitk
+      dependency: true
+      method: pypi
+      package: SimpleITK
+      target:
+        variable: simpleitk_version
+    - id: mrcfile
+      dependency: true
+      method: pypi
+      package: mrcfile
+      target:
+        variable: mrcfile_version
+        fulltest_variable: mrcfile_version
+
+structured_readme:
+  description: >-
+    MemBrain-seg is a deep-learning toolkit developed by TeamTomo for 3D
+    membrane segmentation in cryo-electron tomography (cryo-ET) tomograms.
+    Built on a 3D U-Net architecture with MONAI and PyTorch Lightning, it
+    provides CLI workflows for tomogram preprocessing (`tomo_preprocessing`),
+    membrane segmentation and model training (`membrain`), and patch-based
+    annotation corrections (`patch_corrections`). This container includes
+    CUDA-enabled PyTorch on x86_64 and official CPU PyTorch wheels on ARM64.
+  example: |
+    # Show MemBrain-seg CLI help
+    membrain --help
+
+    # Segment a 3D cryo-ET tomogram using a pre-trained checkpoint
+    membrain segment --tomogram-path /path/to/tomo.mrc --ckpt-path /path/to/model.ckpt --out-folder ./predictions
+
+    # Match tomogram pixel size prior to segmentation
+    tomo_preprocessing match_pixel_size --input-tomogram /path/to/tomo.mrc --output-path ./tomo_10A.mrc --pixel-size-out 10.0
+  documentation: https://teamtomo.github.io/membrain-seg/
+  citation: |-
+    Lamm, L., Zufferey, S., Righetto, R.D., Wietrzynski, W., Yamauchi, K.A.,
+    Burt, A., Liu, Y., Zhang, H., Martinez-Sanchez, A., Ziegler, S.,
+    Isensee, F., Schnabel, J.A., Engel, B.D., and Peng, T. (2024).
+    MemBrain v2: an end-to-end tool for the analysis of membranes in
+    cryo-electron tomography. bioRxiv.
+    https://doi.org/10.1101/2024.01.05.574336
+
+    Isensee, F., Jaeger, P.F., Kohl, S.A.A., Petersen, J., and Maier-Hein, K.H.
+    (2021). nnU-Net: a self-configuring method for deep learning-based
+    biomedical image segmentation. Nature Methods, 18, 203-211.
+    https://doi.org/10.1038/s41592-020-01008-z
+
+readme: |-
+  ----------------------------------
+  ## membrain-seg/{{ context.version }} ##
+
+  MemBrain-seg is a deep-learning toolkit developed by TeamTomo for 3D
+  membrane segmentation in cryo-electron tomography (cryo-ET) tomograms.
+  Built on MONAI and PyTorch Lightning, it provides `membrain`,
+  `tomo_preprocessing`, and `patch_corrections` CLI entrypoints.
+
+  This container includes CUDA-enabled PyTorch (`cu126`) on `x86_64` and
+  official CPU PyTorch wheels on `aarch64`. License texts and notices are
+  installed under `{{ context.install_path }}/share/licenses/`.
+
+  Example:
+  ```
+  # Show MemBrain-seg CLI help
+  membrain --help
+
+  # Segment a 3D cryo-ET tomogram using a pre-trained checkpoint
+  membrain segment --tomogram-path /path/to/tomo.mrc --ckpt-path /path/to/model.ckpt --out-folder ./predictions
+
+  # Match tomogram pixel size prior to segmentation
+  tomo_preprocessing match_pixel_size --input-tomogram /path/to/tomo.mrc --output-path ./tomo_10A.mrc --pixel-size-out 10.0
+  ```
+
+  More documentation can be found here: https://teamtomo.github.io/membrain-seg/
+
+  Citation:
+  ```
+  Lamm, L., Zufferey, S., Righetto, R.D., Wietrzynski, W., Yamauchi, K.A.,
+  Burt, A., Liu, Y., Zhang, H., Martinez-Sanchez, A., Ziegler, S.,
+  Isensee, F., Schnabel, J.A., Engel, B.D., and Peng, T. (2024).
+  MemBrain v2: an end-to-end tool for the analysis of membranes in
+  cryo-electron tomography. bioRxiv.
+  https://doi.org/10.1101/2024.01.05.574336
+
+  Isensee, F., Jaeger, P.F., Kohl, S.A.A., Petersen, J., and Maier-Hein, K.H.
+  (2021). nnU-Net: a self-configuring method for deep learning-based
+  biomedical image segmentation. Nature Methods, 18, 203-211.
+  https://doi.org/10.1038/s41592-020-01008-z
+  ```
+
+  To run container outside of this environment: `ml membrain-seg/{{ context.version }}`
+
+  ----------------------------------
+
+files:
+  - name: membrain_seg_license
+    url: https://raw.githubusercontent.com/teamtomo/membrain-seg/v{{ context.membrain_seg_version }}/LICENSE
+    sha256: "{{ context.membrain_seg_license_sha256 }}"
+  - name: license_source_notice
+    contents: |
+      MemBrain-seg ({{ context.membrain_seg_version }}) Container — License & Source Notice
+      ======================================================================================
+      MemBrain-seg {{ context.membrain_seg_version }} (BSD-3-Clause) Python source code is
+      installed under {{ context.venv_path }}/lib/python*/site-packages/membrain_seg/,
+      with its license text at {{ context.install_path }}/share/licenses/MEMBRAIN-SEG-LICENSE.txt.
+
+      Core scientific Python dependencies installed in the virtualenv use permissive
+      open-source licenses, including MONAI {{ context.monai_version }} (Apache-2.0),
+      PyTorch Lightning {{ context.pytorch_lightning_version }} (Apache-2.0),
+      SimpleITK {{ context.simpleitk_version }} (Apache-2.0), mrcfile {{ context.mrcfile_version }}
+      (BSD-3-Clause), and PyTorch {{ context.torch_version }} (BSD-3-Clause).
+
+      PyTorch {{ context.torch_version }} on x86_64 uses official cu126 wheels bundling
+      redistributable NVIDIA CUDA 12.6 runtime libraries governed by the NVIDIA CUDA
+      Toolkit EULA (https://docs.nvidia.com/cuda/eula/index.html); aarch64 builds use
+      official CPU-only PyTorch wheels.
+  - name: membrain-seg-wrapper
+    executable: true
+    contents: |-
+      #!{{ context.venv_path }}/bin/python
+      """Run MemBrain-seg CLI tools with private writable cache dirs and cleanup."""
+
+      from __future__ import annotations
+
+      import os
+      import shutil
+      import signal
+      import stat
+      import subprocess
+      import sys
+      import tempfile
+
+
+      def _validate_owned_dir(path: str, uid: int) -> None:
+          if os.path.islink(path):
+              sys.stderr.write(
+                  f"membrain-seg: refusing symlinked MEMBRAIN_SEG_CACHE_DIR: {path}\n"
+              )
+              raise SystemExit(1)
+          try:
+              st = os.lstat(path)
+          except OSError as exc:
+              sys.stderr.write(
+                  f"membrain-seg: cannot stat MEMBRAIN_SEG_CACHE_DIR {path}: {exc}\n"
+              )
+              raise SystemExit(1)
+          if not stat.S_ISDIR(st.st_mode):
+              sys.stderr.write(
+                  f"membrain-seg: MEMBRAIN_SEG_CACHE_DIR is not a directory: {path}\n"
+              )
+              raise SystemExit(1)
+          if st.st_uid != uid:
+              sys.stderr.write(
+                  f"membrain-seg: MEMBRAIN_SEG_CACHE_DIR is not owned by uid {uid}: {path}\n"
+              )
+              raise SystemExit(1)
+
+
+      def _is_valid_owned_writable_dir(
+          path: str | None, uid: int, *, require_mode_0700: bool = False
+      ) -> bool:
+          if not path or os.path.islink(path):
+              return False
+          try:
+              st = os.lstat(path)
+          except OSError:
+              return False
+          if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+              return False
+          if require_mode_0700 and stat.S_IMODE(st.st_mode) != 0o700:
+              return False
+          try:
+              fd, probe = tempfile.mkstemp(prefix=".writable.", dir=path)
+          except OSError:
+              return False
+          os.close(fd)
+          try:
+              os.unlink(probe)
+          except OSError:
+              pass
+          return True
+
+
+      def _same_inode(path_a: str | None, path_b: str | None) -> bool:
+          if not path_a or not path_b:
+              return False
+          try:
+              st_a = os.lstat(path_a)
+              st_b = os.lstat(path_b)
+              if st_a.st_dev == st_b.st_dev and st_a.st_ino == st_b.st_ino:
+                  return True
+          except OSError:
+              pass
+          try:
+              return os.path.samefile(path_a, path_b)
+          except OSError:
+              return False
+
+
+      def _reraise_signal(signum: int) -> None:
+          if signum not in (signal.SIGKILL, signal.SIGSTOP):
+              try:
+                  signal.signal(signum, signal.SIG_DFL)
+              except (OSError, ValueError):
+                  pass
+          os.kill(os.getpid(), signum)
+
+
+      def main() -> int:
+          uid = os.getuid()
+          env = os.environ.copy()
+          explicit_cache = env.get("MEMBRAIN_SEG_CACHE_DIR")
+          base_tmp = env.get("TMPDIR") or "/tmp"
+          cleanup_dirs: list[str] = []
+          cache_root: str | None = None
+
+          allowed = {"membrain", "tomo_preprocessing", "patch_corrections"}
+          launcher = os.path.basename(sys.argv[0])
+          if launcher not in allowed:
+              sys.stderr.write(f"membrain-seg: unsupported launcher name: {launcher}\n")
+              return 1
+
+          proc: subprocess.Popen[bytes] | None = None
+          pending_signal: int | None = None
+          sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+          sighup_ignored = signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+
+          def alloc_temp_dir(prefix: str) -> str:
+              os.makedirs(base_tmp, exist_ok=True)
+              path = tempfile.mkdtemp(prefix=prefix, dir=base_tmp)
+              cleanup_dirs.append(path)
+              os.chmod(path, 0o700)
+              return path
+
+          def ensure_fallback_subdir(
+              root: str,
+              subdir: str,
+              *,
+              require_mode_0700: bool = False,
+              rejected_path: str | None = None,
+          ) -> str:
+              cand = os.path.join(root, subdir)
+              try:
+                  os.mkdir(cand, 0o700)
+              except FileExistsError:
+                  if not _same_inode(cand, rejected_path) and _is_valid_owned_writable_dir(
+                      cand, uid, require_mode_0700=require_mode_0700
+                  ):
+                      return cand
+                  return alloc_temp_dir(f"membrain-seg-{subdir}-")
+              except OSError:
+                  return alloc_temp_dir(f"membrain-seg-{subdir}-")
+              os.chmod(cand, 0o700)
+              return cand
+
+          def handle_signal(signum: int, _frame: object) -> None:
+              nonlocal pending_signal
+              pending_signal = signum
+              if proc is not None and proc.poll() is None:
+                  try:
+                      os.kill(proc.pid, signum)
+                  except ProcessLookupError:
+                      pass
+
+          def child_preexec() -> None:
+              if not sigint_ignored:
+                  signal.signal(signal.SIGINT, signal.SIG_DFL)
+              signal.signal(signal.SIGTERM, signal.SIG_DFL)
+              if not sighup_ignored:
+                  signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+          # Install signal handlers before creating temp cache directories so a
+          # signal arriving during setup still triggers finally-block cleanup.
+          if not sigint_ignored:
+              signal.signal(signal.SIGINT, handle_signal)
+          signal.signal(signal.SIGTERM, handle_signal)
+          if not sighup_ignored:
+              signal.signal(signal.SIGHUP, handle_signal)
+
+          rc = 0
+          try:
+              if explicit_cache:
+                  cache_root = explicit_cache
+                  if os.path.islink(cache_root):
+                      sys.stderr.write(
+                          f"membrain-seg: refusing symlinked MEMBRAIN_SEG_CACHE_DIR: {cache_root}\n"
+                      )
+                      return 1
+                  if not os.path.lexists(cache_root):
+                      os.makedirs(cache_root, mode=0o700, exist_ok=True)
+                      os.chmod(cache_root, 0o700)
+                  _validate_owned_dir(cache_root, uid)
+              else:
+                  cache_root = alloc_temp_dir("membrain-seg-")
+
+              if pending_signal is not None:
+                  return 128 + pending_signal
+
+              inherited_rt = env.get("XDG_RUNTIME_DIR")
+              if not _is_valid_owned_writable_dir(
+                  inherited_rt, uid, require_mode_0700=True
+              ):
+                  env["XDG_RUNTIME_DIR"] = ensure_fallback_subdir(
+                      cache_root,
+                      "runtime",
+                      require_mode_0700=True,
+                      rejected_path=inherited_rt,
+                  )
+
+              subdir_defaults = (
+                  ("XDG_CACHE_HOME", "cache"),
+                  ("XDG_CONFIG_HOME", "config"),
+                  ("XDG_DATA_HOME", "data"),
+                  ("TORCH_HOME", "torch"),
+                  ("MPLCONFIGDIR", "matplotlib"),
+              )
+              for var_name, subdir in subdir_defaults:
+                  inherited = env.get(var_name)
+                  if not _is_valid_owned_writable_dir(inherited, uid):
+                      env[var_name] = ensure_fallback_subdir(
+                          cache_root,
+                          subdir,
+                          require_mode_0700=False,
+                          rejected_path=inherited,
+                      )
+
+              inherited_home = env.get("HOME")
+              if not _is_valid_owned_writable_dir(inherited_home, uid):
+                  if not _same_inode(cache_root, inherited_home) and _is_valid_owned_writable_dir(
+                      cache_root, uid
+                  ):
+                      env["HOME"] = cache_root
+                  else:
+                      env["HOME"] = alloc_temp_dir("membrain-seg-home-")
+
+              if pending_signal is not None:
+                  return 128 + pending_signal
+
+              target_bin = os.path.join("{{ context.venv_path }}/bin", launcher)
+              cmd = [target_bin, *sys.argv[1:]]
+
+              if not cleanup_dirs:
+                  if not sigint_ignored:
+                      signal.signal(signal.SIGINT, signal.SIG_DFL)
+                  signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                  if not sighup_ignored:
+                      signal.signal(signal.SIGHUP, signal.SIG_DFL)
+                  os.execve(cmd[0], cmd, env)
+
+              proc = subprocess.Popen(cmd, env=env, preexec_fn=child_preexec)
+              if pending_signal is not None and proc.poll() is None:
+                  try:
+                      os.kill(proc.pid, pending_signal)
+                  except ProcessLookupError:
+                      pass
+              rc = proc.wait()
+          finally:
+              for temp_dir in reversed(cleanup_dirs):
+                  shutil.rmtree(temp_dir, ignore_errors=True)
+
+          if pending_signal is not None and rc >= 0:
+              _reraise_signal(pending_signal)
+          if rc < 0:
+              _reraise_signal(-rc)
+          return rc
+
+
+      if __name__ == "__main__":
+          raise SystemExit(main())
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        PYTHONNOUSERSITE: "1"
+        PATH: /usr/local/bin:{{ context.venv_path }}/bin:$PATH
+    - install:
+        - ca-certificates
+        - libgl1
+        - libglib2.0-0
+        - libgomp1
+        - python3
+        - python3-venv
+    - run:
+        - python3 -m venv "{{ context.venv_path }}"
+        - . "{{ context.venv_path }}/bin/activate"
+        - python -m pip install --no-cache-dir --upgrade pip=={{ context.pip_version }} setuptools=={{ context.setuptools_version }} wheel=={{ context.wheel_version }}
+        - python -m pip install --no-cache-dir torch=={{ context.torch_version }} --index-url https://download.pytorch.org/whl/{{ context.pytorch_wheel_channel }}
+        - python -m pip install --no-cache-dir "membrain-seg=={{ context.membrain_seg_version }}" "monai=={{ context.monai_version }}" "pytorch-lightning=={{ context.pytorch_lightning_version }}" "SimpleITK=={{ context.simpleitk_version }}" "scikit-image=={{ context.scikit_image_version }}" "mrcfile=={{ context.mrcfile_version }}" "typer=={{ context.typer_version }}" "click=={{ context.click_version }}" "imageio=={{ context.imageio_version }}" "pandas=={{ context.pandas_version }}" "scipy=={{ context.scipy_version }}" "numpy=={{ context.numpy_version }}"
+        - python -m pip check
+        - mkdir -p "{{ context.install_path }}/share/licenses"
+        - install -m 0644 {{ get_file("membrain_seg_license") }} "{{ context.install_path }}/share/licenses/MEMBRAIN-SEG-LICENSE.txt"
+        - install -m 0644 {{ get_file("license_source_notice") }} "{{ context.install_path }}/share/licenses/LICENSE-AND-SOURCE-NOTICE.txt"
+        - chmod -R a+rX "{{ context.install_path }}"
+        - install -m 0755 {{ get_file("membrain-seg-wrapper") }} /usr/local/bin/membrain
+        - ln -sf membrain /usr/local/bin/tomo_preprocessing
+        - ln -sf membrain /usr/local/bin/patch_corrections
+
+deploy:
+  path: []
+  bins:
+    - membrain
+    - tomo_preprocessing
+    - patch_corrections
+
+domains:
+  - microscopy
+
+categories:
+  - cryo EM
+
+icon: data:image/png;base64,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

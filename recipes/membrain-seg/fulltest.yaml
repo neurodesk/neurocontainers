@@ -1,0 +1,398 @@
+name: membrain-seg
+version: "0.0.10"
+membrain_seg_version: "0.0.10"
+torch_version: "2.14.1"
+monai_version: "1.6.2"
+pytorch_lightning_version: "2.6.6"
+mrcfile_version: "1.5.4"
+
+tests:
+  - name: membrain-seg launchers available
+    description: Verify membrain, tomo_preprocessing, and patch_corrections wrappers are installed on PATH.
+    command: |
+      set -euo pipefail
+      command -v membrain
+      command -v tomo_preprocessing
+      command -v patch_corrections
+    expected_output_contains: "patch_corrections"
+
+  - name: membrain-seg CLI help entrypoints work without HOME
+    description: Verify membrain, membrain segment, membrain train, tomo_preprocessing, and patch_corrections CLI help commands succeed when HOME is unset.
+    command: |
+      set -euo pipefail
+      clean_env=(env -u HOME -u GITHUB_ACTIONS -u FORCE_COLOR -u PY_COLORS NO_COLOR=1 _TYPER_FORCE_DISABLE_TERMINAL=1 TERM=dumb COLUMNS=120)
+      out_main="$("${clean_env[@]}" membrain --help)"
+      grep -Fq "segment" <<< "${out_main}"
+      out_seg="$("${clean_env[@]}" membrain segment --help)"
+      grep -Fq -- "--tomogram-path" <<< "${out_seg}"
+      out_train="$("${clean_env[@]}" membrain train --help)"
+      grep -Fq -- "--data-dir" <<< "${out_train}"
+      out_pre="$("${clean_env[@]}" tomo_preprocessing --help)"
+      grep -Fq "match_pixel_size" <<< "${out_pre}"
+      out_patch="$("${clean_env[@]}" patch_corrections --help)"
+      grep -Fq "extract_patches" <<< "${out_patch}"
+      echo "MEMBRAIN_CLI_HELP_OK"
+    expected_output_contains: "MEMBRAIN_CLI_HELP_OK"
+
+  - name: membrain-seg private cache fallback, cleanup, runtime dir validation, and signal handling
+    description: Verify unset MEMBRAIN_SEG_CACHE_DIR creates and cleans up a private 0700 cache dir inside TMPDIR when all cache/XDG vars are unset, invalid inherited cache/XDG/XDG_RUNTIME_DIR paths fall back without mutation while valid ones are preserved, explicit MEMBRAIN_SEG_CACHE_DIR is preserved and symlinks are refused, and SIGINT/SIGTERM/SIGKILL leave zero leaked temp dirs.
+    command: |
+      set -euo pipefail
+      workdir="$(mktemp -d)"
+      trap 'rm -rf "${workdir}"' EXIT
+      uid="$(id -u)"
+      mkdir -p "${workdir}/tmp"
+
+      # 1) Real CLI with all cache/XDG vars unset and read-only HOME=/proc -> zero leftover temp dirs
+      env -u MEMBRAIN_SEG_CACHE_DIR -u XDG_CACHE_HOME -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR -u TORCH_HOME -u MPLCONFIGDIR \
+        HOME=/proc TMPDIR="${workdir}/tmp" membrain --help >/dev/null
+      shopt -s nullglob
+      leftover=("${workdir}/tmp"/membrain-seg-*)
+      test "${#leftover[@]}" -eq 0
+
+      # 2) Explicit MEMBRAIN_SEG_CACHE_DIR + read-only HOME=/proc -> preserved 0700 owned by caller
+      explicit_dir="${workdir}/explicit-cache"
+      env -u XDG_CACHE_HOME -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR -u TORCH_HOME -u MPLCONFIGDIR \
+        HOME=/proc MEMBRAIN_SEG_CACHE_DIR="${explicit_dir}" membrain --help >/dev/null
+      test ! -L "${explicit_dir}"
+      test "$(stat -c '%a' "${explicit_dir}")" = "700"
+      test "$(stat -c '%u' "${explicit_dir}")" = "${uid}"
+      test -d "${explicit_dir}/torch"
+      test -d "${explicit_dir}/matplotlib"
+      test "$(stat -c '%a' "${explicit_dir}/runtime")" = "700"
+
+      # 3) Symlinked MEMBRAIN_SEG_CACHE_DIR must be refused
+      ln -s "${explicit_dir}" "${workdir}/symlink-cache"
+      set +e
+      sym_out="$(MEMBRAIN_SEG_CACHE_DIR="${workdir}/symlink-cache" membrain --help 2>&1)"
+      sym_rc=$?
+      set -e
+      test "${sym_rc}" -ne 0
+      grep -Fq "refusing symlinked MEMBRAIN_SEG_CACHE_DIR" <<< "${sym_out}"
+
+      # 4) Prove auto-cache creation + cleanup, inherited cache/XDG/XDG_RUNTIME_DIR validation,
+      #    and SIGINT/SIGTERM/SIGKILL propagation via the installed wrapper
+      python - "${workdir}" <<'PY'
+      import glob, json, os, signal, stat, subprocess, sys, time
+
+      workdir = sys.argv[1]
+      uid = os.getuid()
+      src = open("/usr/local/bin/membrain").read()
+      cmd_line = 'cmd = [target_bin, *sys.argv[1:]]'
+      assert cmd_line in src
+
+      stub_bin = os.path.join(workdir, "stub_membrain.py")
+      with open(stub_bin, "w") as f:
+          f.write(
+              "import json, os, signal, stat, sys, time\n"
+              "mode = sys.argv[1]\n"
+              "keys = ['HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR', 'TORCH_HOME', 'MPLCONFIGDIR']\n"
+              "if mode == 'env':\n"
+              "    info = {}\n"
+              "    for k in keys:\n"
+              "        p = os.environ.get(k, '')\n"
+              "        st = os.lstat(p)\n"
+              "        info[k] = {'path': p, 'mode': stat.S_IMODE(st.st_mode), 'uid': st.st_uid, 'isdir': stat.S_ISDIR(st.st_mode)}\n"
+              "    print(json.dumps(info))\n"
+              "    raise SystemExit(0)\n"
+              "ready = sys.argv[2]\n"
+              "assert signal.getsignal(signal.SIGINT) != signal.SIG_IGN, 'SIGINT ignored!'\n"
+              "with open(ready, 'w') as rf:\n"
+              "    json.dump({'home': os.environ['HOME'], 'pid': os.getpid()}, rf)\n"
+              "time.sleep(30)\n"
+          )
+
+      wrapper = os.path.join(workdir, "membrain")
+      with open(wrapper, "w") as f:
+          f.write(src.replace(cmd_line, f'cmd = [sys.executable, {stub_bin!r}, *sys.argv[1:]]', 1))
+
+      priv_tmp = os.path.join(workdir, "priv-tmp")
+      os.makedirs(priv_tmp, exist_ok=True)
+
+      def base_env():
+          env = os.environ.copy()
+          for k in (
+              "MEMBRAIN_SEG_CACHE_DIR",
+              "XDG_CACHE_HOME",
+              "XDG_CONFIG_HOME",
+              "XDG_DATA_HOME",
+              "XDG_RUNTIME_DIR",
+              "TORCH_HOME",
+              "MPLCONFIGDIR",
+          ):
+              env.pop(k, None)
+          env["HOME"] = "/proc"
+          env["TMPDIR"] = priv_tmp
+          return env
+
+      # 4a) Auto-cache creation inside priv_tmp and removal after exit
+      out = subprocess.check_output([sys.executable, wrapper, "env"], env=base_env(), text=True)
+      info = json.loads(out)
+      auto_root = info["HOME"]["path"]
+      assert auto_root.startswith(os.path.join(priv_tmp, "membrain-seg-")), auto_root
+      assert info["HOME"]["mode"] == 0o700 and info["HOME"]["uid"] == uid
+      for k in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "TORCH_HOME", "MPLCONFIGDIR"):
+          assert info[k]["path"].startswith(auto_root + os.sep), (k, info[k])
+          assert info[k]["mode"] == 0o700 and info[k]["uid"] == uid and info[k]["isdir"]
+      assert not os.path.exists(auto_root), f"auto cache root leaked: {auto_root}"
+      assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
+
+      # 4b) Invalid inherited cache/XDG/XDG_RUNTIME_DIR paths fall back without mutation
+      good_target = os.path.join(workdir, "good-target")
+      os.makedirs(good_target, mode=0o700)
+      sym_cache = os.path.join(workdir, "sym-xdg-cache")
+      os.symlink(good_target, sym_cache)
+      file_torch = os.path.join(workdir, "file-torch")
+      open(file_torch, "w").close()
+      bad_rt = os.path.join(workdir, "bad-runtime-0755")
+      os.makedirs(bad_rt, mode=0o755)
+      os.chmod(bad_rt, 0o755)
+
+      env_invalid = base_env()
+      env_invalid["XDG_CACHE_HOME"] = sym_cache
+      env_invalid["TORCH_HOME"] = file_torch
+      env_invalid["MPLCONFIGDIR"] = "/proc"
+      env_invalid["XDG_RUNTIME_DIR"] = bad_rt
+      info_inv = json.loads(subprocess.check_output([sys.executable, wrapper, "env"], env=env_invalid, text=True))
+      inv_root = info_inv["HOME"]["path"]
+      assert info_inv["XDG_CACHE_HOME"]["path"] == os.path.join(inv_root, "cache")
+      assert info_inv["TORCH_HOME"]["path"] == os.path.join(inv_root, "torch")
+      assert info_inv["MPLCONFIGDIR"]["path"] == os.path.join(inv_root, "matplotlib")
+      assert info_inv["XDG_RUNTIME_DIR"]["path"] == os.path.join(inv_root, "runtime")
+      assert info_inv["XDG_RUNTIME_DIR"]["mode"] == 0o700
+      assert stat.S_IMODE(os.lstat(bad_rt).st_mode) == 0o755, "bad_rt mode was mutated!"
+      assert not os.path.exists(inv_root)
+
+      # 4c) Valid 0700 XDG_RUNTIME_DIR and valid writable TORCH_HOME are preserved unchanged
+      good_rt = os.path.join(workdir, "good-runtime-0700")
+      os.makedirs(good_rt, mode=0o700)
+      os.chmod(good_rt, 0o700)
+      good_torch = os.path.join(workdir, "good-torch")
+      os.makedirs(good_torch, mode=0o755)
+
+      env_valid = base_env()
+      env_valid["XDG_RUNTIME_DIR"] = good_rt
+      env_valid["TORCH_HOME"] = good_torch
+      info_val = json.loads(subprocess.check_output([sys.executable, wrapper, "env"], env=env_valid, text=True))
+      assert info_val["XDG_RUNTIME_DIR"]["path"] == good_rt
+      assert info_val["TORCH_HOME"]["path"] == good_torch
+      assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
+
+      # 4d) Explicit MEMBRAIN_SEG_CACHE_DIR with pre-existing 0755 runtime (aliased by
+      #     XDG_RUNTIME_DIR) and symlinked cache -> neither mutated; fresh 0700 fallbacks
+      #     allocated in priv_tmp and cleaned up on exit
+      dirty_cache = os.path.join(workdir, "dirty-explicit-cache")
+      os.makedirs(dirty_cache, mode=0o700)
+      os.chmod(dirty_cache, 0o700)
+      dirty_rt = os.path.join(dirty_cache, "runtime")
+      os.makedirs(dirty_rt, mode=0o755)
+      os.chmod(dirty_rt, 0o755)
+      dirty_cache_sym = os.path.join(dirty_cache, "cache")
+      os.symlink(good_target, dirty_cache_sym)
+
+      env_dirty = base_env()
+      env_dirty["MEMBRAIN_SEG_CACHE_DIR"] = dirty_cache
+      env_dirty["XDG_RUNTIME_DIR"] = dirty_rt
+      info_dirty = json.loads(subprocess.check_output([sys.executable, wrapper, "env"], env=env_dirty, text=True))
+      fb_rt = info_dirty["XDG_RUNTIME_DIR"]["path"]
+      fb_cache = info_dirty["XDG_CACHE_HOME"]["path"]
+      assert fb_rt.startswith(os.path.join(priv_tmp, "membrain-seg-runtime-")), fb_rt
+      assert info_dirty["XDG_RUNTIME_DIR"]["mode"] == 0o700 and info_dirty["XDG_RUNTIME_DIR"]["uid"] == uid
+      assert fb_cache.startswith(os.path.join(priv_tmp, "membrain-seg-cache-")), fb_cache
+      assert info_dirty["XDG_CACHE_HOME"]["mode"] == 0o700 and info_dirty["XDG_CACHE_HOME"]["uid"] == uid
+      assert stat.S_IMODE(os.lstat(dirty_rt).st_mode) == 0o755, "dirty_rt mode was mutated!"
+      assert os.path.islink(dirty_cache_sym) and os.readlink(dirty_cache_sym) == good_target
+      assert not os.path.exists(fb_rt), f"fallback runtime dir leaked: {fb_rt}"
+      assert not os.path.exists(fb_cache), f"fallback cache dir leaked: {fb_cache}"
+      assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
+
+      # 4d-ii) Rejected symlink XDG_RUNTIME_DIR pointing to an existing 0700 runtime dir
+      #        inside MEMBRAIN_SEG_CACHE_DIR must not reuse that aliased runtime dir
+      alias_cache = os.path.join(workdir, "alias-explicit-cache")
+      alias_rt = os.path.join(alias_cache, "runtime")
+      os.makedirs(alias_rt, mode=0o700)
+      os.chmod(alias_cache, 0o700)
+      os.chmod(alias_rt, 0o700)
+      sym_rt = os.path.join(workdir, "sym-to-alias-runtime")
+      os.symlink(alias_rt, sym_rt)
+
+      env_alias = base_env()
+      env_alias["MEMBRAIN_SEG_CACHE_DIR"] = alias_cache
+      env_alias["XDG_RUNTIME_DIR"] = sym_rt
+      info_alias = json.loads(subprocess.check_output([sys.executable, wrapper, "env"], env=env_alias, text=True))
+      alias_fb_rt = info_alias["XDG_RUNTIME_DIR"]["path"]
+      assert alias_fb_rt != alias_rt, "reused aliased runtime dir!"
+      assert alias_fb_rt.startswith(os.path.join(priv_tmp, "membrain-seg-runtime-")), alias_fb_rt
+      assert info_alias["XDG_RUNTIME_DIR"]["mode"] == 0o700 and info_alias["XDG_RUNTIME_DIR"]["uid"] == uid
+      assert not os.path.exists(alias_fb_rt), f"aliased fallback runtime dir leaked: {alias_fb_rt}"
+      assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
+
+      # 4e) SIGINT and SIGTERM forwarding + child SIGKILL cleanup with exact -sig rc and zero leaked temp dirs
+      for mode, sig in (("wrapper", signal.SIGINT), ("wrapper", signal.SIGTERM), ("child", signal.SIGKILL)):
+          ready = os.path.join(workdir, f"ready-{mode}-{sig.value}")
+          proc = subprocess.Popen([sys.executable, wrapper, "sleep", ready], env=base_env())
+          deadline = time.time() + 5.0
+          while not os.path.exists(ready) or os.path.getsize(ready) == 0:
+              assert time.time() < deadline, f"stub not ready for {mode}/{sig}"
+              time.sleep(0.05)
+          meta = json.load(open(ready))
+          created = meta["home"]
+          child_pid = meta["pid"]
+          st = os.lstat(created)
+          assert stat.S_IMODE(st.st_mode) == 0o700 and st.st_uid == uid
+          if mode == "wrapper":
+              proc.send_signal(sig)
+          else:
+              os.kill(child_pid, sig)
+          rc = proc.wait(timeout=5.0)
+          assert rc == -sig, f"expected rc={-sig} for {mode}/{sig}, got {rc}"
+          assert not os.path.exists(created), f"temp dir leaked after {mode}/{sig}: {created}"
+          assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
+      PY
+
+      echo "MEMBRAIN_RO_HOME_OK"
+    expected_output_contains: "MEMBRAIN_RO_HOME_OK"
+
+  - name: membrain-seg licenses and notices installed
+    description: Verify MemBrain-seg BSD-3-Clause license and container license notice are installed.
+    command: |
+      set -euo pipefail
+      base="/opt/membrain-seg-${membrain_seg_version}/share/licenses"
+      test -s "${base}/MEMBRAIN-SEG-LICENSE.txt"
+      test -s "${base}/LICENSE-AND-SOURCE-NOTICE.txt"
+      grep -Fq "BSD License" "${base}/MEMBRAIN-SEG-LICENSE.txt"
+      echo "MEMBRAIN_LICENSES_OK"
+    expected_output_contains: "MEMBRAIN_LICENSES_OK"
+
+  - name: membrain-seg Python API, arch-specific PyTorch wheel, and offline CPU 3D tomogram segmentation smoke test
+    description: Verify pip consistency, package versions, architecture-specific PyTorch wheel channel (cu126 on x86_64, cpu on aarch64), and offline end-to-end 3D MRC tomogram preprocessing, model checkpoint instantiation, and CPU segmentation via membrain segment CLI.
+    command: |
+      set -euo pipefail
+      python -m pip check
+      workdir="$(mktemp -d)"
+      trap 'rm -rf "${workdir}"' EXIT
+
+      env -u HOME TMPDIR="${workdir}" python - "${workdir}" <<'PY'
+      import os
+      import platform
+      import subprocess
+      import sys
+      from importlib.metadata import version
+
+      import mrcfile
+      import monai
+      import numpy as np
+      import pytorch_lightning as pl
+      import torch
+      import membrain_seg
+      from membrain_seg.segmentation.dataloading.data_utils import load_data_for_inference
+      from membrain_seg.segmentation.dataloading.memseg_augmentation import (
+          get_prediction_transforms,
+      )
+      from membrain_seg.segmentation.networks.inference_unet import (
+          PreprocessedSemanticSegmentationUnet,
+      )
+
+      workdir = sys.argv[1]
+
+      assert version("membrain-seg") == "${membrain_seg_version}", version("membrain-seg")
+      assert version("monai") == "${monai_version}", version("monai")
+      assert version("pytorch-lightning") == "${pytorch_lightning_version}", version("pytorch-lightning")
+      assert version("mrcfile") == "${mrcfile_version}", version("mrcfile")
+
+      arch = platform.machine()
+      if arch == "x86_64":
+          assert version("torch") == "${torch_version}+cu126", version("torch")
+          assert torch.version.cuda is not None, torch.version.cuda
+      elif arch == "aarch64":
+          assert version("torch") == "${torch_version}+cpu", version("torch")
+          assert torch.version.cuda is None, torch.version.cuda
+      else:
+          raise AssertionError(f"Unsupported architecture: {arch}")
+
+      # 1) Create a tiny synthetic 64x64x64 3D MRC tomogram with a spherical membrane shell
+      tomo_path = os.path.join(workdir, "synthetic_tomo.mrc")
+      grid = np.mgrid[-32:32, -32:32, -32:32]
+      radius = np.sqrt(grid[0] ** 2 + grid[1] ** 2 + grid[2] ** 2)
+      tomo = np.random.default_rng(42).normal(0.0, 0.1, size=(64, 64, 64)).astype(np.float32)
+      tomo[(radius >= 18.0) & (radius <= 21.0)] += 2.0
+      with mrcfile.new(tomo_path, overwrite=True) as mrc:
+          mrc.set_data(tomo)
+          mrc.voxel_size = 10.0
+
+      # 2) Exercise MemBrain-seg data loading and prediction transforms
+      transforms = get_prediction_transforms()
+      loaded, header, voxel_size = load_data_for_inference(
+          tomo_path, transforms, device=torch.device("cpu")
+      )
+      assert tuple(loaded.shape[-3:]) == (64, 64, 64), loaded.shape
+      assert abs(float(voxel_size.x) - 10.0) < 1e-3, voxel_size
+
+      # 3) Instantiate a compact 3D U-Net and save a valid Lightning checkpoint (offline, no download)
+      model = PreprocessedSemanticSegmentationUnet(
+          spatial_dims=3,
+          in_channels=1,
+          out_channels=1,
+          channels=(4, 8, 8, 8, 8, 8),
+          strides=(1, 2, 2, 2, 2, 2),
+          roi_size=(64, 64, 64),
+          target_shape=(64, 64, 64),
+      )
+      model.eval()
+      ckpt_path = os.path.join(workdir, "tiny_model.ckpt")
+      torch.save(
+          {
+              "state_dict": model.state_dict(),
+              "hyper_parameters": {
+                  "spatial_dims": 3,
+                  "in_channels": 1,
+                  "out_channels": 1,
+                  "channels": (4, 8, 8, 8, 8, 8),
+                  "strides": (1, 2, 2, 2, 2, 2),
+                  "roi_size": (64, 64, 64),
+                  "target_shape": (64, 64, 64),
+              },
+              "pytorch-lightning_version": pl.__version__,
+          },
+          ckpt_path,
+      )
+
+      # 4) Run the full membrain segment CLI on CPU with CUDA hidden and read-only HOME
+      out_dir = os.path.join(workdir, "predictions")
+      env = os.environ.copy()
+      env["CUDA_VISIBLE_DEVICES"] = ""
+      env["HOME"] = "/proc"
+      env["TMPDIR"] = workdir
+      subprocess.run(
+          [
+              "membrain",
+              "segment",
+              "--tomogram-path",
+              tomo_path,
+              "--ckpt-path",
+              ckpt_path,
+              "--out-folder",
+              out_dir,
+              "--sliding-window-size",
+              "64",
+              "--store-probabilities",
+              "--no-test-time-augmentation",
+          ],
+          check=True,
+          env=env,
+      )
+
+      seg_files = sorted(f for f in os.listdir(out_dir) if f.endswith("_segmented.mrc"))
+      score_files = sorted(f for f in os.listdir(out_dir) if f.endswith("_scores.mrc"))
+      assert len(seg_files) == 1, os.listdir(out_dir)
+      assert len(score_files) == 1, os.listdir(out_dir)
+      with mrcfile.open(os.path.join(out_dir, seg_files[0]), permissive=True) as seg_mrc:
+          assert seg_mrc.data.shape == (64, 64, 64), seg_mrc.data.shape
+          assert np.isfinite(seg_mrc.data).all(), "Non-finite values in segmentation mask"
+      with mrcfile.open(os.path.join(out_dir, score_files[0]), permissive=True) as score_mrc:
+          assert score_mrc.data.shape == (64, 64, 64), score_mrc.data.shape
+          assert np.isfinite(score_mrc.data).all(), "Non-finite values in probability scores"
+
+      print("MEMBRAIN_SMOKE_OK=" + version("membrain-seg"))
+      PY
+    expected_output_contains: "MEMBRAIN_SMOKE_OK=${membrain_seg_version}"
