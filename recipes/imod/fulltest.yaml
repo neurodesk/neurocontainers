@@ -1,6 +1,7 @@
 name: imod
 version: "5.1.13"
 upstream_version: "5.1.13"
+imod_source_commit: "3ecf7bac10f7bff8b0128b7439729e6b26fa0b94"
 
 tests:
   - name: reports installed IMOD version and environment
@@ -23,7 +24,7 @@ tests:
       done
       out="$(imodinfo)"
       printf '%s\n' "$out" | sed -n '1,5p'
-      printf '%s\n' "$out" | grep -q "imodinfo Version ${upstream_version}"
+      grep -q "imodinfo Version ${upstream_version}" <<< "$out"
       for cmd in etomo batchruntomo alignlog ctfphaseflip; do
         help_out="$("$cmd" --help)"
         test -n "$help_out"
@@ -83,24 +84,24 @@ tests:
 
       header_raw="$(header series.mrc)"
       printf '%s\n' "$header_raw"
-      printf '%s\n' "$header_raw" | grep -Eq 'Number of columns, rows, sections.*32[[:space:]]+32[[:space:]]+7'
+      grep -Eq 'Number of columns, rows, sections.*32[[:space:]]+32[[:space:]]+7' <<< "$header_raw"
 
       newstack -in series.mrc -out binned.mrc -bin 2
       header_bin="$(header binned.mrc)"
       printf '%s\n' "$header_bin"
-      printf '%s\n' "$header_bin" | grep -Eq 'Number of columns, rows, sections.*16[[:space:]]+16[[:space:]]+7'
+      grep -Eq 'Number of columns, rows, sections.*16[[:space:]]+16[[:space:]]+7' <<< "$header_bin"
 
       tilt -input binned.mrc -output recon.rec -TILTFILE series.tlt -THICKNESS 16 -MODE 2
       test -s recon.rec
       header_rec="$(header recon.rec)"
       printf '%s\n' "$header_rec"
-      printf '%s\n' "$header_rec" | grep -Eq 'Number of columns, rows, sections.*16[[:space:]]+16[[:space:]]+16'
+      grep -Eq 'Number of columns, rows, sections.*16[[:space:]]+16[[:space:]]+16' <<< "$header_rec"
 
       printf '1 1 10 10 5\n1 1 20 10 5\n1 1 20 20 5\n' > points.txt
       point2model points.txt test.mod
       model_out="$(imodinfo test.mod)"
       printf '%s\n' "$model_out"
-      printf '%s\n' "$model_out" | grep -q 'area = 50'
+      grep -q 'area = 50' <<< "$model_out"
 
       echo "IMOD synthetic MRC tomography workflow OK"
     expected_output_contains: "IMOD synthetic MRC tomography workflow OK"
@@ -123,9 +124,9 @@ tests:
       do
         test -f "$target"
         ldd_out="$(LD_LIBRARY_PATH="$IMOD_QTLIBDIR:$LD_LIBRARY_PATH" ldd "$target")"
-        if printf '%s\n' "$ldd_out" | grep -q 'not found'; then
+        if grep -q 'not found' <<< "$ldd_out"; then
           echo "Missing library in $target:"
-          printf '%s\n' "$ldd_out" | grep 'not found'
+          grep 'not found' <<< "$ldd_out"
           exit 1
         fi
       done
@@ -137,7 +138,7 @@ tests:
     command: |-
       set -euo pipefail
       java_props="$(java -XshowSettings:properties -version 2>&1)"
-      if printf '%s\n' "$java_props" | grep -q 'java.awt.headless = true'; then
+      if grep -q 'java.awt.headless = true' <<< "$java_props"; then
         echo "Java runtime is headless"
         exit 1
       fi
@@ -161,3 +162,49 @@ tests:
       printf '%s\n' "$tcsh_ver" | sed -n '1p'
       echo "IMOD GUI and license prerequisites OK"
     expected_output_contains: "IMOD GUI and license prerequisites OK"
+
+  - name: bundled corresponding GPL source archive is valid and verified
+    description: Verify the pinned IMOD corresponding source tarball is installed at /opt/imod/share/src with mode 0444, owned root:root, >1 MB, valid gzip tar containing build files, copyright, and core sources, and that build-only mercurial was purged.
+    command: |-
+      set -euo pipefail
+      src="/opt/imod/share/src/imod-${upstream_version}-src.tar.gz"
+      test -f "$src"
+      test -L "$IMOD_DIR/share/src"
+      test "$(stat -c '%a' "$src")" = "444"
+      test "$(stat -c '%U:%G' "$src")" = "root:root"
+      size="$(stat -c '%s' "$src")"
+      echo "Source archive size: $size bytes"
+      test "$size" -gt 1048576
+      gzip -t "$src"
+      listing="$(tar -tzf "$src")"
+      for expected in \
+        "imod-${upstream_version}/Makefile" \
+        "imod-${upstream_version}/setup" \
+        "imod-${upstream_version}/BUILDING" \
+        "imod-${upstream_version}/dist/COPYRIGHT" \
+        "imod-${upstream_version}/dist/GPL.txt" \
+        "imod-${upstream_version}/3dmod/imod.cpp" \
+        "imod-${upstream_version}/flib/tilt/tilt.cpp"
+      do
+        grep -Fxq "$expected" <<< "$listing" || {
+          echo "Missing expected archive entry: $expected"
+          exit 1
+        }
+      done
+      grep -Eq "^imod-${upstream_version}/imodutil/" <<< "$listing" || {
+        echo "Missing imodutil/ source files in archive"
+        exit 1
+      }
+      if grep -q '/\.hg/' <<< "$listing"; then
+        echo "Unexpected .hg metadata directory inside source archive"
+        exit 1
+      fi
+      archival="$(tar -xOzf "$src" "imod-${upstream_version}/.hg_archival.txt")"
+      grep -Fxq "node: ${imod_source_commit}" <<< "$archival"
+      grep -Fxq "tag: IMOD_$(printf '%s' "${upstream_version}" | tr '.' '-')" <<< "$archival"
+      if command -v hg >/dev/null 2>&1; then
+        echo "Build-only mercurial should not remain in runtime image"
+        exit 1
+      fi
+      echo "IMOD corresponding source archive verified"
+    expected_output_contains: "IMOD corresponding source archive verified"
