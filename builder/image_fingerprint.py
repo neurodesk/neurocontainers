@@ -12,7 +12,7 @@ import time
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, TypeVar
 
 
 VOLATILE_LABELS = {
@@ -73,6 +73,61 @@ class ImageNotFound(Exception):
 
 class RegistryError(Exception):
     """The registry could not be queried for image metadata."""
+
+
+class TransientRegistryError(RegistryError):
+    """Transient registry availability or propagation failure safe to retry."""
+
+
+PROMOTION_RETRY_ATTEMPTS = 8
+PROMOTION_RETRY_BASE_DELAY_SECONDS = 15
+PROMOTION_RETRY_MAX_DELAY_SECONDS = 60
+TRANSIENT_HTTP_STATUSES = frozenset({404, 408, 429, 500, 502, 503, 504})
+
+_T = TypeVar("_T")
+
+
+def retry_delay(attempt: int) -> int:
+    """Return capped linear backoff delay in seconds for a 1-indexed attempt."""
+    return min(
+        attempt * PROMOTION_RETRY_BASE_DELAY_SECONDS,
+        PROMOTION_RETRY_MAX_DELAY_SECONDS,
+    )
+
+
+def retry_transient(
+    operation: Callable[[], _T],
+    *,
+    retryable: tuple[type[BaseException], ...],
+    attempts: int = PROMOTION_RETRY_ATTEMPTS,
+    description: str,
+    should_retry: Callable[[BaseException], bool] | None = None,
+) -> _T:
+    """Run ``operation`` with capped backoff on transient errors only."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return operation()
+        except retryable as error:
+            if should_retry is not None and not should_retry(error):
+                raise
+            if attempt == attempts:
+                if attempts > 1:
+                    print(
+                        f"::error::{description} failed after {attempts} attempts "
+                        f"({error})",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                raise
+            delay = retry_delay(attempt)
+            print(
+                f"::warning::{description} attempt {attempt}/{attempts} failed "
+                f"({error}); retrying in {delay} seconds",
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def _normalize_value(value: Any) -> Any:

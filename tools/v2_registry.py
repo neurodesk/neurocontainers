@@ -16,10 +16,14 @@ from urllib.parse import urlsplit
 
 from builder.image_fingerprint import (
     MANIFEST_ACCEPT,
+    PROMOTION_RETRY_ATTEMPTS,
+    TRANSIENT_HTTP_STATUSES,
     RegistryClient,
     RegistryError,
+    TransientRegistryError,
     parse_image_reference,
     resolve_credentials,
+    retry_transient,
 )
 
 SIF_MEDIA_TYPE = "application/vnd.sylabs.sif.layer.v1.sif"
@@ -74,9 +78,10 @@ def registry_pages(
             path, fallback = fallback, None
             continue
         if response.status_code != 200:
-            raise RegistryError(
-                f"Registry read failed for {path}: HTTP {response.status_code}"
-            )
+            message = f"Registry read failed for {path}: HTTP {response.status_code}"
+            if response.status_code in TRANSIENT_HTTP_STATUSES:
+                raise TransientRegistryError(message)
+            raise RegistryError(message)
         pages.append(response.json())
         next_link = re.search(r'<([^>]+)>;\s*rel="?next"?', response.header("Link"))
         path = ""
@@ -95,9 +100,10 @@ def read_manifest(
 ) -> tuple[str, dict]:
     response = client.get(f"/v2/{repository}/manifests/{reference}", MANIFEST_ACCEPT)
     if response.status_code != 200:
-        raise RegistryError(
-            f"Manifest {repository}:{reference}: HTTP {response.status_code}"
-        )
+        message = f"Manifest {repository}:{reference}: HTTP {response.status_code}"
+        if response.status_code in TRANSIENT_HTTP_STATUSES:
+            raise TransientRegistryError(message)
+        raise RegistryError(message)
     digest = "sha256:" + hashlib.sha256(response.body).hexdigest()
     advertised = response.header("Docker-Content-Digest")
     if advertised and advertised != digest:
@@ -142,16 +148,36 @@ def resolve_sif(image: str, client: RegistryClient | None = None) -> SifReferenc
                 or not DIGEST.fullmatch(layers[0].get("digest", ""))
             ):
                 raise RegistryError("Invalid SIF referrer subject or layer")
+            if candidates and candidates[0].layer_digest != layers[0]["digest"]:
+                raise RegistryError(f"Ambiguous SIF contents for {image}")
             candidates.append(
                 SifReference(
                     image, subject_digest, artifact_digest, layers[0]["digest"]
                 )
             )
     if not candidates:
-        raise RegistryError(f"No SIF referrer for {image}")
-    if len({candidate.layer_digest for candidate in candidates}) != 1:
-        raise RegistryError(f"Ambiguous SIF contents for {image}")
+        raise TransientRegistryError(f"No SIF referrer for {image}")
     return min(candidates, key=lambda candidate: candidate.artifact_digest)
+
+
+def resolve_sif_with_retry(
+    image: str,
+    client: RegistryClient | None = None,
+    *,
+    attempts: int = PROMOTION_RETRY_ATTEMPTS,
+) -> SifReference:
+    """Resolve a SIF referrer, retrying only transient availability errors.
+
+    Integrity errors (digest mismatches, malformed referrers, ambiguous SIF
+    contents, unsafe pagination) raise plain ``RegistryError`` and fail
+    immediately without retries.
+    """
+    return retry_transient(
+        lambda: resolve_sif(image) if client is None else resolve_sif(image, client),
+        retryable=(TransientRegistryError,),
+        attempts=attempts,
+        description=f"SIF referrer resolution for {image}",
+    )
 
 
 def oras_tag(source: str, alias: str, attempts: int = 3) -> None:
@@ -174,27 +200,47 @@ def finalize(
     candidate = f"{version}_{build_date}"
     if dated_tag(candidate) != (version, build_date):
         raise ValueError("Invalid release version or build date")
-    tags = [
-        tag
-        for page in registry_pages(client, f"/v2/{ref.repository}/tags/list?n=100")
-        for tag in page.get("tags", []) or []
-    ]
-    if candidate not in tags:
-        raise RegistryError(f"Dated candidate tag is missing: {candidate}")
+
+    def _read_tags_with_candidate() -> list[str]:
+        tags = [
+            tag
+            for page in registry_pages(client, f"/v2/{ref.repository}/tags/list?n=100")
+            for tag in page.get("tags", []) or []
+        ]
+        if candidate not in tags:
+            raise TransientRegistryError(f"Dated candidate tag is missing: {candidate}")
+        return tags
+
+    tags = retry_transient(
+        _read_tags_with_candidate,
+        retryable=(TransientRegistryError,),
+        description=f"Dated tag visibility for {repository}:{candidate}",
+    )
     plan = floating_tags(tags, version)
     identities = {}
     for tag in {candidate, *plan.values()}:
         # Reader resolution proves the complete publication is pullable.
-        identities[tag] = resolve_sif(f"{repository}:{tag}")
+        identities[tag] = resolve_sif_with_retry(f"{repository}:{tag}")
     if apply:
         for alias, tag in plan.items():
-            source = f"{repository}@{identities[tag].subject_digest}"
+            expected_digest = identities[tag].subject_digest
+            source = f"{repository}@{expected_digest}"
             oras_tag(source, alias)
-            actual = resolve_sif(f"{repository}:{alias}")
-            if actual.subject_digest != identities[tag].subject_digest:
-                raise RegistryError(
-                    f"Floating tag verification failed: {repository}:{alias}"
-                )
+
+            def _verify_alias(
+                alias: str = alias, expected: str = expected_digest
+            ) -> None:
+                actual = resolve_sif(f"{repository}:{alias}")
+                if actual.subject_digest != expected:
+                    raise TransientRegistryError(
+                        f"Floating tag verification failed: {repository}:{alias}"
+                    )
+
+            retry_transient(
+                _verify_alias,
+                retryable=(TransientRegistryError,),
+                description=f"Floating tag verification for {repository}:{alias}",
+            )
     return plan
 
 
@@ -235,6 +281,11 @@ def main(argv: list[str] | None = None) -> int:
     resolve = commands.add_parser("resolve", help="Print a verified SIF artifact URI")
     resolve.add_argument("image")
     resolve.add_argument("--expected-sha256", help="Require this SIF layer SHA-256")
+    resolve.add_argument(
+        "--retry-transient",
+        action="store_true",
+        help="Retry transient registry availability/propagation errors",
+    )
     finish = commands.add_parser("finalize", help="Select newest-date floating tags")
     finish.add_argument("repository")
     finish.add_argument("version")
@@ -248,7 +299,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "resolve":
-            identity = resolve_sif(args.image)
+            identity = (
+                resolve_sif_with_retry(args.image)
+                if args.retry_transient
+                else resolve_sif(args.image)
+            )
             if (
                 args.expected_sha256
                 and identity.layer_digest != "sha256:" + args.expected_sha256

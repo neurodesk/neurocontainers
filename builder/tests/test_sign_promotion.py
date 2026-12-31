@@ -6,6 +6,7 @@ import sys
 
 import pytest
 
+from builder.image_fingerprint import RegistryError, TransientRegistryError
 from tools import sign_promotion as signing
 from tools.v2_registry import SifReference
 
@@ -202,3 +203,295 @@ def test_failed_signature_verification_stops_before_sidecars(candidate, monkeypa
     assert [call[0] for call in calls] == ["sign", "verify"]
     assert not blob_signs
     assert not (path / "demo.simg.sigstore.json").exists()
+
+
+@pytest.mark.parametrize(
+    "subcommand,stderr,returncode",
+    [
+        (
+            "sign",
+            "Error: signing [ref]: failed to upload manifest: MANIFEST_BLOB_UNKNOWN: blob unknown to registry\n",
+            1,
+        ),
+        (
+            "sign",
+            "Error: signing [ref]: HEAD https://ghcr.io/v2/org/repo/manifests/sha256:abc: unexpected status code 404 Not Found\n",
+            1,
+        ),
+        (
+            "verify",
+            "Error: no signatures found\n",
+            10,
+        ),
+    ],
+)
+@pytest.mark.parametrize("failures,expect_success", [(3, True), (8, False)])
+def test_run_retries_transient_registry_cosign_failures_with_capped_backoff(
+    monkeypatch, capsys, subcommand, stderr, returncode, failures, expect_success
+):
+    reference = "ghcr.io/neurodesk/relion-rocm@sha256:" + "a" * 64
+    calls = []
+    sleeps = []
+
+    def fake_subprocess_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        if len(calls) <= failures:
+            return subprocess.CompletedProcess(
+                cmd, returncode, stdout="", stderr=stderr
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(
+        "builder.image_fingerprint.time.sleep",
+        sleeps.append,
+    )
+
+    args = (
+        (subcommand, "--yes", reference)
+        if subcommand == "sign"
+        else (subcommand, *signing.verification_arguments(), reference)
+    )
+    if expect_success:
+        signing.run(*args)
+        assert len(calls) == failures + 1
+        assert sleeps == [15, 30, 45]
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert stderr.strip() in captured.err
+        assert (
+            f"::warning::Cosign {subcommand} for {reference} attempt 1/8 failed"
+            in captured.err
+        )
+        assert "::error::" not in captured.err
+    else:
+        with pytest.raises(subprocess.CalledProcessError) as exc_info:
+            signing.run(*args)
+        assert exc_info.value.returncode == returncode
+        assert len(calls) == 8
+        assert sleeps == [15, 30, 45, 60, 60, 60, 60]
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert stderr.strip() in captured.err
+        assert (
+            f"::error::Cosign {subcommand} for {reference} failed after 8 attempts"
+            in captured.err
+        )
+
+
+@pytest.mark.parametrize(
+    "subcommand,stderr,returncode",
+    [
+        (
+            "verify",
+            "Error: no matching signatures: none of the expected identities matched what was in the certificate\n",
+            10,
+        ),
+        (
+            "sign",
+            "Error: UNAUTHORIZED: authentication required\n",
+            1,
+        ),
+        (
+            "sign",
+            "Error: no signatures found\n",
+            1,
+        ),
+        (
+            "verify",
+            "",
+            17,
+        ),
+    ],
+)
+def test_run_fails_immediately_on_permanent_cosign_errors(
+    monkeypatch, capsys, subcommand, stderr, returncode
+):
+    reference = "ghcr.io/neurodesk/relion-rocm@sha256:" + "a" * 64
+    calls = []
+    sleeps = []
+
+    def fake_subprocess_run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, returncode, stdout="", stderr=stderr)
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    args = (
+        (subcommand, "--yes", reference)
+        if subcommand == "sign"
+        else (subcommand, *signing.verification_arguments(), reference)
+    )
+    with pytest.raises(subprocess.CalledProcessError) as exc_info:
+        signing.run(*args)
+    assert exc_info.value.returncode == returncode
+    assert len(calls) == 1
+    assert sleeps == []
+    captured = capsys.readouterr()
+    assert "::warning::" not in captured.err
+    assert "::error::" not in captured.err
+
+
+def test_run_does_not_retry_local_verify_blob(monkeypatch, tmp_path):
+    calls = []
+    sleeps = []
+
+    def fake_subprocess_run(cmd, **kwargs):
+        calls.append(cmd)
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        signing.run(
+            "verify-blob",
+            *signing.verification_arguments(),
+            "--bundle",
+            str(tmp_path / "demo.simg.sigstore.json"),
+            "sha256:" + "a" * 64,
+            cwd=tmp_path,
+        )
+    assert len(calls) == 1
+    assert sleeps == []
+
+
+def test_sign_blob_does_not_retry_failures(tmp_path, monkeypatch):
+    artifact = tmp_path / "demo.simg"
+    artifact.write_bytes(b"sif")
+    bundle = tmp_path / "demo.simg.sigstore.json"
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://oidc.example/token")
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "bearer-token")
+    calls = []
+    sleeps = []
+
+    def fake_subprocess_run(cmd, **kwargs):
+        calls.append(cmd)
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        signing.sign_blob(artifact, bundle)
+    assert len(calls) == 1
+    assert sleeps == []
+
+
+def test_sign_retries_transient_sif_resolution_errors(candidate, monkeypatch):
+    path, manifest, image, calls, blob_signs, _ = candidate
+    reference = SifReference(
+        image,
+        "sha256:" + "a" * 64,
+        "sha256:" + "b" * 64,
+        "sha256:" + manifest["sif_sha256"],
+    )
+    attempts = 0
+    sleeps = []
+
+    def flaky_resolve_sif(target_image):
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 2:
+            raise TransientRegistryError(f"Manifest {target_image}: HTTP 404")
+        return reference
+
+    monkeypatch.setattr(signing, "resolve_sif", flaky_resolve_sif)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    artifacts = signing.sign(path, manifest, "d" * 40, image)
+    assert len(artifacts) == 3
+    assert attempts == 3
+    assert sleeps == [15, 30]
+    assert calls[0] == ("sign", "--yes", image)
+    assert len(blob_signs) == 2
+
+
+@pytest.mark.parametrize(
+    "integrity_error",
+    [
+        "Ambiguous SIF contents for image",
+        "Registry manifest digest does not match its bytes",
+        "Invalid SIF referrer subject or layer",
+    ],
+)
+def test_sign_does_not_retry_integrity_errors_even_if_later_response_is_valid(
+    candidate, monkeypatch, integrity_error
+):
+    path, manifest, image, calls, blob_signs, _ = candidate
+    reference = SifReference(
+        image,
+        "sha256:" + "a" * 64,
+        "sha256:" + "b" * 64,
+        "sha256:" + manifest["sif_sha256"],
+    )
+    attempts = 0
+    sleeps = []
+
+    def integrity_then_valid(target_image):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RegistryError(integrity_error)
+        return reference
+
+    monkeypatch.setattr(signing, "resolve_sif", integrity_then_valid)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    with pytest.raises(RegistryError, match=integrity_error):
+        signing.sign(path, manifest, "d" * 40, image)
+    assert attempts == 1
+    assert sleeps == []
+    assert calls == []
+    assert blob_signs == []
+
+
+def test_exhausted_verification_retries_through_sign_produce_no_sidecars(
+    tmp_path, monkeypatch
+):
+    data = b"tested candidate bytes"
+    (tmp_path / "demo.simg").write_bytes(data)
+    (tmp_path / "test-results.json").write_text('{"passed": 2, "failed": 0}')
+    digest = hashlib.sha256(data).hexdigest()
+    image = "ghcr.io/neurodesk/demo@sha256:" + "a" * 64
+    reference = SifReference(
+        image, "sha256:" + "a" * 64, "sha256:" + "b" * 64, "sha256:" + digest
+    )
+    monkeypatch.setattr(signing, "resolve_sif", lambda img: reference)
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF", signing.WORKFLOW)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    calls = []
+    blob_signs = []
+    sleeps = []
+
+    def fake_subprocess_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[1] == "verify":
+            return subprocess.CompletedProcess(
+                cmd, 10, stdout="", stderr="Error: no signatures found\n"
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(
+        signing,
+        "sign_blob",
+        lambda artifact, bundle: blob_signs.append((artifact, bundle)),
+    )
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    with pytest.raises(subprocess.CalledProcessError) as exc_info:
+        signing.sign(
+            tmp_path,
+            {"sif": "demo.simg", "sif_sha256": digest, "head_sha": "c" * 40},
+            "d" * 40,
+            image,
+        )
+    assert exc_info.value.returncode == 10
+    assert [cmd[1] for cmd in calls] == ["sign"] + ["verify"] * 8
+    assert sleeps == [15, 30, 45, 60, 60, 60, 60]
+    assert blob_signs == []
+    assert not (tmp_path / "demo.simg.sigstore.json").exists()
+    assert not (tmp_path / "demo.simg.promotion.json").exists()
+    assert not (tmp_path / "demo.simg.promotion.sigstore.json").exists()

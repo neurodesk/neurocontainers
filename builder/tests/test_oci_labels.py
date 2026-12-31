@@ -7,7 +7,11 @@ import pytest
 import yaml
 
 from builder import oci_labels
-from builder.image_fingerprint import fingerprint_inspect_data
+from builder.image_fingerprint import (
+    ImageNotFound,
+    RegistryError,
+    fingerprint_inspect_data,
+)
 from builder.ir import Definition, From
 from builder.recipe import compile_recipe
 
@@ -197,6 +201,89 @@ def test_image_annotations_select_project_architecture_from_index(
     monkeypatch.setattr(oci_labels, "RegistryClient", Client)
     monkeypatch.setattr(oci_labels, "resolve_credentials", lambda *args: None)
     assert oci_labels.image_labels("example.test/demo:1.2.3", architecture) == labels
+
+
+def test_image_labels_retries_transient_http_404_but_fails_fast_on_403_and_missing_labels(
+    monkeypatch,
+):
+    labels = oci_labels.recipe_labels(compiled(), "20261003", "a" * 40)
+    sleeps = []
+    attempts = 0
+
+    class FlakyClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get_manifest(self, repository, reference):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise ImageNotFound(
+                    "example.test/demo:1.2.3 is not available (HTTP 404)"
+                )
+            return {"config": {"digest": "sha256:config"}}
+
+        def get_config_blob(self, repository, digest):
+            nonlocal attempts
+            if attempts == 2:
+                attempts += 1
+                raise RegistryError("Failed to read config blob (HTTP 503)")
+            return {"config": {"Labels": labels}}
+
+    monkeypatch.setattr(oci_labels, "RegistryClient", FlakyClient)
+    monkeypatch.setattr(oci_labels, "resolve_credentials", lambda *args: None)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    assert (
+        oci_labels.image_labels(
+            "example.test/demo:1.2.3", "amd64", retry_transient_errors=True
+        )
+        == labels
+    )
+    assert attempts == 4
+    assert sleeps == [15, 30]
+
+    sleeps.clear()
+    forbidden_attempts = 0
+
+    class ForbiddenClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get_manifest(self, repository, reference):
+            nonlocal forbidden_attempts
+            forbidden_attempts += 1
+            raise ImageNotFound("example.test/demo:1.2.3 is not available (HTTP 403)")
+
+    monkeypatch.setattr(oci_labels, "RegistryClient", ForbiddenClient)
+    with pytest.raises(ImageNotFound):
+        oci_labels.image_labels(
+            "example.test/demo:1.2.3", "amd64", retry_transient_errors=True
+        )
+    assert forbidden_attempts == 1
+    assert sleeps == []
+
+    missing_label_attempts = 0
+
+    class MissingLabelClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get_manifest(self, repository, reference):
+            nonlocal missing_label_attempts
+            missing_label_attempts += 1
+            return {"config": {"digest": "sha256:config"}}
+
+        def get_config_blob(self, repository, digest):
+            return {"config": {"Labels": {}}}
+
+    monkeypatch.setattr(oci_labels, "RegistryClient", MissingLabelClient)
+    with pytest.raises(ValueError, match="missing recipe identity labels"):
+        oci_labels.image_labels(
+            "example.test/demo:1.2.3", "amd64", retry_transient_errors=True
+        )
+    assert missing_label_attempts == 1
+    assert sleeps == []
 
 
 @pytest.mark.parametrize("use_cwd_repository", [False, True])

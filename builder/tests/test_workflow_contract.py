@@ -266,6 +266,9 @@ def test_candidate_promotion_retries_mandatory_ghcr_pushes() -> None:
     attach_steps = workflow.split(
         "      - name: Attach tested SIF to staged OCI images", 1
     )[1].split("      - name: Install pinned Cosign", 1)[0]
+    sign_steps = workflow.split("      - name: Sign and verify accepted artifacts", 1)[
+        1
+    ].split("      - name: Upload trusted promotion metadata", 1)[0]
     finalize_steps = workflow.split(
         "      - name: Finalize public Docker tags from staged manifests", 1
     )[1].split("      - name: Configure AWS credentials", 1)[0]
@@ -280,6 +283,13 @@ def test_candidate_promotion_retries_mandatory_ghcr_pushes() -> None:
     assert 'push_mandatory_image "${ghcr}"' in publish_steps
     assert 'push_mandatory_image "${quay}"' in publish_steps
     assert '"docker.io/${DOCKERHUB_ORG}/${legacy}:${staging_tag}"' in publish_steps
+    assert "resolve_mandatory_digest()" in attach_steps
+    assert (
+        'if digest="$(oras resolve "${reference}")" && [ -n "${digest}" ]; then'
+        in attach_steps
+    )
+    assert "--format annotations --retry-transient" in attach_steps
+    assert '--expected-sha256 "${sif_sha256}" --retry-transient' in attach_steps
     assert "attach_mandatory_sif()" in attach_steps
     assert (
         "if oras attach --artifact-type application/vnd.sylabs.sif.layer.v1.sif"
@@ -297,6 +307,11 @@ def test_candidate_promotion_retries_mandatory_ghcr_pushes() -> None:
         'attach_mandatory_sif "${quay_subject}" "${sif}" "${SIF_ANNOTATION_ARGS[@]}"'
         in attach_steps
     )
+    assert (
+        "jq -er '.ghcr_digest' \"promotion-metadata/staged-digests-${container}.json\""
+        in sign_steps
+    )
+    assert "oras resolve" not in sign_steps
     assert "retag_mandatory()" in finalize_steps
     assert 'if oras tag "${source}" "${tag}"; then' in finalize_steps
     assert 'retag_mandatory "${ghcr_ref}" "${version}_${build_date}"' in finalize_steps
