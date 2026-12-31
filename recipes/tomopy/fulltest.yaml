@@ -213,6 +213,15 @@ tests:
       import os, pathlib, signal, subprocess, tempfile
 
       py = "/opt/tomopy-${version}/bin/python"
+
+      def reset_signals():
+          # CI runners (e.g. ARC pods) may inherit SIGHUP as SIG_IGN or blocked;
+          # reset to SIG_DFL in the child before exec so the runtime hook's
+          # SIG_DFL -> _signal_cleanup installation is tested deterministically.
+          signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGHUP})
+          signal.signal(signal.SIGTERM, signal.SIG_DFL)
+          signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
       with tempfile.TemporaryDirectory() as td:
           env = {"PATH": os.environ["PATH"], "TMPDIR": td}
 
@@ -234,18 +243,36 @@ tests:
 
           for sig in (signal.SIGTERM, signal.SIGHUP):
               sp = subprocess.Popen(
-                  [py, "-c", "import time, _tomopy_runtime as rt; print(rt._CACHE_ROOT, flush=True); time.sleep(30)"],
-                  env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                  [
+                      py,
+                      "-c",
+                      "import signal, time, _tomopy_runtime as rt; "
+                      "assert signal.getsignal(signal.SIGTERM) is rt._signal_cleanup; "
+                      "assert signal.getsignal(signal.SIGHUP) is rt._signal_cleanup; "
+                      "print(rt._CACHE_ROOT, flush=True); time.sleep(30)",
+                  ],
+                  env=env,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+                  preexec_fn=reset_signals,
               )
-              cdir = sp.stdout.readline().strip()
-              assert cdir and os.path.isdir(cdir), cdir
-              os.kill(sp.pid, sig)
-              rc = sp.wait(timeout=10)
-              assert rc == -sig.value, (sig, rc, sp.stderr.read())
-              assert not os.path.exists(cdir), cdir
+              try:
+                  cdir = sp.stdout.readline().strip()
+                  assert cdir and os.path.isdir(cdir), (cdir, sp.stderr.read())
+                  os.kill(sp.pid, sig)
+                  rc = sp.wait(timeout=10)
+                  assert rc == -sig.value, (sig, rc, sp.stderr.read())
+                  assert not os.path.exists(cdir), cdir
+              finally:
+                  if sp.poll() is None:
+                      sp.kill()
+                      sp.wait(timeout=5)
 
               pid1_code = (
-                  "import os, time, _tomopy_runtime as rt\n"
+                  "import os, signal, time, _tomopy_runtime as rt\n"
+                  "assert signal.getsignal(signal.SIGTERM) is rt._signal_cleanup\n"
+                  "assert signal.getsignal(signal.SIGHUP) is rt._signal_cleanup\n"
                   "rt._CACHE_OWNER_PID = 1\n"
                   "os.getpid = lambda: 1\n"
                   "print(rt._CACHE_ROOT, flush=True)\n"
@@ -253,14 +280,23 @@ tests:
               )
               sp1 = subprocess.Popen(
                   [py, "-c", pid1_code],
-                  env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                  env=env,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+                  preexec_fn=reset_signals,
               )
-              cdir1 = sp1.stdout.readline().strip()
-              assert cdir1 and os.path.isdir(cdir1), cdir1
-              os.kill(sp1.pid, sig)
-              rc1 = sp1.wait(timeout=10)
-              assert rc1 == 128 + sig.value, (sig, rc1, sp1.stderr.read())
-              assert not os.path.exists(cdir1), cdir1
+              try:
+                  cdir1 = sp1.stdout.readline().strip()
+                  assert cdir1 and os.path.isdir(cdir1), (cdir1, sp1.stderr.read())
+                  os.kill(sp1.pid, sig)
+                  rc1 = sp1.wait(timeout=10)
+                  assert rc1 == 128 + sig.value, (sig, rc1, sp1.stderr.read())
+                  assert not os.path.exists(cdir1), cdir1
+              finally:
+                  if sp1.poll() is None:
+                      sp1.kill()
+                      sp1.wait(timeout=5)
           assert os.listdir(td) == [], os.listdir(td)
       print("runtime hook signal and fork ok")
       PY
