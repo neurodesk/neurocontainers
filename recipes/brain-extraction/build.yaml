@@ -1,5 +1,5 @@
 name: brain-extraction
-version: "0.7.20261219"
+version: "0.7.20261230"
 
 copyright:
   - license: Apache-2.0
@@ -18,9 +18,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  brain_extraction_version: "0.7.20261219"
-  brain_extraction_descriptor_sha256: "60ad5bc5cc66a3678a904d8f40a23cf9e01586fc50d9e14f353ec0c8a8f31d1d"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  brain_extraction_version: "0.7.20261230"
+  brain_extraction_descriptor_sha256: "d617c02ed76970653566845be1b1a181f8b6fbcbc4d5d272c90acaa2e16b6972"
 
 auto_update:
   container_version: brain_extraction
@@ -130,8 +130,8 @@ categories:
 
 files:
   - name: brain_extraction_archive
-    url: https://github.com/neurodesk/webapps/releases/download/brain-extraction-v{{ context.brain_extraction_version }}/brain-extraction-{{ context.brain_extraction_version }}-linux-x64.tar.gz
-    sha256: bf327d7d7a7e07fdc2a2ac4cd3df07a6e060bf9cc52f6944c2233ad9955508e9
+    url: "https://github.com/neurodesk/webapps/releases/download/brain-extraction-v0.7.20261230/brain-extraction-0.7.20261230-linux-x64.tar.gz"
+    sha256: "661eee1aaa3fdde9107ccfdd1e74389c7359149d0ae3eab98760810f9ace3cd4"
   - name: brainextraction.py
     filename: brainextraction.py
   - name: openrecon_profile.json

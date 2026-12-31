@@ -5,7 +5,7 @@
 # mask) OpenRecon MRD round-trip parity.
 
 name: brain-extraction
-version: "0.7.20261219"
+version: "0.7.20261230"
 default_timeout: 600
 
 test_data:
