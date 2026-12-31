@@ -1,0 +1,19 @@
+{
+  "apps": {
+    "pymca 5.9.7": {
+      "version": "20261230",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "PyMca-pymca 5.9.7": {
+      "version": "20261230",
+      "exec": "pymca",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "spectroscopy",
+    "quantitative imaging",
+    "visualization"
+  ]
+}
