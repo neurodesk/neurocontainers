@@ -263,6 +263,9 @@ def test_candidate_promotion_retries_mandatory_ghcr_pushes() -> None:
     publish_steps = workflow.split(
         "      - name: Publish exact tested Docker archive to unique staging tags", 1
     )[1].split("      - name: Make Quay repositories public", 1)[0]
+    attach_steps = workflow.split(
+        "      - name: Attach tested SIF to staged OCI images", 1
+    )[1].split("      - name: Install pinned Cosign", 1)[0]
     finalize_steps = workflow.split(
         "      - name: Finalize public Docker tags from staged manifests", 1
     )[1].split("      - name: Configure AWS credentials", 1)[0]
@@ -277,6 +280,23 @@ def test_candidate_promotion_retries_mandatory_ghcr_pushes() -> None:
     assert 'push_mandatory_image "${ghcr}"' in publish_steps
     assert 'push_mandatory_image "${quay}"' in publish_steps
     assert '"docker.io/${DOCKERHUB_ORG}/${legacy}:${staging_tag}"' in publish_steps
+    assert "attach_mandatory_sif()" in attach_steps
+    assert (
+        "if oras attach --artifact-type application/vnd.sylabs.sif.layer.v1.sif"
+        in attach_steps
+    )
+    assert "max_attempts=8" in attach_steps
+    assert (
+        "Mandatory SIF attachment failed after ${max_attempts} attempts" in attach_steps
+    )
+    assert (
+        'attach_mandatory_sif "${ghcr_subject}" "${sif}" "${SIF_ANNOTATION_ARGS[@]}"'
+        in attach_steps
+    )
+    assert (
+        'attach_mandatory_sif "${quay_subject}" "${sif}" "${SIF_ANNOTATION_ARGS[@]}"'
+        in attach_steps
+    )
     assert "retag_mandatory()" in finalize_steps
     assert 'if oras tag "${source}" "${tag}"; then' in finalize_steps
     assert 'retag_mandatory "${ghcr_ref}" "${version}_${build_date}"' in finalize_steps
