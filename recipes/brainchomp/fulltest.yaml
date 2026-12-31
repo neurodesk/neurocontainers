@@ -4,7 +4,7 @@
 # pinned in the neurodesk/webapps example data.
 
 name: brainchomp
-version: "0.3.20261219"
+version: "0.3.20261230"
 default_timeout: 900
 
 test_data:
