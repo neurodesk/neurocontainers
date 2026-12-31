@@ -1,5 +1,5 @@
 name: brainchop
-version: "0.2.20261219"
+version: "0.2.20261230"
 
 copyright:
   - license: MIT
@@ -14,9 +14,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  brainchop_version: "0.2.20261219"
-  brainchop_descriptor_sha256: "230071b261484c8d5acfc87c89c4fa3976a2aa45d71ce55dc19aff8c0d7df4ca"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  brainchop_version: "0.2.20261230"
+  brainchop_descriptor_sha256: "185cf58bf0856747033f41f68f81ce022b896fa91719eb893b29f1b38bbd41bf"
 
 auto_update:
   container_version: brainchop
@@ -127,8 +127,8 @@ categories:
 
 files:
   - name: brainchop_archive
-    url: https://github.com/neurodesk/webapps/releases/download/brainchop-v{{ context.brainchop_version }}/brainchop-{{ context.brainchop_version }}-linux-x64.tar.gz
-    sha256: d1f0cc8103e9eb29db0fa1f35ce0ba87a1f37343609abac929c2f054e9fb144e
+    url: "https://github.com/neurodesk/webapps/releases/download/brainchop-v0.2.20261230/brainchop-0.2.20261230-linux-x64.tar.gz"
+    sha256: "8ef7becc3bb0c914279f41ec31899d1d3880ea2f0ac4a5c13b904d25ac830762"
   - name: brainchop.py
     filename: brainchop.py
   - name: openrecon_profile.json

@@ -35,9 +35,6 @@
         ],
         "information": "Select the Brainchop T1w parcellation model. MindMap-16 is fastest; MindSnap-104 provides 104-region parcellation."
       }
-    },
-    "saveConform": {
-      "fixed": false
     }
   },
   "outputs": [
@@ -63,7 +60,7 @@
     "manufacture_date": "2026/12/24",
     "safety_advices": "Research use only. Automated brain parcellation may contain segmentation errors and must be reviewed alongside original T1w images.",
     "special_operating_instructions": "OpenRecon Brainchop T1-weighted brain parcellation on a single reconstructed magnitude 3D/2D-stack series.",
-    "additional_relevant_information": "Runs the Neurodesk webapps portable Brainchop CLI (@brainchop/core threaded CPU WASM) with saveConform disabled so labels return strictly on the source geometry.",
+    "additional_relevant_information": "Runs the Neurodesk webapps portable Brainchop CLI (@brainchop/core threaded CPU WASM) returning labels strictly on the source geometry.",
     "min_required_memory": 6144,
     "min_count_required_cpu_cores": 4,
     "can_use_gpu": false
