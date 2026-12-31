@@ -12,12 +12,51 @@ import subprocess
 import sys
 import tempfile
 
-from tools.v2_registry import resolve_sif
+from builder.image_fingerprint import (
+    PROMOTION_RETRY_ATTEMPTS,
+    TransientRegistryError,
+    retry_transient,
+)
+from tools.v2_registry import SifReference, resolve_sif
 
 
 WORKFLOW = "neurodesk/neurocontainers/.github/workflows/promote-container-candidate.yml@refs/heads/main"
 IDENTITY = "https://github.com/" + WORKFLOW
 ISSUER = "https://token.actions.githubusercontent.com"
+
+_REGISTRY_COSIGN_COMMANDS = frozenset({"sign", "verify"})
+_TRANSIENT_COSIGN_PATTERNS = (
+    "manifest_blob_unknown",
+    "blob_unknown",
+    "manifest_unknown",
+    "unexpected status code 404",
+    "404 not found",
+    "status code 408",
+    "status code 429",
+    "status code 500",
+    "status code 502",
+    "status code 503",
+    "status code 504",
+    "429 too many requests",
+    "too_many_requests",
+    "toomanyrequests",
+    "500 internal server error",
+    "502 bad gateway",
+    "503 service unavailable",
+    "504 gateway timeout",
+    "i/o timeout",
+    "client.timeout",
+    "context deadline exceeded",
+    "timed out",
+    "tls handshake timeout",
+    "connection reset",
+    "connection refused",
+    "broken pipe",
+    "unexpected eof",
+    "temporary failure in name resolution",
+    "server misbehaving",
+)
+_TRANSIENT_VERIFY_PATTERNS = ("no signatures found",)
 
 
 def sha256(path: Path) -> str:
@@ -32,8 +71,62 @@ def verification_arguments() -> list[str]:
     return ["--certificate-identity", IDENTITY, "--certificate-oidc-issuer", ISSUER]
 
 
+def _is_transient_cosign_failure(command: str, stderr: str) -> bool:
+    lowered = stderr.lower()
+    if not lowered.strip():
+        return False
+    if any(pattern in lowered for pattern in _TRANSIENT_COSIGN_PATTERNS):
+        return True
+    if command == "verify" and any(
+        pattern in lowered for pattern in _TRANSIENT_VERIFY_PATTERNS
+    ):
+        return True
+    return False
+
+
 def run(*arguments: str, cwd: Path | None = None) -> None:
-    subprocess.run(["cosign", *arguments], check=True, cwd=cwd)
+    """Run Cosign, retrying registry-backed sign/verify on transient GHCR lag.
+
+    Newly pushed GHCR manifests and signature referrers can transiently fail
+    with MANIFEST_BLOB_UNKNOWN, 404 Not Found, or "no signatures found" before
+    registry storage and referrers indexes converge. Permanent identity,
+    certificate, permission, configuration, and local verify-blob failures fail
+    immediately without retries.
+    """
+    command = arguments[0] if arguments else ""
+    cmd = ["cosign", *arguments]
+    if command not in _REGISTRY_COSIGN_COMMANDS:
+        subprocess.run(cmd, check=True, cwd=cwd)
+        return
+
+    target = arguments[-1] if arguments else ""
+    description = f"Cosign {command} for {target}".strip()
+
+    def _invoke() -> None:
+        result = subprocess.run(
+            cmd,
+            check=False,
+            cwd=cwd,
+            stdout=sys.stderr,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        stderr = result.stderr or ""
+        if stderr:
+            sys.stderr.write(stderr)
+            sys.stderr.flush()
+        if result.returncode != 0:
+            raise subprocess.CalledProcessError(result.returncode, cmd, stderr=stderr)
+
+    retry_transient(
+        _invoke,
+        retryable=(subprocess.CalledProcessError,),
+        attempts=PROMOTION_RETRY_ATTEMPTS,
+        description=description,
+        should_retry=lambda error: _is_transient_cosign_failure(
+            command, error.stderr or ""
+        ),
+    )
 
 
 def sign_blob(artifact: Path, bundle: Path) -> None:
@@ -63,6 +156,15 @@ def sign_blob(artifact: Path, bundle: Path) -> None:
         check=True,
         stdin=subprocess.DEVNULL,
         stdout=sys.stderr,
+    )
+
+
+def _resolve_sif_with_retry(image: str) -> SifReference:
+    return retry_transient(
+        lambda: resolve_sif(image),
+        retryable=(TransientRegistryError,),
+        attempts=PROMOTION_RETRY_ATTEMPTS,
+        description=f"SIF referrer resolution for {image}",
     )
 
 
@@ -100,12 +202,16 @@ def sign(candidate: Path, manifest: dict, merge_sha: str, image: str) -> list[Pa
     sif_sha256 = sha256(sif)
     if sif_sha256 != manifest["sif_sha256"]:
         raise ValueError("SIF differs from the verified candidate")
-    resolved = resolve_sif(image)
+    resolved = _resolve_sif_with_retry(image)
     if resolved.layer_digest != "sha256:" + manifest["sif_sha256"]:
         raise ValueError("Published SIF differs from the verified candidate")
     results = candidate / "test-results.json"
     if not results.is_file():
         raise ValueError("Candidate test results are required for the signed statement")
+    sif_reference = resolved.pull_uri.removeprefix("oras://")
+    for reference in (image, sif_reference):
+        run("sign", "--yes", reference)
+        run("verify", *verification_arguments(), reference)
     statement = candidate / (filename + ".promotion.json")
     statement.write_text(
         json.dumps(
@@ -135,10 +241,6 @@ def sign(candidate: Path, manifest: dict, merge_sha: str, image: str) -> list[Pa
         )
         + "\n"
     )
-    sif_reference = resolved.pull_uri.removeprefix("oras://")
-    for reference in (image, sif_reference):
-        run("sign", "--yes", reference)
-        run("verify", *verification_arguments(), reference)
     sif_bundle = candidate / (filename + ".sigstore.json")
     statement_bundle = candidate / (filename + ".promotion.sigstore.json")
     sign_blob(sif, sif_bundle)

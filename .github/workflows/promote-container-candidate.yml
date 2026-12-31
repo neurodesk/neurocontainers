@@ -520,6 +520,92 @@ jobs:
           sudo tar -xzf "${oras_archive}" -C /usr/local/bin oras
           rm "${oras_archive}"
           manifest="$(jq -c '.[0]' verified-manifests.json)"
+          push_mandatory_image() {
+            local image="$1"
+            local max_attempts=8
+            local attempt delay
+            for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+              if docker push "${image}"; then
+                return 0
+              fi
+              if [ "${attempt}" -eq "${max_attempts}" ]; then
+                echo "::error::Mandatory image publish failed after ${max_attempts} attempts for ${image}" >&2
+                return 1
+              fi
+              delay=$((attempt * 15))
+              [ "${delay}" -gt 60 ] && delay=60
+              echo "::warning::Mandatory image publish attempt ${attempt}/${max_attempts} failed for ${image}; retrying in ${delay} seconds" >&2
+              sleep "${delay}"
+            done
+          }
+          resolve_mandatory_digest() {
+            local reference="$1"
+            local max_attempts=8
+            local attempt delay digest
+            for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+              if digest="$(oras resolve "${reference}")" && [ -n "${digest}" ]; then
+                printf '%s\n' "${digest}"
+                return 0
+              fi
+              if [ "${attempt}" -eq "${max_attempts}" ]; then
+                echo "::error::Mandatory digest resolve failed after ${max_attempts} attempts for ${reference}" >&2
+                return 1
+              fi
+              delay=$((attempt * 15))
+              [ "${delay}" -gt 60 ] && delay=60
+              echo "::warning::Mandatory digest resolve attempt ${attempt}/${max_attempts} failed for ${reference}; retrying in ${delay} seconds" >&2
+              sleep "${delay}"
+            done
+          }
+          attach_mandatory_sif() {
+            local subject="$1"
+            local sif="$2"
+            local max_attempts=8
+            local attempt delay
+            for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+              if oras attach --artifact-type application/vnd.sylabs.sif.layer.v1.sif \
+                "${subject}" "${sif}:application/vnd.sylabs.sif.layer.v1.sif"; then
+                return 0
+              fi
+              if [ "${attempt}" -eq "${max_attempts}" ]; then
+                echo "::error::Mandatory SIF attachment failed after ${max_attempts} attempts for ${subject}" >&2
+                return 1
+              fi
+              delay=$((attempt * 15))
+              [ "${delay}" -gt 60 ] && delay=60
+              echo "::warning::Mandatory SIF attachment attempt ${attempt}/${max_attempts} failed for ${subject}; retrying in ${delay} seconds" >&2
+              sleep "${delay}"
+            done
+          }
+          verify_mandatory_cosign() {
+            local target="$1"
+            local max_attempts=8
+            local attempt delay status err_file
+            err_file="$(mktemp "${RUNNER_TEMP}/cosign-verify-err-XXXXXX")"
+            for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+              status=0
+              cosign verify --certificate-identity "${identity}" \
+                --certificate-oidc-issuer "${issuer}" "${target}" 2>"${err_file}" || status=$?
+              cat "${err_file}" >&2
+              if [ "${status}" -eq 0 ]; then
+                rm -f "${err_file}"
+                return 0
+              fi
+              if ! grep -Eiq 'no signatures found|manifest_blob_unknown|blob_unknown|manifest_unknown|unexpected status code 404|404 not found|status code (408|429|500|502|503|504)|429 too many requests|too_many_requests|toomanyrequests|500 internal server error|502 bad gateway|503 service unavailable|504 gateway timeout|i/o timeout|client\.timeout|context deadline exceeded|timed out|tls handshake timeout|connection reset|connection refused|broken pipe|unexpected eof|temporary failure in name resolution|server misbehaving' "${err_file}"; then
+                rm -f "${err_file}"
+                return "${status}"
+              fi
+              if [ "${attempt}" -eq "${max_attempts}" ]; then
+                echo "::error::Cosign verify failed after ${max_attempts} attempts for ${target}" >&2
+                rm -f "${err_file}"
+                return "${status}"
+              fi
+              delay=$((attempt * 15))
+              [ "${delay}" -gt 60 ] && delay=60
+              echo "::warning::Cosign verify attempt ${attempt}/${max_attempts} failed for ${target}; retrying in ${delay} seconds" >&2
+              sleep "${delay}"
+            done
+          }
           sif="$(echo "${manifest}" | jq -r '.sif')"
           archive="$(echo "${manifest}" | jq -r '.docker_archive')"
           source="$(echo "${manifest}" | jq -r '.candidate_tag')"
@@ -528,13 +614,12 @@ jobs:
           key="signing-acceptance/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}/${CONTAINER}"
           docker load --input "promotion-bundle/${CONTAINER}/${archive}"
           docker tag "${source}" "${repository}:${tag}"
-          docker push "${repository}:${tag}"
-          subject="${repository}@$(oras resolve "${repository}:${tag}")"
+          push_mandatory_image "${repository}:${tag}"
+          subject="${repository}@$(resolve_mandatory_digest "${repository}:${tag}")"
           cp "promotion-bundle/${CONTAINER}/${sif}" "${RUNNER_TEMP}/${sif}"
           (
             cd "${RUNNER_TEMP}"
-            oras attach --artifact-type application/vnd.sylabs.sif.layer.v1.sif \
-              "${subject}" "${sif}:application/vnd.sylabs.sif.layer.v1.sif"
+            attach_mandatory_sif "${subject}" "${sif}"
           )
           rm -f "${RUNNER_TEMP}/${sif}"
           python -m tools.sign_promotion --candidate "promotion-bundle/${CONTAINER}" \
@@ -566,9 +651,9 @@ jobs:
             --certificate-oidc-issuer "${issuer}" \
             --bundle "${download}/${sif}.promotion.sigstore.json" \
             "${download}/${sif}.promotion.json"
-          resolved="$(python -m tools.v2_registry resolve "${subject}" --expected-sha256 "${expected}")"
-          cosign verify --certificate-identity "${identity}" --certificate-oidc-issuer "${issuer}" "${subject}"
-          cosign verify --certificate-identity "${identity}" --certificate-oidc-issuer "${issuer}" "${resolved#oras://}"
+          resolved="$(python -m tools.v2_registry resolve "${subject}" --expected-sha256 "${expected}" --retry-transient)"
+          verify_mandatory_cosign "${subject}"
+          verify_mandatory_cosign "${resolved#oras://}"
           printf tampered > "${download}/tampered.simg"
           if cosign verify-blob --certificate-identity "${identity}" \
               --certificate-oidc-issuer "${issuer}" --bundle "${download}/${sif}.sigstore.json" \
@@ -845,6 +930,30 @@ jobs:
           GH_REGISTRY: ${{ secrets.GH_REGISTRY }}
           HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
         run: |
+          resolve_mandatory_digest() {
+            local reference="$1"
+            local max_attempts=8
+            local attempt
+            local delay
+            local digest
+            for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+              if digest="$(oras resolve "${reference}")" && [ -n "${digest}" ]; then
+                printf '%s\n' "${digest}"
+                return 0
+              fi
+              if [ "${attempt}" -eq "${max_attempts}" ]; then
+                echo "::error::Mandatory digest resolve failed after ${max_attempts} attempts for ${reference}" >&2
+                return 1
+              fi
+              delay=$((attempt * 15))
+              if [ "${delay}" -gt 60 ]; then
+                delay=60
+              fi
+              echo "::warning::Mandatory digest resolve attempt ${attempt}/${max_attempts} failed for ${reference}; retrying in ${delay} seconds" >&2
+              sleep "${delay}"
+            done
+          }
+
           attach_mandatory_sif() {
             local subject="$1"
             local sif="$2"
@@ -889,9 +998,9 @@ jobs:
           sif="$(echo "${manifest}" | jq -r '.sif')"
           staging_tag="candidate-${HEAD_SHA}"
           architecture="$(echo "${manifest}" | jq -r '.architecture')"
-          ghcr_digest="$(oras resolve "ghcr.io/${GH_REGISTRY}/${container}:${staging_tag}")"
-          quay_digest="$(oras resolve "quay.io/neurodesk/${container}:${staging_tag}")"
-          ghcr_legacy_digest="$(oras resolve "ghcr.io/${GH_REGISTRY}/${container}_${version}:${staging_tag}")"
+          ghcr_digest="$(resolve_mandatory_digest "ghcr.io/${GH_REGISTRY}/${container}:${staging_tag}")"
+          quay_digest="$(resolve_mandatory_digest "quay.io/neurodesk/${container}:${staging_tag}")"
+          ghcr_legacy_digest="$(resolve_mandatory_digest "ghcr.io/${GH_REGISTRY}/${container}_${version}:${staging_tag}")"
           ghcr_subject="ghcr.io/${GH_REGISTRY}/${container}@${ghcr_digest}"
           quay_subject="quay.io/neurodesk/${container}@${quay_digest}"
           jq -n \
@@ -902,7 +1011,7 @@ jobs:
             '{container: $container, ghcr_digest: $ghcr_digest, ghcr_legacy_digest: $ghcr_legacy_digest, quay_digest: $quay_digest}' \
             > "promotion-metadata/staged-digests-${container}.json"
           python -m builder.oci_labels image "${ghcr_subject}" \
-            --architecture "${architecture}" --format annotations > "$RUNNER_TEMP/sif-annotation-args"
+            --architecture "${architecture}" --format annotations --retry-transient > "$RUNNER_TEMP/sif-annotation-args"
           mapfile -d '' -t SIF_ANNOTATION_ARGS < "$RUNNER_TEMP/sif-annotation-args"
           cp "promotion-bundle/${container}/${sif}" "${RUNNER_TEMP}/${sif}"
           cd "${RUNNER_TEMP}"
@@ -913,7 +1022,7 @@ jobs:
           sif_sha256="$(echo "${manifest}" | jq -r .sif_sha256)"
           for registry in "ghcr.io/${GH_REGISTRY}" quay.io/neurodesk; do
             python -m tools.v2_registry resolve "${registry}/${container}:${staging_tag}" \
-              --expected-sha256 "${sif_sha256}"
+              --expected-sha256 "${sif_sha256}" --retry-transient
           done
       - name: Install pinned Cosign
         if: needs.resolve.outputs.sign_artifacts == 'true'
@@ -931,7 +1040,8 @@ jobs:
           container="$(echo "${manifest}" | jq -r '.container')"
           sif="$(echo "${manifest}" | jq -r '.sif')"
           repository="ghcr.io/${GH_REGISTRY}/${container}"
-          subject="${repository}@$(oras resolve "${repository}:candidate-${HEAD_SHA}")"
+          ghcr_digest="$(jq -er '.ghcr_digest' "promotion-metadata/staged-digests-${container}.json")"
+          subject="${repository}@${ghcr_digest}"
           python -m tools.sign_promotion --candidate "promotion-bundle/${container}" \
             --manifests verified-manifests.json --merge-sha "${MERGE_SHA}" --image "${subject}"
           for suffix in .sigstore.json .promotion.json .promotion.sigstore.json; do

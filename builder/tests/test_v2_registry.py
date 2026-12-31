@@ -3,7 +3,12 @@ import json
 
 import pytest
 
-from builder.image_fingerprint import HttpResponse, RegistryClient, RegistryError
+from builder.image_fingerprint import (
+    HttpResponse,
+    RegistryClient,
+    RegistryError,
+    TransientRegistryError,
+)
 from tools import v2_registry
 
 
@@ -252,3 +257,183 @@ def test_floating_tag_writes_give_up_after_bounded_attempts(monkeypatch):
 
     with pytest.raises(v2_registry.subprocess.CalledProcessError):
         v2_registry.oras_tag("example.test/demo@sha256:" + "a" * 64, "latest")
+
+
+def test_resolve_sif_with_retry_recovers_from_transient_visibility_errors(monkeypatch):
+    image, client, paths, subject, artifact = registry()
+    index_path = f"/v2/tools/demo/referrers/{subject}"
+    real_index = paths[index_path]
+    calls = 0
+    sleeps = []
+
+    def transport(method, url, *args):
+        nonlocal calls
+        path = url.removeprefix("https://example.test")
+        if path == index_path:
+            calls += 1
+            if calls == 1:
+                return response({"manifests": []})
+        return paths[path]
+
+    flaky_client = RegistryClient("example.test", transport=transport)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    resolved = v2_registry.resolve_sif_with_retry(image, flaky_client)
+    assert resolved.artifact_digest == artifact
+    assert calls == 2
+    assert sleeps == [15]
+    assert paths[index_path] is real_index
+
+
+@pytest.mark.parametrize("fault", ["wrong-subject", "ambiguous", "digest"])
+def test_resolve_sif_with_retry_never_retries_integrity_errors(monkeypatch, fault):
+    image, _, paths, subject, artifact = registry()
+    index_path = f"/v2/tools/demo/referrers/{subject}"
+    manifest_path = f"/v2/tools/demo/manifests/{artifact}"
+    bad_paths = dict(paths)
+    if fault == "digest":
+        bad_paths[manifest_path] = HttpResponse(
+            200, {}, paths[manifest_path].body + b" "
+        )
+    else:
+        manifest = paths[manifest_path].json()
+        if fault == "wrong-subject":
+            manifest["subject"]["digest"] = "sha256:" + "b" * 64
+        else:
+            manifest["layers"][0]["digest"] = "sha256:" + "b" * 64
+        modified = response(manifest)
+        digest = "sha256:" + hashlib.sha256(modified.body).hexdigest()
+        bad_paths[f"/v2/tools/demo/manifests/{digest}"] = modified
+        descriptors = (
+            paths[index_path].json()["manifests"] if fault == "ambiguous" else []
+        )
+        descriptors.append(
+            {"artifactType": v2_registry.SIF_MEDIA_TYPE, "digest": digest}
+        )
+        bad_paths[index_path] = response({"manifests": descriptors})
+
+    attempts = 0
+    sleeps = []
+
+    def transport(method, url, *args):
+        nonlocal attempts
+        path = url.removeprefix("https://example.test")
+        if path == "/v2/tools/demo/manifests/1.0_20261003":
+            attempts += 1
+        active = bad_paths if attempts == 1 else paths
+        return active[path]
+
+    flaky_client = RegistryClient("example.test", transport=transport)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    with pytest.raises(RegistryError) as exc_info:
+        v2_registry.resolve_sif_with_retry(image, flaky_client)
+    assert not isinstance(exc_info.value, TransientRegistryError)
+    assert attempts == 1
+    assert sleeps == []
+
+
+def test_resolve_sif_with_retry_fails_fast_when_ambiguity_precedes_transient_404(
+    monkeypatch,
+):
+    image, _, paths, subject, artifact = registry()
+    index_path = f"/v2/tools/demo/referrers/{subject}"
+    manifest_path = f"/v2/tools/demo/manifests/{artifact}"
+
+    conflicting_manifest = paths[manifest_path].json()
+    conflicting_manifest["layers"][0]["digest"] = "sha256:" + "b" * 64
+    conflicting_response = response(conflicting_manifest)
+    conflicting_digest = (
+        "sha256:" + hashlib.sha256(conflicting_response.body).hexdigest()
+    )
+    missing_digest = "sha256:" + "f" * 64
+
+    bad_paths = dict(paths)
+    bad_paths[f"/v2/tools/demo/manifests/{conflicting_digest}"] = conflicting_response
+    bad_paths[f"/v2/tools/demo/manifests/{missing_digest}"] = response({}, 404)
+    bad_paths[index_path] = response(
+        {
+            "manifests": [
+                {"artifactType": v2_registry.SIF_MEDIA_TYPE, "digest": artifact},
+                {
+                    "artifactType": v2_registry.SIF_MEDIA_TYPE,
+                    "digest": conflicting_digest,
+                },
+                {"artifactType": v2_registry.SIF_MEDIA_TYPE, "digest": missing_digest},
+            ]
+        }
+    )
+
+    attempts = 0
+    sleeps = []
+
+    def transport(method, url, *args):
+        nonlocal attempts
+        path = url.removeprefix("https://example.test")
+        if path == "/v2/tools/demo/manifests/1.0_20261003":
+            attempts += 1
+        active = bad_paths if attempts == 1 else paths
+        return active[path]
+
+    flaky_client = RegistryClient("example.test", transport=transport)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    with pytest.raises(RegistryError, match="Ambiguous SIF contents") as exc_info:
+        v2_registry.resolve_sif_with_retry(image, flaky_client)
+    assert not isinstance(exc_info.value, TransientRegistryError)
+    assert attempts == 1
+    assert sleeps == []
+
+
+def test_finalize_retries_new_dated_tag_and_stale_alias_readback_without_retagging(
+    monkeypatch,
+):
+    tag_list_calls = 0
+    oras_calls = []
+    alias_reads = {}
+    sleeps = []
+
+    def fake_pages(*args):
+        nonlocal tag_list_calls
+        tag_list_calls += 1
+        if tag_list_calls == 1:
+            return [{"tags": ["1.0_20260101"]}]
+        return [{"tags": ["1.0_20260101", "1.0_20261003"]}]
+
+    def fake_resolve(image):
+        tag = image.rpartition(":")[2]
+        if tag in ("1.0", "latest"):
+            alias_reads[tag] = alias_reads.get(tag, 0) + 1
+            digest = (
+                "sha256:" + "a" * 64 if alias_reads[tag] == 1 else "sha256:" + "b" * 64
+            )
+            return v2_registry.SifReference(
+                image, digest, "sha256:" + "c" * 64, "sha256:" + "d" * 64
+            )
+        digest = "sha256:" + ("b" if tag.endswith("1003") else "a") * 64
+        return v2_registry.SifReference(
+            image, digest, "sha256:" + "c" * 64, "sha256:" + "d" * 64
+        )
+
+    monkeypatch.setattr(v2_registry, "registry_pages", fake_pages)
+    monkeypatch.setattr(v2_registry, "resolve_credentials", lambda *args: None)
+    monkeypatch.setattr(v2_registry, "resolve_sif", fake_resolve)
+    monkeypatch.setattr(
+        v2_registry,
+        "oras_tag",
+        lambda source, alias: oras_calls.append((source, alias)),
+    )
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    plan = v2_registry.finalize(
+        "example.test/tools/demo", "1.0", "20261003", apply=True
+    )
+    assert plan == {"1.0": "1.0_20261003", "latest": "1.0_20261003"}
+    assert tag_list_calls == 2
+    assert alias_reads == {"1.0": 2, "latest": 2}
+    # Each floating tag was written only once even though readback was momentarily stale.
+    assert oras_calls == [
+        ("example.test/tools/demo@sha256:" + "b" * 64, "1.0"),
+        ("example.test/tools/demo@sha256:" + "b" * 64, "latest"),
+    ]
+    assert sleeps == [15, 15, 15]

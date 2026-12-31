@@ -11,10 +11,15 @@ import sys
 from typing import TYPE_CHECKING
 
 from .image_fingerprint import (
+    PROMOTION_RETRY_ATTEMPTS,
+    TRANSIENT_HTTP_STATUSES,
+    ImageNotFound,
     RegistryClient,
+    RegistryError,
     parse_image_reference,
     resolve_architecture,
     resolve_credentials,
+    retry_transient,
     select_platform_manifest,
 )
 from .ir import From
@@ -79,18 +84,43 @@ def recipe_labels(
     return {PREFIX + key: value for key, value in values.items()}
 
 
-def image_labels(image: str, architecture: str) -> dict[str, str]:
+_HTTP_STATUS_RE = re.compile(r"\(HTTP (\d{3})\)")
+
+
+def _is_transient_image_error(error: BaseException) -> bool:
+    match = _HTTP_STATUS_RE.search(str(error))
+    return bool(match and int(match.group(1)) in TRANSIENT_HTTP_STATUSES)
+
+
+def image_labels(
+    image: str, architecture: str, *, retry_transient_errors: bool = False
+) -> dict[str, str]:
     ref = parse_image_reference(image)
-    client = RegistryClient(ref.registry, credentials=resolve_credentials(ref.registry))
-    manifest = client.get_manifest(ref.repository, ref.reference)
-    if "manifests" in manifest:
-        manifest = client.get_manifest(
-            ref.repository,
-            select_platform_manifest(
-                manifest["manifests"], resolve_architecture(architecture)
-            ),
+
+    def _read_config() -> dict:
+        client = RegistryClient(
+            ref.registry, credentials=resolve_credentials(ref.registry)
         )
-    config = client.get_config_blob(ref.repository, manifest["config"]["digest"])
+        manifest = client.get_manifest(ref.repository, ref.reference)
+        if "manifests" in manifest:
+            manifest = client.get_manifest(
+                ref.repository,
+                select_platform_manifest(
+                    manifest["manifests"], resolve_architecture(architecture)
+                ),
+            )
+        return client.get_config_blob(ref.repository, manifest["config"]["digest"])
+
+    if retry_transient_errors:
+        config = retry_transient(
+            _read_config,
+            retryable=(ImageNotFound, RegistryError),
+            attempts=PROMOTION_RETRY_ATTEMPTS,
+            description=f"OCI image label lookup for {image}",
+            should_retry=_is_transient_image_error,
+        )
+    else:
+        config = _read_config()
     labels = {
         key: value
         for key, value in (config.get("config", {}).get("Labels") or {}).items()
@@ -128,6 +158,11 @@ def main() -> None:
     image = subparsers.add_parser("image")
     image.add_argument("reference")
     image.add_argument("--architecture", default="amd64")
+    image.add_argument(
+        "--retry-transient",
+        action="store_true",
+        help="Retry transient registry manifest/config visibility failures",
+    )
     for command in (recipe, image):
         command.add_argument(
             "--format", choices=("json", "labels", "annotations"), default="json"
@@ -152,7 +187,11 @@ def main() -> None:
         )
         labels = recipe_labels(compiled, args.build_date, args.revision)
     else:
-        labels = image_labels(args.reference, args.architecture)
+        labels = image_labels(
+            args.reference,
+            args.architecture,
+            retry_transient_errors=args.retry_transient,
+        )
     emit(labels, args.format)
 
 
