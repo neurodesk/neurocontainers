@@ -269,7 +269,7 @@ files:
           return True
 
 
-      def _is_valid_owned_writable_dir(path: str | None, uid: int) -> bool:
+      def _is_stat_owned_dir(path: str | None, uid: int) -> bool:
           if not path:
               return False
           p = _strip_trailing(path)
@@ -279,11 +279,13 @@ files:
               st = os.lstat(p)
           except OSError:
               return False
-          return (
-              stat.S_ISDIR(st.st_mode)
-              and st.st_uid == uid
-              and _is_writable_dir(p)
-          )
+          return stat.S_ISDIR(st.st_mode) and st.st_uid == uid
+
+
+      def _is_valid_owned_writable_dir(path: str | None, uid: int) -> bool:
+          if not _is_stat_owned_dir(path, uid):
+              return False
+          return _is_writable_dir(_strip_trailing(path))
 
 
       def _paths_alias(a: str, b: str) -> bool:
@@ -309,6 +311,10 @@ files:
           except OSError:
               pass
           return False
+
+
+      def _aliases_any(paths: list[str], cand: str) -> bool:
+          return any(_paths_alias(p, cand) for p in paths)
 
 
       def _reraise_signal(signum: int) -> None:
@@ -361,6 +367,46 @@ files:
               if pending_signal is not None:
                   rc = -pending_signal
               else:
+                  subdir_defaults = (
+                      ("XDG_CACHE_HOME", "cache"),
+                      ("XDG_CONFIG_HOME", "config"),
+                      ("XDG_DATA_HOME", "data"),
+                      ("TORCH_HOME", "torch"),
+                      ("MPLCONFIGDIR", "matplotlib"),
+                      ("NUMBA_CACHE_DIR", "numba"),
+                      ("IPYTHONDIR", "ipython"),
+                      ("JUPYTER_CONFIG_DIR", "jupyter-config"),
+                      ("JUPYTER_DATA_DIR", "jupyter-data"),
+                      ("JUPYTER_RUNTIME_DIR", "jupyter-runtime"),
+                      ("JOBLIB_TEMP_FOLDER", "joblib"),
+                  )
+
+                  # Stat-only pre-pass: collect every stat-rejected inherited path before
+                  # creating any temp-file writability probes or directories on disk.
+                  rejected_paths: list[str] = []
+
+                  inherited_rt = env.get("XDG_RUNTIME_DIR")
+                  needs_runtime = not _is_valid_runtime_dir(inherited_rt, uid)
+                  if needs_runtime and inherited_rt:
+                      rejected_paths.append(inherited_rt)
+
+                  stat_ok_subdirs: dict[str, str] = {}
+                  for var_name, _subdir in subdir_defaults:
+                      inherited = env.get(var_name)
+                      if inherited:
+                          if _is_stat_owned_dir(inherited, uid):
+                              stat_ok_subdirs[var_name] = inherited
+                          else:
+                              rejected_paths.append(inherited)
+
+                  inherited_home = env.get("HOME")
+                  home_stat_ok = False
+                  if inherited_home:
+                      if _is_stat_owned_dir(inherited_home, uid):
+                          home_stat_ok = True
+                      else:
+                          rejected_paths.append(inherited_home)
+
                   base_tmp = env.get("TMPDIR") or "/tmp"
                   os.makedirs(base_tmp, exist_ok=True)
 
@@ -372,15 +418,19 @@ files:
                               f"cryodrgn: refusing symlinked CRYODRGN_CACHE_DIR: {explicit_cache}\n"
                           )
                           return 1
-                      if not os.path.lexists(cache_root):
-                          os.makedirs(cache_root, mode=0o700, exist_ok=True)
-                          os.chmod(cache_root, 0o700)
-                      _validate_owned_dir(cache_root, uid)
-                      if not _is_writable_dir(cache_root):
-                          sys.stderr.write(
-                              f"cryodrgn: CRYODRGN_CACHE_DIR is not writable: {explicit_cache}\n"
-                          )
-                          return 1
+                      if _aliases_any(rejected_paths, cache_root):
+                          cache_root = _make_private_dir("cryodrgn-", base_tmp, track=True)
+                          auto_cache_root = True
+                      else:
+                          if not os.path.lexists(cache_root):
+                              os.makedirs(cache_root, mode=0o700, exist_ok=True)
+                              os.chmod(cache_root, 0o700)
+                          _validate_owned_dir(cache_root, uid)
+                          if not _is_writable_dir(cache_root):
+                              sys.stderr.write(
+                                  f"cryodrgn: CRYODRGN_CACHE_DIR is not writable: {explicit_cache}\n"
+                              )
+                              return 1
                   else:
                       cache_root = _make_private_dir("cryodrgn-", base_tmp, track=True)
                       auto_cache_root = True
@@ -388,45 +438,29 @@ files:
                   if pending_signal is not None:
                       rc = -pending_signal
                   else:
-                      subdir_defaults = (
-                          ("XDG_CACHE_HOME", "cache"),
-                          ("XDG_CONFIG_HOME", "config"),
-                          ("XDG_DATA_HOME", "data"),
-                          ("TORCH_HOME", "torch"),
-                          ("MPLCONFIGDIR", "matplotlib"),
-                          ("NUMBA_CACHE_DIR", "numba"),
-                          ("IPYTHONDIR", "ipython"),
-                          ("JUPYTER_CONFIG_DIR", "jupyter-config"),
-                          ("JUPYTER_DATA_DIR", "jupyter-data"),
-                          ("JUPYTER_RUNTIME_DIR", "jupyter-runtime"),
-                          ("JOBLIB_TEMP_FOLDER", "joblib"),
-                      )
-
-                      # Pass 1: validate all inherited env vars and collect all rejected paths.
-                      rejected_paths: list[str] = []
-
-                      inherited_rt = env.get("XDG_RUNTIME_DIR")
-                      needs_runtime = not _is_valid_runtime_dir(inherited_rt, uid)
-                      if needs_runtime and inherited_rt:
-                          rejected_paths.append(inherited_rt)
-
+                      # Write-probe pass: skip probing any inherited path that aliases rejected_paths.
                       needs_subdirs: list[tuple[str, str]] = []
                       for var_name, subdir in subdir_defaults:
-                          inherited = env.get(var_name)
-                          if not _is_valid_owned_writable_dir(inherited, uid):
-                              if inherited:
-                                  rejected_paths.append(inherited)
+                          inherited = stat_ok_subdirs.get(var_name)
+                          if not inherited:
+                              needs_subdirs.append((var_name, subdir))
+                          elif _aliases_any(rejected_paths, inherited):
+                              rejected_paths.append(inherited)
+                              needs_subdirs.append((var_name, subdir))
+                          elif not _is_writable_dir(_strip_trailing(inherited)):
+                              rejected_paths.append(inherited)
                               needs_subdirs.append((var_name, subdir))
 
-                      inherited_home = env.get("HOME")
-                      needs_home = not _is_valid_owned_writable_dir(inherited_home, uid)
-                      if needs_home and inherited_home:
-                          rejected_paths.append(inherited_home)
+                      needs_home = not home_stat_ok
+                      if home_stat_ok and inherited_home:
+                          if _aliases_any(rejected_paths, inherited_home):
+                              rejected_paths.append(inherited_home)
+                              needs_home = True
+                          elif not _is_writable_dir(_strip_trailing(inherited_home)):
+                              rejected_paths.append(inherited_home)
+                              needs_home = True
 
-                      def _is_rejected(cand: str) -> bool:
-                          return any(_paths_alias(rej, cand) for rej in rejected_paths)
-
-                      # Pass 2: assign fallbacks, never reusing/mutating/creating any rejected path.
+                      # Fallback assignment pass: never reuse/mutate/create any rejected path.
                       if needs_runtime:
                           runtime_parent = cache_root if auto_cache_root else base_tmp
                           env["XDG_RUNTIME_DIR"] = _make_private_dir(
@@ -442,7 +476,7 @@ files:
                               )
                           else:
                               candidate = os.path.join(cache_root, subdir)
-                              if _is_rejected(candidate):
+                              if _aliases_any(rejected_paths, candidate):
                                   target = _make_private_dir(
                                       f"cryodrgn-{subdir}-", base_tmp, track=True
                                   )
@@ -459,7 +493,7 @@ files:
                           env[var_name] = target
 
                       if needs_home:
-                          if auto_cache_root or not _is_rejected(cache_root):
+                          if auto_cache_root or not _aliases_any(rejected_paths, cache_root):
                               env["HOME"] = cache_root
                           else:
                               env["HOME"] = _make_private_dir(
