@@ -739,18 +739,26 @@ jobs:
         run: |
           push_mandatory_image() {
             local image="$1"
+            local max_attempts=8
             local attempt
             local delay
-            for attempt in 1 2 3; do
+            # Large layers can hit containerd blob-commit header timeouts across
+            # multiple attempts (each retry skips already-uploaded layers), and
+            # brand-new GHCR packages routinely return a transient "denied" on
+            # the first manifest PUT after blobs finish uploading.
+            for ((attempt = 1; attempt <= max_attempts; attempt++)); do
               if docker push "${image}"; then
                 return 0
               fi
-              if [ "${attempt}" -eq 3 ]; then
-                echo "::error::Mandatory GHCR publish failed after 3 attempts for ${image}"
+              if [ "${attempt}" -eq "${max_attempts}" ]; then
+                echo "::error::Mandatory image publish failed after ${max_attempts} attempts for ${image}"
                 return 1
               fi
-              delay=$((attempt * 30))
-              echo "::warning::Mandatory GHCR publish attempt ${attempt} failed for ${image}; retrying in ${delay} seconds"
+              delay=$((attempt * 15))
+              if [ "${delay}" -gt 60 ]; then
+                delay=60
+              fi
+              echo "::warning::Mandatory image publish attempt ${attempt}/${max_attempts} failed for ${image}; retrying in ${delay} seconds"
               sleep "${delay}"
             done
           }

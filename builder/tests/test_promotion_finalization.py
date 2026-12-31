@@ -660,3 +660,95 @@ def test_metadata_push_rebases_and_rechecks_a_concurrent_merge(
         )
         assert repeated.returncode == 0, repeated.stderr
         assert staged.git("rev-parse", "origin/main") == published
+
+
+@pytest.mark.parametrize("failures,expect_success", [(3, True), (8, False)])
+def test_publish_mandatory_image_retries_with_capped_backoff(
+    tmp_path, failures, expect_success
+):
+    step = workflow_step(
+        "Publish exact tested Docker archive to unique staging tags", job="publish"
+    )
+    head_sha = "4" * 40
+    work = tmp_path / "work"
+    bundle = work / "promotion-bundle" / "qsmxt_arm64"
+    bundle.mkdir(parents=True)
+    archive = bundle / "qsmxt_arm64_14.0.0.tar"
+    archive.write_bytes(b"tar")
+    (work / "verified-manifests.json").write_text(
+        json.dumps(
+            [
+                {
+                    "container": "qsmxt_arm64",
+                    "version": "14.0.0",
+                    "docker_archive": archive.name,
+                    "candidate_tag": "nd-candidate-qsmxt_arm64:444444444444",
+                }
+            ]
+        )
+    )
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    counter = tmp_path / "legacy-push-count"
+    sleeps = tmp_path / "sleeps.log"
+    pushes = tmp_path / "pushes.log"
+    legacy_image = f"ghcr.io/example/qsmxt_arm64_14.0.0:candidate-{head_sha}"
+
+    docker = commands / "docker"
+    docker.write_text(
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'if [ "$1" = "push" ]; then\n'
+        '  printf "%s\\n" "$2" >> "$PUSHES_LOG"\n'
+        '  if [ "$2" = "$FAIL_IMAGE" ]; then\n'
+        '    count=0\n'
+        '    [ -f "$COUNT_FILE" ] && count="$(cat "$COUNT_FILE")"\n'
+        "    count=$((count + 1))\n"
+        '    printf "%s" "$count" > "$COUNT_FILE"\n'
+        '    if [ "$count" -le "$FAIL_LIMIT" ]; then\n'
+        "      exit 1\n"
+        "    fi\n"
+        "  fi\n"
+        "fi\n"
+    )
+    docker.chmod(0o755)
+    sleep_cmd = commands / "sleep"
+    sleep_cmd.write_text('#!/bin/bash\nprintf "%s\\n" "$1" >> "$SLEEPS_LOG"\n')
+    sleep_cmd.chmod(0o755)
+
+    env = {
+        **os.environ,
+        "PATH": f"{commands}:{os.environ['PATH']}",
+        "GH_REGISTRY": "example",
+        "DOCKERHUB_ORG": "example",
+        "HEAD_SHA": head_sha,
+        "FAIL_IMAGE": legacy_image,
+        "FAIL_LIMIT": str(failures),
+        "COUNT_FILE": str(counter),
+        "SLEEPS_LOG": str(sleeps),
+        "PUSHES_LOG": str(pushes),
+    }
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", step["run"]],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    recorded_sleeps = sleeps.read_text().splitlines()
+    if expect_success:
+        assert result.returncode == 0, result.stderr
+        assert recorded_sleeps == ["15", "30", "45"]
+        assert not archive.exists()
+        assert f"ghcr.io/example/qsmxt_arm64:candidate-{head_sha}" in pushes.read_text()
+        assert (
+            f"quay.io/neurodesk/qsmxt_arm64:candidate-{head_sha}" in pushes.read_text()
+        )
+    else:
+        assert result.returncode != 0
+        assert recorded_sleeps == ["15", "30", "45", "60", "60", "60", "60"]
+        assert (
+            f"::error::Mandatory image publish failed after 8 attempts for {legacy_image}"
+            in result.stdout
+        )
+        assert archive.exists()
