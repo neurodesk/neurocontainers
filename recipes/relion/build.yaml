@@ -226,7 +226,7 @@ readme: |-
 
   This container builds RELION {{ context.relion_version }} from source for CUDA compute capabilities 7.0, 7.5, 8.0, 8.6, 8.9 and 9.0, with PTX for newer GPUs, and includes CTFFIND for CTF estimation.
 
-  RELION 5 includes its own fast, open-source (GPL-2.0) CPU motion correction implementation (`relion_motioncor`, invoked via `relion_run_motioncorr --use_own`) built in. Proprietary UCSF MotionCor2 is not bundled in this container; users who hold an individual UCSF MotionCor2 license can bind-mount their own MotionCor2 binary at runtime and set `RELION_MOTIONCOR2_EXECUTABLE` to its path if needed.
+  RELION 5 includes its own fast, open-source (GPL-2.0) CPU motion correction implementation built in, invoked via `relion_run_motioncorr --use_own`. Proprietary UCSF MotionCor2 is not bundled in this container; users who hold an individual UCSF MotionCor2 license can bind-mount their own MotionCor2 binary at runtime and set `RELION_MOTIONCOR2_EXECUTABLE` to its path if needed.
 
   A bundled Python environment with CUDA PyTorch {{ context.torch_version }} provides the RELION Python programs: Blush regularisation, the 2D class ranker, DynaMight, Topaz, ModelAngelo, the tomography tools and the amyloid tracer.
   The Blush and class ranker model weights are installed in `TORCH_HOME={{ context.torch_home }}`.

@@ -774,8 +774,10 @@ tests:
   - name: No proprietary MotionCor2 binary bundled
     description: Verify proprietary UCSF MotionCor2 is not bundled and RELION_MOTIONCOR2_EXECUTABLE is unset
     command: >-
-      bash -lc 'test -z "${RELION_MOTIONCOR2_EXECUTABLE:-}" &&
-      test -z "$(find /opt /usr/local /usr/bin -iname "*motioncor2*" 2>/dev/null)" &&
+      bash -lc 'set -e;
+      test -z "${RELION_MOTIONCOR2_EXECUTABLE+x}";
+      found="$(find /opt /usr/local /usr/bin -iname "*motioncor2*")";
+      test -z "$found";
       echo "no-motioncor2-bundled"'
     expected_output_contains: "no-motioncor2-bundled"
 
@@ -783,9 +785,13 @@ tests:
   # LICENSE FILE
   # ==========================================================================
   - name: GPL-2.0 license file installed
-    description: Verify official RELION GPL-2.0 license text is installed and non-empty
-    command: "bash -lc 'test -s /license.txt && cmp -s /license.txt /neurodesk/license.txt && head -n 5 /license.txt'"
-    expected_output_contains: "GNU GENERAL PUBLIC LICENSE"
+    description: Verify official RELION GPL-2.0 license text is installed and matches upstream LICENSE
+    command: >-
+      bash -lc 'set -e;
+      cmp -s /license.txt /neurodesk/license.txt;
+      grep -Fq "Version 2, June 1991" /license.txt;
+      printf "%s  %s\n" "231f7edcc7352d7734a96eef0b8030f77982678c516876fcb81e25b32d68564c" "/license.txt" | sha256sum -c -'
+    expected_output_contains: "/license.txt: OK"
 
   # ==========================================================================
   # RELION STAR FILE UTILITIES
