@@ -216,12 +216,17 @@ files:
       }
 
 
+      def _strip_trailing_slashes(path: str) -> str:
+          return path.rstrip("/") or "/"
+
+
       def _validate_owned_dir(path: str, uid: int) -> None:
-          if os.path.islink(path):
+          p = _strip_trailing_slashes(path)
+          if os.path.islink(p):
               sys.stderr.write(f"cryocare: refusing symlinked CRYOCARE_CACHE_DIR: {path}\n")
               raise SystemExit(1)
           try:
-              st = os.lstat(path)
+              st = os.lstat(p)
           except OSError as exc:
               sys.stderr.write(f"cryocare: cannot stat CRYOCARE_CACHE_DIR {path}: {exc}\n")
               raise SystemExit(1)
@@ -233,18 +238,21 @@ files:
                   f"cryocare: CRYOCARE_CACHE_DIR is not owned by uid {uid}: {path}\n"
               )
               raise SystemExit(1)
-          if not _is_writable_dir(path):
+          if not _is_writable_dir(p):
               sys.stderr.write(f"cryocare: CRYOCARE_CACHE_DIR is not writable: {path}\n")
               raise SystemExit(1)
 
 
       def _is_writable_dir(path: str | None) -> bool:
-          if not path or os.path.islink(path) or not os.path.isdir(path):
+          if not path:
               return False
-          if not os.access(path, os.W_OK | os.X_OK):
+          p = _strip_trailing_slashes(path)
+          if os.path.islink(p) or not os.path.isdir(p):
+              return False
+          if not os.access(p, os.W_OK | os.X_OK):
               return False
           try:
-              fd, probe = tempfile.mkstemp(prefix=".writable.", dir=path)
+              fd, probe = tempfile.mkstemp(prefix=".writable.", dir=p)
           except OSError:
               return False
           os.close(fd)
@@ -258,40 +266,45 @@ files:
       def _is_valid_owned_writable_dir(
           path: str | None, uid: int, *, require_mode_0700: bool = False
       ) -> bool:
-          if not path or os.path.islink(path):
+          if not path:
+              return False
+          p = _strip_trailing_slashes(path)
+          if os.path.islink(p):
               return False
           try:
-              st = os.lstat(path)
+              st = os.lstat(p)
           except OSError:
               return False
           if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
               return False
           if require_mode_0700 and stat.S_IMODE(st.st_mode) != 0o700:
               return False
-          return _is_writable_dir(path)
+          return _is_writable_dir(p)
 
 
       def _paths_alias(rejected: str | None, candidate: str) -> bool:
           if not rejected:
               return False
-          norm_rej = os.path.normpath(os.path.abspath(rejected))
-          norm_cand = os.path.normpath(os.path.abspath(candidate))
+          rej = _strip_trailing_slashes(rejected)
+          cand = _strip_trailing_slashes(candidate)
+          norm_rej = os.path.normpath(os.path.abspath(rej))
+          norm_cand = os.path.normpath(os.path.abspath(cand))
           if norm_rej == norm_cand:
               return True
           try:
-              if os.path.realpath(rejected) == os.path.realpath(candidate):
+              if os.path.realpath(rej) == os.path.realpath(cand):
                   return True
           except OSError:
               pass
           try:
-              st1 = os.lstat(rejected)
-              st2 = os.lstat(candidate)
+              st1 = os.lstat(rej)
+              st2 = os.lstat(cand)
               if (st1.st_dev, st1.st_ino) == (st2.st_dev, st2.st_ino):
                   return True
           except OSError:
               pass
           try:
-              if os.path.samefile(rejected, candidate):
+              if os.path.samefile(rej, cand):
                   return True
           except OSError:
               pass
@@ -309,21 +322,19 @@ files:
           cache_root: str,
           base_tmp: str,
           name: str,
-          rejected_inherited: str | None,
+          rejected_paths: list[str],
           uid: int,
           cleanup_dirs: list[str],
           *,
           require_mode_0700: bool = False,
       ) -> str:
           cand = os.path.join(cache_root, name)
-          if _paths_alias(rejected_inherited, cand):
+          if any(_paths_alias(rej, cand) for rej in rejected_paths):
               return _alloc_fresh_dir(base_tmp, name, cleanup_dirs)
           try:
               os.mkdir(cand, 0o700)
           except FileExistsError:
-              if not _paths_alias(
-                  rejected_inherited, cand
-              ) and _is_valid_owned_writable_dir(
+              if not any(_paths_alias(rej, cand) for rej in rejected_paths) and _is_valid_owned_writable_dir(
                   cand, uid, require_mode_0700=require_mode_0700
               ):
                   return cand
@@ -394,10 +405,10 @@ files:
                   raise _AbortedBySignal()
 
               if explicit_cache:
-                  cache_root = explicit_cache
+                  cache_root = _strip_trailing_slashes(explicit_cache)
                   if os.path.islink(cache_root):
                       sys.stderr.write(
-                          f"cryocare: refusing symlinked CRYOCARE_CACHE_DIR: {cache_root}\n"
+                          f"cryocare: refusing symlinked CRYOCARE_CACHE_DIR: {explicit_cache}\n"
                       )
                       return 1
                   if not os.path.exists(cache_root):
@@ -414,17 +425,15 @@ files:
               if pending_signal is not None:
                   raise _AbortedBySignal()
 
+              # Pass 1: validate all inherited env vars and collect ALL rejected
+              # paths before creating any fallback subdirectories.
+              rejected_paths: list[str] = []
+              needs_rt = False
               inherited_rt = env.get("XDG_RUNTIME_DIR")
               if not _is_valid_owned_writable_dir(inherited_rt, uid, require_mode_0700=True):
-                  env["XDG_RUNTIME_DIR"] = _resolve_fallback_subdir(
-                      cache_root,
-                      base_tmp,
-                      "runtime",
-                      inherited_rt,
-                      uid,
-                      cleanup_dirs,
-                      require_mode_0700=True,
-                  )
+                  needs_rt = True
+                  if inherited_rt:
+                      rejected_paths.append(inherited_rt)
 
               subdir_defaults = (
                   ("XDG_CACHE_HOME", "cache"),
@@ -433,24 +442,53 @@ files:
                   ("KERAS_HOME", "keras"),
                   ("MPLCONFIGDIR", "matplotlib"),
               )
+              needs_subdirs: list[tuple[str, str]] = []
               for var_name, subdir in subdir_defaults:
-                  if pending_signal is not None:
-                      raise _AbortedBySignal()
                   inherited = env.get(var_name)
                   if not _is_valid_owned_writable_dir(inherited, uid, require_mode_0700=False):
-                      env[var_name] = _resolve_fallback_subdir(
-                          cache_root,
-                          base_tmp,
-                          subdir,
-                          inherited,
-                          uid,
-                          cleanup_dirs,
-                          require_mode_0700=False,
-                      )
+                      needs_subdirs.append((var_name, subdir))
+                      if inherited:
+                          rejected_paths.append(inherited)
 
+              needs_home = False
               inherited_home = env.get("HOME")
               if not _is_valid_owned_writable_dir(inherited_home, uid, require_mode_0700=False):
-                  if not _paths_alias(inherited_home, cache_root) and _is_valid_owned_writable_dir(
+                  needs_home = True
+                  if inherited_home:
+                      rejected_paths.append(inherited_home)
+
+              # Pass 2: allocate fallbacks without creating or reusing any
+              # candidate that aliases any rejected inherited path.
+              if needs_rt:
+                  if pending_signal is not None:
+                      raise _AbortedBySignal()
+                  env["XDG_RUNTIME_DIR"] = _resolve_fallback_subdir(
+                      cache_root,
+                      base_tmp,
+                      "runtime",
+                      rejected_paths,
+                      uid,
+                      cleanup_dirs,
+                      require_mode_0700=True,
+                  )
+
+              for var_name, subdir in needs_subdirs:
+                  if pending_signal is not None:
+                      raise _AbortedBySignal()
+                  env[var_name] = _resolve_fallback_subdir(
+                      cache_root,
+                      base_tmp,
+                      subdir,
+                      rejected_paths,
+                      uid,
+                      cleanup_dirs,
+                      require_mode_0700=False,
+                  )
+
+              if needs_home:
+                  if pending_signal is not None:
+                      raise _AbortedBySignal()
+                  if not any(_paths_alias(rej, cache_root) for rej in rejected_paths) and _is_valid_owned_writable_dir(
                       cache_root, uid, require_mode_0700=False
                   ):
                       env["HOME"] = cache_root
@@ -459,7 +497,7 @@ files:
                           cache_root,
                           base_tmp,
                           "home",
-                          inherited_home,
+                          rejected_paths,
                           uid,
                           cleanup_dirs,
                           require_mode_0700=False,
