@@ -1,0 +1,73 @@
+name: frugaleda
+version: ${frugaleda_version}
+frugaleda_version: "1.0.0"
+default_timeout: 120
+
+test_data:
+  output_dir: test_output
+
+setup:
+  script: |
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p "${output_dir}"
+
+tests:
+  - name: Check bundled ELF shared library resolution
+    description: Verify every binary and shared library under /opt/frugaleda resolves with no missing system libraries.
+    command: |
+      missing=$(find /opt/frugaleda -type f \( -perm -u+x -o -name '*.so*' \) -print0 \
+        | xargs -0 -n1 sh -c '
+            case "$0" in *.sh|*.txt|*.md|*.html|*.xml|*.ini|*.png|*.svg|*.qm|*.py) exit 0 ;; esac
+            out=$(ldd "$0" 2>/dev/null | grep "not found" || true)
+            [ -n "$out" ] && printf "%s:\n%s\n" "$0" "$out"
+          ' || true)
+      if [ -n "$missing" ]; then
+        printf '%s\n' "$missing" >&2
+        exit 1
+      fi
+      echo "ldd ok"
+    expected_output_contains: "ldd ok"
+
+  - name: Run JoSIM transient simulation
+    description: Simulate a minimal resistor-voltage circuit with josim-cli and verify output generation.
+    command: |
+      cat > "${output_dir}/rc.cir" <<'EOF'
+      * Minimal JoSIM smoke test
+      V1 1 0 PWL(0 0 10p 1m 50p 1m)
+      R1 1 2 10
+      C1 2 0 1p
+      .tran 1p 50p
+      .print DEVV R1
+      .end
+      EOF
+      josim-cli -o "${output_dir}/rc.csv" "${output_dir}/rc.cir"
+      head -n 3 "${output_dir}/rc.csv"
+    validate:
+      - output_exists: ${output_dir}/rc.csv
+
+  - name: Check JSIM simulator binary
+    description: Run jsim_n on a minimal netlist.
+    command: |
+      cat > "${output_dir}/jsim_test.js" <<'EOF'
+      * Minimal JSIM smoke test
+      v1 1 0 pwl(0 0 10p 1m 50p 1m)
+      r1 1 0 10
+      .tran 1p 50p
+      .print nodev 1
+      .end
+      EOF
+      jsim_n "${output_dir}/jsim_test.js" | head -n 10
+
+  - name: Initialize user workspace and check LibrePCB CLI and GUI startup
+    description: Verify first-run initialization (FrugalEDA.ini, LibrePCB-Workspace, SuperLibre) and LibrePCB startup under Xvfb.
+    command: |
+      export HOME="${output_dir}/home"
+      mkdir -p "${HOME}"
+      xvfb-run -a librepcb-cli --version
+      xvfb-run -a timeout 60 librepcb --exit-after-startup
+      test -f "${HOME}/.config/FrugalEDA/FrugalEDA.ini"
+      test -f "${HOME}/.config/LibrePCB/LibrePCB.ini"
+      test -d "${HOME}/LibrePCB-Workspace/data/libraries/local/Superconductors.lplib"
+      echo "librepcb ok"
+    expected_output_contains: "librepcb ok"
