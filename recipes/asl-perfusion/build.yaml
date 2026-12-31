@@ -1,5 +1,5 @@
 name: asl-perfusion
-version: "0.1.20261213"
+version: "0.1.20261230"
 
 copyright:
   - license: MIT
@@ -14,9 +14,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  asl_perfusion_version: "0.1.20261213"
-  asl_perfusion_descriptor_sha256: "5172c7961461379fc246c7906a3cda2ad597674ed17841f9bea0cc973fd0bb88"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  asl_perfusion_version: "0.1.20261230"
+  asl_perfusion_descriptor_sha256: "4826511601cd7abefc194f7aefc7913c5d6b0eebd7bc01057c12cdda432d3829"
 
 auto_update:
   container_version: asl-perfusion
@@ -125,8 +125,8 @@ categories:
 
 files:
   - name: asl_perfusion_archive
-    url: https://github.com/neurodesk/webapps/releases/download/asl-perfusion-v{{ context.asl_perfusion_version }}/asl-perfusion-{{ context.asl_perfusion_version }}-linux-x64.tar.gz
-    sha256: d4210cb53942cc792ca4b6647d56e8868bd4bd57ae3b5b3bfbc9641cd7c03914
+    url: "https://github.com/neurodesk/webapps/releases/download/asl-perfusion-v0.1.20261230/asl-perfusion-0.1.20261230-linux-x64.tar.gz"
+    sha256: "399f116d619caafb57ea4feb51d1558f3e8ae36936d66a1ebba9f792f45bd64c"
   - name: aslperfusion.py
     filename: aslperfusion.py
   - name: openrecon_profile.json
