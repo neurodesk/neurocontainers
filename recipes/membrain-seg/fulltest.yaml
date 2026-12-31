@@ -205,6 +205,27 @@ tests:
       assert not os.path.exists(fb_cache), f"fallback cache dir leaked: {fb_cache}"
       assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
 
+      # 4d-ii) Rejected symlink XDG_RUNTIME_DIR pointing to an existing 0700 runtime dir
+      #        inside MEMBRAIN_SEG_CACHE_DIR must not reuse that aliased runtime dir
+      alias_cache = os.path.join(workdir, "alias-explicit-cache")
+      alias_rt = os.path.join(alias_cache, "runtime")
+      os.makedirs(alias_rt, mode=0o700)
+      os.chmod(alias_cache, 0o700)
+      os.chmod(alias_rt, 0o700)
+      sym_rt = os.path.join(workdir, "sym-to-alias-runtime")
+      os.symlink(alias_rt, sym_rt)
+
+      env_alias = base_env()
+      env_alias["MEMBRAIN_SEG_CACHE_DIR"] = alias_cache
+      env_alias["XDG_RUNTIME_DIR"] = sym_rt
+      info_alias = json.loads(subprocess.check_output([sys.executable, wrapper, "env"], env=env_alias, text=True))
+      alias_fb_rt = info_alias["XDG_RUNTIME_DIR"]["path"]
+      assert alias_fb_rt != alias_rt, "reused aliased runtime dir!"
+      assert alias_fb_rt.startswith(os.path.join(priv_tmp, "membrain-seg-runtime-")), alias_fb_rt
+      assert info_alias["XDG_RUNTIME_DIR"]["mode"] == 0o700 and info_alias["XDG_RUNTIME_DIR"]["uid"] == uid
+      assert not os.path.exists(alias_fb_rt), f"aliased fallback runtime dir leaked: {alias_fb_rt}"
+      assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
+
       # 4e) SIGINT and SIGTERM forwarding + child SIGKILL cleanup with exact -sig rc and zero leaked temp dirs
       for mode, sig in (("wrapper", signal.SIGINT), ("wrapper", signal.SIGTERM), ("child", signal.SIGKILL)):
           ready = os.path.join(workdir, f"ready-{mode}-{sig.value}")

@@ -279,9 +279,14 @@ files:
           try:
               st_a = os.lstat(path_a)
               st_b = os.lstat(path_b)
+              if st_a.st_dev == st_b.st_dev and st_a.st_ino == st_b.st_ino:
+                  return True
+          except OSError:
+              pass
+          try:
+              return os.path.samefile(path_a, path_b)
           except OSError:
               return False
-          return st_a.st_dev == st_b.st_dev and st_a.st_ino == st_b.st_ino
 
 
       def _reraise_signal(signum: int) -> None:
