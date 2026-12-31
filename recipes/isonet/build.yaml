@@ -418,9 +418,9 @@ files:
 
                   env.setdefault("MPLBACKEND", "Agg")
                   if home_needs_fallback:
-                      if _is_valid_dir(cache_root, uid) and not _aliases_any(
+                      if not _aliases_any(
                           rejected_paths, cache_root
-                      ):
+                      ) and _is_valid_dir(cache_root, uid):
                           env["HOME"] = cache_root
                       else:
                           env["HOME"] = _mkdtemp_private(
