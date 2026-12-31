@@ -1,0 +1,208 @@
+name: membrain-seg
+version: "0.0.10"
+membrain_seg_version: "0.0.10"
+torch_version: "2.14.1"
+monai_version: "1.6.2"
+pytorch_lightning_version: "2.6.6"
+mrcfile_version: "1.5.4"
+
+tests:
+  - name: membrain-seg launchers available
+    description: Verify membrain, tomo_preprocessing, and patch_corrections wrappers are installed on PATH.
+    command: |
+      set -euo pipefail
+      command -v membrain
+      command -v tomo_preprocessing
+      command -v patch_corrections
+    expected_output_contains: "patch_corrections"
+
+  - name: membrain-seg CLI help entrypoints work without HOME
+    description: Verify membrain, membrain segment, membrain train, tomo_preprocessing, and patch_corrections CLI help commands succeed when HOME is unset.
+    command: |
+      set -euo pipefail
+      out_main="$(env -u HOME NO_COLOR=1 membrain --help)"
+      grep -Fq "segment" <<< "${out_main}"
+      out_seg="$(env -u HOME NO_COLOR=1 membrain segment --help)"
+      grep -Fq -- "--tomogram-path" <<< "${out_seg}"
+      out_train="$(env -u HOME NO_COLOR=1 membrain train --help)"
+      grep -Fq -- "--data-dir" <<< "${out_train}"
+      out_pre="$(env -u HOME NO_COLOR=1 tomo_preprocessing --help)"
+      grep -Fq "match_pixel_size" <<< "${out_pre}"
+      out_patch="$(env -u HOME NO_COLOR=1 patch_corrections --help)"
+      grep -Fq "extract_patches" <<< "${out_patch}"
+      echo "MEMBRAIN_CLI_HELP_OK"
+    expected_output_contains: "MEMBRAIN_CLI_HELP_OK"
+
+  - name: membrain-seg private cache fallback, cleanup, and read-only HOME compatibility
+    description: Verify unset MEMBRAIN_SEG_CACHE_DIR uses a private mktemp cache dir and cleans it up on exit with read-only HOME=/proc, explicit MEMBRAIN_SEG_CACHE_DIR is preserved with 0700 ownership, and symlinked MEMBRAIN_SEG_CACHE_DIR is refused.
+    command: |
+      set -euo pipefail
+      workdir="$(mktemp -d)"
+      trap 'rm -rf "${workdir}"' EXIT
+      uid="$(id -u)"
+      mkdir -p "${workdir}/tmp"
+
+      # 1) Unset MEMBRAIN_SEG_CACHE_DIR + read-only HOME=/proc -> private mktemp cleaned up
+      env -u MEMBRAIN_SEG_CACHE_DIR HOME=/proc TMPDIR="${workdir}/tmp" membrain --help >/dev/null
+      shopt -s nullglob
+      leftover=("${workdir}/tmp"/membrain-seg-*)
+      test "${#leftover[@]}" -eq 0
+
+      # 2) Explicit MEMBRAIN_SEG_CACHE_DIR + read-only HOME=/proc -> preserved 0700 owned by caller
+      explicit_dir="${workdir}/explicit-cache"
+      HOME=/proc MEMBRAIN_SEG_CACHE_DIR="${explicit_dir}" membrain --help >/dev/null
+      test ! -L "${explicit_dir}"
+      test "$(stat -c '%a' "${explicit_dir}")" = "700"
+      test "$(stat -c '%u' "${explicit_dir}")" = "${uid}"
+      test -d "${explicit_dir}/torch"
+      test -d "${explicit_dir}/matplotlib"
+
+      # 3) Symlinked MEMBRAIN_SEG_CACHE_DIR must be refused
+      ln -s "${explicit_dir}" "${workdir}/symlink-cache"
+      set +e
+      sym_out="$(MEMBRAIN_SEG_CACHE_DIR="${workdir}/symlink-cache" membrain --help 2>&1)"
+      sym_rc=$?
+      set -e
+      test "${sym_rc}" -ne 0
+      grep -Fq "refusing symlinked MEMBRAIN_SEG_CACHE_DIR" <<< "${sym_out}"
+
+      echo "MEMBRAIN_RO_HOME_OK"
+    expected_output_contains: "MEMBRAIN_RO_HOME_OK"
+
+  - name: membrain-seg licenses and notices installed
+    description: Verify MemBrain-seg BSD-3-Clause license and container license notice are installed.
+    command: |
+      set -euo pipefail
+      base="/opt/membrain-seg-${membrain_seg_version}/share/licenses"
+      test -s "${base}/MEMBRAIN-SEG-LICENSE.txt"
+      test -s "${base}/LICENSE-AND-SOURCE-NOTICE.txt"
+      grep -Fq "BSD License" "${base}/MEMBRAIN-SEG-LICENSE.txt"
+      echo "MEMBRAIN_LICENSES_OK"
+    expected_output_contains: "MEMBRAIN_LICENSES_OK"
+
+  - name: membrain-seg Python API, arch-specific PyTorch wheel, and offline CPU 3D tomogram segmentation smoke test
+    description: Verify pip consistency, package versions, architecture-specific PyTorch wheel channel (cu126 on x86_64, cpu on aarch64), and offline end-to-end 3D MRC tomogram preprocessing, model checkpoint instantiation, and CPU segmentation via membrain segment CLI.
+    command: |
+      set -euo pipefail
+      python -m pip check
+      workdir="$(mktemp -d)"
+      trap 'rm -rf "${workdir}"' EXIT
+
+      env -u HOME TMPDIR="${workdir}" python - "${workdir}" <<'PY'
+      import os
+      import platform
+      import subprocess
+      import sys
+      from importlib.metadata import version
+
+      import mrcfile
+      import monai
+      import numpy as np
+      import pytorch_lightning as pl
+      import torch
+      import membrain_seg
+      from membrain_seg.segmentation.dataloading.data_utils import load_data_for_inference
+      from membrain_seg.segmentation.dataloading.memseg_augmentation import (
+          get_prediction_transforms,
+      )
+      from membrain_seg.segmentation.networks.inference_unet import (
+          PreprocessedSemanticSegmentationUnet,
+      )
+
+      workdir = sys.argv[1]
+
+      assert version("membrain-seg") == "${membrain_seg_version}", version("membrain-seg")
+      assert version("monai") == "${monai_version}", version("monai")
+      assert version("pytorch-lightning") == "${pytorch_lightning_version}", version("pytorch-lightning")
+      assert version("mrcfile") == "${mrcfile_version}", version("mrcfile")
+
+      arch = platform.machine()
+      if arch == "x86_64":
+          assert version("torch") == "${torch_version}+cu126", version("torch")
+          assert torch.version.cuda is not None, torch.version.cuda
+      elif arch == "aarch64":
+          assert version("torch") == "${torch_version}+cpu", version("torch")
+          assert torch.version.cuda is None, torch.version.cuda
+      else:
+          raise AssertionError(f"Unsupported architecture: {arch}")
+
+      # 1) Create a tiny synthetic 64x64x64 3D MRC tomogram with a spherical membrane shell
+      tomo_path = os.path.join(workdir, "synthetic_tomo.mrc")
+      grid = np.mgrid[-32:32, -32:32, -32:32]
+      radius = np.sqrt(grid[0] ** 2 + grid[1] ** 2 + grid[2] ** 2)
+      tomo = np.random.default_rng(42).normal(0.0, 0.1, size=(64, 64, 64)).astype(np.float32)
+      tomo[(radius >= 18.0) & (radius <= 21.0)] += 2.0
+      with mrcfile.new(tomo_path, overwrite=True) as mrc:
+          mrc.set_data(tomo)
+          mrc.voxel_size = 10.0
+
+      # 2) Exercise MemBrain-seg data loading and prediction transforms
+      transforms = get_prediction_transforms()
+      loaded, header, voxel_size = load_data_for_inference(
+          tomo_path, transforms, device=torch.device("cpu")
+      )
+      assert tuple(loaded.shape[-3:]) == (64, 64, 64), loaded.shape
+      assert abs(float(voxel_size.x) - 10.0) < 1e-3, voxel_size
+
+      # 3) Instantiate a compact 3D U-Net and save a valid Lightning checkpoint (offline, no download)
+      model = PreprocessedSemanticSegmentationUnet(
+          spatial_dims=3,
+          in_channels=1,
+          out_channels=1,
+          channels=(4, 8, 8, 8, 8, 8),
+          strides=(1, 2, 2, 2, 2, 2),
+          roi_size=(64, 64, 64),
+          target_shape=(64, 64, 64),
+      )
+      model.eval()
+      ckpt_path = os.path.join(workdir, "tiny_model.ckpt")
+      torch.save(
+          {
+              "state_dict": model.state_dict(),
+              "hyper_parameters": {
+                  "spatial_dims": 3,
+                  "in_channels": 1,
+                  "out_channels": 1,
+                  "channels": (4, 8, 8, 8, 8, 8),
+                  "strides": (1, 2, 2, 2, 2, 2),
+                  "roi_size": (64, 64, 64),
+                  "target_shape": (64, 64, 64),
+              },
+              "pytorch-lightning_version": pl.__version__,
+          },
+          ckpt_path,
+      )
+
+      # 4) Run the full membrain segment CLI on CPU with CUDA hidden and read-only HOME
+      out_dir = os.path.join(workdir, "predictions")
+      env = os.environ.copy()
+      env["CUDA_VISIBLE_DEVICES"] = ""
+      env["HOME"] = "/proc"
+      env["TMPDIR"] = workdir
+      subprocess.run(
+          [
+              "membrain",
+              "segment",
+              "--tomogram-path",
+              tomo_path,
+              "--ckpt-path",
+              ckpt_path,
+              "--out-folder",
+              out_dir,
+              "--sliding-window-size",
+              "64",
+              "--no-test-time-augmentation",
+          ],
+          check=True,
+          env=env,
+      )
+
+      seg_files = [f for f in os.listdir(out_dir) if f.endswith(".mrc")]
+      assert len(seg_files) == 1, seg_files
+      with mrcfile.open(os.path.join(out_dir, seg_files[0]), permissive=True) as seg_mrc:
+          assert seg_mrc.data.shape == (64, 64, 64), seg_mrc.data.shape
+          assert np.isfinite(seg_mrc.data).all(), "Non-finite values in segmentation output"
+
+      print("MEMBRAIN_SMOKE_OK=" + version("membrain-seg"))
+      PY
+    expected_output_contains: "MEMBRAIN_SMOKE_OK=${membrain_seg_version}"
