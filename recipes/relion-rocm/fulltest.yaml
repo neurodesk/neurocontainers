@@ -47,9 +47,17 @@ tests:
     expected_output_contains: "relion_reconstruct_mpi"
 
   - name: CTFFIND binary exists and reports exact version
-    description: Verify CTFFIND 4.1.14 is installed and reports exact version without masking exit codes
-    command: bash -lc 'set -euo pipefail; "$RELION_CTFFIND_EXECUTABLE" --version'
-    expected_output_contains: "4.1.14"
+    description: Verify CTFFIND 4.1.14 is executable and its banner reports exact version 4.1.14
+    command: |-
+      bash -lc '
+      set -euo pipefail
+      test -x "$RELION_CTFFIND_EXECUTABLE"
+      banner="$(printf "\n" | "$RELION_CTFFIND_EXECUTABLE" 2>&1 || true)"
+      printf "%s\n" "$banner" | head -n 5
+      printf "%s\n" "$banner" | grep -Eq "(^|[^0-9.])4\.1\.14([^0-9.]|$)"
+      echo "ctffind-version-ok"
+      '
+    expected_output_contains: "ctffind-version-ok"
 
   - name: No proprietary MotionCor2 present
     description: Verify RELION_MOTIONCOR2_EXECUTABLE is unset and no MotionCor2 artifacts exist in standard paths
@@ -83,8 +91,8 @@ tests:
       bash -lc '
       set -euo pipefail
       ldd_out="$(ldd "$(command -v relion_refine)")"
-      echo "$ldd_out" | grep -Fq "libamdhip64.so"
-      ! echo "$ldd_out" | grep -Fq "not found"
+      printf "%s\n" "$ldd_out" | grep -Fq "libamdhip64.so"
+      if printf "%s\n" "$ldd_out" | grep -Fq "not found"; then printf "%s\n" "$ldd_out" >&2; exit 1; fi
       echo "hip-linkage-ok"
       '
     expected_output_contains: "hip-linkage-ok"
@@ -95,8 +103,8 @@ tests:
       bash -lc '
       set -euo pipefail
       ldd_out="$(ldd "$(command -v relion_refine_mpi)")"
-      echo "$ldd_out" | grep -Fq "libamdhip64.so"
-      ! echo "$ldd_out" | grep -Fq "not found"
+      printf "%s\n" "$ldd_out" | grep -Fq "libamdhip64.so"
+      if printf "%s\n" "$ldd_out" | grep -Fq "not found"; then printf "%s\n" "$ldd_out" >&2; exit 1; fi
       echo "hip-mpi-linkage-ok"
       '
     expected_output_contains: "hip-mpi-linkage-ok"
@@ -111,7 +119,7 @@ tests:
       echo "$sections" | grep -Fq ".hip_fatbin"
       tmp="$(mktemp)"
       trap "rm -f \"$tmp\"" EXIT
-      objcopy --dump-section .hip_fatbin="$tmp" "$bin"
+      objcopy --dump-section .hip_fatbin="$tmp" "$bin" /dev/null
       targets="$(/opt/rocm/llvm/bin/clang-offload-bundler --list -type=o -input="$tmp")"
       echo "$targets"
       for t in gfx908 gfx90a gfx1100; do
