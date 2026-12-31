@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "brainchomp 0.3.20261230": {
+      "version": "20261231",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "rodent imaging",
+    "preclinical imaging",
+    "image segmentation",
+    "machine learning"
+  ]
+}
