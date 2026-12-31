@@ -20,15 +20,16 @@ tests:
     description: Verify membrain, membrain segment, membrain train, tomo_preprocessing, and patch_corrections CLI help commands succeed when HOME is unset.
     command: |
       set -euo pipefail
-      out_main="$(env -u HOME NO_COLOR=1 membrain --help)"
+      clean_env=(env -u HOME -u GITHUB_ACTIONS -u FORCE_COLOR -u PY_COLORS NO_COLOR=1 _TYPER_FORCE_DISABLE_TERMINAL=1 TERM=dumb COLUMNS=120)
+      out_main="$("${clean_env[@]}" membrain --help)"
       grep -Fq "segment" <<< "${out_main}"
-      out_seg="$(env -u HOME NO_COLOR=1 membrain segment --help)"
+      out_seg="$("${clean_env[@]}" membrain segment --help)"
       grep -Fq -- "--tomogram-path" <<< "${out_seg}"
-      out_train="$(env -u HOME NO_COLOR=1 membrain train --help)"
+      out_train="$("${clean_env[@]}" membrain train --help)"
       grep -Fq -- "--data-dir" <<< "${out_train}"
-      out_pre="$(env -u HOME NO_COLOR=1 tomo_preprocessing --help)"
+      out_pre="$("${clean_env[@]}" tomo_preprocessing --help)"
       grep -Fq "match_pixel_size" <<< "${out_pre}"
-      out_patch="$(env -u HOME NO_COLOR=1 patch_corrections --help)"
+      out_patch="$("${clean_env[@]}" patch_corrections --help)"
       grep -Fq "extract_patches" <<< "${out_patch}"
       echo "MEMBRAIN_CLI_HELP_OK"
     expected_output_contains: "MEMBRAIN_CLI_HELP_OK"
