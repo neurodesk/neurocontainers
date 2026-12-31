@@ -5,7 +5,7 @@
 # label parity with saveConform locked off.
 
 name: brainchop
-version: "0.2.20261219"
+version: "0.2.20261230"
 default_timeout: 600
 
 test_data:
