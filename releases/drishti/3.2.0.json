@@ -1,0 +1,28 @@
+{
+  "apps": {
+    "drishti 3.2.0": {
+      "version": "20261230",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "Drishti-drishti 3.2.0": {
+      "version": "20261230",
+      "exec": "drishti",
+      "apptainer_args": []
+    },
+    "Drishti Import-drishti 3.2.0": {
+      "version": "20261230",
+      "exec": "drishtiimport",
+      "apptainer_args": []
+    },
+    "Drishti Paint-drishti 3.2.0": {
+      "version": "20261230",
+      "exec": "drishtipaint",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "visualization",
+    "structural imaging"
+  ]
+}
