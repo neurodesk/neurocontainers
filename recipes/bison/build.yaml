@@ -1,5 +1,5 @@
 name: bison
-version: "0.3.20261219"
+version: "0.3.20261230"
 
 copyright:
   - license: Apache-2.0
@@ -17,9 +17,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  bison_version: "0.3.20261219"
-  bison_descriptor_sha256: "e2786d85a17599ff2efe2a3e9df532aa5be387bb645eaca2e3e1219f3198bf78"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  bison_version: "0.3.20261230"
+  bison_descriptor_sha256: "5288b713ab0a05f23a23a1b111bef914be32c49b8c033e1229ac78a274fe5072"
 
 auto_update:
   container_version: bison
@@ -128,8 +128,8 @@ categories:
 
 files:
   - name: bison_archive
-    url: https://github.com/neurodesk/webapps/releases/download/bison-v{{ context.bison_version }}/bison-{{ context.bison_version }}-linux-x64.tar.gz
-    sha256: 3b802c38331b50a099cd69c6b72dfa1351876605623a09c8e6f50da9b088c119
+    url: "https://github.com/neurodesk/webapps/releases/download/bison-v0.3.20261230/bison-0.3.20261230-linux-x64.tar.gz"
+    sha256: "d37eb33740921183e46904280d2f327c849dbea16e5c5531708ffeed85061cf1"
   - name: bison.py
     filename: bison.py
   - name: openrecon_profile.json
