@@ -199,14 +199,19 @@ files:
       import tempfile
 
 
+      def _norm_path(path: str) -> str:
+          return path.rstrip("/") or "/"
+
+
       def _validate_owned_dir(path: str, uid: int) -> None:
-          if os.path.islink(path):
-              sys.stderr.write(f"isonet: refusing symlinked ISONET_CACHE_DIR: {path}\n")
-              raise SystemExit(1)
+          norm = _norm_path(path)
           try:
-              st = os.lstat(path)
+              st = os.lstat(norm)
           except OSError as exc:
               sys.stderr.write(f"isonet: cannot stat ISONET_CACHE_DIR {path}: {exc}\n")
+              raise SystemExit(1)
+          if stat.S_ISLNK(st.st_mode):
+              sys.stderr.write(f"isonet: refusing symlinked ISONET_CACHE_DIR: {path}\n")
               raise SystemExit(1)
           if not stat.S_ISDIR(st.st_mode):
               sys.stderr.write(f"isonet: ISONET_CACHE_DIR is not a directory: {path}\n")
@@ -234,42 +239,60 @@ files:
 
 
       def _is_valid_dir(path: str | None, uid: int, *, require_0700: bool = False) -> bool:
-          if not path or os.path.islink(path):
+          if not path:
               return False
+          norm = _norm_path(path)
           try:
-              st = os.lstat(path)
+              st = os.lstat(norm)
           except OSError:
+              return False
+          if stat.S_ISLNK(st.st_mode):
               return False
           if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
               return False
           if require_0700 and stat.S_IMODE(st.st_mode) != 0o700:
               return False
-          if not os.access(path, os.W_OK | os.X_OK):
+          if not os.access(norm, os.W_OK | os.X_OK):
               return False
-          return _is_writable_dir(path)
+          return _is_writable_dir(norm)
 
 
       def _paths_alias(rejected: str | None, cand: str) -> bool:
           if not rejected:
               return False
+          rej_norm = _norm_path(rejected)
+          cand_norm = _norm_path(cand)
+          if os.path.abspath(rej_norm) == os.path.abspath(cand_norm):
+              return True
           try:
-              st_rej = os.lstat(rejected)
-              st_cand = os.lstat(cand)
+              st_rej = os.lstat(rej_norm)
+              st_cand = os.lstat(cand_norm)
               if st_rej.st_ino == st_cand.st_ino and st_rej.st_dev == st_cand.st_dev:
                   return True
           except OSError:
               pass
           try:
-              if os.path.samefile(rejected, cand):
+              if os.path.samefile(rej_norm, cand_norm):
                   return True
           except OSError:
               pass
           try:
-              if os.path.realpath(rejected) == os.path.realpath(cand):
+              if os.path.realpath(rej_norm) == os.path.realpath(cand_norm):
                   return True
           except OSError:
               pass
           return False
+
+
+      def _aliases_any(rejected_paths: list[str], cand: str) -> bool:
+          return any(_paths_alias(rej, cand) for rej in rejected_paths)
+
+
+      def _mkdtemp_private(prefix: str, base_tmp: str, cleanup_dirs: list[str]) -> str:
+          fresh = tempfile.mkdtemp(prefix=prefix, dir=base_tmp)
+          cleanup_dirs.append(fresh)
+          os.chmod(fresh, 0o700)
+          return fresh
 
 
       def _allocate_fallback_dir(
@@ -279,26 +302,23 @@ files:
           uid: int,
           cleanup_dirs: list[str],
           *,
-          rejected: str | None = None,
+          rejected_paths: list[str],
           require_0700: bool = False,
       ) -> str:
           cand = os.path.join(cache_root, subdir)
-          if not _paths_alias(rejected, cand):
+          if not _aliases_any(rejected_paths, cand):
               try:
                   os.mkdir(cand, 0o700)
                   os.chmod(cand, 0o700)
                   return cand
               except FileExistsError:
-                  if _is_valid_dir(cand, uid, require_0700=require_0700) and not _paths_alias(
-                      rejected, cand
+                  if _is_valid_dir(cand, uid, require_0700=require_0700) and not _aliases_any(
+                      rejected_paths, cand
                   ):
                       return cand
               except OSError:
                   pass
-          fresh = tempfile.mkdtemp(prefix=f"isonet-{subdir}-", dir=base_tmp)
-          os.chmod(fresh, 0o700)
-          cleanup_dirs.append(fresh)
-          return fresh
+          return _mkdtemp_private(f"isonet-{subdir}-", base_tmp, cleanup_dirs)
 
 
       def _terminate_with_signal(sig: int) -> None:
@@ -343,10 +363,10 @@ files:
                   base_tmp = "/tmp"
 
               if explicit_cache:
-                  cache_root = explicit_cache
+                  cache_root = _norm_path(explicit_cache)
                   if os.path.islink(cache_root):
                       sys.stderr.write(
-                          f"isonet: refusing symlinked ISONET_CACHE_DIR: {cache_root}\n"
+                          f"isonet: refusing symlinked ISONET_CACHE_DIR: {explicit_cache}\n"
                       )
                       return 1
                   if not os.path.lexists(cache_root):
@@ -354,57 +374,58 @@ files:
                       os.chmod(cache_root, 0o700)
                   _validate_owned_dir(cache_root, uid)
               else:
-                  cache_root = tempfile.mkdtemp(prefix="isonet-", dir=base_tmp)
-                  os.chmod(cache_root, 0o700)
-                  cleanup_dirs.append(cache_root)
+                  cache_root = _mkdtemp_private("isonet-", base_tmp, cleanup_dirs)
 
               if pending_signal is not None:
                   rc = -pending_signal
               else:
-                  rt_inherited = env.get("XDG_RUNTIME_DIR")
-                  if not _is_valid_dir(rt_inherited, uid, require_0700=True):
-                      env["XDG_RUNTIME_DIR"] = _allocate_fallback_dir(
+                  # Pass 1: validate all inherited paths and collect every rejected path
+                  # before allocating or creating any fallback directory.
+                  var_specs = (
+                      ("XDG_RUNTIME_DIR", "runtime", True),
+                      ("XDG_CACHE_HOME", "cache", False),
+                      ("XDG_CONFIG_HOME", "config", False),
+                      ("XDG_DATA_HOME", "data", False),
+                      ("TORCH_HOME", "torch", False),
+                      ("HF_HOME", "huggingface", False),
+                      ("MPLCONFIGDIR", "matplotlib", False),
+                  )
+                  rejected_paths: list[str] = []
+                  needs_fallback: list[tuple[str, str, bool]] = []
+                  for var_name, subdir, req_0700 in var_specs:
+                      inherited = env.get(var_name)
+                      if not _is_valid_dir(inherited, uid, require_0700=req_0700):
+                          if inherited:
+                              rejected_paths.append(_norm_path(inherited))
+                          needs_fallback.append((var_name, subdir, req_0700))
+
+                  home_inherited = env.get("HOME")
+                  home_needs_fallback = not _is_valid_dir(home_inherited, uid)
+                  if home_needs_fallback and home_inherited:
+                      rejected_paths.append(_norm_path(home_inherited))
+
+                  # Pass 2: allocate fallbacks without colliding with any rejected path.
+                  for var_name, subdir, req_0700 in needs_fallback:
+                      env[var_name] = _allocate_fallback_dir(
                           cache_root,
-                          "runtime",
+                          subdir,
                           base_tmp,
                           uid,
                           cleanup_dirs,
-                          rejected=rt_inherited,
-                          require_0700=True,
+                          rejected_paths=rejected_paths,
+                          require_0700=req_0700,
                       )
 
-                  subdir_defaults = (
-                      ("XDG_CACHE_HOME", "cache"),
-                      ("XDG_CONFIG_HOME", "config"),
-                      ("XDG_DATA_HOME", "data"),
-                      ("TORCH_HOME", "torch"),
-                      ("HF_HOME", "huggingface"),
-                      ("MPLCONFIGDIR", "matplotlib"),
-                  )
-                  for var_name, subdir in subdir_defaults:
-                      inherited = env.get(var_name)
-                      if not _is_valid_dir(inherited, uid):
-                          env[var_name] = _allocate_fallback_dir(
-                              cache_root,
-                              subdir,
-                              base_tmp,
-                              uid,
-                              cleanup_dirs,
-                              rejected=inherited,
-                          )
-
                   env.setdefault("MPLBACKEND", "Agg")
-                  home_inherited = env.get("HOME")
-                  if not _is_valid_dir(home_inherited, uid):
-                      if _is_valid_dir(cache_root, uid) and not _paths_alias(
-                          home_inherited, cache_root
+                  if home_needs_fallback:
+                      if _is_valid_dir(cache_root, uid) and not _aliases_any(
+                          rejected_paths, cache_root
                       ):
                           env["HOME"] = cache_root
                       else:
-                          fresh_home = tempfile.mkdtemp(prefix="isonet-home-", dir=base_tmp)
-                          os.chmod(fresh_home, 0o700)
-                          cleanup_dirs.append(fresh_home)
-                          env["HOME"] = fresh_home
+                          env["HOME"] = _mkdtemp_private(
+                              "isonet-home-", base_tmp, cleanup_dirs
+                          )
 
                   target_bin = "{{ context.venv_path }}/bin/isonet.py"
                   cmd = [target_bin, *sys.argv[1:]]

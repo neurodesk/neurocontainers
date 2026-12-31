@@ -48,14 +48,16 @@ tests:
       test "$(stat -c '%u' "${explicit_dir}")" = "${uid}"
       test -d "${explicit_dir}/matplotlib"
 
-      # 2) Symlinked ISONET_CACHE_DIR must be refused
+      # 2) Symlinked ISONET_CACHE_DIR (with and without trailing slash) must be refused
       ln -s "${explicit_dir}" "${workdir}/symlink-cache"
-      set +e
-      sym_out="$(ISONET_CACHE_DIR="${workdir}/symlink-cache" isonet.py --help 2>&1)"
-      sym_rc=$?
-      set -e
-      test "${sym_rc}" -ne 0
-      grep -Fq "refusing symlinked ISONET_CACHE_DIR" <<< "${sym_out}"
+      for bad_cache in "${workdir}/symlink-cache" "${workdir}/symlink-cache/"; do
+        set +e
+        sym_out="$(ISONET_CACHE_DIR="${bad_cache}" isonet.py --help 2>&1)"
+        sym_rc=$?
+        set -e
+        test "${sym_rc}" -ne 0
+        grep -Fq "refusing symlinked ISONET_CACHE_DIR" <<< "${sym_out}"
+      done
 
       # 3) Wrapper unit checks using installed /usr/local/bin/isonet.py with a fast stub
       python - "${workdir}" <<'PY'
@@ -144,12 +146,13 @@ tests:
       env = clean_env(priv_tmp)
       env["HOME"] = "/proc"
       env["XDG_RUNTIME_DIR"] = bad_rt
-      env["XDG_CACHE_HOME"] = sym_cache
+      env["XDG_CACHE_HOME"] = sym_cache + "/"
       info = json.loads(subprocess.check_output([wrapper, "env"], env=env, text=True))
       assert stat.S_IMODE(os.lstat(bad_rt).st_mode) == 0o755
       assert info["XDG_RUNTIME_DIR"]["path"] != bad_rt
       assert info["XDG_RUNTIME_DIR"]["mode"] == "0o700"
-      assert info["XDG_CACHE_HOME"]["path"] != sym_cache
+      assert info["XDG_CACHE_HOME"]["path"] != sym_cache + "/"
+      assert info["XDG_CACHE_HOME"]["path"] != real_cache
       assert not info["XDG_CACHE_HOME"]["islink"]
       assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
 
@@ -196,18 +199,33 @@ tests:
       env = clean_env(priv_tmp)
       env["HOME"] = "/proc"
       env["ISONET_CACHE_DIR"] = exp2
-      env["XDG_RUNTIME_DIR"] = sym_rt
+      env["XDG_RUNTIME_DIR"] = sym_rt + "/"
       info = json.loads(subprocess.check_output([wrapper, "env"], env=env, text=True))
       assert info["XDG_RUNTIME_DIR"]["path"] != sym_rt
+      assert info["XDG_RUNTIME_DIR"]["path"] != sym_rt + "/"
       assert info["XDG_RUNTIME_DIR"]["path"] != exp2_rt
       assert info["XDG_RUNTIME_DIR"]["path"].startswith(os.path.join(priv_tmp, "isonet-runtime-"))
       assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
 
-      # 3d) Setup-time SIGTERM before child launch aborts cleanly with -SIGTERM and removes temp dirs
+      # Cross-variable missing alias: missing XDG_RUNTIME_DIR=$ISONET_CACHE_DIR/cache
+      # must not be created by XDG_CACHE_HOME fallback
+      exp3 = os.path.join(workdir, "exp3")
+      os.mkdir(exp3, 0o700)
+      missing_cache = os.path.join(exp3, "cache")
+      env = clean_env(priv_tmp)
+      env["HOME"] = "/proc"
+      env["ISONET_CACHE_DIR"] = exp3
+      env["XDG_RUNTIME_DIR"] = missing_cache
+      info = json.loads(subprocess.check_output([wrapper, "env"], env=env, text=True))
+      assert not os.path.lexists(missing_cache), "XDG_CACHE_HOME created rejected XDG_RUNTIME_DIR path"
+      assert info["XDG_CACHE_HOME"]["path"].startswith(os.path.join(priv_tmp, "isonet-cache-"))
+      assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
+
+      # 3d) Setup-time SIGTERM and chmod-failure cleanup both remove all temp dirs
       setup_sig_wrapper = os.path.join(workdir, "setup_sig_wrapper.py")
-      marker = '            cleanup_dirs.append(cache_root)'
+      marker = '    cleanup_dirs.append(fresh)'
       assert marker in src
-      injected = marker + '\n            os.kill(os.getpid(), signal.SIGTERM)'
+      injected = marker + '\n    os.kill(os.getpid(), signal.SIGTERM)'
       with open(setup_sig_wrapper, "w") as f:
           f.write(src.replace(target_bin, stub).replace(marker, injected, 1))
       os.chmod(setup_sig_wrapper, 0o755)
@@ -216,6 +234,22 @@ tests:
       proc = subprocess.Popen([setup_sig_wrapper, "env"], env=env)
       rc = proc.wait(timeout=5.0)
       assert rc == -signal.SIGTERM, f"expected {-signal.SIGTERM}, got {rc}"
+      assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
+
+      chmod_fail_wrapper = os.path.join(workdir, "chmod_fail_wrapper.py")
+      chmod_marker = '    os.chmod(fresh, 0o700)'
+      assert chmod_marker in src
+      with open(chmod_fail_wrapper, "w") as f:
+          f.write(
+              src.replace(target_bin, stub).replace(
+                  chmod_marker, '    raise OSError("injected chmod failure")', 1
+              )
+          )
+      os.chmod(chmod_fail_wrapper, 0o755)
+      env = clean_env(priv_tmp)
+      env["HOME"] = "/proc"
+      proc = subprocess.run([chmod_fail_wrapper, "env"], env=env, capture_output=True, text=True)
+      assert proc.returncode != 0
       assert not glob.glob(os.path.join(priv_tmp, "isonet-*"))
 
       # 3e) Child SIGINT, SIGTERM, and SIGKILL preserve exact -sig exit status and clean up temp dirs
