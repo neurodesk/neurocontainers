@@ -33,8 +33,8 @@ tests:
       echo "MEMBRAIN_CLI_HELP_OK"
     expected_output_contains: "MEMBRAIN_CLI_HELP_OK"
 
-  - name: membrain-seg private cache fallback, cleanup, and read-only HOME compatibility
-    description: Verify unset MEMBRAIN_SEG_CACHE_DIR uses a private mktemp cache dir and cleans it up on exit with read-only HOME=/proc, explicit MEMBRAIN_SEG_CACHE_DIR is preserved with 0700 ownership, and symlinked MEMBRAIN_SEG_CACHE_DIR is refused.
+  - name: membrain-seg private cache fallback, cleanup, runtime dir validation, and signal handling
+    description: Verify unset MEMBRAIN_SEG_CACHE_DIR creates and cleans up a private 0700 cache dir inside TMPDIR when all cache/XDG vars are unset, invalid inherited cache/XDG/XDG_RUNTIME_DIR paths fall back without mutation while valid ones are preserved, explicit MEMBRAIN_SEG_CACHE_DIR is preserved and symlinks are refused, and SIGINT/SIGTERM/SIGKILL leave zero leaked temp dirs.
     command: |
       set -euo pipefail
       workdir="$(mktemp -d)"
@@ -42,20 +42,23 @@ tests:
       uid="$(id -u)"
       mkdir -p "${workdir}/tmp"
 
-      # 1) Unset MEMBRAIN_SEG_CACHE_DIR + read-only HOME=/proc -> private mktemp cleaned up
-      env -u MEMBRAIN_SEG_CACHE_DIR HOME=/proc TMPDIR="${workdir}/tmp" membrain --help >/dev/null
+      # 1) Real CLI with all cache/XDG vars unset and read-only HOME=/proc -> zero leftover temp dirs
+      env -u MEMBRAIN_SEG_CACHE_DIR -u XDG_CACHE_HOME -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR -u TORCH_HOME -u MPLCONFIGDIR \
+        HOME=/proc TMPDIR="${workdir}/tmp" membrain --help >/dev/null
       shopt -s nullglob
       leftover=("${workdir}/tmp"/membrain-seg-*)
       test "${#leftover[@]}" -eq 0
 
       # 2) Explicit MEMBRAIN_SEG_CACHE_DIR + read-only HOME=/proc -> preserved 0700 owned by caller
       explicit_dir="${workdir}/explicit-cache"
-      HOME=/proc MEMBRAIN_SEG_CACHE_DIR="${explicit_dir}" membrain --help >/dev/null
+      env -u XDG_CACHE_HOME -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR -u TORCH_HOME -u MPLCONFIGDIR \
+        HOME=/proc MEMBRAIN_SEG_CACHE_DIR="${explicit_dir}" membrain --help >/dev/null
       test ! -L "${explicit_dir}"
       test "$(stat -c '%a' "${explicit_dir}")" = "700"
       test "$(stat -c '%u' "${explicit_dir}")" = "${uid}"
       test -d "${explicit_dir}/torch"
       test -d "${explicit_dir}/matplotlib"
+      test "$(stat -c '%a' "${explicit_dir}/runtime")" = "700"
 
       # 3) Symlinked MEMBRAIN_SEG_CACHE_DIR must be refused
       ln -s "${explicit_dir}" "${workdir}/symlink-cache"
@@ -65,6 +68,137 @@ tests:
       set -e
       test "${sym_rc}" -ne 0
       grep -Fq "refusing symlinked MEMBRAIN_SEG_CACHE_DIR" <<< "${sym_out}"
+
+      # 4) Prove auto-cache creation + cleanup, inherited cache/XDG/XDG_RUNTIME_DIR validation,
+      #    and SIGINT/SIGTERM/SIGKILL propagation via the installed wrapper
+      python - "${workdir}" <<'PY'
+      import glob, json, os, signal, stat, subprocess, sys, time
+
+      workdir = sys.argv[1]
+      uid = os.getuid()
+      src = open("/usr/local/bin/membrain").read()
+      cmd_line = 'cmd = [target_bin, *sys.argv[1:]]'
+      assert cmd_line in src
+
+      stub_bin = os.path.join(workdir, "stub_membrain.py")
+      with open(stub_bin, "w") as f:
+          f.write(
+              "import json, os, signal, stat, sys, time\n"
+              "mode = sys.argv[1]\n"
+              "keys = ['HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR', 'TORCH_HOME', 'MPLCONFIGDIR']\n"
+              "if mode == 'env':\n"
+              "    info = {}\n"
+              "    for k in keys:\n"
+              "        p = os.environ.get(k, '')\n"
+              "        st = os.lstat(p)\n"
+              "        info[k] = {'path': p, 'mode': stat.S_IMODE(st.st_mode), 'uid': st.st_uid, 'isdir': stat.S_ISDIR(st.st_mode)}\n"
+              "    print(json.dumps(info))\n"
+              "    raise SystemExit(0)\n"
+              "ready = sys.argv[2]\n"
+              "assert signal.getsignal(signal.SIGINT) != signal.SIG_IGN, 'SIGINT ignored!'\n"
+              "with open(ready, 'w') as rf:\n"
+              "    json.dump({'home': os.environ['HOME'], 'pid': os.getpid()}, rf)\n"
+              "time.sleep(30)\n"
+          )
+
+      wrapper = os.path.join(workdir, "membrain")
+      with open(wrapper, "w") as f:
+          f.write(src.replace(cmd_line, f'cmd = [sys.executable, {stub_bin!r}, *sys.argv[1:]]', 1))
+
+      priv_tmp = os.path.join(workdir, "priv-tmp")
+      os.makedirs(priv_tmp, exist_ok=True)
+
+      def base_env():
+          env = os.environ.copy()
+          for k in (
+              "MEMBRAIN_SEG_CACHE_DIR",
+              "XDG_CACHE_HOME",
+              "XDG_CONFIG_HOME",
+              "XDG_DATA_HOME",
+              "XDG_RUNTIME_DIR",
+              "TORCH_HOME",
+              "MPLCONFIGDIR",
+          ):
+              env.pop(k, None)
+          env["HOME"] = "/proc"
+          env["TMPDIR"] = priv_tmp
+          return env
+
+      # 4a) Auto-cache creation inside priv_tmp and removal after exit
+      out = subprocess.check_output([sys.executable, wrapper, "env"], env=base_env(), text=True)
+      info = json.loads(out)
+      auto_root = info["HOME"]["path"]
+      assert auto_root.startswith(os.path.join(priv_tmp, "membrain-seg-")), auto_root
+      assert info["HOME"]["mode"] == 0o700 and info["HOME"]["uid"] == uid
+      for k in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "TORCH_HOME", "MPLCONFIGDIR"):
+          assert info[k]["path"].startswith(auto_root + os.sep), (k, info[k])
+          assert info[k]["mode"] == 0o700 and info[k]["uid"] == uid and info[k]["isdir"]
+      assert not os.path.exists(auto_root), f"auto cache root leaked: {auto_root}"
+      assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
+
+      # 4b) Invalid inherited cache/XDG/XDG_RUNTIME_DIR paths fall back without mutation
+      good_target = os.path.join(workdir, "good-target")
+      os.makedirs(good_target, mode=0o700)
+      sym_cache = os.path.join(workdir, "sym-xdg-cache")
+      os.symlink(good_target, sym_cache)
+      file_torch = os.path.join(workdir, "file-torch")
+      open(file_torch, "w").close()
+      bad_rt = os.path.join(workdir, "bad-runtime-0755")
+      os.makedirs(bad_rt, mode=0o755)
+      os.chmod(bad_rt, 0o755)
+
+      env_invalid = base_env()
+      env_invalid["XDG_CACHE_HOME"] = sym_cache
+      env_invalid["TORCH_HOME"] = file_torch
+      env_invalid["MPLCONFIGDIR"] = "/proc"
+      env_invalid["XDG_RUNTIME_DIR"] = bad_rt
+      info_inv = json.loads(subprocess.check_output([sys.executable, wrapper, "env"], env=env_invalid, text=True))
+      inv_root = info_inv["HOME"]["path"]
+      assert info_inv["XDG_CACHE_HOME"]["path"] == os.path.join(inv_root, "cache")
+      assert info_inv["TORCH_HOME"]["path"] == os.path.join(inv_root, "torch")
+      assert info_inv["MPLCONFIGDIR"]["path"] == os.path.join(inv_root, "matplotlib")
+      assert info_inv["XDG_RUNTIME_DIR"]["path"] == os.path.join(inv_root, "runtime")
+      assert info_inv["XDG_RUNTIME_DIR"]["mode"] == 0o700
+      assert stat.S_IMODE(os.lstat(bad_rt).st_mode) == 0o755, "bad_rt mode was mutated!"
+      assert not os.path.exists(inv_root)
+
+      # 4c) Valid 0700 XDG_RUNTIME_DIR and valid writable TORCH_HOME are preserved unchanged
+      good_rt = os.path.join(workdir, "good-runtime-0700")
+      os.makedirs(good_rt, mode=0o700)
+      os.chmod(good_rt, 0o700)
+      good_torch = os.path.join(workdir, "good-torch")
+      os.makedirs(good_torch, mode=0o755)
+
+      env_valid = base_env()
+      env_valid["XDG_RUNTIME_DIR"] = good_rt
+      env_valid["TORCH_HOME"] = good_torch
+      info_val = json.loads(subprocess.check_output([sys.executable, wrapper, "env"], env=env_valid, text=True))
+      assert info_val["XDG_RUNTIME_DIR"]["path"] == good_rt
+      assert info_val["TORCH_HOME"]["path"] == good_torch
+      assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
+
+      # 4d) SIGINT and SIGTERM forwarding + child SIGKILL cleanup with zero leaked temp dirs
+      for mode, sig in (("wrapper", signal.SIGINT), ("wrapper", signal.SIGTERM), ("child", signal.SIGKILL)):
+          ready = os.path.join(workdir, f"ready-{mode}-{sig.value}")
+          proc = subprocess.Popen([sys.executable, wrapper, "sleep", ready], env=base_env())
+          deadline = time.time() + 5.0
+          while not os.path.exists(ready) or os.path.getsize(ready) == 0:
+              assert time.time() < deadline, f"stub not ready for {mode}/{sig}"
+              time.sleep(0.05)
+          meta = json.load(open(ready))
+          created = meta["home"]
+          child_pid = meta["pid"]
+          st = os.lstat(created)
+          assert stat.S_IMODE(st.st_mode) == 0o700 and st.st_uid == uid
+          if mode == "wrapper":
+              proc.send_signal(sig)
+          else:
+              os.kill(child_pid, sig)
+          rc = proc.wait(timeout=5.0)
+          assert rc != 0, f"expected non-zero rc for {mode}/{sig}, got {rc}"
+          assert not os.path.exists(created), f"temp dir leaked after {mode}/{sig}: {created}"
+          assert not glob.glob(os.path.join(priv_tmp, "membrain-seg-*"))
+      PY
 
       echo "MEMBRAIN_RO_HOME_OK"
     expected_output_contains: "MEMBRAIN_RO_HOME_OK"
@@ -191,17 +325,23 @@ tests:
               out_dir,
               "--sliding-window-size",
               "64",
+              "--store-probabilities",
               "--no-test-time-augmentation",
           ],
           check=True,
           env=env,
       )
 
-      seg_files = [f for f in os.listdir(out_dir) if f.endswith(".mrc")]
-      assert len(seg_files) == 1, seg_files
+      seg_files = sorted(f for f in os.listdir(out_dir) if f.endswith("_segmented.mrc"))
+      score_files = sorted(f for f in os.listdir(out_dir) if f.endswith("_scores.mrc"))
+      assert len(seg_files) == 1, os.listdir(out_dir)
+      assert len(score_files) == 1, os.listdir(out_dir)
       with mrcfile.open(os.path.join(out_dir, seg_files[0]), permissive=True) as seg_mrc:
           assert seg_mrc.data.shape == (64, 64, 64), seg_mrc.data.shape
-          assert np.isfinite(seg_mrc.data).all(), "Non-finite values in segmentation output"
+          assert np.isfinite(seg_mrc.data).all(), "Non-finite values in segmentation mask"
+      with mrcfile.open(os.path.join(out_dir, score_files[0]), permissive=True) as score_mrc:
+          assert score_mrc.data.shape == (64, 64, 64), score_mrc.data.shape
+          assert np.isfinite(score_mrc.data).all(), "Non-finite values in probability scores"
 
       print("MEMBRAIN_SMOKE_OK=" + version("membrain-seg"))
       PY
