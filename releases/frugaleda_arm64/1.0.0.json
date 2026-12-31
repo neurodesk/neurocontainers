@@ -1,0 +1,36 @@
+{
+  "apps": {
+    "frugaleda_arm64 1.0.0": {
+      "version": "20261231",
+      "exec": "",
+      "apptainer_args": []
+    },
+    "LibrePCB (FrugalEDA)-frugaleda_arm64 1.0.0": {
+      "version": "20261231",
+      "exec": "librepcb",
+      "apptainer_args": []
+    },
+    "JOINUS-D-frugaleda_arm64 1.0.0": {
+      "version": "20261231",
+      "exec": "JOINUS-D",
+      "apptainer_args": []
+    },
+    "L2SPICE-frugaleda_arm64 1.0.0": {
+      "version": "20261231",
+      "exec": "L2SPICE",
+      "apptainer_args": []
+    },
+    "FrugalPlot-frugaleda_arm64 1.0.0": {
+      "version": "20261231",
+      "exec": "FrugalPlot",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "visualization",
+    "programming"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "frugaleda"
+}
