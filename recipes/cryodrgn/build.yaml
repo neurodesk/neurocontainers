@@ -1,0 +1,423 @@
+name: cryodrgn
+version: "4.3.2"
+
+copyright:
+  - license: GPL-3.0-only
+    name: cryoDRGN license
+    url: https://github.com/ml-struct-bio/cryodrgn/blob/{{ context.cryodrgn_version }}/LICENSE.txt
+  - license: GPL-2.0-or-later
+    name: python-igraph and igraph C library license
+    url: https://github.com/igraph/python-igraph/blob/{{ context.igraph_version }}/LICENSE
+  - license: BSD-3-Clause
+    name: PyTorch license
+    url: https://github.com/pytorch/pytorch/blob/v{{ context.torch_version }}/LICENSE
+  - license: other-closed
+    name: NVIDIA CUDA Toolkit EULA (redistributable CUDA 12.6 runtime libraries bundled in x86_64 PyTorch cu126 wheels)
+    url: https://docs.nvidia.com/cuda/eula/index.html
+
+architectures:
+  - x86_64
+  - aarch64
+
+variables:
+  cryodrgn_version: "4.3.2"
+  install_path: /opt/cryodrgn-{{ context.version }}
+  venv_path: /opt/cryodrgn-{{ context.version }}/venv
+  pip_version: "26.1.1"
+  setuptools_version: "82.0.1"
+  wheel_version: "0.47.0"
+  torch_version: "2.14.1"
+  # Coordinated GPL-2.0-or-later native extension pin paired with its matching
+  # PyPI sdist SHA-256 corresponding source archive (includes vendored C igraph).
+  igraph_version: "1.0.0"
+  igraph_source_sha256: "2414d0be2e4d77ee5357807d100974b40f6082bb1bb71988ec46cfb6728651ee"
+  cryodrgn_license_sha256: "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  pytorch_wheel_channel:
+    try:
+      - value: cu126
+        condition: arch == "x86_64"
+      - value: cpu
+        condition: arch == "aarch64"
+
+auto_update:
+  method: sources
+  container_version: cryodrgn
+  sources:
+    - id: cryodrgn
+      method: pypi
+      package: cryodrgn
+      target:
+        variable: cryodrgn_version
+        fulltest_variable: cryodrgn_version
+    - id: torch
+      dependency: true
+      method: webpage
+      url: https://download.pytorch.org/whl/cu126/torch/
+      version_regex: 'torch-(?P<version>\d+\.\d+\.\d+)(?:\+|%2B)cu126-cp312-cp312-manylinux_2_28_x86_64\.whl'
+      target:
+        variable: torch_version
+        fulltest_variable: torch_version
+    - id: igraph
+      dependency: true
+      method: pypi
+      package: igraph
+      target:
+        variable: igraph_version
+        fulltest_variable: igraph_version
+    - id: igraph_source_digest
+      dependency: true
+      method: http_digest
+      url: https://files.pythonhosted.org/packages/source/i/igraph/igraph-{{ context.igraph_version }}.tar.gz
+      target:
+        variable: igraph_source_sha256
+
+structured_readme:
+  description: >-
+    cryoDRGN (Deep Reconstructing Generative Networks) is a neural network
+    algorithm for 3D continuous conformational heterogeneity analysis and ab
+    initio reconstruction from single-particle cryo-EM and cryo-ET datasets.
+    This container includes CUDA-enabled PyTorch on x86_64 (official CPU wheels
+    on ARM64) and exposes both `cryodrgn` and `cryodrgn_utils` CLI entrypoints.
+  example: |
+    # Show available cryoDRGN commands and version
+    cryodrgn --version
+    cryodrgn --help
+
+    # Downsample a particle stack and parse poses/CTF from RELION
+    cryodrgn downsample particles.mrcs -D 128 -o particles.128.mrcs
+    cryodrgn parse_pose_star particles.star -D 256 -o poses.pkl
+    cryodrgn parse_ctf_star particles.star -D 256 --Apix 1.0 -o ctf.pkl
+
+    # Train a cryoDRGN VAE model and evaluate reconstructed 3D volumes
+    cryodrgn train_vae particles.128.mrcs --ctf ctf.pkl --poses poses.pkl --zdim 8 -o output_dir
+    cryodrgn analyze output_dir 49
+    cryodrgn eval_vol output_dir/weights.49.pkl -c output_dir/config.yaml --zfile z.txt -o volumes/
+  documentation: https://ez-lab.gitbook.io/cryodrgn/
+  citation: |-
+    Zhong, E. D., Bepler, T., Berger, B., & Davis, J. H. (2021). CryoDRGN:
+    reconstruction of heterogeneous cryo-EM structures using neural networks.
+    Nature Methods, 18, 176-185. https://doi.org/10.1038/s41592-020-01049-4
+
+    Rangan, R., Feathers, R., Khavnekar, S., Lerer, A., Johnston, J.,
+    Kelley, R., Obr, M., Kotecha, A., & Zhong, E. D. (2024). CryoDRGN-ET:
+    deep reconstructing generative networks for visualizing dynamic
+    biomolecules inside cells. Nature Methods, 21, 1692-1701.
+    https://doi.org/10.1038/s41592-024-02340-4
+
+    Levy, A., Raghu, R., Feathers, R., Grzadkowski, M., Poitevin, F.,
+    Johnston, J. D., Vallese, F., Clarke, O. B., Wetzstein, G., &
+    Zhong, E. D. (2025). CryoDRGN-AI: neural ab initio reconstruction of
+    challenging cryo-EM and cryo-ET datasets. Nature Methods.
+    https://doi.org/10.1038/s41592-025-02720-4
+
+readme: |-
+  ----------------------------------
+  ## cryodrgn/{{ context.version }} ##
+
+  cryoDRGN (Deep Reconstructing Generative Networks) is a neural network
+  algorithm for 3D continuous conformational heterogeneity analysis and ab
+  initio reconstruction from single-particle cryo-EM and cryo-ET datasets.
+  This container includes CUDA-enabled PyTorch on x86_64 (official CPU wheels
+  on ARM64) and exposes both `cryodrgn` and `cryodrgn_utils` CLI entrypoints.
+
+  License texts and corresponding GPL-2.0-or-later source for `igraph` are
+  installed under `{{ context.install_path }}/share/licenses/` and
+  `{{ context.install_path }}/share/src/`.
+
+  Example:
+  ```
+  # Show available cryoDRGN commands and version
+  cryodrgn --version
+  cryodrgn --help
+
+  # Downsample a particle stack and parse poses/CTF from RELION
+  cryodrgn downsample particles.mrcs -D 128 -o particles.128.mrcs
+  cryodrgn parse_pose_star particles.star -D 256 -o poses.pkl
+  cryodrgn parse_ctf_star particles.star -D 256 --Apix 1.0 -o ctf.pkl
+
+  # Train a cryoDRGN VAE model and evaluate reconstructed 3D volumes
+  cryodrgn train_vae particles.128.mrcs --ctf ctf.pkl --poses poses.pkl --zdim 8 -o output_dir
+  cryodrgn analyze output_dir 49
+  cryodrgn eval_vol output_dir/weights.49.pkl -c output_dir/config.yaml --zfile z.txt -o volumes/
+  ```
+
+  More documentation can be found here: https://ez-lab.gitbook.io/cryodrgn/
+
+  Citation:
+  ```
+  Zhong, E. D., Bepler, T., Berger, B., & Davis, J. H. (2021). CryoDRGN:
+  reconstruction of heterogeneous cryo-EM structures using neural networks.
+  Nature Methods, 18, 176-185. https://doi.org/10.1038/s41592-020-01049-4
+
+  Rangan, R., Feathers, R., Khavnekar, S., Lerer, A., Johnston, J.,
+  Kelley, R., Obr, M., Kotecha, A., & Zhong, E. D. (2024). CryoDRGN-ET:
+  deep reconstructing generative networks for visualizing dynamic
+  biomolecules inside cells. Nature Methods, 21, 1692-1701.
+  https://doi.org/10.1038/s41592-024-02340-4
+
+  Levy, A., Raghu, R., Feathers, R., Grzadkowski, M., Poitevin, F.,
+  Johnston, J. D., Vallese, F., Clarke, O. B., Wetzstein, G., &
+  Zhong, E. D. (2025). CryoDRGN-AI: neural ab initio reconstruction of
+  challenging cryo-EM and cryo-ET datasets. Nature Methods.
+  https://doi.org/10.1038/s41592-025-02720-4
+  ```
+
+  To run container outside of this environment: `ml cryodrgn/{{ context.version }}`
+
+  ----------------------------------
+
+files:
+  - name: cryodrgn_license
+    url: https://raw.githubusercontent.com/ml-struct-bio/cryodrgn/{{ context.cryodrgn_version }}/LICENSE.txt
+    sha256: "{{ context.cryodrgn_license_sha256 }}"
+  - name: igraph_source
+    url: https://files.pythonhosted.org/packages/source/i/igraph/igraph-{{ context.igraph_version }}.tar.gz
+    sha256: "{{ context.igraph_source_sha256 }}"
+  - name: license_source_notice
+    contents: |
+      cryoDRGN ({{ context.cryodrgn_version }}) Container — License & Source Notice
+      =============================================================================
+      cryoDRGN {{ context.cryodrgn_version }} (GPL-3.0-only) Python source code is
+      installed under {{ context.venv_path }}/lib/python*/site-packages/cryodrgn/,
+      with its license text at {{ context.install_path }}/share/licenses/CRYODRGN-LICENSE.txt.
+
+      igraph {{ context.igraph_version }} (GPL-2.0-or-later) includes compiled
+      native extensions and the vendored C igraph library. Its exact matching
+      corresponding PyPI source archive is bundled inside this image at:
+        {{ context.install_path }}/share/src/igraph-{{ context.igraph_version }}.tar.gz
+      and its license text is installed at:
+        {{ context.install_path }}/share/licenses/IGRAPH-GPL-2.0.txt
+
+      PyTorch {{ context.torch_version }} (BSD-3-Clause) on x86_64 uses official
+      cu126 wheels bundling redistributable NVIDIA CUDA 12.6 runtime libraries
+      governed by the NVIDIA CUDA Toolkit EULA (https://docs.nvidia.com/cuda/eula/index.html);
+      aarch64 builds use official CPU-only PyTorch wheels.
+
+      Standard GPL-2.0 and GPL-3.0 texts are installed under
+      {{ context.install_path }}/share/licenses/.
+  - name: cryodrgn-wrapper
+    executable: true
+    contents: |-
+      #!{{ context.venv_path }}/bin/python
+      """Run cryoDRGN with private cache, validated XDG_RUNTIME_DIR, and cleanup."""
+
+      from __future__ import annotations
+
+      import os
+      import shutil
+      import signal
+      import stat
+      import subprocess
+      import sys
+      import tempfile
+
+
+      def _validate_owned_dir(path: str, uid: int) -> None:
+          if os.path.islink(path):
+              sys.stderr.write(f"cryodrgn: refusing symlinked CRYODRGN_CACHE_DIR: {path}\n")
+              raise SystemExit(1)
+          try:
+              st = os.lstat(path)
+          except OSError as exc:
+              sys.stderr.write(f"cryodrgn: cannot stat CRYODRGN_CACHE_DIR {path}: {exc}\n")
+              raise SystemExit(1)
+          if not stat.S_ISDIR(st.st_mode):
+              sys.stderr.write(f"cryodrgn: CRYODRGN_CACHE_DIR is not a directory: {path}\n")
+              raise SystemExit(1)
+          if st.st_uid != uid:
+              sys.stderr.write(
+                  f"cryodrgn: CRYODRGN_CACHE_DIR is not owned by uid {uid}: {path}\n"
+              )
+              raise SystemExit(1)
+
+
+      def _is_valid_runtime_dir(path: str | None, uid: int) -> bool:
+          if not path or os.path.islink(path):
+              return False
+          try:
+              st = os.lstat(path)
+          except OSError:
+              return False
+          return (
+              stat.S_ISDIR(st.st_mode)
+              and st.st_uid == uid
+              and stat.S_IMODE(st.st_mode) == 0o700
+              and os.access(path, os.W_OK | os.X_OK)
+          )
+
+
+      def _is_writable_dir(path: str | None) -> bool:
+          if not path or not os.path.isdir(path):
+              return False
+          try:
+              fd, probe = tempfile.mkstemp(prefix=".writable.", dir=path)
+          except OSError:
+              return False
+          os.close(fd)
+          try:
+              os.unlink(probe)
+          except OSError:
+              pass
+          return True
+
+
+      def main() -> int:
+          uid = os.getuid()
+          env = os.environ.copy()
+          explicit_cache = env.get("CRYODRGN_CACHE_DIR")
+          auto_cache_root = False
+          cache_root: str | None = None
+
+          try:
+              if explicit_cache:
+                  cache_root = explicit_cache
+                  if os.path.islink(cache_root):
+                      sys.stderr.write(
+                          f"cryodrgn: refusing symlinked CRYODRGN_CACHE_DIR: {cache_root}\n"
+                      )
+                      return 1
+                  if not os.path.exists(cache_root):
+                      os.makedirs(cache_root, mode=0o700, exist_ok=True)
+                      os.chmod(cache_root, 0o700)
+                  _validate_owned_dir(cache_root, uid)
+              else:
+                  base_tmp = env.get("TMPDIR") or "/tmp"
+                  os.makedirs(base_tmp, exist_ok=True)
+                  cache_root = tempfile.mkdtemp(prefix="cryodrgn-", dir=base_tmp)
+                  auto_cache_root = True
+                  os.chmod(cache_root, 0o700)
+
+              if not _is_valid_runtime_dir(env.get("XDG_RUNTIME_DIR"), uid):
+                  runtime_dir = os.path.join(cache_root, "runtime")
+                  os.makedirs(runtime_dir, mode=0o700, exist_ok=True)
+                  os.chmod(runtime_dir, 0o700)
+                  env["XDG_RUNTIME_DIR"] = runtime_dir
+
+              subdir_defaults = (
+                  ("XDG_CACHE_HOME", "cache"),
+                  ("XDG_CONFIG_HOME", "config"),
+                  ("XDG_DATA_HOME", "data"),
+                  ("TORCH_HOME", "torch"),
+                  ("MPLCONFIGDIR", "matplotlib"),
+                  ("NUMBA_CACHE_DIR", "numba"),
+                  ("IPYTHONDIR", "ipython"),
+                  ("JUPYTER_CONFIG_DIR", "jupyter-config"),
+                  ("JUPYTER_DATA_DIR", "jupyter-data"),
+                  ("JUPYTER_RUNTIME_DIR", "jupyter-runtime"),
+                  ("JOBLIB_TEMP_FOLDER", "joblib"),
+              )
+              for var_name, subdir in subdir_defaults:
+                  target = env.get(var_name) or os.path.join(cache_root, subdir)
+                  env[var_name] = target
+                  os.makedirs(target, mode=0o700, exist_ok=True)
+
+              if not _is_writable_dir(env.get("HOME")):
+                  env["HOME"] = cache_root
+
+              launcher = os.path.basename(sys.argv[0])
+              if launcher == "cryodrgn_utils":
+                  target_bin = "{{ context.venv_path }}/bin/cryodrgn_utils"
+              else:
+                  target_bin = "{{ context.venv_path }}/bin/cryodrgn"
+              cmd = [target_bin, *sys.argv[1:]]
+
+              if not auto_cache_root:
+                  os.execve(cmd[0], cmd, env)
+
+              proc: subprocess.Popen[bytes] | None = None
+              received_signal: int | None = None
+              sigint_ignored = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+
+              def handle_signal(signum: int, _frame: object) -> None:
+                  nonlocal received_signal
+                  received_signal = signum
+                  if proc is not None and proc.poll() is None:
+                      try:
+                          os.kill(proc.pid, signum)
+                      except ProcessLookupError:
+                          pass
+
+              def child_preexec() -> None:
+                  if not sigint_ignored:
+                      signal.signal(signal.SIGINT, signal.SIG_DFL)
+                  signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                  signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+              if not sigint_ignored:
+                  signal.signal(signal.SIGINT, handle_signal)
+              signal.signal(signal.SIGTERM, handle_signal)
+              signal.signal(signal.SIGHUP, handle_signal)
+
+              proc = subprocess.Popen(cmd, env=env, preexec_fn=child_preexec)
+              if received_signal is not None and proc.poll() is None:
+                  try:
+                      os.kill(proc.pid, received_signal)
+                  except ProcessLookupError:
+                      pass
+              rc = proc.wait()
+          finally:
+              if auto_cache_root and cache_root is not None:
+                  shutil.rmtree(cache_root, ignore_errors=True)
+
+          if rc < 0:
+              sig = -rc
+              if sig not in (signal.SIGKILL, signal.SIGSTOP):
+                  try:
+                      signal.signal(sig, signal.SIG_DFL)
+                  except (OSError, ValueError):
+                      pass
+              os.kill(os.getpid(), sig)
+          return rc
+
+
+      if __name__ == "__main__":
+          raise SystemExit(main())
+
+build:
+  kind: neurodocker
+  base-image: ubuntu:24.04
+  pkg-manager: apt
+  directives:
+    - environment:
+        DEBIAN_FRONTEND: noninteractive
+        PYTHONNOUSERSITE: "1"
+        PATH: /usr/local/bin:{{ context.venv_path }}/bin:$PATH
+    - install:
+        - ca-certificates
+        - fonts-dejavu-core
+        - libgomp1
+        - python3
+        - python3-venv
+    - run:
+        - python3 -m venv "{{ context.venv_path }}"
+        - . "{{ context.venv_path }}/bin/activate"
+        - python -m pip install --no-cache-dir --upgrade pip=={{ context.pip_version }} setuptools=={{ context.setuptools_version }} wheel=={{ context.wheel_version }}
+        - python -m pip install --no-cache-dir torch=={{ context.torch_version }} --index-url https://download.pytorch.org/whl/{{ context.pytorch_wheel_channel }}
+        - python -m pip install --no-cache-dir "cryodrgn=={{ context.cryodrgn_version }}" "igraph=={{ context.igraph_version }}"
+        - python -m pip check
+        - mkdir -p "{{ context.install_path }}/share/licenses" "{{ context.install_path }}/share/src"
+        - install -m 0644 {{ get_file("cryodrgn_license") }} "{{ context.install_path }}/share/licenses/CRYODRGN-LICENSE.txt"
+        - install -m 0644 {{ get_file("igraph_source") }} "{{ context.install_path }}/share/src/igraph-{{ context.igraph_version }}.tar.gz"
+        - tar -xzOf "{{ context.install_path }}/share/src/igraph-{{ context.igraph_version }}.tar.gz" "igraph-{{ context.igraph_version }}/LICENSE" > "{{ context.install_path }}/share/licenses/IGRAPH-GPL-2.0.txt"
+        - install -m 0644 /usr/share/common-licenses/GPL-2 "{{ context.install_path }}/share/licenses/GPL-2.0.txt"
+        - install -m 0644 /usr/share/common-licenses/GPL-3 "{{ context.install_path }}/share/licenses/GPL-3.0.txt"
+        - install -m 0644 {{ get_file("license_source_notice") }} "{{ context.install_path }}/share/licenses/LICENSE-AND-SOURCE-NOTICE.txt"
+        - chmod -R a+rX "{{ context.install_path }}"
+        - install -m 0755 {{ get_file("cryodrgn-wrapper") }} /usr/local/bin/cryodrgn
+        - ln -sf cryodrgn /usr/local/bin/cryodrgn_utils
+
+deploy:
+  path: []
+  bins:
+    - cryodrgn
+    - cryodrgn_utils
+
+domains:
+  - microscopy
+
+categories:
+  - cryo EM
+  - image reconstruction
+  - machine learning
+
+icon: data:image/png;base64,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

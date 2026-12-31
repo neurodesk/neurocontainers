@@ -1,0 +1,189 @@
+name: cryodrgn
+version: "4.3.2"
+cryodrgn_version: "4.3.2"
+torch_version: "2.14.1"
+igraph_version: "1.0.0"
+
+tests:
+  - name: cryodrgn launchers available
+    description: Verify cryodrgn and cryodrgn_utils wrappers are installed on PATH.
+    command: |
+      set -euo pipefail
+      command -v cryodrgn
+      command -v cryodrgn_utils
+    expected_output_contains: "cryodrgn_utils"
+
+  - name: cryodrgn reports packaged version without HOME
+    description: Verify cryodrgn CLI reports the packaged version when HOME is unset.
+    command: env -u HOME cryodrgn --version
+    expected_output_contains: "${cryodrgn_version}"
+
+  - name: cryodrgn CLI subcommands help
+    description: Verify core cryodrgn and cryodrgn_utils subcommands print help cleanly.
+    command: |
+      set -euo pipefail
+      check_help() {
+        local pattern="$1"
+        shift
+        local output
+        output="$(env -u HOME "$@")"
+        grep -q -- "${pattern}" <<< "${output}"
+      }
+      check_help "train_vae" cryodrgn --help
+      check_help "--zdim" cryodrgn train_vae --help
+      check_help "epoch" cryodrgn analyze --help
+      check_help "--zfile" cryodrgn eval_vol --help
+      check_help "abinit" cryodrgn abinit --help
+      check_help "-D" cryodrgn downsample --help
+      check_help "-D" cryodrgn parse_pose_star --help
+      check_help "view_header" cryodrgn_utils --help
+      echo "CRYODRGN_CLI_HELP_OK"
+    expected_output_contains: "CRYODRGN_CLI_HELP_OK"
+
+  - name: cryodrgn Python, PyTorch, and igraph dependencies import cleanly
+    description: Verify pip consistency, pinned package versions, and core runtime imports.
+    command: |
+      set -euo pipefail
+      python -m pip check
+      env -u HOME python - <<'PY'
+      from importlib.metadata import version
+      import cryodrgn
+      import torch
+      import igraph
+      import starfile
+      import umap
+      import sklearn
+      import matplotlib
+      import flask
+      import plotly
+
+      assert version("cryodrgn") == "${cryodrgn_version}", version("cryodrgn")
+      assert version("torch").split("+")[0] == "${torch_version}", version("torch")
+      assert version("igraph") == "${igraph_version}", version("igraph")
+      print("CRYODRGN_IMPORTS_OK=" + version("cryodrgn"))
+      PY
+    expected_output_contains: "CRYODRGN_IMPORTS_OK=${cryodrgn_version}"
+
+  - name: cryodrgn end-to-end synthetic CPU pipeline
+    description: Run downsample, parse_pose_star, parse_ctf_star, 1-epoch CPU train_vae, and eval_vol on a tiny synthetic MRC stack.
+    command: |
+      set -euo pipefail
+      workdir="$(mktemp -d)"
+      trap 'rm -rf "${workdir}"' EXIT
+
+      python - "${workdir}" <<'PY'
+      import os
+      import sys
+      import numpy as np
+      from cryodrgn.mrcfile import write_mrc
+
+      workdir = sys.argv[1]
+      rng = np.random.default_rng(42)
+      n_particles = 8
+      box = 16
+      yy, xx = np.mgrid[-box // 2 : box // 2, -box // 2 : box // 2]
+      blob = np.exp(-(xx**2 + yy**2) / (2.0 * 2.5**2)).astype(np.float32)
+      stack = np.stack(
+          [blob + 0.05 * rng.standard_normal((box, box)).astype(np.float32) for _ in range(n_particles)],
+          axis=0,
+      )
+      mrcs_path = os.path.join(workdir, "particles.mrcs")
+      write_mrc(mrcs_path, stack, Apix=2.0)
+
+      star_path = os.path.join(workdir, "particles.star")
+      lines = [
+          "data_",
+          "loop_",
+          "_rlnImageName #1",
+          "_rlnAngleRot #2",
+          "_rlnAngleTilt #3",
+          "_rlnAnglePsi #4",
+          "_rlnOriginX #5",
+          "_rlnOriginY #6",
+          "_rlnDefocusU #7",
+          "_rlnDefocusV #8",
+          "_rlnDefocusAngle #9",
+          "_rlnVoltage #10",
+          "_rlnSphericalAberration #11",
+          "_rlnAmplitudeContrast #12",
+          "_rlnPhaseShift #13",
+      ]
+      for i in range(n_particles):
+          lines.append(
+              f"{i+1:06d}@{mrcs_path} {i*45.0:.2f} 60.00 15.00 0.0 0.0 10000.0 10000.0 0.0 300.0 2.7 0.1 0.0"
+          )
+      with open(star_path, "w", encoding="utf-8") as fh:
+          fh.write("\n".join(lines) + "\n")
+      PY
+
+      cryodrgn downsample "${workdir}/particles.mrcs" -D 8 -o "${workdir}/particles.8.mrcs"
+      cryodrgn parse_pose_star "${workdir}/particles.star" -D 16 -o "${workdir}/poses.pkl"
+      cryodrgn parse_ctf_star "${workdir}/particles.star" -D 8 --Apix 4.0 -o "${workdir}/ctf.pkl"
+
+      cryodrgn train_vae "${workdir}/particles.8.mrcs" \
+        --poses "${workdir}/poses.pkl" \
+        --ctf "${workdir}/ctf.pkl" \
+        --zdim 2 \
+        -n 1 \
+        --batch-size 4 \
+        --enc-layers 1 --enc-dim 16 \
+        --dec-layers 1 --dec-dim 16 \
+        --no-amp \
+        --no-analysis \
+        -o "${workdir}/train_out"
+
+      test -f "${workdir}/train_out/weights.pkl"
+      test -f "${workdir}/train_out/config.yaml"
+
+      cryodrgn eval_vol "${workdir}/train_out/weights.pkl" \
+        -c "${workdir}/train_out/config.yaml" \
+        -z 0 0 \
+        -o "${workdir}/vol.mrc"
+
+      python - "${workdir}/vol.mrc" <<'PY'
+      import sys
+      import numpy as np
+      from cryodrgn.mrcfile import parse_mrc
+
+      vol, _ = parse_mrc(sys.argv[1])
+      assert vol.shape == (8, 8, 8), vol.shape
+      assert np.isfinite(vol).all(), "volume contains non-finite values"
+      print("CRYODRGN_CPU_PIPELINE_OK")
+      PY
+    expected_output_contains: "CRYODRGN_CPU_PIPELINE_OK"
+
+  - name: cryodrgn runs cleanly with read-only HOME and unvalidated XDG_RUNTIME_DIR
+    description: Verify the wrapper handles read-only HOME, ignores invalid XDG_RUNTIME_DIR, and cleans up its private temp directory.
+    command: |
+      set -euo pipefail
+      workdir="$(mktemp -d)"
+      trap 'rm -rf "${workdir}"' EXIT
+      bad_runtime="${workdir}/bad-runtime"
+      mkdir -p "${bad_runtime}"
+      chmod 0755 "${bad_runtime}"
+
+      tmp_base="${workdir}/tmp"
+      mkdir -p "${tmp_base}"
+      HOME=/proc XDG_RUNTIME_DIR="${bad_runtime}" TMPDIR="${tmp_base}" cryodrgn --version >/dev/null
+      HOME=/proc XDG_RUNTIME_DIR="${bad_runtime}" TMPDIR="${tmp_base}" cryodrgn_utils --help >/dev/null
+
+      remaining="$(find "${tmp_base}" -mindepth 1 -maxdepth 1)"
+      test -z "${remaining}"
+      echo "CRYODRGN_RO_HOME_CLEANUP_OK"
+    expected_output_contains: "CRYODRGN_RO_HOME_CLEANUP_OK"
+
+  - name: license texts and corresponding GPL source archive present
+    description: Verify cryoDRGN and igraph licenses and bundled igraph corresponding source archive are installed.
+    command: |
+      set -euo pipefail
+      share="/opt/cryodrgn-${version}/share"
+      test -s "${share}/licenses/CRYODRGN-LICENSE.txt"
+      test -s "${share}/licenses/IGRAPH-GPL-2.0.txt"
+      test -s "${share}/licenses/GPL-2.0.txt"
+      test -s "${share}/licenses/GPL-3.0.txt"
+      test -s "${share}/licenses/LICENSE-AND-SOURCE-NOTICE.txt"
+      test -s "${share}/src/igraph-${igraph_version}.tar.gz"
+      grep -q "GNU GENERAL PUBLIC LICENSE" "${share}/licenses/CRYODRGN-LICENSE.txt"
+      grep -q "GNU GENERAL PUBLIC LICENSE" "${share}/licenses/IGRAPH-GPL-2.0.txt"
+      echo "CRYODRGN_LICENSES_OK"
+    expected_output_contains: "CRYODRGN_LICENSES_OK"
