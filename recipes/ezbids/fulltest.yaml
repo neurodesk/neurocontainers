@@ -156,38 +156,53 @@ tests:
   # ==========================================================================
   # FSL UTILITIES - REORIENTATION
   # ==========================================================================
-  - name: fslreorient2std matrix only
-    description: Get reorientation matrix without creating output
-    command: fslreorient2std ${t1w} 2>&1 | head -10
-    expected_exit_code: 0
-
   - name: fslreorient2std with output
-    description: Reorient T1w image to standard orientation (nibabel workaround - imcp missing in container)
+    description: The already axial T1w must yield an identity matrix and keep its voxel grid.
     command: |
-      python3 -c "
+      python3 - <<'PY'
+      from io import StringIO
+      import subprocess
+
       import nibabel as nib
-      img = nib.load('${t1w}')
-      canonical = nib.as_closest_canonical(img)
-      nib.save(canonical, 'test_output/t1w_reoriented.nii.gz')
-      print('Reoriented to', nib.aff2axcodes(canonical.affine))
-      "
-    validate:
-      - output_exists: ${output_dir}/t1w_reoriented.nii.gz
+      import numpy as np
+
+      source = "${t1w}"
+      output = "${output_dir}/t1w_reoriented.nii.gz"
+      result = subprocess.run(["fslreorient2std", source], check=True, capture_output=True, text=True)
+      assert not result.stderr.strip(), result.stderr
+      np.testing.assert_array_equal(np.loadtxt(StringIO(result.stdout)), np.eye(4))
+
+      subprocess.run(["fslreorient2std", source, output], check=True)
+      original = nib.load(source)
+      reoriented = nib.load(output)
+      np.testing.assert_allclose(reoriented.affine, original.affine, atol=1e-5)
+      np.testing.assert_array_equal(reoriented.get_fdata(), original.get_fdata())
+      PY
 
   - name: fslreorient2std with matrix file
-    description: Save reorientation matrix to file
+    description: A quarter turn must move each voxel to the position predicted by the saved matrix.
     command: |
-      fslreorient2std ${t1w} > test_output/reorient_matrix.mat && \
-      python3 -c "
+      python3 - <<'PY'
+      from pathlib import Path
+      import subprocess
+
       import nibabel as nib
-      img = nib.load('${t1w}')
-      canonical = nib.as_closest_canonical(img)
-      nib.save(canonical, 'test_output/t1w_reoriented2.nii.gz')
-      print('Matrix saved and image reoriented')
-      "
-    validate:
-      - output_exists: ${output_dir}/reorient_matrix.mat
-      - output_exists: ${output_dir}/t1w_reoriented2.nii.gz
+      import numpy as np
+
+      root = Path("${output_dir}")
+      source = root / "rotated.nii.gz"
+      output = root / "axial.nii.gz"
+      matrix = root / "reorient_matrix.mat"
+      data = np.arange(30, dtype=np.int16).reshape(3, 5, 2)
+      # Voxel (x, y, z) is at (4 - y, x, z) in the axial grid.
+      affine = np.array([[0, -1, 0, 4], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+      nib.save(nib.Nifti1Image(data, affine), source)
+      subprocess.run(["fslreorient2std", "-m", matrix, source, output], check=True)
+      np.testing.assert_allclose(np.loadtxt(matrix), affine, atol=1e-6)
+      image = nib.load(output)
+      np.testing.assert_allclose(image.affine, np.eye(4), atol=1e-6)
+      np.testing.assert_array_equal(image.get_fdata(), np.rot90(data))
+      PY
 
   # ==========================================================================
   # FSL UTILITIES - REGISTRATION (FLIRT)
@@ -644,11 +659,6 @@ tests:
     description: Test flirt error handling for missing parameters
     command: flirt -ref ${t1w} 2>&1 || true
     expected_output_contains: "ERROR"
-
-  - name: bids-validator invalid path
-    description: Test bids-validator with invalid dataset path
-    command: bids-validator /nonexistent/dataset 2>&1 || true
-    expected_exit_code: 0
 
   - name: quickshear missing arguments
     description: Test quickshear error handling for missing arguments
