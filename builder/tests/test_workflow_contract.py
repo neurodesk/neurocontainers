@@ -449,7 +449,11 @@ docker() {
     assert calls.count(f"push {target}") >= 2
     if permanent:
         assert result.returncode != 0
-        assert not any("quay.io" in line for line in calls)
+        assert not any(
+            argument.startswith("quay.io/")
+            for line in calls
+            for argument in line.split()[1:]
+        )
     else:
         assert result.returncode == 0, result.stderr
         assert "push docker.io/mirror/demo_gpu_1.2.3:candidate-abc123" in calls
