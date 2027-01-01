@@ -44,3 +44,12 @@
          iterfield=['in_file'],
      )
  
+@@ -525,7 +525,7 @@
+     estimate_hm = pe.Node(
+         Volreg(args='-Fourier -twopass', zpad=4, outputtype='NIFTI_GZ'),
+         name='estimate_hm',
+-        mem_gb=mem_gb * 2.5,
++        mem_gb=mem_gb * 1.5,
+     )
+ 
+     # Compute the frame-wise displacement
