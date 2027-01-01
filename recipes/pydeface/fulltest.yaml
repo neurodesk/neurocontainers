@@ -40,39 +40,24 @@ tests:
   # ==========================================================================
   - name: pydeface version check
     description: Verify pydeface binary runs and reports version
-    command: pydeface --help 2>&1 | head -3
-    expected_output_contains: "pydeface ${version}"
-
-  - name: pydeface help
-    description: Verify pydeface displays help message
     command: pydeface --help
-    expected_output_contains: "Path to input nifti"
+    expected_output_contains:
+      - "pydeface ${version}"
+      - "Path to input nifti"
 
   # ==========================================================================
   # BASIC DEFACING OPERATIONS
   # ==========================================================================
-  - name: Basic defacing with default output
-    description: Deface T1w image with corratio cost (default mutualinfo is too slow)
-    command: pydeface ${t1w} --outfile test_output/t1w_defaced_default.nii.gz --cost corratio --verbose
-    timeout: 300
-    validate:
-      - output_exists: ${output_dir}/t1w_defaced_default.nii.gz
-      - same_dimensions: ["${output_dir}/t1w_defaced_default.nii.gz", "${t1w}"]
-
-  - name: Defacing with custom output path
-    description: Deface T1w image with explicit output filename
-    command: pydeface ${t1w} --outfile test_output/t1w_custom_defaced.nii.gz --cost corratio --verbose
-    timeout: 300
-    validate:
-      - output_exists: ${output_dir}/t1w_custom_defaced.nii.gz
-
   - name: Defacing with force overwrite
     description: Deface and force overwrite existing output
-    command: pydeface ${t1w} --outfile test_output/t1w_defaced_default.nii.gz --cost corratio --force --verbose
-    depends_on: Basic defacing with default output
+    command: |
+      set -e
+      out="${output_dir}/overwrite.nii.gz"
+      printf 'stale output' > "$out"
+      pydeface "${t1w}" --outfile "$out" --cost corratio --force
     timeout: 300
     validate:
-      - output_exists: ${output_dir}/t1w_defaced_default.nii.gz
+      - same_dimensions: ["${t1w}", "${output_dir}/overwrite.nii.gz"]
 
   # ==========================================================================
   # COST FUNCTION OPTIONS
@@ -83,13 +68,6 @@ tests:
     timeout: 600
     validate:
       - output_exists: ${output_dir}/t1w_defaced_mutualinfo.nii.gz
-
-  - name: Defacing with corratio cost
-    description: Test defacing with correlation ratio cost function
-    command: pydeface ${t1w} --outfile test_output/t1w_defaced_corratio.nii.gz --cost corratio --verbose
-    timeout: 300
-    validate:
-      - output_exists: ${output_dir}/t1w_defaced_corratio.nii.gz
 
   - name: Defacing with normcorr cost
     description: Test defacing with normalized correlation cost function
@@ -111,34 +89,6 @@ tests:
     timeout: 300
     validate:
       - output_exists: ${output_dir}/t1w_defaced_leastsq.nii.gz
-
-  # ==========================================================================
-  # APPLY TO MULTIPLE IMAGES
-  # ==========================================================================
-  - name: Defacing with applyto single image
-    description: Apply defacing mask to another image (same dimensions required)
-    command: pydeface ${t1w} --outfile test_output/t1w_defaced_applyto.nii.gz --cost corratio --applyto ${t1w} --verbose
-    timeout: 300
-    validate:
-      - output_exists: ${output_dir}/t1w_defaced_applyto.nii.gz
-
-  # ==========================================================================
-  # DEBUGGING AND VERBOSE OPTIONS
-  # ==========================================================================
-  - name: Defacing with nocleanup
-    description: Test defacing without cleaning up temporary files
-    command: pydeface ${t1w} --outfile test_output/t1w_defaced_nocleanup.nii.gz --cost corratio --nocleanup --verbose
-    timeout: 300
-    validate:
-      - output_exists: ${output_dir}/t1w_defaced_nocleanup.nii.gz
-
-  - name: Defacing with verbose output
-    description: Test defacing with verbose status messages
-    command: pydeface ${t1w} --outfile test_output/t1w_defaced_verbose.nii.gz --cost corratio --verbose 2>&1
-    timeout: 300
-    expected_output_contains: "Defacing"
-    validate:
-      - output_exists: ${output_dir}/t1w_defaced_verbose.nii.gz
 
   # ==========================================================================
   # DEFACING DIFFERENT IMAGE TYPES
@@ -188,20 +138,23 @@ tests:
     validate:
       - output_exists: ${output_dir}/t1w_to_t2.mat
 
-  - name: FSL fslstats basic
-    description: Get basic statistics from image
-    command: fslstats ${t1w} -m -s
-    expected_output_contains: ""
+  - name: FSL image statistics agree with NiBabel and NumPy
+    command: |
+      python - <<'PY'
+      import subprocess
 
-  - name: FSL fslstats volume
-    description: Get volume statistics
-    command: fslstats ${t1w} -V
-    expected_output_contains: ""
+      import nibabel as nib
+      import numpy as np
 
-  - name: FSL fslstats robust range
-    description: Get robust intensity range
-    command: fslstats ${t1w} -r
-    expected_output_contains: ""
+      image = nib.load("${t1w}")
+      data = image.get_fdata()
+      stats = subprocess.check_output(["fslstats", "${t1w}", "-m", "-s", "-V", "-r"])
+      mean, std, count, volume, low, high = map(float, stats.split())
+      np.testing.assert_allclose([mean, std], [data.mean(), data.std(ddof=1)], rtol=1e-5)
+      assert count == np.count_nonzero(data)
+      np.testing.assert_allclose(volume, count * np.prod(image.header.get_zooms()), rtol=1e-5)
+      assert data.min() <= low < high <= data.max()
+      PY
 
   - name: FSL fslinfo
     description: Get image header information
@@ -286,124 +239,23 @@ tests:
   # ==========================================================================
   # NIBABEL UTILITIES
   # ==========================================================================
-  - name: nib-ls image info
-    description: List image properties using nibabel
-    command: nib-ls ${t1w}
-    expected_output_contains: ""
-
-  - name: nib-ls verbose
-    description: List image properties with verbose output
-    command: nib-ls -v ${t1w}
-    expected_output_contains: ""
-
-  - name: nib-ls with stats
-    description: List image properties with statistics
-    command: nib-ls -s ${t1w}
-    expected_output_contains: ""
-
-  - name: nib-ls header fields
-    description: List image with specific header fields
-    command: nib-ls -H "dim,pixdim" ${t1w}
-    expected_output_contains: ""
-
-  - name: nib-convert to float32
-    description: Convert image datatype to float32
-    command: nib-convert ${t1w} test_output/t1w_float32.nii.gz --out-dtype float32
-    validate:
-      - output_exists: ${output_dir}/t1w_float32.nii.gz
-
-  - name: nib-convert to int16
-    description: Convert image datatype to int16
-    command: nib-convert ${t1w} test_output/t1w_int16.nii.gz --out-dtype int16
-    validate:
-      - output_exists: ${output_dir}/t1w_int16.nii.gz
-
-  - name: nib-convert force overwrite
-    description: Convert with force overwrite
-    command: nib-convert ${t1w} test_output/t1w_float32.nii.gz --out-dtype float32 --force
-    depends_on: nib-convert to float32
-    validate:
-      - output_exists: ${output_dir}/t1w_float32.nii.gz
-
-  # ==========================================================================
-  # PYTHON/NIBABEL DIRECT ACCESS
-  # ==========================================================================
-  - name: Python nibabel import
-    description: Verify nibabel can be imported
+  - name: nib-convert overwrites a floating point image with int16 data
     command: |
-      python -c "import nibabel as nib; print(f'nibabel version: {nib.__version__}')"
-    expected_output_contains: "nibabel version"
-
-  - name: Python nibabel load image
-    description: Load and inspect image with nibabel
-    command: |
-      python -c "import nibabel as nib; img = nib.load('${t1w}'); print(f'Shape: {img.shape}, Dtype: {img.get_data_dtype()}')"
-    expected_output_contains: "Shape"
-
-  - name: Python pydeface import
-    description: Verify pydeface can be imported
-    command: python -c "import pydeface; print('pydeface imported successfully')"
-    expected_output_contains: "pydeface imported successfully"
-
-  - name: Python nipype import
-    description: Verify nipype can be imported (pydeface dependency)
-    command: |
-      python -c "import nipype; print(f'nipype version: {nipype.__version__}')"
-    expected_output_contains: "nipype version"
-
-  - name: Python numpy import
-    description: Verify numpy can be imported
-    command: |
-      python -c "import numpy as np; print(f'numpy version: {np.__version__}')"
-    expected_output_contains: "numpy version"
-
-  # ==========================================================================
-  # OUTPUT VALIDATION
-  # ==========================================================================
-  - name: Validate defaced image has same dimensions
-    description: Ensure defaced output has same dimensions as input
-    command: |
-      python -c "
-      import nibabel as nib
-      orig = nib.load('${t1w}')
-      defaced = nib.load('test_output/t1w_defaced_default.nii.gz')
-      assert orig.shape == defaced.shape, f'Shape mismatch: {orig.shape} vs {defaced.shape}'
-      print(f'Dimensions match: {orig.shape}')
-      "
-    depends_on: Basic defacing with default output
-    expected_output_contains: "Dimensions match"
-
-  - name: Validate defaced image has modified voxels
-    description: Ensure defacing actually modified some voxels (face region zeroed)
-    command: |
-      python -c "
+      set -e
+      out="${output_dir}/converted.nii.gz"
+      nib-convert "${t1w}" "$out" --out-dtype float32 --force
+      python -c 'import nibabel as nib, sys; assert nib.load(sys.argv[1]).get_data_dtype() == "float32"' "$out"
+      nib-convert "${t1w}" "$out" --out-dtype int16 --force
+      python - <<'PY'
       import nibabel as nib
       import numpy as np
-      orig = nib.load('${t1w}')
-      defaced = nib.load('test_output/t1w_defaced_default.nii.gz')
-      orig_data = orig.get_fdata()
-      defaced_data = defaced.get_fdata()
-      diff = np.sum(orig_data != defaced_data)
-      print(f'Modified voxels: {diff}')
-      assert diff > 0, 'No voxels were modified - defacing may have failed'
-      "
-    depends_on: Basic defacing with default output
-    expected_output_contains: "Modified voxels"
 
-  - name: Validate defaced image header preserved
-    description: Ensure defaced image preserves essential header info
-    command: |
-      python -c "
-      import nibabel as nib
-      orig = nib.load('${t1w}')
-      defaced = nib.load('test_output/t1w_defaced_default.nii.gz')
-      import numpy as np
-      np.testing.assert_array_equal(orig.affine, defaced.affine)
-      np.testing.assert_array_equal(orig.header.get_zooms(), defaced.header.get_zooms())
-      print(f'Header preserved: affine shape {orig.affine.shape}')
-      "
-    depends_on: Basic defacing with default output
-    expected_output_contains: "Header preserved"
+      converted = nib.load("${output_dir}/converted.nii.gz")
+      original = nib.load("${t1w}")
+      assert converted.get_data_dtype() == "int16"
+      np.testing.assert_allclose(converted.affine, original.affine)
+      np.testing.assert_allclose(converted.get_fdata(), original.get_fdata(), atol=1)
+      PY
 
   # ==========================================================================
   # EDGE CASES AND ERROR HANDLING
@@ -423,25 +275,22 @@ tests:
   # ==========================================================================
   # TEMPLATE AND FACEMASK LOCATIONS
   # ==========================================================================
-  - name: Check default template exists
-    description: Verify default registration template is present
-    command: "python -c \"import pathlib, pydeface; path = pathlib.Path(pydeface.__file__).parent / 'data' / 'mean_reg2mean.nii.gz'; print(path); raise SystemExit(0 if path.is_file() else 1)\""
-    expected_output_contains: "mean_reg2mean.nii.gz"
+  - name: Default face mask is binary and aligned to the template
+    command: |
+      python - <<'PY'
+      from pathlib import Path
 
-  - name: Check default facemask exists
-    description: Verify default face mask is present
-    command: "python -c \"import pathlib, pydeface; path = pathlib.Path(pydeface.__file__).parent / 'data' / 'facemask.nii.gz'; print(path); raise SystemExit(0 if path.is_file() else 1)\""
-    expected_output_contains: "facemask.nii.gz"
+      import nibabel as nib
+      import numpy as np
+      import pydeface
 
-  - name: Inspect default template
-    description: Get info about default template image
-    command: "python -c \"import pathlib, pydeface, subprocess, sys; path = pathlib.Path(pydeface.__file__).parent / 'data' / 'mean_reg2mean.nii.gz'; sys.exit(subprocess.call(['nib-ls', str(path)]))\""
-    expected_output_contains: ""
-
-  - name: Inspect default facemask
-    description: Get info about default face mask image
-    command: "python -c \"import pathlib, pydeface, subprocess, sys; path = pathlib.Path(pydeface.__file__).parent / 'data' / 'facemask.nii.gz'; sys.exit(subprocess.call(['nib-ls', str(path)]))\""
-    expected_output_contains: ""
+      data = Path(pydeface.__file__).parent / "data"
+      template = nib.load(data / "mean_reg2mean.nii.gz")
+      mask = nib.load(data / "facemask.nii.gz")
+      assert template.shape == mask.shape
+      np.testing.assert_allclose(template.affine, mask.affine, atol=1e-5)
+      np.testing.assert_array_equal(np.unique(mask.get_fdata()), [0, 1])
+      PY
 
   # ==========================================================================
   # COMBINED WORKFLOWS
@@ -449,32 +298,18 @@ tests:
   - name: Complete defacing workflow
     description: Full workflow - deface, verify, and extract brain
     command: |
-      pydeface ${t1w} --outfile test_output/workflow_defaced.nii.gz --cost corratio --verbose && \
-      nib-ls -s test_output/workflow_defaced.nii.gz && \
-      bet test_output/workflow_defaced.nii.gz test_output/workflow_defaced_brain.nii.gz -f 0.5
+      set -euo pipefail
+      defaced="${output_dir}/workflow_defaced.nii.gz"
+      brain="${output_dir}/workflow_defaced_brain.nii.gz"
+      pydeface "${t1w}" --outfile "$defaced" --cost corratio --force --verbose
+      nib-ls -s -H "dim,pixdim" "$defaced" | grep -F 'workflow_defaced.nii.gz'
+      bet "$defaced" "$brain" -f 0.5
+      original=$(fslstats "$defaced" -V)
+      extracted=$(fslstats "$brain" -V)
+      test "${extracted%% *}" -gt 0 && test "${extracted%% *}" -lt "${original%% *}"
     timeout: 300
     validate:
-      - output_exists: ${output_dir}/workflow_defaced.nii.gz
-      - output_exists: ${output_dir}/workflow_defaced_brain.nii.gz
-
-  - name: Multi-contrast defacing workflow
-    description: Deface T1w and apply mask to same-resolution image (cross-resolution applyto not supported)
-    command: |
-      pydeface ${t1w} --outfile test_output/multicontrast_t1w_defaced.nii.gz --cost corratio --applyto ${t1w} --force --verbose
-    timeout: 300
-    validate:
-      - output_exists: ${output_dir}/multicontrast_t1w_defaced.nii.gz
-
-  - name: Quality check after defacing
-    description: Compare statistics before and after defacing
-    command: |
-      echo "Original T1w stats:" && \
-      fslstats ${t1w} -m -s -R && \
-      echo "Defaced T1w stats:" && \
-      fslstats test_output/t1w_defaced_default.nii.gz -m -s -R
-    depends_on: Basic defacing with default output
-    expected_output_contains: "Original T1w stats"
-
+      - same_dimensions: ["${t1w}", "${output_dir}/workflow_defaced_brain.nii.gz"]
 
   - name: Exact architecture-specific runtime versions
     description: Require the current PyDeface/scientific pins and official architecture-specific FSL version without changing the x86 base
@@ -517,9 +352,13 @@ tests:
           original = root/'anatomical.nii.gz'
           output = root/'anatomical-defaced.nii.gz'
           shutil.copyfile('${t1w}',original)
+          # An all-ones image should reveal the same mask when passed through --applyto.
+          secondary = root/'secondary.nii.gz'
+          ref = nib.load(original)
+          nib.save(nib.Nifti1Image(np.ones(ref.shape, dtype=np.float32), ref.affine), secondary)
           before = hashlib.sha256(original.read_bytes()).hexdigest()
           environment = dict(os.environ,TMPDIR=str(root))
-          subprocess.run(['pydeface',str(original),'--outfile',str(output),'--cost','corratio','--nocleanup','--verbose'],env=environment,check=True)
+          subprocess.run(['pydeface',str(original),'--outfile',str(output),'--cost','corratio','--nocleanup','--verbose','--applyto',str(secondary)],env=environment,check=True)
           mask_path = root/'anatomical_pydeface_mask.nii.gz'
           assert mask_path.is_file() and (root/'anatomical_pydeface.mat').is_file()
           source = nib.load(original)
@@ -527,6 +366,9 @@ tests:
           mask_image = nib.load(mask_path)
           values = np.asanyarray(source.dataobj)
           mask = np.asanyarray(mask_image.dataobj)
+          applied = nib.load(root/'secondary_defaced.nii.gz')
+          np.testing.assert_allclose(applied.get_fdata(), mask, atol=1e-6)
+          np.testing.assert_allclose(applied.affine, source.affine, atol=1e-5)
           actual = result.get_fdata()
           expected = np.asarray(values*mask,dtype=np.float64)
           assert source.shape==result.shape==mask_image.shape

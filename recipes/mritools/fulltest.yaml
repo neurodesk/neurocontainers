@@ -81,9 +81,13 @@ tests:
   command: mcpc3ds --version 2>&1
   expected_exit_code: 0
 - name: MCPC3DS help
-  description: Display MCPC3DS help message
   command: mcpc3ds --help 2>&1
-  expected_output_contains: phase
+  expected_output_contains:
+    - "phase"
+    - "smooth"
+    - "no-mmap"
+    - "rescale"
+    - "writesteps"
 - name: mritools dispatcher version check
   description: Verify unified mritools binary reports version
   command: mritools --version
@@ -479,26 +483,6 @@ tests:
   depends_on: Create synthetic phase image from T1w
   expected_output_contains: BoundsError
   expected_exit_code: 1
-- name: MCPC3DS smoothing argument
-  description: Test MCPC3DS accepts smoothing sigma argument
-  command: mcpc3ds --help 2>&1
-  expected_output_contains: smooth
-- name: MCPC3DS phase offsets argument
-  description: Test MCPC3DS supports write-phase-offsets flag
-  command: mcpc3ds --help 2>&1
-  expected_output_contains: phase
-- name: MCPC3DS no-mmap argument
-  description: Test MCPC3DS supports no-mmap flag
-  command: mcpc3ds --help 2>&1
-  expected_output_contains: no-mmap
-- name: MCPC3DS no-rescale argument
-  description: Test MCPC3DS supports no-phase-rescale flag
-  command: mcpc3ds --help 2>&1
-  expected_output_contains: rescale
-- name: MCPC3DS writesteps argument
-  description: Test MCPC3DS supports writesteps flag
-  command: mcpc3ds --help 2>&1
-  expected_output_contains: writesteps
 - name: MCPC3DS echo time validation
   description: Verify MCPC3DS requires echo times
   command: mcpc3ds -m test_output/synthetic/mag_3d.nii -p test_output/synthetic/phase_3d.nii -o test_output/mcpc3ds/noecho
