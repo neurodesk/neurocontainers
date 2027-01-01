@@ -78,6 +78,16 @@ tests:
       np.testing.assert_allclose(result.affine, source.affine, atol=1e-5)
       np.testing.assert_allclose(result.get_fdata(), data, rtol=1e-5)
       np.testing.assert_allclose(np.loadtxt(out + '.bval'), bvals, atol=1)
+
+      def world_gradients(stem):
+          # FSL reverses the first component on right-handed NIfTI grids.
+          axes = nib.load(stem + '.nii').affine[:3, :3]
+          directions = np.loadtxt(stem + '.bvec')
+          if np.linalg.det(axes) > 0:
+              directions[0] *= -1
+          return (axes / np.linalg.norm(axes, axis=0)) @ directions
+
+      np.testing.assert_allclose(world_gradients(out), world_gradients('phantom'), atol=1e-5)
       for b in (0, 1000, 2000):
           mean = nib.as_closest_canonical(nib.load('processed/B%d.nii' % b))
           np.testing.assert_allclose(mean.affine, source.affine, atol=1e-5)
@@ -224,6 +234,7 @@ tests:
       python3 - <<'PY'
       import nibabel as nib
       import numpy as np
+      from scipy.ndimage import affine_transform
 
       def geometry(image):
           extent = np.asarray(image.shape) * image.header.get_zooms()
@@ -232,6 +243,7 @@ tests:
 
       source = nib.as_closest_canonical(nib.load('${t1w}'))
       extent, centre = geometry(source)
+      original = source.get_fdata(dtype=np.float32)
       for path in ('grid.nii.gz', 'resliced.nii.gz'):
           result = nib.as_closest_canonical(nib.load(path))
           np.testing.assert_allclose(result.header.get_zooms(), [2, 2, 2], atol=1e-4)
@@ -239,7 +251,12 @@ tests:
           np.testing.assert_allclose(new_extent, extent, atol=2)
           np.testing.assert_allclose(new_centre, centre, atol=2)
           values = result.get_fdata(dtype=np.float32)
-          assert np.isfinite(values).all() and values.std() > 0
+          # Sample the original anatomy at these same physical locations.
+          mapping = np.linalg.solve(source.affine, result.affine)
+          reference = affine_transform(original, mapping[:3, :3], offset=mapping[:3, 3],
+                                       output_shape=result.shape, order=1)
+          correlation = np.corrcoef(values.ravel(), reference.ravel())[0, 1]
+          assert correlation > 0.95, (path, correlation)
       PY
 
   - name: FSL and MRtrix compute temporal statistics over the requested BOLD frames
