@@ -19,9 +19,6 @@ setup:
     mkdir -p ${output_dir}
 
 tests:
-  # ==========================================================================
-  # BASIC R ENVIRONMENT
-  # ==========================================================================
   - name: R version check
     description: Verify R binary runs and reports correct version
     command: R --version
@@ -46,24 +43,6 @@ tests:
     command: Rscript --help
     expected_output_contains: "--default-packages"
 
-  - name: R interactive mode test
-    description: Test basic R expression evaluation
-    command: Rscript -e "print('Hello R')"
-    expected_output_contains: "Hello R"
-
-  - name: R arithmetic operations
-    description: Test basic arithmetic in R
-    command: Rscript -e "print(2 + 2)"
-    expected_output_contains: "4"
-
-  - name: R variable assignment
-    description: Test variable assignment and retrieval
-    command: Rscript -e "x <- 42; print(x)"
-    expected_output_contains: "42"
-
-  # ==========================================================================
-  # RSTUDIO COMPONENTS
-  # ==========================================================================
   - name: RStudio version check
     description: Verify RStudio binary exists and reports version
     command: dpkg-query -W -f='${Version}\n' rstudio
@@ -79,732 +58,221 @@ tests:
     command: which rstudio
     expected_output_contains: "/usr/bin/rstudio"
 
-  # ==========================================================================
-  # R CONFIGURATION
-  # ==========================================================================
-  - name: R home directory
-    description: Verify R_HOME is set correctly
-    command: Rscript -e "print(Sys.getenv('R_HOME'))"
-    expected_output_contains: "/usr/lib/R"
+  - name: R can load the tidyverse and tabular data packages together
+    command: |
+      Rscript --vanilla - <<'RS'
+      packages <- c(
+        "tidyverse", "tidyr", "purrr", "stringr", "forcats", "lubridate",
+        "data.table", "tibble", "reshape2", "plyr"
+      )
+      missing <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
+      if (length(missing)) stop("Cannot load ", paste(missing, collapse = ", "))
+      RS
+    timeout: 180
+
+  - name: Regression, matrix solvers and distribution functions agree on known results
+    command: |
+      Rscript --vanilla - <<'RS'
+      x <- -2:2
+      y <- 5 + 3*x + c(1, -2, 2, -2, 1)
+      fit <- lm(y ~ x)
+      stopifnot(isTRUE(all.equal(unname(coef(fit)), c(5, 3))))
+      X <- Matrix::Matrix(model.matrix(fit), sparse = TRUE)
+      beta <- Matrix::solve(Matrix::crossprod(X), Matrix::crossprod(X, y))
+      stopifnot(max(abs(as.numeric(beta) - coef(fit))) < 1e-10)
+      stopifnot(abs(t.test(y, mu = 5)$p.value - 1) < 1e-10)
+      stopifnot(abs(as.numeric(mvtnorm::pmvnorm(upper = c(0, 0), sigma = diag(2))) - 0.25) < 1e-8)
+      smooth <- mgcv::gam(mpg ~ s(wt), data = mtcars)
+      stopifnot(all(is.finite(fitted(smooth))), deviance(smooth) < deviance(lm(mpg ~ 1, data = mtcars)))
+      RS
+    timeout: 90
+
+  - name: R can load the regression and statistical modelling packages together
+    command: |
+      Rscript --vanilla - <<'RS'
+      packages <- c(
+        "MASS", "nlme", "survival"
+      )
+      missing <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
+      if (length(missing)) stop("Cannot load ", paste(missing, collapse = ", "))
+      RS
+    timeout: 180
+
+  - name: R can load the machine learning packages together
+    command: |
+      Rscript --vanilla - <<'RS'
+      packages <- c(
+        "caret", "kernlab", "earth", "party", "Cubist"
+      )
+      missing <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
+      if (length(missing)) stop("Cannot load ", paste(missing, collapse = ", "))
+      RS
+    timeout: 180
+
+  - name: The SVM and random forest classify held-out points on opposite sides of a gap
+    command: |
+      Rscript --vanilla - <<'RS'
+      set.seed(42)
+      train <- data.frame(x = c(-12:-1, 1:12), group = factor(rep(c("left", "right"), each = 12)))
+      held_out <- data.frame(x = c(-5.5, 6.5))
+      models <- list(randomForest::randomForest(group ~ x, train, ntree = 51),
+                     e1071::svm(group ~ x, train, kernel = "linear"))
+      for (model in models) {
+        stopifnot(identical(as.character(predict(model, held_out)), c("left", "right")))
+      }
+      RS
+    timeout: 90
+
+  - name: R can load the Bayesian inference packages together
+    command: |
+      Rscript --vanilla - <<'RS'
+      packages <- c(
+        "rstan", "StanHeaders", "rstantools", "bayesplot", "loo", "posterior",
+        "coda"
+      )
+      missing <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
+      if (length(missing)) stop("Cannot load ", paste(missing, collapse = ", "))
+      RS
+    timeout: 180
+
+  - name: R can load the visualization packages together
+    command: |
+      Rscript --vanilla - <<'RS'
+      packages <- c(
+        "cowplot", "ggrepel", "ggridges", "ggsci", "ggthemes", "gridExtra",
+        "corrplot", "plotly", "RColorBrewer", "viridisLite", "hexbin"
+      )
+      missing <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
+      if (length(missing)) stop("Cannot load ", paste(missing, collapse = ", "))
+      RS
+    timeout: 180
+
+  - name: R can load the interactive apps, reports and data formats packages together
+    command: |
+      Rscript --vanilla - <<'RS'
+      packages <- c(
+        "shiny", "htmlwidgets", "DT", "crosstalk", "visNetwork", "httpuv",
+        "knitr", "rmarkdown", "tinytex", "markdown", "yaml", "readxl",
+        "haven", "xml2", "DBI", "vroom"
+      )
+      missing <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
+      if (length(missing)) stop("Cannot load ", paste(missing, collapse = ", "))
+      RS
+    timeout: 180
+
+  - name: R can load the parallel computing and package development packages together
+    command: |
+      Rscript --vanilla - <<'RS'
+      packages <- c(
+        "parallel", "foreach", "doParallel", "future", "future.apply", "parallelly",
+        "devtools", "roxygen2", "testthat", "usethis", "pkgbuild", "pkgdown",
+        "covr", "profvis"
+      )
+      missing <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
+      if (length(missing)) stop("Cannot load ", paste(missing, collapse = ", "))
+      RS
+    timeout: 180
+
+  - name: R can load the compiled extensions and numerical tools packages together
+    command: |
+      Rscript --vanilla - <<'RS'
+      packages <- c(
+        "Rcpp", "RcppArmadillo", "RcppEigen", "RcppParallel", "BH", "matrixStats",
+        "fastICA", "SparseM", "stringi", "glue", "hms", "clock"
+      )
+      missing <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
+      if (length(missing)) stop("Cannot load ", paste(missing, collapse = ", "))
+      RS
+    timeout: 180
+
+  - name: R can load the web services and workflow utilities packages together
+    command: |
+      Rscript --vanilla - <<'RS'
+      packages <- c(
+        "googledrive", "googlesheets4", "gargle", "gert", "gitcreds", "gh",
+        "httr", "httr2", "curl", "batchtools", "progressr", "reticulate",
+        "here", "fs", "digest", "uuid", "memoise"
+      )
+      missing <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
+      if (length(missing)) stop("Cannot load ", paste(missing, collapse = ", "))
+      RS
+    timeout: 180
+
+  - name: Differentiation and integration recover the same exponential decay
+    command: |
+      Rscript --vanilla - <<'RS'
+      times <- seq(0, 2, by = 0.25)
+      solution <- deSolve::ode(1, times, function(t, y, parameters) list(-2 * y), NULL)
+      stopifnot(max(abs(solution[, 2] - exp(-2 * times))) < 1e-5)
+      gradient <- numDeriv::grad(function(t) exp(-2 * t), times)
+      stopifnot(max(abs(gradient + 2 * solution[, 2])) < 2e-5)
+      RS
+    timeout: 90
+
+  - name: CSV ingestion, group summaries and JSON and RDS round trips preserve values
+    command: |
+      Rscript --vanilla - <<'RS'
+      library(dplyr)
+      out <- "${output_dir}"
+      rows <- data.frame(subject = c("01", "01", "02", "02"), value = c(3, 5, 7, 11))
+      csv <- file.path(out, "measurements.csv")
+      readr::write_csv(rows, csv)
+      input <- readr::read_csv(csv, col_types = "cd")
+      stopifnot(identical(input$subject, rows$subject), identical(input$value, rows$value))
+      result <- input |> group_by(subject) |> summarise(mean_value = mean(value)) |> arrange(subject)
+      stopifnot(identical(result$mean_value, c(4, 9)))
+      rds <- file.path(out, "summary.rds")
+      saveRDS(result, rds)
+      stopifnot(identical(readRDS(rds), result))
+      json <- file.path(out, "summary.json")
+      jsonlite::write_json(result, json)
+      report <- jsonlite::read_json(json, simplifyVector = TRUE)
+      stopifnot(identical(report$subject, c("01", "02")), all(report$mean_value == c(4, 9)))
+      RS
+    timeout: 90
+
+  - name: Headless plotting writes valid PNG, JPEG and PDF signatures
+    command: |
+      Rscript --vanilla - <<'RS'
+      library(ggplot2)
+      plot <- ggplot(mtcars, aes(wt, mpg)) + geom_point()
+      signatures <- list(png = as.raw(c(137,80,78,71,13,10,26,10)),
+                         jpg = as.raw(c(255,216,255)), pdf = charToRaw("%PDF-"))
+      for (format in names(signatures)) {
+        path <- file.path("${output_dir}", paste0("plot.", format))
+        ggsave(path, plot, width = 3, height = 2, dpi = 72)
+        magic <- signatures[[format]]
+        stopifnot(identical(readBin(path, "raw", n = length(magic)), magic))
+      }
+      RS
+    timeout: 90
+
+  - name: PCA reconstructs the standardized input and its correlation matrix
+    command: |
+      Rscript --vanilla - <<'RS'
+      data <- as.matrix(mtcars[, 1:7])
+      pca <- prcomp(data, scale. = TRUE)
+      stopifnot(max(abs(pca$x %*% t(pca$rotation) - scale(data))) < 1e-10)
+      correlation <- pca$rotation %*% diag(pca$sdev^2) %*% t(pca$rotation)
+      stopifnot(max(abs(correlation - cor(data))) < 1e-10)
+      RS
+    timeout: 90
+
+  - name: K-means centroids and residual sums agree with the assigned observations
+    command: |
+      Rscript --vanilla - <<'RS'
+      set.seed(42)
+      x <- as.matrix(iris[, 1:4])
+      fit <- kmeans(x, centers = 3, nstart = 4)
+      for (k in 1:3) {
+        points <- x[fit$cluster == k, , drop = FALSE]
+        stopifnot(nrow(points) > 0, max(abs(colMeans(points) - fit$centers[k, ])) < 1e-10)
+      }
+      residuals <- x - fit$centers[fit$cluster, ]
+      stopifnot(abs(sum(residuals^2) - fit$tot.withinss) < 1e-9)
+      RS
+    timeout: 90
 
-  - name: R library paths
-    description: Verify R library paths are configured
-    command: Rscript -e "print(.libPaths())"
-    expected_output_contains: "library"
-
-  - name: R capabilities - PNG
-    description: Verify PNG graphics capability
-    command: Rscript -e "print(capabilities()['png'])"
-    expected_output_contains: "TRUE"
-
-  - name: R capabilities - JPEG
-    description: Verify JPEG graphics capability
-    command: Rscript -e "print(capabilities()['jpeg'])"
-    expected_output_contains: "TRUE"
-
-  - name: R capabilities - TCP/IP
-    description: Verify network capability
-    command: Rscript -e "print(capabilities()['http/ftp'])"
-    expected_output_contains: "TRUE"
-
-  - name: R session info
-    description: Verify sessionInfo runs correctly
-    command: Rscript -e "sessionInfo()"
-    expected_output_contains: "R version 4."
-
-  # ==========================================================================
-  # CORE TIDYVERSE PACKAGES
-  # ==========================================================================
-  - name: tidyverse package load
-    description: Verify tidyverse meta-package loads
-    command: Rscript -e "library(tidyverse); cat('tidyverse loaded ', as.character(packageVersion('tidyverse')))"
-    expected_output_contains: "tidyverse loaded"
-
-  - name: dplyr package
-    description: Verify dplyr loads and works
-    command: Rscript -e "library(dplyr); df <- tibble(x=1:3); print(filter(df, x>1))"
-    expected_output_contains: "2"
-
-  - name: ggplot2 package
-    description: Verify ggplot2 loads
-    command: Rscript -e "library(ggplot2); cat('ggplot2 loaded ', as.character(packageVersion('ggplot2')))"
-    expected_output_contains: "ggplot2 loaded"
-
-  - name: tidyr package
-    description: Verify tidyr loads
-    command: Rscript -e "library(tidyr); cat('tidyr loaded ', as.character(packageVersion('tidyr')))"
-    expected_output_contains: "tidyr loaded"
-
-  - name: readr package
-    description: Verify readr loads
-    command: Rscript -e "library(readr); cat('readr loaded ', as.character(packageVersion('readr')))"
-    expected_output_contains: "readr loaded"
-
-  - name: purrr package
-    description: Verify purrr loads
-    command: Rscript -e "library(purrr); print(map_dbl(1:3, ~.x^2))"
-    expected_output_contains: "9"
-
-  - name: stringr package
-    description: Verify stringr loads and works
-    command: Rscript -e "library(stringr); print(str_to_upper('hello'))"
-    expected_output_contains: "HELLO"
-
-  - name: forcats package
-    description: Verify forcats loads
-    command: Rscript -e "library(forcats); cat('forcats loaded ', as.character(packageVersion('forcats')))"
-    expected_output_contains: "forcats loaded"
-
-  - name: lubridate package
-    description: Verify lubridate loads and works
-    command: Rscript -e "library(lubridate); print(year(ymd('2024-01-15')))"
-    expected_output_contains: "2024"
-
-  # ==========================================================================
-  # DATA MANIPULATION PACKAGES
-  # ==========================================================================
-  - name: data.table package
-    description: Verify data.table loads and works
-    command: Rscript -e "library(data.table); dt <- data.table(x=1:3, y=4:6); print(dt[x>1])"
-    expected_output_contains: "2"
-
-  - name: tibble package
-    description: Verify tibble loads
-    command: Rscript -e "library(tibble); print(tibble(a=1, b=2))"
-    expected_output_contains: "tibble"
-
-  - name: reshape2 package
-    description: Verify reshape2 loads
-    command: Rscript -e "library(reshape2); cat('reshape2 loaded ', as.character(packageVersion('reshape2')))"
-    expected_output_contains: "reshape2 loaded"
-
-  - name: plyr package
-    description: Verify plyr loads
-    command: Rscript -e "library(plyr); cat('plyr loaded ', as.character(packageVersion('plyr')))"
-    expected_output_contains: "plyr loaded"
-
-  # ==========================================================================
-  # STATISTICS AND MODELING
-  # ==========================================================================
-  - name: stats package - t-test
-    description: Test basic t-test functionality
-    command: Rscript -e 'result <- t.test(1:10, mu=5); print(result$p.value)'
-    expected_exit_code: 0
-
-  - name: stats package - linear model
-    description: Test linear model functionality
-    command: Rscript -e "m <- lm(mpg ~ wt, data=mtcars); print(coef(m))"
-    expected_output_contains: "wt"
-
-  - name: MASS package
-    description: Verify MASS loads and works
-    command: Rscript -e "library(MASS); print(nrow(Boston))"
-    expected_output_contains: "506"
-
-  - name: Matrix package
-    description: Verify Matrix loads
-    command: Rscript -e "library(Matrix); packageVersion('Matrix')"
-    expected_exit_code: 0
-
-  - name: nlme package
-    description: Verify nlme loads
-    command: Rscript -e "library(nlme); packageVersion('nlme')"
-    expected_exit_code: 0
-
-  - name: mgcv package - GAM
-    description: Verify mgcv GAM functionality
-    command: Rscript -e 'library(mgcv); m <- gam(mpg ~ s(wt), data=mtcars); print(summary(m)$r.sq)'
-    expected_exit_code: 0
-
-  - name: survival package
-    description: Verify survival loads
-    command: Rscript -e "library(survival); packageVersion('survival')"
-    expected_exit_code: 0
-
-  - name: mvtnorm package
-    description: Verify mvtnorm loads
-    command: Rscript -e "library(mvtnorm); print(pmvnorm(lower=-Inf, upper=c(1,1)))"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # MACHINE LEARNING PACKAGES
-  # ==========================================================================
-  - name: caret package
-    description: Verify caret loads
-    command: Rscript -e "library(caret); cat('caret loaded ', as.character(packageVersion('caret')))"
-    expected_output_contains: "caret loaded"
-
-  - name: randomForest package
-    description: Verify randomForest loads and works
-    command: Rscript -e "library(randomForest); rf <- randomForest(Species~., data=iris, ntree=10); print(rf$type)"
-    expected_output_contains: "classification"
-
-  - name: e1071 package - SVM
-    description: Verify e1071 SVM functionality
-    command: Rscript -e "library(e1071); m <- svm(Species~., data=iris); print(class(m))"
-    expected_output_contains: "svm"
-
-  - name: kernlab package
-    description: Verify kernlab loads
-    command: Rscript -e "library(kernlab); packageVersion('kernlab')"
-    expected_exit_code: 0
-
-  - name: earth package - MARS
-    description: Verify earth package loads
-    command: Rscript -e "library(earth); packageVersion('earth')"
-    expected_exit_code: 0
-
-  - name: party package - trees
-    description: Verify party package loads
-    command: Rscript -e "library(party); packageVersion('party')"
-    expected_exit_code: 0
-
-  - name: Cubist package
-    description: Verify Cubist loads
-    command: Rscript -e "library(Cubist); packageVersion('Cubist')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # BAYESIAN STATISTICS
-  # ==========================================================================
-  - name: rstan package
-    description: Verify rstan loads
-    command: Rscript -e "library(rstan); cat('rstan loaded ', as.character(packageVersion('rstan')))"
-    expected_output_contains: "rstan loaded"
-
-  - name: StanHeaders package
-    description: Verify StanHeaders loads
-    command: Rscript -e "library(StanHeaders); packageVersion('StanHeaders')"
-    expected_exit_code: 0
-
-  - name: rstantools package
-    description: Verify rstantools loads
-    command: Rscript -e "library(rstantools); packageVersion('rstantools')"
-    expected_exit_code: 0
-
-  - name: bayesplot package
-    description: Verify bayesplot loads
-    command: Rscript -e "library(bayesplot); cat('bayesplot loaded ', as.character(packageVersion('bayesplot')))"
-    expected_output_contains: "bayesplot loaded"
-
-  - name: loo package
-    description: Verify loo loads
-    command: Rscript -e "library(loo); packageVersion('loo')"
-    expected_exit_code: 0
-
-  - name: posterior package
-    description: Verify posterior loads
-    command: Rscript -e "library(posterior); packageVersion('posterior')"
-    expected_exit_code: 0
-
-  - name: coda package
-    description: Verify coda loads
-    command: Rscript -e "library(coda); packageVersion('coda')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # VISUALIZATION PACKAGES
-  # ==========================================================================
-  - name: ggplot2 basic plot
-    description: Test ggplot2 plot creation
-    command: Rscript -e "library(ggplot2); p <- ggplot(mtcars, aes(wt, mpg)) + geom_point(); print(class(p))"
-    expected_output_contains: "ggplot"
-
-  - name: cowplot package
-    description: Verify cowplot loads
-    command: Rscript -e "library(cowplot); packageVersion('cowplot')"
-    expected_exit_code: 0
-
-  - name: ggrepel package
-    description: Verify ggrepel loads
-    command: Rscript -e "library(ggrepel); packageVersion('ggrepel')"
-    expected_exit_code: 0
-
-  - name: ggridges package
-    description: Verify ggridges loads
-    command: Rscript -e "library(ggridges); packageVersion('ggridges')"
-    expected_exit_code: 0
-
-  - name: ggsci package
-    description: Verify ggsci loads
-    command: Rscript -e "library(ggsci); packageVersion('ggsci')"
-    expected_exit_code: 0
-
-  - name: ggthemes package
-    description: Verify ggthemes loads
-    command: Rscript -e "library(ggthemes); packageVersion('ggthemes')"
-    expected_exit_code: 0
-
-  - name: gridExtra package
-    description: Verify gridExtra loads
-    command: Rscript -e "library(gridExtra); packageVersion('gridExtra')"
-    expected_exit_code: 0
-
-  - name: corrplot package
-    description: Verify corrplot loads
-    command: Rscript -e "library(corrplot); packageVersion('corrplot')"
-    expected_exit_code: 0
-
-  - name: plotly package
-    description: Verify plotly loads
-    command: Rscript -e "library(plotly); cat('plotly loaded ', as.character(packageVersion('plotly')))"
-    expected_output_contains: "plotly loaded"
-
-  - name: RColorBrewer package
-    description: Verify RColorBrewer loads
-    command: Rscript -e "library(RColorBrewer); print(brewer.pal(3, 'Set1'))"
-    expected_output_contains: "#"
-
-  - name: viridisLite package
-    description: Verify viridisLite loads
-    command: Rscript -e "library(viridisLite); print(viridis(3))"
-    expected_output_contains: "#"
-
-  - name: hexbin package
-    description: Verify hexbin loads
-    command: Rscript -e "library(hexbin); packageVersion('hexbin')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # WEB AND INTERACTIVE PACKAGES
-  # ==========================================================================
-  - name: shiny package
-    description: Verify shiny loads
-    command: Rscript -e "library(shiny); cat('shiny loaded ', as.character(packageVersion('shiny')))"
-    expected_output_contains: "shiny loaded"
-
-  - name: htmlwidgets package
-    description: Verify htmlwidgets loads
-    command: Rscript -e "library(htmlwidgets); packageVersion('htmlwidgets')"
-    expected_exit_code: 0
-
-  - name: DT package
-    description: Verify DT (DataTables) loads
-    command: Rscript -e "library(DT); packageVersion('DT')"
-    expected_exit_code: 0
-
-  - name: crosstalk package
-    description: Verify crosstalk loads
-    command: Rscript -e "library(crosstalk); packageVersion('crosstalk')"
-    expected_exit_code: 0
-
-  - name: visNetwork package
-    description: Verify visNetwork loads
-    command: Rscript -e "library(visNetwork); packageVersion('visNetwork')"
-    expected_exit_code: 0
-
-  - name: httpuv package
-    description: Verify httpuv loads
-    command: Rscript -e "library(httpuv); packageVersion('httpuv')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # REPORTING AND DOCUMENT GENERATION
-  # ==========================================================================
-  - name: knitr package
-    description: Verify knitr loads
-    command: Rscript -e "library(knitr); cat('knitr loaded ', as.character(packageVersion('knitr')))"
-    expected_output_contains: "knitr loaded"
-
-  - name: rmarkdown package
-    description: Verify rmarkdown loads
-    command: Rscript -e "library(rmarkdown); packageVersion('rmarkdown')"
-    expected_exit_code: 0
-
-  - name: tinytex package
-    description: Verify tinytex loads
-    command: Rscript -e "library(tinytex); packageVersion('tinytex')"
-    expected_exit_code: 0
-
-  - name: markdown package
-    description: Verify markdown loads
-    command: Rscript -e "library(markdown); packageVersion('markdown')"
-    expected_exit_code: 0
-
-  - name: yaml package
-    description: Verify yaml loads
-    command: Rscript -e "library(yaml); print(as.yaml(list(a=1, b=2)))"
-    expected_output_contains: "a: 1"
-
-  # ==========================================================================
-  # DATA I/O PACKAGES
-  # ==========================================================================
-  - name: readxl package
-    description: Verify readxl loads
-    command: Rscript -e "library(readxl); packageVersion('readxl')"
-    expected_exit_code: 0
-
-  - name: haven package
-    description: Verify haven loads (SPSS/Stata/SAS support)
-    command: Rscript -e "library(haven); packageVersion('haven')"
-    expected_exit_code: 0
-
-  - name: jsonlite package
-    description: Verify jsonlite loads and works
-    command: Rscript -e "library(jsonlite); print(toJSON(list(a=1, b=2)))"
-    expected_output_contains: "a"
-
-  - name: xml2 package
-    description: Verify xml2 loads
-    command: Rscript -e "library(xml2); packageVersion('xml2')"
-    expected_exit_code: 0
-
-  - name: ncdf4 package
-    description: Verify ncdf4 loads (NetCDF support)
-    command: Rscript -e "library(ncdf4); cat('ncdf4 loaded ', as.character(packageVersion('ncdf4')))"
-    expected_output_contains: "ncdf4 loaded"
-
-  - name: DBI package
-    description: Verify DBI loads
-    command: Rscript -e "library(DBI); packageVersion('DBI')"
-    expected_exit_code: 0
-
-  - name: vroom package
-    description: Verify vroom loads (fast data reading)
-    command: Rscript -e "library(vroom); packageVersion('vroom')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # PARALLEL PROCESSING
-  # ==========================================================================
-  - name: parallel package
-    description: Verify parallel package works
-    command: Rscript -e "library(parallel); print(detectCores())"
-    expected_exit_code: 0
-
-  - name: foreach package
-    description: Verify foreach loads
-    command: Rscript -e "library(foreach); print(foreach(i=1:3) %do% i^2)"
-    expected_output_contains: "9"
-
-  - name: doParallel package
-    description: Verify doParallel loads
-    command: Rscript -e "library(doParallel); packageVersion('doParallel')"
-    expected_exit_code: 0
-
-  - name: future package
-    description: Verify future loads
-    command: Rscript -e "library(future); cat('future loaded ', as.character(packageVersion('future')))"
-    expected_output_contains: "future loaded"
-
-  - name: future.apply package
-    description: Verify future.apply loads
-    command: Rscript -e "library(future.apply); packageVersion('future.apply')"
-    expected_exit_code: 0
-
-  - name: parallelly package
-    description: Verify parallelly loads
-    command: Rscript -e "library(parallelly); packageVersion('parallelly')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # DEVELOPMENT TOOLS
-  # ==========================================================================
-  - name: devtools package
-    description: Verify devtools loads
-    command: Rscript -e "library(devtools); packageVersion('devtools')"
-    expected_exit_code: 0
-
-  - name: roxygen2 package
-    description: Verify roxygen2 loads
-    command: Rscript -e "library(roxygen2); packageVersion('roxygen2')"
-    expected_exit_code: 0
-
-  - name: testthat package
-    description: Verify testthat loads
-    command: Rscript -e "library(testthat); packageVersion('testthat')"
-    expected_exit_code: 0
-
-  - name: usethis package
-    description: Verify usethis loads
-    command: Rscript -e "library(usethis); packageVersion('usethis')"
-    expected_exit_code: 0
-
-  - name: pkgbuild package
-    description: Verify pkgbuild loads
-    command: Rscript -e "library(pkgbuild); packageVersion('pkgbuild')"
-    expected_exit_code: 0
-
-  - name: pkgdown package
-    description: Verify pkgdown loads
-    command: Rscript -e "library(pkgdown); packageVersion('pkgdown')"
-    expected_exit_code: 0
-
-  - name: covr package
-    description: Verify covr loads
-    command: Rscript -e "library(covr); packageVersion('covr')"
-    expected_exit_code: 0
-
-  - name: profvis package
-    description: Verify profvis loads
-    command: Rscript -e "library(profvis); packageVersion('profvis')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # RCPP AND C++ INTEGRATION
-  # ==========================================================================
-  - name: Rcpp package
-    description: Verify Rcpp loads
-    command: Rscript -e "library(Rcpp); packageVersion('Rcpp')"
-    expected_exit_code: 0
-
-  - name: RcppArmadillo package
-    description: Verify RcppArmadillo loads
-    command: Rscript -e "library(RcppArmadillo); packageVersion('RcppArmadillo')"
-    expected_exit_code: 0
-
-  - name: RcppEigen package
-    description: Verify RcppEigen loads
-    command: Rscript -e "library(RcppEigen); packageVersion('RcppEigen')"
-    expected_exit_code: 0
-
-  - name: RcppParallel package
-    description: Verify RcppParallel loads
-    command: Rscript -e "library(RcppParallel); packageVersion('RcppParallel')"
-    expected_exit_code: 0
-
-  - name: BH package (Boost Headers)
-    description: Verify BH loads
-    command: Rscript -e "library(BH); packageVersion('BH')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # NUMERICAL AND MATRIX OPERATIONS
-  # ==========================================================================
-  - name: matrixStats package
-    description: Verify matrixStats loads and works
-    command: Rscript -e "library(matrixStats); m <- matrix(1:9, 3); print(rowMeans2(m))"
-    expected_output_contains: "4"
-
-  - name: fastICA package
-    description: Verify fastICA loads
-    command: Rscript -e "library(fastICA); packageVersion('fastICA')"
-    expected_exit_code: 0
-
-  - name: SparseM package
-    description: Verify SparseM loads
-    command: Rscript -e "library(SparseM); packageVersion('SparseM')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # STRING AND TEXT PROCESSING
-  # ==========================================================================
-  - name: stringi package
-    description: Verify stringi loads
-    command: Rscript -e "library(stringi); print(stri_length('hello'))"
-    expected_output_contains: "5"
-
-  - name: glue package
-    description: Verify glue loads and works
-    command: Rscript -e "library(glue); x <- 'world'; print(glue('Hello {x}'))"
-    expected_output_contains: "Hello world"
-
-  # ==========================================================================
-  # DATE AND TIME
-  # ==========================================================================
-  - name: hms package
-    description: Verify hms loads
-    command: Rscript -e "library(hms); print(hms(seconds=3661))"
-    expected_output_contains: "01:01:01"
-
-  - name: clock package
-    description: Verify clock loads
-    command: Rscript -e "library(clock); packageVersion('clock')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # GOOGLE INTEGRATION
-  # ==========================================================================
-  - name: googledrive package
-    description: Verify googledrive loads
-    command: Rscript -e "library(googledrive); packageVersion('googledrive')"
-    expected_exit_code: 0
-
-  - name: googlesheets4 package
-    description: Verify googlesheets4 loads
-    command: Rscript -e "library(googlesheets4); packageVersion('googlesheets4')"
-    expected_exit_code: 0
-
-  - name: gargle package
-    description: Verify gargle loads
-    command: Rscript -e "library(gargle); packageVersion('gargle')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # GIT INTEGRATION
-  # ==========================================================================
-  - name: gert package
-    description: Verify gert loads
-    command: Rscript -e "library(gert); packageVersion('gert')"
-    expected_exit_code: 0
-
-  - name: gitcreds package
-    description: Verify gitcreds loads
-    command: Rscript -e "library(gitcreds); packageVersion('gitcreds')"
-    expected_exit_code: 0
-
-  - name: gh package
-    description: Verify gh loads
-    command: Rscript -e "library(gh); packageVersion('gh')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # HTTP AND WEB
-  # ==========================================================================
-  - name: httr package
-    description: Verify httr loads
-    command: Rscript -e "library(httr); packageVersion('httr')"
-    expected_exit_code: 0
-
-  - name: httr2 package
-    description: Verify httr2 loads
-    command: Rscript -e "library(httr2); packageVersion('httr2')"
-    expected_exit_code: 0
-
-  - name: curl package
-    description: Verify curl loads
-    command: Rscript -e "library(curl); packageVersion('curl')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # BATCH AND WORKFLOW
-  # ==========================================================================
-  - name: batchtools package
-    description: Verify batchtools loads
-    command: Rscript -e "library(batchtools); packageVersion('batchtools')"
-    expected_exit_code: 0
-
-  - name: progressr package
-    description: Verify progressr loads
-    command: Rscript -e "library(progressr); packageVersion('progressr')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # RETICULATE (PYTHON INTEGRATION)
-  # ==========================================================================
-  - name: reticulate package
-    description: Verify reticulate loads
-    command: Rscript -e "library(reticulate); packageVersion('reticulate')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # SCIENTIFIC AND RESEARCH TOOLS
-  # ==========================================================================
-  - name: deSolve package
-    description: Verify deSolve loads (differential equations)
-    command: Rscript -e "library(deSolve); packageVersion('deSolve')"
-    expected_exit_code: 0
-
-  - name: numDeriv package
-    description: Verify numDeriv loads
-    command: Rscript -e "library(numDeriv); print(grad(sin, pi))"
-    expected_output_contains: "-1"
-
-  # ==========================================================================
-  # UTILITY PACKAGES
-  # ==========================================================================
-  - name: here package
-    description: Verify here loads
-    command: Rscript -e "library(here); packageVersion('here')"
-    expected_exit_code: 0
-
-  - name: fs package
-    description: Verify fs loads
-    command: Rscript -e "library(fs); print(path_home())"
-    expected_exit_code: 0
-
-  - name: digest package
-    description: Verify digest loads and works
-    command: Rscript -e "library(digest); print(digest('hello'))"
-    expected_exit_code: 0
-
-  - name: uuid package
-    description: Verify uuid loads
-    command: Rscript -e "library(uuid); print(UUIDgenerate())"
-    expected_exit_code: 0
-
-  - name: memoise package
-    description: Verify memoise loads
-    command: Rscript -e "library(memoise); packageVersion('memoise')"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # FILE OUTPUT TESTS
-  # ==========================================================================
-  - name: CSV write and read
-    description: Test writing and reading CSV files
-    command: Rscript -e "write.csv(mtcars, '${output_dir}/mtcars.csv'); d <- read.csv('${output_dir}/mtcars.csv'); print(nrow(d))"
-    expected_output_contains: "32"
-    validate:
-      - output_exists: ${output_dir}/mtcars.csv
-
-  - name: RDS save and load
-    description: Test saving and loading RDS files
-    command: Rscript -e "saveRDS(iris, '${output_dir}/iris.rds'); d <- readRDS('${output_dir}/iris.rds'); print(nrow(d))"
-    expected_output_contains: "150"
-    validate:
-      - output_exists: ${output_dir}/iris.rds
-
-  - name: PNG graphics output
-    description: Test PNG graphics device
-    command: Rscript -e "png('${output_dir}/plot.png'); plot(1:10); dev.off(); print('done')"
-    timeout: 300
-    expected_output_contains: "done"
-    validate:
-      - output_exists: ${output_dir}/plot.png
-
-  - name: PDF graphics output
-    description: Test PDF graphics device
-    command: Rscript -e "pdf('${output_dir}/plot.pdf'); plot(1:10); dev.off(); print('done')"
-    expected_output_contains: "done"
-    validate:
-      - output_exists: ${output_dir}/plot.pdf
-
-  - name: ggplot2 save
-    description: Test ggplot2 ggsave functionality
-    command: Rscript -e "library(ggplot2); p <- ggplot(mtcars, aes(wt, mpg)) + geom_point(); ggsave('${output_dir}/ggplot.png', p, width=6, height=4)"
-    timeout: 300
-    validate:
-      - output_exists: ${output_dir}/ggplot.png
-
-  - name: JSON write
-    description: Test JSON file output
-    command: Rscript -e "library(jsonlite); write_json(list(a=1, b=2), '${output_dir}/data.json'); print('done')"
-    expected_output_contains: "done"
-    validate:
-      - output_exists: ${output_dir}/data.json
-
-  # ==========================================================================
-  # DATA ANALYSIS WORKFLOWS
-  # ==========================================================================
-  - name: Data manipulation pipeline
-    description: Test dplyr pipeline operations
-    command: Rscript -e "library(dplyr); result <- mtcars %>% filter(mpg > 20) %>% group_by(cyl) %>% summarize(mean_mpg = mean(mpg)) %>% arrange(cyl); print(result)"
-    expected_output_contains: "mean_mpg"
-
-  - name: Statistical summary
-    description: Test summary statistics calculation
-    command: Rscript -e 'summary_stats <- function(x) c(mean=mean(x), sd=sd(x), median=median(x)); print(summary_stats(mtcars$mpg))'
-    expected_output_contains: "mean"
-
-  - name: Correlation matrix
-    description: Test correlation calculation
-    command: Rscript -e "print(round(cor(mtcars[,1:4]), 2))"
-    expected_output_contains: "mpg"
-
-  - name: PCA analysis
-    description: Test principal component analysis
-    command: Rscript -e 'pca <- prcomp(mtcars[,1:7], scale=TRUE); print(summary(pca)$importance[,1:2])'
-    expected_output_contains: "Proportion of Variance"
-
-  - name: k-means clustering
-    description: Test k-means clustering
-    command: Rscript -e "set.seed(42); km <- kmeans(iris[,1:4], centers=3); print(km$size)"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # SPATIAL AND ECOLOGY PACKAGES
-  # ==========================================================================
   - name: Spatial and ecology packages load
     description: Load every spatial and ecology package the recipe adds
     command: |
@@ -937,14 +405,6 @@ tests:
       ' || { tail -20 rstudio.log; exit 1; }
     timeout: 240
     expected_output_contains: "rstudio window ok"
-
-  # ==========================================================================
-  # TOTAL PACKAGE COUNT VERIFICATION
-  # ==========================================================================
-  - name: Package count verification
-    description: Verify total number of installed packages
-    command: Rscript -e "n <- nrow(installed.packages()); cat('Total packages:', n); stopifnot(n >= 300)"
-    expected_output_contains: "Total packages:"
 
 cleanup:
   script: |

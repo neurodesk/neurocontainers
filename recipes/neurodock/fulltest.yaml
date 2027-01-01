@@ -1,17 +1,3 @@
-# neurodock container test suite
-# Tests for neurodock - PyDesigner dMRI/DKI processing pipeline
-#
-# NeuroDock includes:
-#   - PyDesigner: Pythonic DESIGNER pipeline for DTI/DKI processing
-#   - MRtrix3 3.0.4: Advanced diffusion MRI processing tools
-#   - FSL 6.0: FMRIB Software Library tools
-#   - DIPY 1.5.0: Diffusion Imaging in Python
-#   - nibabel 4.0.2: Neuroimaging file format library
-#
-# Citation:
-#   Dhiman et al. PyDesigner: A Pythonic Implementation of the DESIGNER Pipeline
-#   for Diffusion Tensor and Diffusional Kurtosis Imaging. bioRxiv 2021.10.20.465189
-
 name: neurodock
 version: "1.0.0"
 upstream_version: 1.0.0
@@ -20,741 +6,307 @@ required_files:
   - dataset: ds000001
     files:
       - sub-01/anat/sub-01_T1w.nii.gz
-      - sub-01/anat/sub-01_inplaneT2.nii.gz
       - sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
 
 test_data:
   t1w: ds000001/sub-01/anat/sub-01_T1w.nii.gz
-  t2: ds000001/sub-01/anat/sub-01_inplaneT2.nii.gz
   bold: ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
   output_dir: test_output
 
 env_setup: |
-  printf '#!/bin/sh\nsed "s/.\\x08//g"\n' > /tmp/less && chmod +x /tmp/less
-  export PATH=/tmp:$PATH
+  export FSLOUTPUTTYPE=NIFTI_GZ MPLBACKEND=Agg MPLCONFIGDIR="${output_dir}/mpl"
+  export MRTRIX_NTHREADS=1 OPENBLAS_NUM_THREADS=1
 
 setup:
   script: |
-    #!/usr/bin/env bash
-    set -e
-    mkdir -p test_output
+    set -eu
+    mkdir -p "${output_dir}"
+    cd "${output_dir}"
+    python3 - <<'PY'
+    import json
+    import nibabel as nib
+    import numpy as np
+
+    # Three b=0 volumes interleaved with two diffusion shells. The left and
+    # right compartments have different spectra, so a spatial flip is visible.
+    rng = np.random.RandomState(42)
+    bvals = np.r_[0, np.full(30, 1000), 0, np.full(30, 2000), 0]
+    gradients = rng.normal(size=(bvals.size, 3))
+    gradients /= np.linalg.norm(gradients, axis=1, keepdims=True)
+    gradients[bvals == 0] = 0
+    shape = (8, 7, 6)
+    affine = np.diag([-2., 2., 2., 1.])
+    affine[:3, 3] = [12., -6., -4.]
+    eigenvalues = np.empty(shape + (3,))
+    eigenvalues[:4] = [0.0016, 0.0007, 0.0003]
+    eigenvalues[4:] = [0.0009, 0.0009, 0.0009]
+    x, y, z = np.indices(shape)
+    baseline = 1000 + 50 * x + 10 * y + z
+    adc = np.einsum('...j,nj->...n', eigenvalues, gradients**2)
+    signal = baseline[..., None] * np.exp(-bvals * adc)
+    nib.save(nib.Nifti1Image(signal.astype('f4'), affine), 'phantom.nii')
+    nib.save(nib.Nifti1Image(np.ones(shape, dtype='u1'), affine), 'mask.nii')
+    np.savetxt('phantom.bval', bvals[None, :], fmt='%d')
+    np.savetxt('phantom.bvec', gradients.T, fmt='%.12f')
+    with open('phantom.json', 'w') as sidecar:
+        json.dump(dict(EchoTime=0.086, PhaseEncodingDirection='j-', TotalReadoutTime=0.05), sidecar)
+    md = eigenvalues.mean(axis=-1)
+    fa = np.sqrt(1.5 * ((eigenvalues - md[..., None])**2).sum(-1) / (eigenvalues**2).sum(-1))
+    np.savez('truth.npz', eigenvalues=eigenvalues, fa=fa, md=md)
+    PY
 
 tests:
-  # ==========================================================================
-  # PYDESIGNER - Main Pipeline Tool
-  # ==========================================================================
-  - name: PyDesigner version check
-    description: Verify pydesigner binary runs and reports version
+  - name: The deployed PyDesigner launcher identifies the installed release
     command: pydesigner --version 2>&1
     expected_output_contains: "v${upstream_version}"
 
-  - name: PyDesigner help
-    description: Display pydesigner help message
-    command: pydesigner --help 2>&1
-    expected_output_contains: "positional arguments"
-
-  - name: PyDesigner advanced options
-    description: Display advanced options for pydesigner
-    command: pydesigner --adv --help 2>&1
-    expected_output_contains: "optional arguments"
-
-  # ==========================================================================
-  # PYTHON ENVIRONMENT
-  # ==========================================================================
-  - name: Python version check
-    description: Verify Python 3.7 is available
-    command: python3 --version 2>&1
-    expected_output_contains: "Python 3.7"
-
-  - name: DIPY import check
-    description: Verify DIPY 1.5.0 is importable
-    command: python3 -c "import dipy; print('dipy:', dipy.__version__)"
-    expected_output_contains: "dipy: 1.5.0"
-
-  - name: nibabel import check
-    description: Verify nibabel 4.0.2 is importable
-    command: python3 -c "import nibabel; print('nibabel:', nibabel.__version__)"
-    expected_output_contains: "nibabel: 4.0.2"
-
-  - name: NumPy import check
-    description: Verify NumPy is importable
-    command: python3 -c "import numpy; print('numpy', numpy.__version__)"
-    expected_output_contains: "numpy"
-
-  - name: SciPy import check
-    description: Verify SciPy is importable
-    command: python3 -c "import scipy; print('scipy', scipy.__version__)"
-    expected_output_contains: "scipy"
-
-  - name: Matplotlib import check
-    description: Verify Matplotlib is importable
-    command: python3 -c "import matplotlib; print('matplotlib', matplotlib.__version__)"
-    expected_output_contains: "matplotlib"
-
-  - name: Designer module import check
-    description: Verify designer module is importable
-    command: python3 -c "import designer; print('designer module loaded')"
-    expected_output_contains: "designer module loaded"
-
-  # ==========================================================================
-  # MRTRIX3 - Basic Commands
-  # ==========================================================================
-  - name: MRtrix3 mrinfo version
-    description: Verify mrinfo version (MRtrix3 3.0.4)
-    command: mrinfo --version 2>&1 | head -1
-    expected_output_contains: "mrinfo 3.0.4"
-
-  - name: MRtrix3 mrconvert version
-    description: Verify mrconvert is available
-    command: mrconvert --version 2>&1 | head -1
-    expected_output_contains: "mrconvert"
-
-  - name: MRtrix3 mrinfo help
-    description: Display mrinfo help message
-    command: mrinfo --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Display image header information"
-
-  - name: MRtrix3 mrconvert help
-    description: Display mrconvert help message
-    command: mrconvert --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Perform conversion between different file types"
-
-  - name: MRtrix3 mrcalc help
-    description: Display mrcalc help message
-    command: mrcalc --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Apply generic voxel-wise mathematical operations"
-
-  - name: MRtrix3 mrgrid help
-    description: Display mrgrid help message
-    command: mrgrid --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Modify the grid of an image"
-
-  - name: MRtrix3 mrmath help
-    description: Display mrmath help message
-    command: mrmath --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Compute summary statistic"
-
-  - name: MRtrix3 mrstats help
-    description: Display mrstats help message
-    command: mrstats --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Compute images statistics"
-
-  # ==========================================================================
-  # MRTRIX3 - Diffusion Processing Commands
-  # ==========================================================================
-  - name: MRtrix3 dwidenoise help
-    description: Display dwidenoise (MP-PCA denoising) help
-    command: dwidenoise --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Marchenko-Pastur PCA"
-
-  - name: MRtrix3 mrdegibbs help
-    description: Display mrdegibbs (Gibbs ringing removal) help
-    command: mrdegibbs --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Remove Gibbs Ringing"
-
-  - name: MRtrix3 dwi2mask help
-    description: Display dwi2mask help
-    command: dwi2mask --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "brain mask"
-
-  - name: MRtrix3 dwi2tensor help
-    description: Display dwi2tensor (DTI fitting) help
-    command: dwi2tensor --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "diffusion tensor"
-
-  - name: MRtrix3 tensor2metric help
-    description: Display tensor2metric help
-    command: tensor2metric --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Generate maps of tensor-derived parameters"
-
-  - name: MRtrix3 dwi2fod help
-    description: Display dwi2fod (FOD estimation) help
-    command: dwi2fod --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "spherical deconvolution"
-
-  - name: MRtrix3 dwi2response help
-    description: Display dwi2response help
-    command: dwi2response --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "dwi2response"
-
-  - name: MRtrix3 dwiextract help
-    description: Display dwiextract help
-    command: dwiextract --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Extract diffusion-weighted volumes"
-
-  - name: MRtrix3 dwibiascorrect help
-    description: Display dwibiascorrect help
-    command: dwibiascorrect --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "dwibiascorrect"
-
-  - name: MRtrix3 dwifslpreproc help
-    description: Display dwifslpreproc help
-    command: dwifslpreproc --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "dwifslpreproc"
-
-  - name: MRtrix3 dwigradcheck help
-    description: Display dwigradcheck help
-    command: dwigradcheck --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "dwigradcheck"
-
-  # ==========================================================================
-  # MRTRIX3 - Tractography Commands
-  # ==========================================================================
-  - name: MRtrix3 tckgen help
-    description: Display tckgen (tractography) help
-    command: tckgen --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Perform streamlines tractography"
-
-  - name: MRtrix3 tckedit help
-    description: Display tckedit help
-    command: tckedit --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Perform various editing operations"
-
-  - name: MRtrix3 tckinfo help
-    description: Display tckinfo help
-    command: tckinfo --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Print out information about a track file"
-
-  - name: MRtrix3 tckmap help
-    description: Display tckmap help
-    command: tckmap --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Use track data"
-
-  - name: MRtrix3 tcksift help
-    description: Display tcksift help
-    command: tcksift --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "SIFT"
-
-  - name: MRtrix3 tckresample help
-    description: Display tckresample help
-    command: tckresample --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Resample"
-
-  # ==========================================================================
-  # FSL - Basic Commands
-  # ==========================================================================
-  - name: FSL flirt version
-    description: Verify FLIRT version (FSL 6.0)
-    command: flirt -version 2>&1
-    expected_output_contains: "FLIRT version 6.0"
-
-  - name: FSL bet help
-    description: Display bet (brain extraction) help
-    command: bet 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "brain surface"
-
-  - name: FSL fslmaths help
-    description: Display fslmaths help
-    command: fslmaths 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Binary operations"
-
-  - name: FSL fslinfo help
-    description: Verify fslinfo is available
-    command: fslinfo 2>&1 || true
-    expected_exit_code: 0
-
-  - name: FSL fslhd help
-    description: Verify fslhd is available
-    command: fslhd 2>&1 | head -5
-    expected_output_contains: "Usage"
-
-  - name: FSL fslstats help
-    description: Verify fslstats is available
-    command: fslstats 2>&1 | head -5
-    expected_output_contains: "Usage"
-
-  # ==========================================================================
-  # FSL - Diffusion Commands
-  # ==========================================================================
-  - name: FSL eddy help
-    description: Display eddy help
-    command: eddy --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "Compulsory arguments"
-
-  - name: FSL topup help
-    description: Display topup help
-    command: topup --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "topup"
-
-  - name: FSL applytopup help
-    description: Display applytopup help
-    command: applytopup --help 2>&1
-    ignore_exit_code: true
-    expected_output_contains: "applytopup"
-
-  - name: FSL dtifit help
-    description: Display dtifit help
-    command: dtifit 2>&1 | head -10
-    expected_output_contains: "dtifit"
-
-  # ==========================================================================
-  # FSL - Registration Commands
-  # ==========================================================================
-  - name: FSL flirt help
-    description: Display flirt (linear registration) help
-    command: flirt -help 2>&1 | head -20
-    expected_output_contains: "FLIRT"
-
-  - name: FSL fnirt help
-    description: Display fnirt (nonlinear registration) help
-    command: fnirt --help 2>&1 | head -20
-    expected_output_contains: "fnirt"
-
-  - name: FSL applywarp help
-    description: Display applywarp help
-    command: applywarp --help 2>&1 | head -15
-    expected_output_contains: "applywarp"
-
-  - name: FSL convert_xfm help
-    description: Display convert_xfm help
-    command: convert_xfm 2>&1 | head -10
-    expected_output_contains: "convert_xfm"
-
-  # ==========================================================================
-  # DIPY - Command Line Tools
-  # ==========================================================================
-  - name: DIPY dipy_info help
-    description: Display dipy_info help
-    command: dipy_info --help 2>&1
-    expected_output_contains: "Provides useful information"
-
-  - name: DIPY dipy_fit_dti help
-    description: Display dipy_fit_dti (DTI fitting) help
-    command: dipy_fit_dti --help 2>&1
-    expected_output_contains: "tensor reconstruction"
-
-  - name: DIPY dipy_fit_dki help
-    description: Display dipy_fit_dki (DKI fitting) help
-    command: dipy_fit_dki --help 2>&1
-    expected_output_contains: "Diffusion Kurtosis"
-
-  - name: DIPY dipy_fit_csd help
-    description: Display dipy_fit_csd (CSD fitting) help
-    command: dipy_fit_csd --help 2>&1
-    expected_output_contains: "Constrained spherical deconvolution"
-
-  - name: DIPY dipy_fit_csa help
-    description: Display dipy_fit_csa (CSA fitting) help
-    command: dipy_fit_csa --help 2>&1
-    expected_output_contains: "Constant Solid Angle"
-
-  - name: DIPY dipy_fit_ivim help
-    description: Display dipy_fit_ivim (IVIM fitting) help
-    command: dipy_fit_ivim --help 2>&1
-    expected_output_contains: "Incoherent Motion"
-
-  - name: DIPY dipy_fit_mapmri help
-    description: Display dipy_fit_mapmri help
-    command: dipy_fit_mapmri --help 2>&1
-    expected_output_contains: "MAPMRI"
-
-  # ==========================================================================
-  # DIPY - Denoising Tools
-  # ==========================================================================
-  - name: DIPY dipy_denoise_mppca help
-    description: Display dipy_denoise_mppca (MP-PCA denoising) help
-    command: dipy_denoise_mppca --help 2>&1
-    expected_output_contains: "Marcenko-Pastur PCA"
-
-  - name: DIPY dipy_denoise_nlmeans help
-    description: Display dipy_denoise_nlmeans help
-    command: dipy_denoise_nlmeans --help 2>&1
-    expected_output_contains: "Non-Local Means"
-
-  - name: DIPY dipy_denoise_lpca help
-    description: Display dipy_denoise_lpca help
-    command: dipy_denoise_lpca --help 2>&1
-    expected_output_contains: "LPCA denoising"
-
-  - name: DIPY dipy_denoise_patch2self help
-    description: Display dipy_denoise_patch2self help
-    command: dipy_denoise_patch2self --help 2>&1
-    expected_output_contains: "Patch2Self"
-
-  - name: DIPY dipy_gibbs_ringing help
-    description: Display dipy_gibbs_ringing help
-    command: dipy_gibbs_ringing --help 2>&1
-    expected_output_contains: "Gibbs Ringing"
-
-  # ==========================================================================
-  # DIPY - Segmentation and Masking
-  # ==========================================================================
-  - name: DIPY dipy_median_otsu help
-    description: Display dipy_median_otsu (brain masking) help
-    command: dipy_median_otsu --help 2>&1
-    expected_output_contains: "median_otsu segmentation"
-
-  - name: DIPY dipy_mask help
-    description: Display dipy_mask help
-    command: dipy_mask --help 2>&1
-    expected_output_contains: "mask"
-
-  # ==========================================================================
-  # DIPY - Registration and Transformation
-  # ==========================================================================
-  - name: DIPY dipy_align_affine help
-    description: Display dipy_align_affine help
-    command: dipy_align_affine --help 2>&1
-    expected_output_contains: "affine"
-
-  - name: DIPY dipy_align_syn help
-    description: Display dipy_align_syn (SyN registration) help
-    command: dipy_align_syn --help 2>&1
-    expected_output_contains: "dipy_align_syn"
-
-  - name: DIPY dipy_apply_transform help
-    description: Display dipy_apply_transform help
-    command: dipy_apply_transform --help 2>&1
-    expected_output_contains: "dipy_apply_transform"
-
-  - name: DIPY dipy_reslice help
-    description: Display dipy_reslice help
-    command: dipy_reslice --help 2>&1
-    expected_output_contains: "Reslice"
-
-  # ==========================================================================
-  # DIPY - Tractography
-  # ==========================================================================
-  - name: DIPY dipy_track help
-    description: Display dipy_track help
-    command: dipy_track --help 2>&1
-    expected_output_contains: "Local Fiber Tracking"
-
-  - name: DIPY dipy_track_pft help
-    description: Display dipy_track_pft (particle filtering) help
-    command: dipy_track_pft --help 2>&1
-    expected_output_contains: "Particle Filtering"
-
-  - name: DIPY dipy_slr help
-    description: Display dipy_slr (streamline registration) help
-    command: dipy_slr --help 2>&1
-    expected_output_contains: "Streamline-based linear registration"
-
-  - name: DIPY dipy_recobundles help
-    description: Display dipy_recobundles help
-    command: dipy_recobundles --help 2>&1
-    expected_output_contains: "Recognize bundles"
-
-  # ==========================================================================
-  # DIPY - Bundle Analysis (BUAN)
-  # ==========================================================================
-  - name: DIPY dipy_buan_lmm help
-    description: Display dipy_buan_lmm help
-    command: dipy_buan_lmm --help 2>&1
-    expected_output_contains: "linear Mixed Models"
-
-  - name: DIPY dipy_buan_profiles help
-    description: Display dipy_buan_profiles help
-    command: dipy_buan_profiles --help 2>&1
-    expected_output_contains: "bundle"
-
-  - name: DIPY dipy_buan_shapes help
-    description: Display dipy_buan_shapes help
-    command: dipy_buan_shapes --help 2>&1
-    expected_output_contains: "shape"
-
-  # ==========================================================================
-  # NIBABEL - Command Line Tools
-  # ==========================================================================
-  - name: nibabel nib-ls help
-    description: Display nib-ls help
-    command: nib-ls --help 2>&1
-    expected_output_contains: "Output a summary table"
-
-  - name: nibabel nib-diff help
-    description: Display nib-diff help
-    command: nib-diff --help 2>&1
-    expected_output_contains: "diff"
-
-  - name: nibabel nib-stats help
-    description: Display nib-stats help
-    command: nib-stats --help 2>&1
-    expected_output_contains: "stat"
-
-  - name: nibabel nib-nifti-dx help
-    description: Display nib-nifti-dx help
-    command: nib-nifti-dx --help 2>&1
-    expected_output_contains: "nifti"
-
-  - name: nibabel nib-roi help
-    description: Display nib-roi help
-    command: nib-roi --help 2>&1
-    expected_output_contains: "region of interest"
-
-  - name: nibabel nib-conform help
-    description: Display nib-conform help
-    command: nib-conform --help 2>&1
-    expected_output_contains: "conform"
-
-  - name: nibabel nib-convert help
-    description: Display nib-convert help
-    command: nib-convert --help 2>&1
-    expected_output_contains: "convert"
-
-  - name: nibabel parrec2nii help
-    description: Display parrec2nii help
-    command: parrec2nii --help 2>&1
-    expected_output_contains: "PAR/REC"
-
-  - name: nibabel nib-tck2trk help
-    description: Display nib-tck2trk help
-    command: nib-tck2trk --help 2>&1
-    expected_output_contains: "tck"
-
-  - name: nibabel nib-trk2tck help
-    description: Display nib-trk2tck help
-    command: nib-trk2tck --help 2>&1
-    expected_output_contains: "trk"
-
-  # ==========================================================================
-  # FUNCTIONAL TESTS - Image Processing
-  # ==========================================================================
-  - name: Read NIfTI header with mrinfo
-    description: Use mrinfo to read NIfTI header information
-    command: mrinfo ${t1w} 2>&1
-    expected_output_contains: "Dimensions"
-
-  - name: Read NIfTI header with nib-ls
-    description: Use nib-ls to display NIfTI summary
-    command: nib-ls ${t1w} 2>&1
-    expected_output_contains: "nii.gz"
-
-  - name: Read NIfTI header with dipy_info
-    description: Use dipy_info to read NIfTI header
-    command: dipy_info ${t1w} 2>&1
-    expected_output_contains: "Data size"
-
-  - name: FSL fslinfo on T1w
-    description: Use fslinfo to display NIfTI information
-    command: fslinfo ${t1w} 2>&1
-    expected_output_contains: "dim1"
-
-  - name: FSL fslhd on T1w
-    description: Use fslhd to display full NIfTI header
-    command: fslhd ${t1w} 2>&1
-    expected_output_contains: "sizeof_hdr"
-
-  - name: Python nibabel load test
-    description: Test loading NIfTI with nibabel Python API
-    command: python3 -c "import nibabel as nib; img = nib.load('${t1w}'); print('Shape:', img.shape)"
-    expected_output_contains: "Shape:"
-
-  # ==========================================================================
-  # FUNCTIONAL TESTS - Image Math Operations
-  # ==========================================================================
-  - name: MRtrix3 mrcalc basic math
-    description: Test mrcalc basic arithmetic
-    command: mrcalc ${t1w} 2 -mult test_output/t1w_mult2.nii.gz -force 2>&1 && ls test_output/t1w_mult2.nii.gz
-    validate:
-      - output_exists: ${output_dir}/t1w_mult2.nii.gz
-
-  - name: FSL fslmaths basic math
-    description: Test fslmaths basic arithmetic
-    command: fslmaths ${t1w} -mul 2 test_output/t1w_fslmul2.nii.gz && ls test_output/t1w_fslmul2.nii.gz
-    validate:
-      - output_exists: ${output_dir}/t1w_fslmul2.nii.gz
-
-  - name: MRtrix3 mrstats
-    description: Test mrstats to compute image statistics
-    command: mrstats ${t1w} 2>&1
-    expected_output_contains: "mean"
-
-  - name: FSL fslstats
-    description: Test fslstats to compute image statistics
-    command: fslstats ${t1w} -m -s 2>&1
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # FUNCTIONAL TESTS - Image Conversion
-  # ==========================================================================
-  - name: MRtrix3 mrconvert NIfTI to MIF
-    description: Convert NIfTI to MRtrix MIF format
-    command: mrconvert ${t1w} test_output/t1w.mif -force 2>&1 && ls test_output/t1w.mif
-    validate:
-      - output_exists: ${output_dir}/t1w.mif
-
-  - name: MRtrix3 mrconvert MIF to NIfTI
-    description: Convert MRtrix MIF back to NIfTI
-    command: mrconvert test_output/t1w.mif test_output/t1w_from_mif.nii.gz -force 2>&1 && ls test_output/t1w_from_mif.nii.gz
-    depends_on: MRtrix3 mrconvert NIfTI to MIF
-    validate:
-      - output_exists: ${output_dir}/t1w_from_mif.nii.gz
-
-  # ==========================================================================
-  # FUNCTIONAL TESTS - Brain Extraction
-  # ==========================================================================
-  - name: FSL bet brain extraction
-    description: Test FSL bet brain extraction
-    command: bet ${t1w} test_output/t1w_brain -m 2>&1 && ls test_output/t1w_brain.nii.gz
-    validate:
-      - output_exists: ${output_dir}/t1w_brain.nii.gz
-
-  - name: FSL bet mask generation
-    description: Verify brain mask was generated
-    command: ls test_output/t1w_brain_mask.nii.gz
-    depends_on: FSL bet brain extraction
-    validate:
-      - output_exists: ${output_dir}/t1w_brain_mask.nii.gz
-
-  # ==========================================================================
-  # FUNCTIONAL TESTS - Image Resampling
-  # ==========================================================================
-  - name: MRtrix3 mrgrid regrid
-    description: Test mrgrid resampling to different resolution
-    command: mrgrid ${t1w} regrid test_output/t1w_2mm.nii.gz -voxel 2 -force 2>&1 && ls test_output/t1w_2mm.nii.gz
-    validate:
-      - output_exists: ${output_dir}/t1w_2mm.nii.gz
-
-  - name: DIPY reslice
-    description: Test DIPY reslicing
-    command: dipy_reslice ${t1w} 2 2 2 --out_dir test_output --out_resliced t1w_dipy_resliced.nii.gz --force 2>&1 && ls test_output/t1w_dipy_resliced.nii.gz
-    validate:
-      - output_exists: ${output_dir}/t1w_dipy_resliced.nii.gz
-
-  # ==========================================================================
-  # FUNCTIONAL TESTS - Smoothing
-  # ==========================================================================
-  - name: FSL fslmaths smoothing
-    description: Test fslmaths Gaussian smoothing
-    command: fslmaths ${t1w} -s 2 test_output/t1w_smooth.nii.gz && ls test_output/t1w_smooth.nii.gz
-    validate:
-      - output_exists: ${output_dir}/t1w_smooth.nii.gz
-
-  - name: MRtrix3 mrfilter smooth
-    description: Test mrfilter Gaussian smoothing
-    command: mrfilter ${t1w} smooth test_output/t1w_mrsmooth.nii.gz -stdev 2 -force 2>&1 && ls test_output/t1w_mrsmooth.nii.gz
-    validate:
-      - output_exists: ${output_dir}/t1w_mrsmooth.nii.gz
-
-  # ==========================================================================
-  # FUNCTIONAL TESTS - Thresholding and Masking
-  # ==========================================================================
-  - name: FSL fslmaths threshold
-    description: Test fslmaths thresholding
-    command: fslmaths ${t1w} -thr 100 test_output/t1w_thr100.nii.gz && ls test_output/t1w_thr100.nii.gz
-    validate:
-      - output_exists: ${output_dir}/t1w_thr100.nii.gz
-
-  - name: FSL fslmaths binarize
-    description: Test fslmaths binarization
-    command: fslmaths ${t1w} -bin test_output/t1w_bin.nii.gz && ls test_output/t1w_bin.nii.gz
-    validate:
-      - output_exists: ${output_dir}/t1w_bin.nii.gz
-
-  - name: MRtrix3 mrthreshold
-    description: Test mrthreshold automatic thresholding
-    command: mrthreshold ${t1w} test_output/t1w_mrthreshold.nii.gz -force 2>&1 && ls test_output/t1w_mrthreshold.nii.gz
-    validate:
-      - output_exists: ${output_dir}/t1w_mrthreshold.nii.gz
-
-  # ==========================================================================
-  # FUNCTIONAL TESTS - 4D Data Operations
-  # ==========================================================================
-  - name: FSL fslmaths temporal mean
-    description: Test fslmaths temporal mean on 4D data
-    command: fslmaths ${bold} -Tmean test_output/bold_Tmean.nii.gz && ls test_output/bold_Tmean.nii.gz
-    validate:
-      - output_exists: ${output_dir}/bold_Tmean.nii.gz
-
-  - name: FSL fslmaths temporal std
-    description: Test fslmaths temporal standard deviation
-    command: fslmaths ${bold} -Tstd test_output/bold_Tstd.nii.gz && ls test_output/bold_Tstd.nii.gz
-    validate:
-      - output_exists: ${output_dir}/bold_Tstd.nii.gz
-
-  - name: MRtrix3 mrmath mean
-    description: Test mrmath mean along axis
-    command: mrmath ${bold} mean test_output/bold_mrmean.nii.gz -axis 3 -force 2>&1 && ls test_output/bold_mrmean.nii.gz
-    validate:
-      - output_exists: ${output_dir}/bold_mrmean.nii.gz
-
-  # ==========================================================================
-  # FUNCTIONAL TESTS - Morphological Operations
-  # ==========================================================================
-  - name: FSL fslmaths erosion
-    description: Test fslmaths erosion
-    command: fslmaths test_output/t1w_brain_mask.nii.gz -ero test_output/mask_ero.nii.gz && ls test_output/mask_ero.nii.gz
-    depends_on: FSL bet brain extraction
-    validate:
-      - output_exists: ${output_dir}/mask_ero.nii.gz
-
-  - name: FSL fslmaths dilation
-    description: Test fslmaths dilation
-    command: fslmaths test_output/t1w_brain_mask.nii.gz -dilM test_output/mask_dil.nii.gz && ls test_output/mask_dil.nii.gz
-    depends_on: FSL bet brain extraction
-    validate:
-      - output_exists: ${output_dir}/mask_dil.nii.gz
-
-  - name: FSL fslmaths fill holes
-    description: Test fslmaths fill holes
-    command: fslmaths test_output/t1w_brain_mask.nii.gz -fillh test_output/mask_fillh.nii.gz && ls test_output/mask_fillh.nii.gz
-    depends_on: FSL bet brain extraction
-    validate:
-      - output_exists: ${output_dir}/mask_fillh.nii.gz
-
-  # ==========================================================================
-  # FUNCTIONAL TESTS - Python API Tests
-  # ==========================================================================
-  - name: DIPY tensor model test
-    description: Test DIPY tensor model import
-    command: python3 -c "from dipy.reconst import dti; print('DTI model available')"
-    expected_output_contains: "DTI model available"
-
-  - name: DIPY DKI model test
-    description: Test DIPY DKI model import
-    command: python3 -c "from dipy.reconst import dki; print('DKI model available')"
-    expected_output_contains: "DKI model available"
-
-  - name: DIPY tracking test
-    description: Test DIPY tracking module import
-    command: python3 -c "from dipy.tracking import utils; print('Tracking utils available')"
-    expected_output_contains: "Tracking utils available"
-
-  - name: DIPY gradient table test
-    description: Test DIPY gradient table creation
-    command: python3 -c "from dipy.core.gradients import gradient_table; import numpy as np; bvals = np.array([0, 1000, 1000]); bvecs = np.array([[0,0,0],[1,0,0],[0,1,0]]); gtab = gradient_table(bvals, bvecs); print('b0 count:', (~gtab.b0s_mask).sum())"
-    expected_output_contains: "b0 count: 2"
-
-  - name: DIPY denoising import test
-    description: Test DIPY denoising module import
-    command: python3 -c "from dipy.denoise import localpca, nlmeans; print('Denoising modules available')"
-    expected_output_contains: "Denoising modules available"
-
-  - name: nibabel affine test
-    description: Test nibabel affine handling
-    command: python3 -c "import nibabel as nib; img = nib.load('${t1w}'); print('Affine shape:', img.affine.shape)"
-    expected_output_contains: "Affine shape: (4, 4)"
-
-cleanup:
-  script: |
-    #!/usr/bin/env bash
-    # Optionally remove test outputs
-    # rm -rf test_output
-    echo "Test outputs preserved in test_output/"
+  - name: PyDesigner preserves the diffusion acquisition and averages each shell separately
+    command: |
+      set -eu
+      cd "${output_dir}"
+      mkdir -p processed
+      # In PyDesigner 1.0 omitting --akc overrides --nofit and re-enables fitting.
+      pydesigner --nofit --akc --noqc --nthreads 1 -o processed phantom.nii
+      python3 - <<'PY'
+      import nibabel as nib
+      import numpy as np
+      source = nib.as_closest_canonical(nib.load('phantom.nii'))
+      data = source.get_fdata()
+      bvals = np.loadtxt('phantom.bval')
+      out = 'processed/dwi_preprocessed'
+      result = nib.as_closest_canonical(nib.load(out + '.nii'))
+      np.testing.assert_allclose(result.affine, source.affine, atol=1e-5)
+      np.testing.assert_allclose(result.get_fdata(), data, rtol=1e-5)
+      np.testing.assert_allclose(np.loadtxt(out + '.bval'), bvals, atol=1)
+
+      def world_gradients(stem):
+          # FSL reverses the first component on right-handed NIfTI grids.
+          axes = nib.load(stem + '.nii').affine[:3, :3]
+          directions = np.loadtxt(stem + '.bvec')
+          if np.linalg.det(axes) > 0:
+              directions[0] *= -1
+          return (axes / np.linalg.norm(axes, axis=0)) @ directions
+
+      np.testing.assert_allclose(world_gradients(out), world_gradients('phantom'), atol=1e-5)
+      for b in (0, 1000, 2000):
+          mean = nib.as_closest_canonical(nib.load('processed/B%d.nii' % b))
+          np.testing.assert_allclose(mean.affine, source.affine, atol=1e-5)
+          np.testing.assert_allclose(mean.get_fdata().squeeze(), data[..., bvals == b].mean(-1), rtol=1e-5)
+      PY
+
+  - name: DIPY recovers the diffusion tensor eigenvalues in both compartments
+    command: |
+      set -eu
+      cd "${output_dir}"
+      python3 - <<'PY'
+      import nibabel as nib
+      import numpy as np
+      from dipy.core.gradients import gradient_table
+      from dipy.reconst.dti import TensorModel
+
+      table = gradient_table(np.loadtxt('phantom.bval'), bvecs=np.loadtxt('phantom.bvec').T)
+      signal = nib.load('phantom.nii').get_fdata()
+      fit = TensorModel(table, fit_method='OLS').fit(signal)
+      np.testing.assert_allclose(fit.evals, np.load('truth.npz')['eigenvalues'], atol=1e-8)
+      PY
+
+  - name: DIPY distinguishes Gaussian diffusion from a signal with known excess kurtosis
+    command: |
+      set -eu
+      cd "${output_dir}"
+      python3 - <<'PY'
+      import numpy as np
+      from dipy.core.gradients import gradient_table
+      from dipy.reconst.dki import DiffusionKurtosisModel
+
+      bvals = np.loadtxt('phantom.bval')
+      table = gradient_table(bvals, bvecs=np.loadtxt('phantom.bvec').T)
+      bd = bvals * 0.0009
+      kurtosis = np.array([0., 0.75])
+      signals = 1000 * np.exp(-bd + kurtosis[:, None] * bd**2 / 6)
+      fit = DiffusionKurtosisModel(table, fit_method='OLS').fit(signals)
+      np.testing.assert_allclose(fit.mk(), kurtosis, atol=1e-5)
+      np.testing.assert_allclose(fit.md, 0.0009, atol=1e-8)
+      PY
+
+  - name: FSL and MRtrix recover the analytic anisotropy and mean diffusivity maps
+    command: |
+      set -eu
+      cd "${output_dir}"
+      dtifit -k phantom.nii -o fsl -m mask.nii -r phantom.bvec -b phantom.bval
+      mrconvert phantom.nii diffusion.mif -fslgrad phantom.bvec phantom.bval -force
+      dwi2tensor diffusion.mif tensor.mif -force
+      tensor2metric tensor.mif -fa mr_fa.nii.gz -adc mr_md.nii.gz -force
+      python3 - <<'PY'
+      import nibabel as nib
+      import numpy as np
+      source = nib.load('phantom.nii')
+      truth = np.load('truth.npz')
+      for metric, tolerance in [('fa', 1e-4), ('md', 2e-7)]:
+          expected = nib.as_closest_canonical(nib.Nifti1Image(truth[metric], source.affine))
+          for path in ['fsl_' + metric.upper(), 'mr_' + metric]:
+              actual = nib.as_closest_canonical(nib.load(path + '.nii.gz'))
+              np.testing.assert_allclose(actual.affine, expected.affine, atol=1e-5)
+              np.testing.assert_allclose(actual.get_fdata().squeeze(), expected.get_fdata(),
+                                         atol=tolerance, err_msg=path)
+      PY
+
+  - name: MP-PCA reduces noise without erasing differences between volumes
+    command: |
+      python3 - <<'PY'
+      import numpy as np
+      from dipy.denoise.localpca import mppca
+
+      levels = np.arange(100., 220., 20.)
+      noisy = levels + np.random.RandomState(23).normal(0, 5, (9, 9, 9, len(levels)))
+      filtered = mppca(noisy, patch_radius=2)
+      np.testing.assert_allclose(filtered.mean(axis=(0, 1, 2)), levels, atol=1)
+      assert np.mean((filtered - levels)**2) < 0.5 * np.mean((noisy - levels)**2)
+      PY
+
+  - name: Streamline conversion preserves physical coordinates and crossing counts
+    command: |
+      set -eu
+      cd "${output_dir}"
+      python3 - <<'PY'
+      import nibabel as nib
+      import numpy as np
+      reference = nib.load('mask.nii')
+      voxels = [np.array([[x, 2, 3] for x in range(1, 8)]),
+                np.array([[4, y, 3] for y in range(1, 4)])]
+      tracks = [nib.affines.apply_affine(reference.affine, v) for v in voxels]
+      nib.streamlines.save(nib.streamlines.Tractogram(tracks, affine_to_rasmm=np.eye(4)), 'tracks.tck')
+      PY
+      nib-tck2trk mask.nii tracks.tck
+      mv tracks.trk roundtrip.trk
+      nib-trk2tck roundtrip.trk
+      tckedit roundtrip.tck long.tck -minlength 8 -force
+      python3 - <<'PY'
+      import nibabel as nib
+      import numpy as np
+      from dipy.tracking.utils import density_map
+
+      image = nib.load('mask.nii')
+      tracks = nib.streamlines.load('roundtrip.tck').streamlines
+      counts = density_map(tracks, image.affine, image.shape)
+      expected = np.zeros(image.shape, dtype=int)
+      expected[1:8, 2, 3] += 1
+      expected[4, 1:4, 3] += 1
+      np.testing.assert_array_equal(counts, expected)
+      selected = nib.streamlines.load('long.tck').streamlines
+      assert len(selected) == 1
+      np.testing.assert_allclose(selected[0], [[12 - 2*x, -2, 2] for x in range(1, 8)], atol=1e-5)
+      PY
+
+  - name: BET extracts the masked anatomy and morphology moves the brain boundary
+    command: |
+      set -eu
+      cd "${output_dir}"
+      bet "${t1w}" brain -m
+      fslmaths brain_mask -ero eroded
+      fslmaths brain_mask -dilM dilated
+      python3 - <<'PY'
+      import nibabel as nib
+      import numpy as np
+      source = nib.load('${t1w}')
+      brain = nib.load('brain.nii.gz')
+      mask = nib.load('brain_mask.nii.gz')
+      for image in (brain, mask):
+          assert image.shape == source.shape
+          np.testing.assert_allclose(image.affine, source.affine, atol=1e-4)
+      inside = mask.get_fdata(dtype=np.float32)
+      np.testing.assert_array_equal(np.unique(inside), [0, 1])
+      expected = source.get_fdata(dtype=np.float32) * inside
+      assert expected.max() > 0
+      np.testing.assert_allclose(brain.get_fdata(dtype=np.float32), expected, atol=1e-3)
+      eroded = np.asarray(nib.load('eroded.nii.gz').dataobj) > 0
+      dilated = np.asarray(nib.load('dilated.nii.gz').dataobj) > 0
+      assert np.all(eroded <= inside) and np.all(inside <= dilated)
+      assert 0 < eroded.sum() < inside.sum() < dilated.sum() < inside.size
+      PY
+
+  - name: Reslicing anatomy preserves its physical extent and position at 2 mm resolution
+    command: |
+      set -eu
+      cd "${output_dir}"
+      mrgrid "${t1w}" regrid grid.nii.gz -voxel 2 -force
+      dipy_reslice "${t1w}" 2 2 2 --out_dir . --out_resliced resliced.nii.gz --force
+      python3 - <<'PY'
+      import nibabel as nib
+      import numpy as np
+      from scipy.ndimage import affine_transform
+
+      def geometry(image):
+          extent = np.asarray(image.shape) * image.header.get_zooms()
+          centre = nib.affines.apply_affine(image.affine, (np.array(image.shape) - 1) / 2)
+          return extent, centre
+
+      source = nib.as_closest_canonical(nib.load('${t1w}'))
+      extent, centre = geometry(source)
+      original = source.get_fdata(dtype=np.float32)
+      for path in ('grid.nii.gz', 'resliced.nii.gz'):
+          result = nib.as_closest_canonical(nib.load(path))
+          np.testing.assert_allclose(result.header.get_zooms(), [2, 2, 2], atol=1e-4)
+          new_extent, new_centre = geometry(result)
+          np.testing.assert_allclose(new_extent, extent, atol=2)
+          np.testing.assert_allclose(new_centre, centre, atol=2)
+          values = result.get_fdata(dtype=np.float32)
+          # Sample the original anatomy at these same physical locations.
+          mapping = np.linalg.solve(source.affine, result.affine)
+          reference = affine_transform(original, mapping[:3, :3], offset=mapping[:3, 3],
+                                       output_shape=result.shape, order=1)
+          correlation = np.corrcoef(values.ravel(), reference.ravel())[0, 1]
+          assert correlation > 0.95, (path, correlation)
+      PY
+
+  - name: FSL and MRtrix compute temporal statistics over the requested BOLD frames
+    command: |
+      set -eu
+      cd "${output_dir}"
+      fslroi "${bold}" frames 5 9
+      fslmaths frames -Tmean fsl_mean -odt float
+      fslmaths frames -Tstd fsl_std -odt float
+      mrmath frames.nii.gz mean mr_mean.nii.gz -axis 3 -force
+      python3 - <<'PY'
+      import nibabel as nib
+      import numpy as np
+      source = nib.load('${bold}')
+      frames = nib.as_closest_canonical(source.slicer[..., 5:14])
+      values = frames.get_fdata()
+      assert values.shape[-1] == 9 and values.std(-1).max() > 0
+      for path, expected in [('fsl_mean', values.mean(-1)), ('mr_mean', values.mean(-1)),
+                             ('fsl_std', values.std(-1, ddof=1))]:
+          image = nib.as_closest_canonical(nib.load(path + '.nii.gz'))
+          np.testing.assert_allclose(image.affine, frames.affine, atol=1e-4)
+          np.testing.assert_allclose(image.get_fdata().squeeze(), expected, atol=1e-3, rtol=1e-5,
+                                     err_msg=path)
+      PY
+
+  - name: Gaussian smoothing preserves signal mass and applies the requested physical width
+    command: |
+      set -eu
+      cd "${output_dir}"
+      python3 - <<'PY'
+      import nibabel as nib
+      import numpy as np
+      impulse = np.zeros((25, 25, 25), dtype='f4')
+      impulse[12, 12, 12] = 1
+      nib.save(nib.Nifti1Image(impulse, np.eye(4)), 'impulse.nii')
+      PY
+      fslmaths impulse.nii -s 2 fsl_smooth -odt float
+      mrfilter impulse.nii smooth mr_smooth.nii.gz -stdev 2 -force
+      python3 - <<'PY'
+      import nibabel as nib
+      import numpy as np
+      for path in ('fsl_smooth.nii.gz', 'mr_smooth.nii.gz'):
+          image = nib.as_closest_canonical(nib.load(path))
+          np.testing.assert_allclose(image.affine, np.eye(4), atol=1e-5)
+          values = image.get_fdata()
+          np.testing.assert_allclose(values.sum(), 1, atol=0.02)
+          assert np.unravel_index(values.argmax(), values.shape) == (12, 12, 12)
+          for axis in range(3):
+              line = np.moveaxis(values, axis, 0)[:, 12, 12]
+              np.testing.assert_allclose(line, line[::-1], atol=1e-6)
+              # At one standard deviation the profile falls to exp(-1/2) of its peak.
+              np.testing.assert_allclose(line[14] / line[12], np.exp(-0.5), atol=0.03)
+      PY

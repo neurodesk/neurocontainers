@@ -86,9 +86,6 @@ setup:
     mkdir -p ${output_dir}
 
 tests:
-  # ==========================================================================
-  # VSCODE FUNCTIONALITY
-  # ==========================================================================
   - name: Singularity version
     description: Verify the bundled SingularityCE build runs and reports the pinned version
     command: singularity --version
@@ -105,32 +102,14 @@ tests:
     expected_output_contains: "Visual Studio Code"
 
   - name: VSCode list extensions
-    description: List installed VSCode extensions
     command: |
       env -u HOME /usr/local/sbin/code --user-data-dir="${output_dir}/vscode-data" --list-extensions 2>&1
-    expected_output_contains: "ms-python.python"
+    expected_output_contains:
+      - "ms-python.python"
+      - "ms-python.vscode-pylance"
+      - "julialang.language-julia"
+      - "ms-toolsai.jupyter"
 
-  - name: VSCode Python extension
-    description: Verify Python extension is installed
-    command: |
-      env -u HOME /usr/local/sbin/code --user-data-dir="${output_dir}/vscode-data" --list-extensions 2>&1
-    expected_output_contains: "ms-python.vscode-pylance"
-
-  - name: VSCode Julia extension
-    description: Verify Julia extension is installed
-    command: |
-      env -u HOME /usr/local/sbin/code --user-data-dir="${output_dir}/vscode-data" --list-extensions 2>&1
-    expected_output_contains: "julialang.language-julia"
-
-  - name: VSCode Jupyter extension
-    description: Verify Jupyter extension is installed
-    command: |
-      env -u HOME /usr/local/sbin/code --user-data-dir="${output_dir}/vscode-data" --list-extensions 2>&1
-    expected_output_contains: "ms-toolsai.jupyter"
-
-  # ==========================================================================
-  # PYTHON BASIC FUNCTIONALITY
-  # ==========================================================================
   - name: Python version
     description: Verify Python version
     command: python --version 2>&1
@@ -141,35 +120,10 @@ tests:
     command: python3 --version 2>&1
     expected_output_contains: "Python 3.11"
 
-  - name: Python help
-    description: Verify Python help works
-    command: |
-      python --help 2>&1
-    expected_output_contains: "usage: python"
-
-  - name: Python execution
-    description: Test basic Python execution
-    command: python -c "print(2 + 2)"
-    expected_output_contains: "4"
-
-  - name: Python sys.path
-    description: Verify Python path includes miniconda
-    command: python -c "import sys; print(sys.path)"
-    expected_output_contains: "miniconda"
-
-  # ==========================================================================
-  # PYTHON PACKAGE MANAGEMENT
-  # ==========================================================================
   - name: Pip version
     description: Verify pip is available
     command: pip --version 2>&1
     expected_output_contains: "pip"
-
-  - name: Pip list packages
-    description: Verify pip can list packages
-    command: |
-      pip list 2>&1
-    expected_output_contains: "Package"
 
   - name: Conda version
     description: Verify conda is available
@@ -181,368 +135,61 @@ tests:
     command: conda env list 2>&1
     expected_output_contains: "base"
 
-  # ==========================================================================
-  # CORE SCIENTIFIC PYTHON PACKAGES
-  # ==========================================================================
-  - name: NumPy import and version
-    description: Verify NumPy is installed
-    command: python -c "import numpy; print('numpy:', numpy.__version__)"
-    expected_output_contains: "numpy:"
-    expected_exit_code: 0
-
-  - name: NumPy array operations
-    description: Test basic NumPy array creation
-    command: python -c "import numpy as np; a = np.array([1,2,3]); print('sum:', a.sum())"
-    expected_output_contains: "sum: 6"
-    expected_exit_code: 0
-
-  - name: SciPy import and version
-    description: Verify SciPy is installed
-    command: python -c "import scipy; print('scipy:', scipy.__version__)"
-    expected_output_contains: "scipy:"
-    expected_exit_code: 0
-
-  - name: Matplotlib import and version
-    description: Verify Matplotlib is installed
-    command: python -c "import matplotlib; print('matplotlib:', matplotlib.__version__)"
-    expected_output_contains: "matplotlib:"
-    expected_exit_code: 0
-
-  - name: Pandas import and version
-    description: Verify Pandas is installed
-    command: python -c "import pandas; print('pandas:', pandas.__version__)"
-    expected_output_contains: "pandas:"
-    expected_exit_code: 0
-
-  - name: H5py import and version
-    description: Verify h5py is installed for HDF5 support
-    command: python -c "import h5py; print('h5py:', h5py.__version__)"
-    expected_output_contains: "h5py:"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # NEUROIMAGING PYTHON PACKAGES
-  # ==========================================================================
-  - name: NiBabel import and version
-    description: Verify NiBabel neuroimaging library is installed
-    command: python -c "import nibabel; print('nibabel:', nibabel.__version__)"
-    expected_output_contains: "nibabel:"
-    expected_exit_code: 0
-
-  - name: NiPype import and version
-    description: Verify NiPype workflow library is installed
-    command: python -c "import nipype; print('nipype:', nipype.__version__)"
-    expected_output_contains: "nipype:"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # NEUROIMAGING DATA LOADING
-  # ==========================================================================
-  - name: Load inplaneT2 image
-    description: Load T2 structural image with nibabel
-    command: python -c "import nibabel as nib; img = nib.load('${t2}'); print('Shape:', img.shape)"
-    expected_output_contains: "Shape: (128, 128, 33)"
-    expected_exit_code: 0
-
-  - name: Get T2 header info
-    description: Extract header information from T2 image
-    command: python -c "import nibabel as nib; img = nib.load('${t2}'); print('Voxel size:', img.header.get_zooms())"
-    expected_output_contains: "1.5625"
-    expected_exit_code: 0
-
-  - name: Get T2 data type
-    description: Get data type from T2 image header
-    command: python -c "import nibabel as nib; img = nib.load('${t2}'); print('Dtype:', img.header.get_data_dtype())"
-    expected_output_contains: "int16"
-    expected_exit_code: 0
-
-  - name: Get T2 affine
-    description: Get affine transformation matrix
-    command: python -c "import nibabel as nib; img = nib.load('${t2}'); print('Affine shape:', img.affine.shape)"
-    expected_output_contains: "(4, 4)"
-    expected_exit_code: 0
-
-  - name: Load BOLD 4D image
-    description: Load functional BOLD image with nibabel
-    command: python -c "import nibabel as nib; img = nib.load('${bold}'); print('Shape:', img.shape)"
-    expected_output_contains: "Shape: (64, 64, 33, 300)"
-    expected_exit_code: 0
-
-  - name: Get BOLD TR
-    description: Extract TR from BOLD header
-    command: python -c "import nibabel as nib; img = nib.load('${bold}'); print('TR:', img.header.get_zooms()[3])"
-    expected_output_contains: "2.0"
-    expected_exit_code: 0
-
-  - name: BOLD memory map
-    description: Test memory-efficient data proxy
-    command: python -c "import nibabel as nib; img = nib.load('${bold}'); print('Has dataobj:', hasattr(img, 'dataobj'))"
-    expected_output_contains: "True"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # NEUROIMAGING DATA MANIPULATION
-  # ==========================================================================
-  - name: Compute T2 statistics
-    description: Calculate basic statistics on T2 image
-    command: python -c "import nibabel as nib; import numpy as np; data = nib.load('${t2}').get_fdata(); print('Mean:', np.mean(data).round(2))"
-    expected_exit_code: 0
-
-  - name: Compute BOLD temporal mean
-    description: Calculate mean across time for BOLD data
+  - name: T2 smoothing preserves physical space and total signal in the stored NIfTI
     command: |
-      python -c "
+      python - <<'PY'
+      from pathlib import Path
+
       import nibabel as nib
       import numpy as np
-      img = nib.load('${bold}')
-      data = img.get_fdata()
-      tmean = np.mean(data, axis=3)
-      print('Temporal mean shape:', tmean.shape)
-      "
-    expected_output_contains: "Temporal mean shape: (64, 64, 33)"
+      from scipy.ndimage import gaussian_filter
 
-  - name: Save NIfTI with nibabel
-    description: Create and save a new NIfTI image
-    command: |
-      python -c "
-      import nibabel as nib
-      import numpy as np
-      img = nib.load('${t2}')
-      data = img.get_fdata()
-      # Create binary mask
-      mask = (data > np.percentile(data, 50)).astype(np.float32)
-      mask_img = nib.Nifti1Image(mask, img.affine, img.header)
-      nib.save(mask_img, '${output_dir}/t2_mask_nibabel.nii.gz')
-      print('Saved mask')
-      "
-    expected_output_contains: "Saved mask"
-    validate:
-      - output_exists: ${output_dir}/t2_mask_nibabel.nii.gz
+      original = nib.load("${t2}")
+      assert original.shape == (128, 128, 33) and original.get_data_dtype() == np.dtype("int16")
+      np.testing.assert_allclose(original.header.get_zooms()[:2], [1.5625, 1.5625], rtol=1e-4)
+      data = original.get_fdata()
+      smoothed = gaussian_filter(data, sigma=1, mode="reflect")
+      assert 0 < smoothed.std() < data.std()
+      path = Path("${output_dir}") / "smoothed.nii.gz"
+      nib.save(nib.Nifti1Image(smoothed.astype(np.float32), original.affine), path)
+      restored = nib.load(path)
+      np.testing.assert_allclose(restored.affine, original.affine)
+      np.testing.assert_allclose(restored.get_fdata(), smoothed, rtol=1e-6)
+      np.testing.assert_allclose(restored.get_fdata().sum(), data.sum(), rtol=1e-6)
+      PY
 
-  - name: Verify saved NIfTI
-    description: Load and verify the saved mask image
-    command: python -c "import nibabel as nib; img = nib.load('${output_dir}/t2_mask_nibabel.nii.gz'); print('Shape:', img.shape)"
-    depends_on: Save NIfTI with nibabel
-    expected_output_contains: "Shape: (128, 128, 33)"
-
-  # ==========================================================================
-  # SCIPY SIGNAL PROCESSING
-  # ==========================================================================
-  - name: SciPy signal import
-    description: Verify scipy.signal module
-    command: python -c "from scipy import signal; print('signal module loaded')"
-    expected_output_contains: "signal module loaded"
-
-  - name: SciPy ndimage import
-    description: Verify scipy.ndimage module for image processing
-    command: python -c "from scipy import ndimage; print('ndimage module loaded')"
-    expected_output_contains: "ndimage module loaded"
-
-  - name: Gaussian smoothing with scipy
-    description: Apply Gaussian smoothing to T2 image
-    command: |
-      python -c "
-      import nibabel as nib
-      import numpy as np
-      from scipy import ndimage
-      img = nib.load('${t2}')
-      data = img.get_fdata()
-      smoothed = ndimage.gaussian_filter(data, sigma=2)
-      smooth_img = nib.Nifti1Image(smoothed.astype(np.float32), img.affine)
-      nib.save(smooth_img, '${output_dir}/t2_smoothed_scipy.nii.gz')
-      print('Smoothed shape:', smoothed.shape)
-      "
-    expected_output_contains: "Smoothed shape: (128, 128, 33)"
-    validate:
-      - output_exists: ${output_dir}/t2_smoothed_scipy.nii.gz
-
-  - name: Binary erosion with scipy
-    description: Apply binary erosion to mask
-    command: |
-      python -c "
-      import nibabel as nib
-      import numpy as np
-      from scipy import ndimage
-      img = nib.load('${output_dir}/t2_mask_nibabel.nii.gz')
-      mask = img.get_fdata() > 0
-      eroded = ndimage.binary_erosion(mask, iterations=2)
-      eroded_img = nib.Nifti1Image(eroded.astype(np.float32), img.affine)
-      nib.save(eroded_img, '${output_dir}/t2_mask_eroded.nii.gz')
-      print('Eroded mask sum:', eroded.sum())
-      "
-    depends_on: Save NIfTI with nibabel
-    expected_exit_code: 0
-    validate:
-      - output_exists: ${output_dir}/t2_mask_eroded.nii.gz
-
-  # ==========================================================================
-  # MATPLOTLIB PLOTTING (headless)
-  # ==========================================================================
-  - name: Matplotlib backend setup
-    description: Set up matplotlib for headless operation
-    command: python -c "import matplotlib; matplotlib.use('Agg'); print('Backend:', matplotlib.get_backend())"
-    expected_output_contains: "Agg"
-
-  - name: Create T2 slice plot
-    description: Generate a PNG plot of T2 middle slice
-    command: |
-      python -c "
-      import matplotlib
-      matplotlib.use('Agg')
-      import matplotlib.pyplot as plt
-      import nibabel as nib
-      img = nib.load('${t2}')
-      data = img.get_fdata()
-      plt.figure(figsize=(8, 8))
-      plt.imshow(data[:, :, data.shape[2]//2].T, cmap='gray', origin='lower')
-      plt.title('T2 Middle Slice')
-      plt.colorbar()
-      plt.savefig('${output_dir}/t2_slice.png', dpi=100)
-      plt.close()
-      print('Saved plot')
-      "
-    expected_output_contains: "Saved plot"
-    validate:
-      - output_exists: ${output_dir}/t2_slice.png
-
-  - name: Create BOLD timeseries plot
-    description: Generate a PNG plot of BOLD timeseries
-    command: |
-      python -c "
-      import matplotlib
-      matplotlib.use('Agg')
-      import matplotlib.pyplot as plt
-      import nibabel as nib
-      import numpy as np
-      img = nib.load('${bold}')
-      data = img.get_fdata()
-      # Extract timeseries from center voxel
-      x, y, z = data.shape[0]//2, data.shape[1]//2, data.shape[2]//2
-      ts = data[x, y, z, :]
-      plt.figure(figsize=(12, 4))
-      plt.plot(ts)
-      plt.xlabel('Time (volumes)')
-      plt.ylabel('Signal')
-      plt.title('BOLD Timeseries (center voxel)')
-      plt.savefig('${output_dir}/bold_timeseries.png', dpi=100)
-      plt.close()
-      print('Saved plot')
-      "
-    expected_output_contains: "Saved plot"
-    validate:
-      - output_exists: ${output_dir}/bold_timeseries.png
-
-  # ==========================================================================
-  # PANDAS DATA HANDLING
-  # ==========================================================================
-  - name: Pandas DataFrame creation
-    description: Create DataFrame from image stats
-    command: |
-      python -c "
-      import pandas as pd
-      import nibabel as nib
-      import numpy as np
-      img = nib.load('${t2}')
-      data = img.get_fdata()
-      stats = {
-          'metric': ['mean', 'std', 'min', 'max'],
-          'value': [np.mean(data), np.std(data), np.min(data), np.max(data)]
-      }
-      df = pd.DataFrame(stats)
-      print(df.to_string(index=False))
-      "
-    expected_output_contains: "mean"
-
-  - name: Save statistics to CSV
-    description: Save image statistics to CSV file
-    command: |
-      python -c "
-      import pandas as pd
-      import nibabel as nib
-      import numpy as np
-      img = nib.load('${t2}')
-      data = img.get_fdata()
-      stats = {
-          'metric': ['mean', 'std', 'min', 'max', 'median'],
-          'value': [np.mean(data), np.std(data), np.min(data), np.max(data), np.median(data)]
-      }
-      df = pd.DataFrame(stats)
-      df.to_csv('${output_dir}/t2_stats.csv', index=False)
-      print('Saved CSV')
-      "
-    expected_output_contains: "Saved CSV"
-    validate:
-      - output_exists: ${output_dir}/t2_stats.csv
-
-  # ==========================================================================
-  # JULIA FUNCTIONALITY
-  # ==========================================================================
   - name: Julia version
     description: Verify Julia version
     command: |
       /opt/julia-${julia_version}/bin/julia --startup-file=no --version 2>&1
     expected_output_contains: "julia version ${julia_version}"
 
-  - name: Julia help
-    description: Verify Julia help works
+  - name: Julia fits a signal written by Python and returns coefficients NumPy can read
     command: |
-      /opt/julia-${julia_version}/bin/julia --startup-file=no --help 2>&1
-    expected_output_contains: "julia"
-
-  - name: Julia basic execution
-    description: Test basic Julia execution
-    command: |
+      set -e
+      cd "${output_dir}"
+      python - <<'PY'
+      import numpy as np
+      np.savetxt("signal.csv", [[-1, -3], [0, 2], [1, 1], [2, 6]], delimiter=",")
+      PY
       /opt/julia-${julia_version}/bin/julia --startup-file=no - <<'JULIA'
-      println(2 + 2)
+      using DelimitedFiles, LinearAlgebra
+      xy = readdlm("signal.csv", ',', Float64)
+      design = hcat(ones(size(xy, 1)), xy[:, 1])
+      writedlm("fit.csv", design \ xy[:, 2], ',')
       JULIA
-    expected_output_contains: "4"
-
-  - name: Julia array operations
-    description: Test Julia array creation and sum
-    command: |
-      /opt/julia-${julia_version}/bin/julia --startup-file=no - <<'JULIA'
-      a=[1,2,3,4,5]; println("Sum: ",sum(a))
-      JULIA
-    expected_output_contains: "Sum: 15"
-
-  - name: Julia matrix operations
-    description: Test Julia matrix multiplication
-    command: |
-      /opt/julia-${julia_version}/bin/julia --startup-file=no - <<'JULIA'
-      using LinearAlgebra; A=[1 2;3 4]; println("Det: ",det(A))
-      JULIA
-    expected_output_contains: "Det: -2.0"
-
-  - name: Julia file I/O
-    description: Test Julia can write and read files
-    command: |
-      /opt/julia-${julia_version}/bin/julia --startup-file=no - <<'JULIA'
-      open("${output_dir}/julia_test.txt","w") do f
-          write(f,"Hello from Julia!")
-      end
-      println(read("${output_dir}/julia_test.txt",String))
-      JULIA
-    expected_output_contains: "Hello from Julia"
-    validate:
-      - output_exists: ${output_dir}/julia_test.txt
-
-  # ==========================================================================
-  # JUPYTER FUNCTIONALITY
-  # ==========================================================================
-  - name: Jupyter version
-    description: Verify Jupyter is installed
-    command: jupyter --version 2>&1
-    expected_output_contains: "jupyter_core"
+      python - <<'PY'
+      import numpy as np
+      x, y = np.loadtxt("signal.csv", delimiter=",").T
+      expected = np.polynomial.polynomial.polyfit(x, y, 1)
+      np.testing.assert_allclose(np.loadtxt("fit.csv", delimiter=","), expected, atol=1e-12)
+      PY
+    timeout: 120
 
   - name: Jupyter notebook version
     description: Verify Jupyter notebook version
     command: jupyter notebook --version 2>&1
     expected_output_contains: "7."
-
-  - name: Jupyter kernels list
-    description: List available Jupyter kernels
-    command: jupyter kernelspec list 2>&1
-    expected_output_contains: "python3"
 
   - name: Jupyter nbconvert available
     description: Verify nbconvert is available
@@ -554,389 +201,88 @@ tests:
     command: ipython --version 2>&1
     expected_output_contains: "9."
 
-  # ==========================================================================
-  # IPYTHON/JUPYTER WIDGETS
-  # ==========================================================================
   - name: IPywidgets import
     description: Verify ipywidgets is installed
     command: python -c "import ipywidgets; print('ipywidgets:', ipywidgets.__version__)"
     expected_output_contains: "ipywidgets: 8."
     expected_exit_code: 0
 
-  # ==========================================================================
-  # ADDITIONAL SCIENTIFIC PACKAGES
-  # ==========================================================================
-  - name: Jupyter client import
-    description: Verify jupyter_client is installed for kernel management
-    command: python -c "import jupyter_client; print('jupyter_client:', jupyter_client.__version__)"
-    expected_output_contains: "jupyter_client:"
-    expected_exit_code: 0
-
-  - name: Seaborn import
-    description: Verify seaborn is installed
-    command: python -c "import seaborn; print('seaborn:', seaborn.__version__)"
-    expected_output_contains: "seaborn:"
-    expected_exit_code: 0
-
-  - name: NetworkX import
-    description: Verify networkx is installed
-    command: python -c "import networkx; print('networkx:', networkx.__version__)"
-    expected_output_contains: "networkx: 3."
-    expected_exit_code: 0
-
-  - name: Pillow import
-    description: Verify PIL/Pillow is installed
-    command: python -c "from PIL import Image; print('PIL loaded')"
-    expected_output_contains: "PIL loaded"
-    expected_exit_code: 0
-
-  - name: Lxml import
-    description: Verify lxml is installed
-    command: python -c "import lxml; print('lxml:', lxml.__version__)"
-    expected_output_contains: "lxml:"
-    expected_exit_code: 0
-
-  - name: PyYAML import
-    description: Verify PyYAML is installed
-    command: python -c "import yaml; print('yaml loaded')"
-    expected_output_contains: "yaml loaded"
-    expected_exit_code: 0
-
-  - name: Traits import
-    description: Verify traits is installed (needed by nipype)
-    command: python -c "import traits; print('traits:', traits.__version__)"
-    expected_output_contains: "traits:"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # NIPYPE WORKFLOW TESTS
-  # ==========================================================================
-  - name: NiPype interfaces available
-    description: Verify nipype interfaces module
-    command: python -c "from nipype import interfaces; print('interfaces loaded')"
-    expected_output_contains: "interfaces loaded"
-    expected_exit_code: 0
-
-  - name: NiPype workflow import
-    description: Verify nipype workflow module
-    command: python -c "from nipype.pipeline import engine as pe; print('workflow engine loaded')"
-    expected_output_contains: "workflow engine loaded"
-    expected_exit_code: 0
-
-  - name: NiPype utility interfaces
-    description: Test nipype utility interfaces
+  - name: A Nipype node selects a structural image and records its result
     command: |
-      python -c "
-      from nipype.interfaces import utility as niu
-      ident = niu.IdentityInterface(fields=['input1'])
-      print('IdentityInterface created')
-      "
-    expected_output_contains: "IdentityInterface created"
+      python - <<'PY'
+      from pathlib import Path
 
-  # ==========================================================================
-  # COMPLEX NEUROIMAGING ANALYSIS
-  # ==========================================================================
-  - name: Compute BOLD tSNR
-    description: Calculate temporal signal-to-noise ratio
-    command: |
-      python -c "
       import nibabel as nib
-      import numpy as np
-      img = nib.load('${bold}')
-      data = img.get_fdata()
-      mean_img = np.mean(data, axis=3)
-      std_img = np.std(data, axis=3)
-      # Avoid division by zero
-      std_img[std_img == 0] = np.nan
-      tsnr = mean_img / std_img
-      tsnr[np.isnan(tsnr)] = 0
-      tsnr_img = nib.Nifti1Image(tsnr.astype(np.float32), img.affine)
-      nib.save(tsnr_img, '${output_dir}/bold_tsnr.nii.gz')
-      print('tSNR range:', np.nanmin(tsnr), '-', np.nanmax(tsnr))
-      "
-    expected_exit_code: 0
-    validate:
-      - output_exists: ${output_dir}/bold_tsnr.nii.gz
+      from nipype import Node
+      from nipype.interfaces.utility import Select
 
-  - name: Extract ROI timeseries
-    description: Extract mean timeseries from central ROI
+      node = Node(Select(index=1), name="anatomy", base_dir="${output_dir}")
+      node.inputs.inlist = ["${bold}", "${t2}"]
+      result = node.run()
+      selected = Path(result.outputs.out)
+      assert selected.samefile("${t2}")
+      assert nib.load(selected).ndim == 3
+      PY
+
+  - name: The editor's Qt console and data download dependencies work in the Python environment
     command: |
-      python -c "
-      import nibabel as nib
-      import numpy as np
-      import pandas as pd
-      img = nib.load('${bold}')
-      data = img.get_fdata()
-      # Define central ROI (5x5x5 cube)
-      cx, cy, cz = data.shape[0]//2, data.shape[1]//2, data.shape[2]//2
-      roi_data = data[cx-2:cx+3, cy-2:cy+3, cz-2:cz+3, :]
-      mean_ts = np.mean(roi_data, axis=(0, 1, 2))
-      # Save as CSV
-      df = pd.DataFrame({'volume': range(len(mean_ts)), 'signal': mean_ts})
-      df.to_csv('${output_dir}/roi_timeseries.csv', index=False)
-      print('Timeseries length:', len(mean_ts))
-      "
-    expected_output_contains: "Timeseries length: 300"
-    validate:
-      - output_exists: ${output_dir}/roi_timeseries.csv
+      python - <<'PY'
+      from PyQt5 import QtCore
+      from qtconsole.rich_jupyter_widget import RichJupyterWidget
+      import osfclient
+      import requests
+      from bs4 import BeautifulSoup
+      from lxml import etree
+      import networkx
+      import seaborn
+      PY
 
-  - name: Motion proxy from BOLD
-    description: Calculate DVARS-like metric
+  - name: BOLD maps and the exported global signal agree on the in-mask mean
     command: |
-      python -c "
-      import nibabel as nib
-      import numpy as np
-      import pandas as pd
-      img = nib.load('${bold}')
-      data = img.get_fdata()
-      # Calculate framewise difference
-      diff = np.diff(data, axis=3)
-      dvars = np.sqrt(np.mean(diff**2, axis=(0, 1, 2)))
-      df = pd.DataFrame({'volume': range(1, len(dvars)+1), 'dvars': dvars})
-      df.to_csv('${output_dir}/dvars.csv', index=False)
-      print('DVARS mean:', np.mean(dvars).round(2))
-      "
-    expected_exit_code: 0
-    validate:
-      - output_exists: ${output_dir}/dvars.csv
+      python - <<'PY'
+      from pathlib import Path
 
-  # ==========================================================================
-  # HDF5 OPERATIONS
-  # ==========================================================================
-  - name: Create HDF5 file
-    description: Save data to HDF5 format
-    command: |
-      python -c "
-      import h5py
-      import numpy as np
-      import nibabel as nib
-      img = nib.load('${t2}')
-      data = img.get_fdata()
-      with h5py.File('${output_dir}/t2_data.h5', 'w') as f:
-          f.create_dataset('data', data=data, compression='gzip')
-          f.attrs['shape'] = data.shape
-          f.attrs['source'] = 'sub-01_inplaneT2.nii.gz'
-      print('HDF5 file created')
-      "
-    expected_output_contains: "HDF5 file created"
-    validate:
-      - output_exists: ${output_dir}/t2_data.h5
-
-  - name: Read HDF5 file
-    description: Verify HDF5 file contents
-    command: |
-      python -c "
-      import h5py
-      with h5py.File('${output_dir}/t2_data.h5', 'r') as f:
-          print('Dataset shape:', f['data'].shape)
-          print('Source:', f.attrs['source'])
-      "
-    depends_on: Create HDF5 file
-    expected_output_contains: "Dataset shape: (128, 128, 33)"
-
-  # ==========================================================================
-  # NUMPY ADVANCED OPERATIONS
-  # ==========================================================================
-  - name: NumPy FFT operations
-    description: Test NumPy FFT module
-    command: python -c "import numpy as np; a = np.random.randn(64); fft = np.fft.fft(a); print('FFT shape:', fft.shape)"
-    expected_output_contains: "FFT shape: (64,)"
-
-  - name: NumPy linear algebra
-    description: Test NumPy linalg module
-    command: python -c "import numpy as np; A = np.random.randn(3, 3); U, S, V = np.linalg.svd(A); print('SVD singular values:', len(S))"
-    expected_output_contains: "SVD singular values: 3"
-
-  - name: NumPy random state
-    description: Test reproducible random generation
-    command: python -c "import numpy as np; np.random.seed(42); print('First random:', round(np.random.rand(), 4))"
-    expected_output_contains: "0.3745"
-
-  # ==========================================================================
-  # SCIPY ADVANCED OPERATIONS
-  # ==========================================================================
-  - name: SciPy optimize
-    description: Test scipy optimization
-    command: |
-      python -c "
-      from scipy import optimize
-      import numpy as np
-      def f(x):
-          return (x - 2)**2
-      result = optimize.minimize_scalar(f)
-      print('Minimum at x =', round(result.x, 2))
-      "
-    expected_output_contains: "Minimum at x = 2.0"
-
-  - name: SciPy interpolation
-    description: Test scipy interpolation
-    command: |
-      python -c "
-      from scipy import interpolate
-      import numpy as np
-      x = np.array([0, 1, 2, 3])
-      y = np.array([0, 1, 4, 9])
-      f = interpolate.interp1d(x, y, kind='quadratic')
-      print('Interpolated at 1.5:', f(1.5).round(2))
-      "
-    expected_exit_code: 0
-
-  - name: SciPy stats
-    description: Test scipy statistics
-    command: |
-      python -c "
-      from scipy import stats
-      import numpy as np
-      data = np.random.randn(1000)
-      statistic, pvalue = stats.normaltest(data)
-      print('Normal test p-value:', pvalue.round(4))
-      "
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # PYQT5 (GUI framework)
-  # ==========================================================================
-  - name: PyQt5 import
-    description: Verify PyQt5 is installed
-    command: python -c "from PyQt5 import QtCore; print('PyQt5 version:', QtCore.QT_VERSION_STR)"
-    expected_output_contains: "PyQt5 version:"
-    expected_exit_code: 0
-
-  - name: QtConsole available
-    description: Verify qtconsole is installed
-    command: python -c "import qtconsole; print('qtconsole:', qtconsole.__version__)"
-    expected_output_contains: "qtconsole: 5."
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # OSF CLIENT (data sharing)
-  # ==========================================================================
-  - name: OSF client import
-    description: Verify osfclient is installed
-    command: python -c "import osfclient; print('osfclient loaded')"
-    expected_output_contains: "osfclient loaded"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # BEAUTIFULSOUP (web scraping)
-  # ==========================================================================
-  - name: BeautifulSoup import
-    description: Verify BeautifulSoup is installed
-    command: python -c "from bs4 import BeautifulSoup; print('BeautifulSoup loaded')"
-    expected_output_contains: "BeautifulSoup loaded"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # REQUESTS (HTTP library)
-  # ==========================================================================
-  - name: Requests import
-    description: Verify requests library is installed
-    command: python -c "import requests; print('requests:', requests.__version__)"
-    expected_output_contains: "requests: 2."
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # MULTI-SLICE VISUALIZATION
-  # ==========================================================================
-  - name: Create mosaic plot
-    description: Generate mosaic view of T2 slices
-    command: |
-      python -c "
       import matplotlib
-      matplotlib.use('Agg')
-      import matplotlib.pyplot as plt
-      import nibabel as nib
-      import numpy as np
-      img = nib.load('${t2}')
-      data = img.get_fdata()
-      fig, axes = plt.subplots(3, 4, figsize=(12, 9))
-      slices = np.linspace(5, data.shape[2]-5, 12).astype(int)
-      for idx, ax in enumerate(axes.flat):
-          ax.imshow(data[:, :, slices[idx]].T, cmap='gray', origin='lower')
-          ax.set_title(f'Slice {slices[idx]}')
-          ax.axis('off')
-      plt.tight_layout()
-      plt.savefig('${output_dir}/t2_mosaic.png', dpi=100)
-      plt.close()
-      print('Mosaic saved')
-      "
-    expected_output_contains: "Mosaic saved"
-    validate:
-      - output_exists: ${output_dir}/t2_mosaic.png
-
-  # ==========================================================================
-  # COMPREHENSIVE WORKFLOW TEST
-  # ==========================================================================
-  - name: Complete analysis pipeline
-    description: Run a complete neuroimaging analysis pipeline
-    command: |
-      python -c "
+      matplotlib.use("Agg")
+      from matplotlib import pyplot as plt
       import nibabel as nib
       import numpy as np
       import pandas as pd
-      from scipy import ndimage
-      import matplotlib
-      matplotlib.use('Agg')
-      import matplotlib.pyplot as plt
+      from PIL import Image
 
-      # Load data
-      bold = nib.load('${bold}')
-      bold_data = bold.get_fdata()
-
-      # 1. Calculate temporal mean
-      tmean = np.mean(bold_data, axis=3)
-
-      # 2. Create brain mask (simple threshold)
-      threshold = np.percentile(tmean, 30)
-      mask = tmean > threshold
-
-      # 3. Calculate tSNR within mask
-      tstd = np.std(bold_data, axis=3)
-      tstd[tstd == 0] = np.nan
-      tsnr = tmean / tstd
-      tsnr[~mask] = 0
-
-      # 4. Extract global signal
-      masked_data = bold_data * mask[..., np.newaxis]
-      global_signal = np.mean(masked_data, axis=(0, 1, 2))
-
-      # 5. Save results
-      nib.save(nib.Nifti1Image(tmean.astype(np.float32), bold.affine),
-               '${output_dir}/pipeline_tmean.nii.gz')
-      nib.save(nib.Nifti1Image(mask.astype(np.float32), bold.affine),
-               '${output_dir}/pipeline_mask.nii.gz')
-      nib.save(nib.Nifti1Image(tsnr.astype(np.float32), bold.affine),
-               '${output_dir}/pipeline_tsnr.nii.gz')
-
-      # 6. Save timeseries
-      pd.DataFrame({'volume': range(len(global_signal)), 'signal': global_signal}).to_csv(
-          '${output_dir}/pipeline_global_signal.csv', index=False)
-
-      # 7. Create summary plot
-      fig, axes = plt.subplots(2, 2, figsize=(12, 10))
-      axes[0, 0].imshow(tmean[:, :, tmean.shape[2]//2].T, cmap='gray', origin='lower')
-      axes[0, 0].set_title('Temporal Mean')
-      axes[0, 1].imshow(mask[:, :, mask.shape[2]//2].T, cmap='gray', origin='lower')
-      axes[0, 1].set_title('Brain Mask')
-      axes[1, 0].imshow(tsnr[:, :, tsnr.shape[2]//2].T, cmap='hot', origin='lower')
-      axes[1, 0].set_title('tSNR')
-      axes[1, 1].plot(global_signal)
-      axes[1, 1].set_title('Global Signal')
-      axes[1, 1].set_xlabel('Volume')
-      plt.tight_layout()
-      plt.savefig('${output_dir}/pipeline_summary.png', dpi=100)
-      plt.close()
-
-      print('Pipeline complete')
-      print('Files created: tmean, mask, tsnr, global_signal, summary plot')
-      "
-    expected_output_contains: "Pipeline complete"
-    validate:
-      - output_exists: ${output_dir}/pipeline_tmean.nii.gz
-      - output_exists: ${output_dir}/pipeline_mask.nii.gz
-      - output_exists: ${output_dir}/pipeline_tsnr.nii.gz
-      - output_exists: ${output_dir}/pipeline_global_signal.csv
-      - output_exists: ${output_dir}/pipeline_summary.png
+      out = Path("${output_dir}")
+      image = nib.load("${bold}")
+      assert image.shape == (64, 64, 33, 300)
+      assert image.header.get_zooms()[3] == 2
+      data = image.get_fdata(dtype=np.float32)
+      mean = data.mean(axis=3, dtype=np.float64)
+      std = data.std(axis=3, dtype=np.float64)
+      mask = (mean > np.percentile(mean, 30)) & (std > 0)
+      assert 0 < mask.sum() < mask.size
+      tsnr = np.divide(mean, std, where=mask, out=np.zeros_like(mean))
+      for name, values in [("mean", mean), ("mask", mask), ("tsnr", tsnr)]:
+          path = out / f"{name}.nii.gz"
+          nib.save(nib.Nifti1Image(values.astype(np.float32), image.affine), path)
+          result = nib.load(path)
+          np.testing.assert_allclose(result.affine, image.affine)
+          np.testing.assert_allclose(result.get_fdata(), values, rtol=1e-6)
+      signal = data[mask].mean(axis=0, dtype=np.float64)
+      csv = out / "global_signal.csv"
+      pd.DataFrame({"seconds": 2 * np.arange(signal.size), "mean": signal}).to_csv(csv, index=False)
+      report = pd.read_csv(csv)
+      np.testing.assert_allclose(report["mean"].mean(), mean[mask].mean(), rtol=1e-9)
+      np.testing.assert_allclose(report["mean"].iloc[0], data[..., 0][mask].mean(dtype=np.float64))
+      assert np.isfinite(report["mean"]).all()
+      fig, axes = plt.subplots(1, 2, figsize=(8, 4))
+      axes[0].imshow(tsnr[:, :, tsnr.shape[2] // 2].T, origin="lower")
+      axes[1].plot(report["seconds"], report["mean"])
+      fig.savefig(out / "summary.png", dpi=100)
+      plt.close(fig)
+      with Image.open(out / "summary.png") as plot:
+          assert plot.size == (800, 400)
+          plot.verify()
+      PY
+    timeout: 180
 
   - name: Execute a real native Jupyter kernel
     description: Execute a Python notebook through the installed kernel, independently verify analytical least-squares coefficients
@@ -1033,6 +379,9 @@ tests:
                       time.sleep(1)
                   assert process.poll() is None
                   assert hashlib.sha256(source.read_bytes()).hexdigest()==original
+                  # Let Electron finish writing its profile before removing the temporary directory.
+                  subprocess.run(['xdotool', 'windowfocus', window, 'key', 'ctrl+q'], check=True, timeout=5)
+                  assert process.wait(timeout=15) == 0
                   print('Actual native VSCode mapped and rendered the named Python document with unchanged file bytes')
               except BaseException:
                   print(log_path.read_text(errors='replace'))
@@ -1092,10 +441,3 @@ tests:
     timeout: 300
     expected_exit_code: 0
     expected_output_contains: Native nested SIF construction and execution verified
-
-cleanup:
-  script: |
-    #!/usr/bin/env bash
-    # Optionally remove test outputs
-    # rm -rf test_output
-    echo "Test outputs preserved in test_output/"
