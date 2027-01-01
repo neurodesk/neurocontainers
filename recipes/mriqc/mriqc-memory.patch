@@ -1,0 +1,149 @@
+--- a/mriqc/engine/plugin.py
++++ b/mriqc/engine/plugin.py
+@@ -75,6 +75,10 @@
+         crashfile = report_crash(node, traceback=tb)
+         config.loggers.workflow.error(f'Node {node._id} (taskid={taskid}) crashed: {crashfile}')
+ 
++    # Workers are reused: free reference cycles (e.g., matplotlib figures holding
++    # a full BOLD series) before this worker takes the next node
++    gc.collect()
++
+     # Return the result dictionary
+     return result
+ 
+--- a/mriqc/utils/misc.py
++++ b/mriqc/utils/misc.py
+@@ -373,6 +373,10 @@
+         nifti_len = None
+     except IndexError:  # shape has only 3 elements
+         nifti_len = 1 if nii.dataobj.ndim == 3 else -1
++    else:
++        # Nodes load the uncompressed series as float32 or wider, so schedule on
++        # that size rather than on the size of the (compressed) file
++        size = max(size, float(np.prod(nii.shape, dtype=float)) * 4 / (1024**3))
+ 
+     valid = True
+     if volmin is not None:
+@@ -515,7 +519,7 @@
+ 
+         config.loggers.cli.log(
+             25,
+-            f"File size ('{mod}'): {_max_size:.2f}|{np.mean(size):.2f} GB [maximum|average].",
++            f"Size in memory ('{mod}'): {_max_size:.2f}|{np.mean(size):.2f} GB [maximum|average].",
+         )
+ 
+ 
+--- a/mriqc/workflows/functional/base.py
++++ b/mriqc/workflows/functional/base.py
+@@ -134,7 +134,7 @@
+     tsnr = pe.MapNode(
+         TSNR(),
+         name='compute_tsnr',
+-        mem_gb=mem_gb * 2.5,
++        mem_gb=mem_gb * 4.5,
+         iterfield=['in_file'],
+     )
+ 
+@@ -525,7 +525,7 @@
+     estimate_hm = pe.Node(
+         Volreg(args='-Fourier -twopass', zpad=4, outputtype='NIFTI_GZ'),
+         name='estimate_hm',
+-        mem_gb=mem_gb * 2.5,
++        mem_gb=mem_gb * 1.5,
+     )
+ 
+     # Compute the frame-wise displacement
+--- a/nitransforms/resampling.py
++++ b/nitransforms/resampling.py
+@@ -42,6 +42,15 @@
+         return await loop.run_in_executor(None, job)
+ 
+ 
++def _resample_volume(data, targets, transform, spatialimage, ref_ndim, ref_ndcoords, **kwargs):
++    """Resample one volume, mapping its coordinates only now if not given."""
++    if targets is None:
++        targets = ImageGrid(spatialimage).index(
++            _as_homogeneous(transform.map(ref_ndcoords), dim=ref_ndim)
++        ).T
++    return ndi.map_coordinates(data, targets, **kwargs)
++
++
+ async def _apply_serial(
+     data: np.ndarray,
+     spatialimage: SpatialImage,
+@@ -114,27 +123,21 @@
+             transform if (n_resamplings == 1 or transform.ndim < 4) else transform[t]
+         )
+ 
+-        targets_t = (
+-            ImageGrid(spatialimage).index(
+-                _as_homogeneous(xfm_t.map(ref_ndcoords), dim=ref_ndim)
+-            )
+-            if targets is None
+-            else targets[t, ...]
+-        )
++        targets_t = None if targets is None else targets[t, ...]
+ 
+-        data_t = (
+-            data
+-            if data is not None
+-            else spatialimage.dataobj[..., t].astype(input_dtype, copy=False)
+-        )
++        data_t = data if spatialimage.ndim < 4 else data[..., t]
+ 
+         tasks.append(
+             asyncio.create_task(
+                 worker(
+                     partial(
+-                        ndi.map_coordinates,
++                        _resample_volume,
+                         data_t,
+                         targets_t,
++                        xfm_t,
++                        spatialimage,
++                        ref_ndim,
++                        ref_ndcoords,
+                         output=output[..., t],
+                         order=order,
+                         mode=mode,
+@@ -260,23 +263,19 @@
+     ref_ndcoords = _ref.ndcoords
+ 
+     # Targets' shape is (Nt, 3, Nv) with Nv = Num. voxels, Nt = Num. timepoints.
+-    targets = (
+-        ImageGrid(spatialimage).index(
++    # Serialized 4D transforms map each volume in its worker: the coordinates of
++    # all volumes take tens of GB for long or high-resolution series.
++    if not serialize_4d or xfm_nvols == 1:
++        targets = ImageGrid(spatialimage).index(
+             _as_homogeneous(transform.map(ref_ndcoords), dim=_ref.ndim)
+         )
+-        if targets is None
+-        else targets
+-    )
+ 
+-    if targets.ndim == 2:
+-        targets = targets.T[np.newaxis, ...]
++        if targets.ndim == 2:
++            targets = targets.T[np.newaxis, ...]
+ 
+     if serialize_4d:
+-        data = (
+-            np.asanyarray(spatialimage.dataobj, dtype=input_dtype)
+-            if data_nvols == 1
+-            else None
+-        )
++        # Read the series once: slicing a compressed file restarts at its first volume
++        data = np.asanyarray(spatialimage.dataobj, dtype=input_dtype)
+ 
+         # Order F ensures individual volumes are contiguous in memory
+         # Also matches NIfTI, making final save more efficient
+@@ -284,7 +283,7 @@
+             (len(ref_ndcoords), n_resamplings), dtype=input_dtype, order="F"
+         )
+ 
+-        if targets.ndim == 3:
++        if targets is not None and targets.ndim == 3:
+             targets = np.rollaxis(targets, targets.ndim - 1, 1)
+ 
+         resampled = asyncio.run(

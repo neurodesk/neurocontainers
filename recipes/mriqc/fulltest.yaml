@@ -587,6 +587,81 @@ tests:
     expected_output_contains: "despike"
 
   # ==========================================================================
+  # MEMORY SCHEDULING (mriqc-memory.patch)
+  # ==========================================================================
+  - name: Workers free the memory of finished nodes
+    description: A reused worker must not carry the garbage of one node into the next
+    command: |
+      HOME=/tmp python - <<'PY'
+      import weakref
+      from types import SimpleNamespace
+      from mriqc.engine.plugin import run_node
+
+      class Garbage:
+          pass
+
+      refs = []
+
+      def run(updatehash=False):
+          item = Garbage()
+          item.cycle = item
+          refs.append(weakref.ref(item))
+
+      run_node(SimpleNamespace(run=run), False, 1)
+      assert refs[0]() is None, "node garbage is still in memory"
+      print("node memory freed")
+      PY
+    expected_output_contains: "node memory freed"
+
+  - name: BOLD memory is planned from the uncompressed series
+    description: The scheduler must reserve memory for the loaded series, not the compressed file
+    command: |
+      HOME=/tmp BOLD=${bold} python - <<'PY'
+      import os
+      from types import SimpleNamespace
+      import nibabel as nb
+      import numpy as np
+      from mriqc import config
+      from mriqc.utils.misc import _file_meta_and_size
+
+      bold = os.environ["BOLD"]
+      config.execution.layout = SimpleNamespace(
+          get_metadata=lambda _: {}, parse_file_entities=lambda _: {}
+      )
+      size, valid = _file_meta_and_size(bold, volmin=2)[2:]
+      assert valid
+      assert size >= np.prod(nb.load(bold).shape) * 4 / 1024**3, size
+      print("planned for the uncompressed series")
+      PY
+    expected_output_contains: "planned for the uncompressed series"
+
+  - name: Head motion correction maps coordinates volume by volume
+    description: Applying the motion matrices must not hold the coordinates of the whole series
+    command: |
+      HOME=/tmp python - <<'PY'
+      import tracemalloc
+      import nibabel as nb
+      import numpy as np
+      from nitransforms.linear import LinearTransformsMapping
+      from nitransforms.resampling import apply
+
+      shape = (64, 64, 32, 60)
+      data = np.random.default_rng(0).integers(0, 1000, shape, dtype="int16")
+      bold = nb.Nifti1Image(data, np.eye(4))
+      motion = LinearTransformsMapping([np.eye(4)] * shape[-1], reference=bold.slicer[..., 0])
+
+      tracemalloc.start()
+      moved = apply(motion, bold, dtype_width=4, serialize_nvols=2, max_concurrent=2)
+      peak = tracemalloc.get_traced_memory()[1]
+
+      coordinates = np.prod(shape) * 3 * 8
+      assert np.array_equal(np.asanyarray(moved.dataobj), data), "wrong values"
+      assert peak < coordinates / 2, f"{peak} of {coordinates} bytes"
+      print("coordinates mapped volume by volume")
+      PY
+    expected_output_contains: "coordinates mapped volume by volume"
+
+  # ==========================================================================
   # ENVIRONMENT AND DEPENDENCY CHECKS
   # ==========================================================================
   - name: Check ANTS environment
