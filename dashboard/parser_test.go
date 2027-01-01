@@ -34,58 +34,30 @@ func TestParseTestRunComments(t *testing.T) {
 	}
 
 	entries := parseTestRunEntries(comments)
-	if len(entries) == 0 {
-		t.Fatalf("expected entries, got 0")
+	amico := entries["amico"]
+	if amico.ContainerVersion != "2.1.0" || amico.Status != TestRunStatusFailed {
+		t.Fatalf("unexpected amico result: %+v", amico)
 	}
-
-	amico, ok := entries["amico"]
-	if !ok {
-		t.Fatalf("expected amico entry, not found")
+	if amico.Info.TestsPassed != 1 || amico.Info.TestsFailed != 1 || amico.Info.TestsTotal != 2 || len(amico.Tests) != 2 {
+		t.Fatalf("inconsistent test breakdown: %+v", amico)
 	}
-	if amico.ContainerVersion != "2.1.0" {
-		t.Fatalf("expected amico version 2.1.0, got %q", amico.ContainerVersion)
+	version, imported := amico.Tests[0], amico.Tests[1]
+	if version.Status != TestRunStatusPassed || strings.TrimSpace(version.Stdout) != "AMICO 2.1.0" || version.Stderr != "" {
+		t.Errorf("unexpected version output: %+v", version)
 	}
-	if len(amico.Tests) == 0 {
-		t.Fatalf("expected amico tests, got 0")
+	if imported.Name != "amico import" || imported.Status != TestRunStatusFailed ||
+		imported.ReturnCode == nil || *imported.ReturnCode != 1 || !strings.Contains(imported.Stderr, "No module named 'amico'") {
+		t.Errorf("missing import failure diagnostics: %+v", imported)
 	}
-
-	progress := []ContainerProgress{{Name: "amico"}}
-	report := &TestRunReport{
-		Entries: entries,
-		Tested:  []TestRunEntry{amico},
-	}
-
-	for i := range progress {
-		name := progress[i].Name
-		entry, ok := report.Entries[name]
-		if !ok {
-			for _, candidate := range report.Tested {
-				if candidate.Container == name {
-					entry = candidate
-					ok = true
-					break
-				}
-			}
-		}
-		if !ok {
-			t.Fatalf("expected entry for %s", name)
-		}
-		entryCopy := entry
-		progress[i].TestRun = &entryCopy
-	}
-
-	if progress[0].TestRun == nil {
-		t.Fatalf("expected test run to be attached")
-	}
-	if len(progress[0].TestRun.Tests) == 0 {
-		t.Fatalf("expected attached tests, got 0")
+	if ants := entries["ants"]; ants.Status != TestRunStatusPassed || len(ants.Tests) != 1 || ants.Tests[0].Name != "antsRegistration available" {
+		t.Errorf("unexpected result for second container: %+v", ants)
 	}
 }
 
-func TestParseTestRunSummaryHandlesEmptyValuesWithoutPanic(t *testing.T) {
-	summary := parseTestRunSummary("- Containers processed:\n- Passed:   \n- Failed: 3\n- Skipped: 1\n")
-	if summary.Failed != 3 || summary.Skipped != 1 {
-		t.Fatalf("unexpected summary: %+v", summary)
+func TestParseTestRunSummaryKeepsCountsAfterBlankFields(t *testing.T) {
+	body := "- Containers processed:\n- Passed:   \n- Failed: 3\n- Skipped: 1\n"
+	if got := parseTestRunSummary(body); got != (TestRunSummary{Failed: 3, Skipped: 1}) {
+		t.Fatalf("unexpected summary: %+v", got)
 	}
 }
 

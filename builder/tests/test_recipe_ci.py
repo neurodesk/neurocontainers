@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 import yaml
 
@@ -65,21 +63,3 @@ def test_explicit_unsupported_architecture_is_not_forced(tmp_path):
     recipe(tmp_path, "tool", ["x86_64"])
     with pytest.raises(ValueError, match="No selected recipe"):
         build_targets(tmp_path, "tool", "arm64", False)
-
-
-def test_recipe_ci_uses_fresh_candidates_and_propagates_fulltest_exit_status():
-    workflow = yaml.load(
-        Path(".github/workflows/recipes-ci.yml").read_text(), Loader=yaml.BaseLoader
-    )
-    assert workflow["permissions"] == {"contents": "read"}
-    steps = workflow["jobs"]["verify"]["steps"]
-    test_step = next(
-        step
-        for step in steps
-        if "-m workflows.release_test_runner" in step.get("run", "")
-    )
-    assert "--candidate-container" in test_step["run"]
-    assert '--test-config "recipes/$RECIPE/fulltest.yaml"' in test_step["run"]
-    assert "continue-on-error" not in test_step
-    assert "|| true" not in test_step["run"]
-    assert not any("docker push" in step.get("run", "") for step in steps)

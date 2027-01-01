@@ -31,8 +31,8 @@ def process_tree(tmp_path):
     descriptor = os.open(gate, os.O_RDWR | os.O_NONBLOCK)
     (tmp_path / "grandchild.sh").write_text(
         "trap '' TERM\n"
-        'printf "%s" "$BASHPID" > grandchild.pid\n'
         "printf partial-out; printf partial-err >&2\n"
+        'printf "%s" "$BASHPID" > grandchild.pid\n'
         "read -r line < gate\n"
         "printf leaked > after-timeout.txt\n"
         "read -r line < gate\n"
@@ -82,6 +82,8 @@ def process_tree(tmp_path):
 def test_timeout_stops_child_and_grandchild_before_next_test(
     tmp_path, process_tree, parent_action, redirect, container
 ) -> None:
+    # The timeout includes mounting the SIF before the launcher can start.
+    timeout = 3 if container else 1
     result = run_tests.run_single_test(
         {
             "command": (
@@ -90,7 +92,7 @@ def test_timeout_stops_child_and_grandchild_before_next_test(
                 "while [ ! -s grandchild.pid ]; do sleep 0.01; done\n"
                 f"{parent_action}\n"
             ),
-            "timeout": 1,
+            "timeout": timeout,
         },
         container,
         {},
@@ -98,9 +100,9 @@ def test_timeout_stops_child_and_grandchild_before_next_test(
     )
 
     assert not result.passed
-    assert result.message == "Timeout after 1s"
+    assert result.message == f"Timeout after {timeout}s"
     assert result.exit_code == 0
-    assert 1 <= result.duration < 5
+    assert timeout <= result.duration < timeout + 4
     assert result.stdout == ("" if redirect else "partial-out")
     assert result.stderr == ("" if redirect else "partial-err")
     pids = {

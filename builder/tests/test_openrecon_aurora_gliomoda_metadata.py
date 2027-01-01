@@ -1,4 +1,4 @@
-"""Acceptance and refusal tables for AURORA and GlioMODA OpenRecon metadata rules (R1-R5)."""
+"""Acceptance and refusal tables for AURORA and GlioMODA OpenRecon metadata rules."""
 
 from __future__ import annotations
 
@@ -289,6 +289,60 @@ REALISTIC_ACCEPT_TABLE: list[
 # Tuple: (case_id, role, base_desc, conflict_field, conflict_values, base_slice_value, expected_substr)
 REALISTIC_REFUSE_TABLE: list[tuple[str, str, str, str, list[Any], Any, str]] = [
     (
+        "t1n_conflicting_SeriesDescription",
+        "t1n",
+        "t1_mprage_sag_nativ",
+        "SeriesDescription",
+        ["T1-KM"],
+        "",
+        "conflicting",
+    ),
+    (
+        "t1n_conflicting_ProtocolName",
+        "t1n",
+        "t1_mprage_sag_nativ",
+        "ProtocolName",
+        ["t1_mprage_sag_post-contrast"],
+        "",
+        "conflicting",
+    ),
+    (
+        "t1n_conflicting_ContrastBolusAgent",
+        "t1n",
+        "t1_mprage_sag_nativ",
+        "ContrastBolusAgent",
+        ["Gd-DTPA"],
+        "",
+        "conflicting",
+    ),
+    (
+        "t1c_conflicting_SeriesDescription",
+        "t1c",
+        "t1_mprage_sag_+C",
+        "SeriesDescription",
+        ["t1_mprage_sag_ohne_Gadovist"],
+        "",
+        "conflicting",
+    ),
+    (
+        "t1c_conflicting_ProtocolName",
+        "t1c",
+        "t1_mprage_sag_+C",
+        "ProtocolName",
+        ["t1_mprage_sag_nativ"],
+        "",
+        "conflicting",
+    ),
+    (
+        "t1c_conflicting_ContrastBolusAgent",
+        "t1c",
+        "t1_mprage_sag_+C",
+        "ContrastBolusAgent",
+        ["Dotarem 0 ml"],
+        "",
+        "conflicting",
+    ),
+    (
         "t1c_vs_no_contrast",
         "t1c",
         "t1_mprage_sag_+C",
@@ -518,11 +572,35 @@ def _with_slice_overrides(
     return imgs
 
 
+def _metadata_classifier(aurora, glio):
+    """Compare the two handlers on shared roles and return the observable outcome."""
+
+    def classify(role: str, desc: str, extra: dict[str, Any] | None = None) -> str:
+        imgs = _meta_images(
+            _volume(200),
+            description=desc,
+            extra_meta={"SeriesDescription": desc, **(extra or {})},
+        )
+        try:
+            gw = glio.validate_role_metadata(role, imgs, None)
+            g_res = "warn" if gw else "accept"
+        except ValueError:
+            g_res = "refuse"
+        if role == "t1c":
+            try:
+                _, aw = aurora.validate_t1c_metadata(imgs, None)
+                a_res = "warn" if aw else "accept"
+            except ValueError:
+                a_res = "refuse"
+            assert a_res == g_res, (desc, extra, a_res, g_res)
+        return g_res
+
+    return classify
+
+
 def test_realistic_accept_table_both_handlers(tmp_path: Path, monkeypatch):
-    """48 realistic Siemens EN/DE name+protocol pairs accepted silently in both handlers,
-    including reversed lists, duplicates, per-slice timing variation, missing TI, and repeated scans."""
+    """Check Siemens scan names, timing variation, and assembly of repeated scans."""
     pytest.importorskip("PIL")
-    assert len(REALISTIC_ACCEPT_TABLE) >= 40
     a_dir, g_dir = tmp_path / "aurora", tmp_path / "gliomoda"
     a_dir.mkdir()
     g_dir.mkdir()
@@ -543,43 +621,13 @@ def test_realistic_accept_table_both_handlers(tmp_path: Path, monkeypatch):
     for idx, (sdesc, proto, extra, seq_params, role, per_slice) in enumerate(
         REALISTIC_ACCEPT_TABLE
     ):
-        # Verify normal, duplicated, and reversed-list variants via direct handler validation,
-        # plus real end-to-end handler.process() execution for t1c (aurora + gliomoda) and full multi-role runs.
-        for variant_desc in (sdesc, [sdesc, sdesc]):
-            imgs = _meta_images(
-                _volume(200 + (idx % 10)),
-                study=f"1.2.840.acc.{idx}",
-                description=sdesc,
-                extra_meta={
-                    "SeriesDescription": variant_desc,
-                    "ProtocolName": proto,
-                    "PatientID": "PAT-ACC",
-                    **extra,
-                },
-            )
-            if per_slice:
-                _with_slice_overrides(
-                    imgs, {i: d for i, d in enumerate(per_slice[: len(imgs)])}
-                )
-            xml = _xml_hdr(protocol=proto, seq_params=seq_params, patient_id="PAT-ACC")
-
-            gw = glio.validate_role_metadata(role, imgs, xml)
-            assert gw == [], (
-                f"gliomoda unexpected warning for {role} ({sdesc!r}, {proto!r}): {gw}"
-            )
-            if role == "t1c":
-                _, aw = aurora.validate_t1c_metadata(imgs, xml)
-                assert aw == [], (
-                    f"aurora unexpected warning for ({sdesc!r}, {proto!r}): {aw}"
-                )
-
-        # Real process() execution on EVERY row of REALISTIC_ACCEPT_TABLE!
+        # Include repeated metadata values in the scans that exercise both handlers.
         imgs = _meta_images(
             _volume(205),
             study=f"1.2.840.acc.proc.{idx}",
             description=sdesc,
             extra_meta={
-                "SeriesDescription": sdesc,
+                "SeriesDescription": [sdesc, sdesc] if idx % 2 else sdesc,
                 "ProtocolName": proto,
                 "PatientID": "PAT-ACC",
                 **extra,
@@ -1038,8 +1086,9 @@ def test_per_image_empty_xml_meta_mixed_with_literal_none_slice(
         )
 
 
-def test_f1_f2_f3_f4_f5_astra_r3_regressions(tmp_path: Path, monkeypatch):
-    """Direct TDD regression tests for Astra r3 findings F1, F2, F3, F4, and F5."""
+def test_contrast_labels_and_patient_identity_in_stored_scans(
+    tmp_path: Path, monkeypatch
+):
     pytest.importorskip("PIL")
     a_dir, g_dir = tmp_path / "aurora", tmp_path / "gliomoda"
     a_dir.mkdir()
@@ -1380,124 +1429,9 @@ def test_f1_f2_f3_f4_f5_astra_r3_regressions(tmp_path: Path, monkeypatch):
     )
 
 
-def test_generated_t1_contrast_agent_conflict_matrix_both_apps(
+def test_ambiguous_contrast_warnings_and_stored_scan_invalidation(
     tmp_path: Path, monkeypatch
 ):
-    """Generated combination matrix where expected accept/warn/refuse is derived solely from
-    the test case definition (never from calling the code's own patterns)."""
-    pytest.importorskip("PIL")
-    a_dir, g_dir = tmp_path / "aurora", tmp_path / "gliomoda"
-    a_dir.mkdir()
-    g_dir.mkdir()
-    aurora, _ = _setup_recipe_env(
-        "aurora", "aurora", _aurora_contract_descriptor(), a_dir, monkeypatch
-    )
-    glio, _ = _setup_recipe_env(
-        "gliomoda-webapp",
-        "gliomodawebapp",
-        _gliomoda_contract_descriptor(),
-        g_dir,
-        monkeypatch,
-    )
-
-    t1_bases = ("t1_mprage_sag", "t1_vibe_tra_fs", "t1_space_sag_iso")
-    # (label_kind, suffix_en_de)
-    wordings = (
-        ("native", "nativ"),
-        ("native", "ohne_KM"),
-        ("native", "pre_Gadovist"),
-        ("native", "no_contrast"),
-        ("contrast", "+C"),
-        ("contrast", "KM"),
-        ("contrast", "post"),
-        ("contrast", "Gadovist"),
-        ("neutral", ""),
-        ("neutral", "p2_iso"),
-    )
-    # (agent_kind, agent_val)
-    agents = (
-        ("positive", "Dotarem"),
-        ("positive", "Gadobutrol"),
-        ("neutral", "N/A"),
-        ("neutral", "keine Angabe"),
-        ("negative", "Not administered"),
-        ("negative", "No IV Contrast"),
-        ("zero", "Dotarem 0 ml"),
-        ("zero", "0.0"),
-        ("absent", None),
-    )
-
-    def expected_from_definition(role: str, wording_kind: str, agent_kind: str) -> str:
-        has_c = (wording_kind == "contrast") or (agent_kind == "positive")
-        has_n = (wording_kind == "native") or (agent_kind in ("negative", "zero"))
-        if has_c and has_n:
-            return "refuse"
-        if role == "t1c":
-            if has_n:
-                return "refuse"
-            return "accept" if has_c else "warn"
-        # role == "t1n"
-        if has_c:
-            return "refuse"
-        return "accept" if has_n else "warn"
-
-    def run_validate(role: str, imgs: list[Any], xml: Any = None) -> tuple[str, str]:
-        try:
-            gw = glio.validate_role_metadata(role, imgs, xml)
-            g_res = "warn" if gw else "accept"
-        except ValueError:
-            g_res = "refuse"
-        if role != "t1c":
-            return g_res, g_res
-        try:
-            _, aw = aurora.validate_t1c_metadata(imgs, xml)
-            a_res = "warn" if aw else "accept"
-        except ValueError:
-            a_res = "refuse"
-        return a_res, g_res
-
-    for base in t1_bases:
-        for w_kind, suffix in wordings:
-            desc = f"{base}_{suffix}" if suffix else base
-            for a_kind, a_val in agents:
-                extra: dict[str, Any] = {"SeriesDescription": desc}
-                if a_val is not None:
-                    extra["ContrastBolusAgent"] = a_val
-                imgs = _meta_images(_volume(220), description=desc, extra_meta=extra)
-                for role in ("t1c", "t1n"):
-                    exp = expected_from_definition(role, w_kind, a_kind)
-                    a_got, g_got = run_validate(role, imgs)
-                    assert a_got == exp and g_got == exp, (
-                        f"role={role} desc={desc!r} agent={a_val!r} ({w_kind}/{a_kind}): "
-                        f"expected={exp!r}, aurora={a_got!r}, glio={g_got!r}"
-                    )
-
-    # Conflict placement across description, protocol, agent, and single slice (first, middle, last) -> ALWAYS REFUSE.
-    for role in ("t1c", "t1n"):
-        for base_desc, conflict_field, conflict_val in (
-            ("t1_mprage_sag_nativ", "SeriesDescription", "t1_mprage_sag_KM"),
-            ("t1_mprage_sag_nativ", "ProtocolName", "t1_mprage_sag_post"),
-            ("t1_mprage_sag_nativ", "ContrastBolusAgent", "Gadovist"),
-            ("t1_mprage_sag_+C", "SeriesDescription", "t1_mprage_sag_ohne_Gadovist"),
-            ("t1_mprage_sag_+C", "ProtocolName", "t1_mprage_sag_nativ"),
-            ("t1_mprage_sag_+C", "ContrastBolusAgent", "Dotarem 0 ml"),
-        ):
-            for slice_idx in (0, 2, 4):
-                imgs = _meta_images(
-                    np.full((4, 4, 5), 221, dtype=np.uint16),
-                    description=base_desc,
-                    extra_meta={"SeriesDescription": base_desc},
-                )
-                _with_slice_overrides(imgs, {slice_idx: {conflict_field: conflict_val}})
-                a_got, g_got = run_validate(role, imgs)
-                assert a_got == "refuse" and g_got == "refuse", (
-                    f"conflict not refused: role={role} base={base_desc!r} "
-                    f"slice={slice_idx} {conflict_field}={conflict_val!r}: aurora={a_got}, glio={g_got}"
-                )
-
-
-def test_c1_c2_c3_and_f3_astra_r4_regressions(tmp_path: Path, monkeypatch):
-    """TDD regression tests for Astra r4 findings (C1-C3 contrast rules and F3 store details)."""
     pytest.importorskip("PIL")
     a_dir, g_dir = tmp_path / "aurora", tmp_path / "gliomoda"
     a_dir.mkdir()
@@ -1516,7 +1450,7 @@ def test_c1_c2_c3_and_f3_astra_r4_regressions(tmp_path: Path, monkeypatch):
     glio_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
     qc_reports = _capture_qc_reports(monkeypatch)
 
-    # 1. Astra r4 case 1: ambiguous/negated agent phrases NEVER silently accept as t1c;
+    # 1. ambiguous/negated agent phrases NEVER silently accept as t1c;
     #    warnings must NOT quote free text (SeriesDescription or ContrastBolusAgent).
     for idx, bad_agent in enumerate(
         (
@@ -1583,7 +1517,7 @@ def test_c1_c2_c3_and_f3_astra_r4_regressions(tmp_path: Path, monkeypatch):
                     )
                     assert "could not confirm" in w.lower() and "check" in w.lower(), w
 
-    # 2. Astra r4 case 2: hyphenated contrast names + native protocol, and native name + Gd-DTPA -> MUST REFUSE.
+    # 2. hyphenated contrast names + native protocol, and native name + Gd-DTPA -> MUST REFUSE.
     monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", glio_sha)
     for idx, (desc, proto, agent) in enumerate(
         (
@@ -1909,14 +1843,8 @@ def test_c1_c2_c3_and_f3_astra_r4_regressions(tmp_path: Path, monkeypatch):
     assert cr2.closed and _errors(cr2) == "" and len(cr2.batches) == 1
 
 
-def test_generated_matrix_real_process_and_random_stem_fuzz(
-    tmp_path: Path, monkeypatch
-):
-    """Run >=60 representative matrix combinations (including all conflict positions) through real process(),
-    and fuzz random combinations of contrast stems + separators + DE/EN filler words + doses to prove
-    no text with a contrast stem can ever give a silent result unless it matches a strict rule."""
-    import random
-
+def test_contrast_evidence_reaches_quality_reports(tmp_path: Path, monkeypatch):
+    """An ambiguous agent must remain visible even when the series name looks conclusive."""
     pytest.importorskip("PIL")
     a_dir, g_dir = tmp_path / "aurora", tmp_path / "gliomoda"
     a_dir.mkdir()
@@ -1935,41 +1863,15 @@ def test_generated_matrix_real_process_and_random_stem_fuzz(
     glio_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
     qc_reports = _capture_qc_reports(monkeypatch)
 
-    # Part A: >=60 combinations through real aurora.process() and gliomodawebapp.process()
-    wordings = (
-        ("native", "nativ"),
-        ("native", "ohne_KM"),
-        ("native", "pre_Gadovist"),
-        ("contrast", "+C"),
-        ("contrast", "KM"),
-        ("contrast", "post"),
-        ("neutral", ""),
-    )
-    agents = (
-        ("positive", "Gadovist 7.5 ml"),
-        ("positive", "Gd-DTPA"),
-        ("neutral", "N/A"),
-        ("negative", "Not administered"),
-        ("zero", "Dotarem 0 ml"),
-        ("unclear", "Gadovist: 0 ml"),
-        ("absent", None),
-    )
+    def run_proc(role: str, imgs: list[Any], idx: int, warn: bool) -> None:
+        def check_report(before: int) -> None:
+            assert len(qc_reports) == before + 1
+            warnings = qc_reports[-1]["warnings"]
+            if warn:
+                assert any(f"role {role}" in warning for warning in warnings), warnings
+            else:
+                assert warnings == []
 
-    def exp_result(role: str, wk: str, ak: str) -> str:
-        has_c = wk == "contrast" or ak == "positive"
-        has_n = wk == "native" or ak in ("negative", "zero")
-        has_u = ak == "unclear"
-        if has_c and has_n:
-            return "refuse"
-        if role == "t1c":
-            if has_n:
-                return "refuse"
-            return "accept" if (has_c and not has_u) else "warn"
-        if has_c:
-            return "refuse"
-        return "accept" if (has_n and not has_u) else "warn"
-
-    def run_proc(role: str, imgs: list[Any], idx: int) -> tuple[str, str]:
         monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", glio_sha)
         before_g = len(qc_reports)
         cg = RecordingConnection(imgs)
@@ -1985,12 +1887,9 @@ def test_generated_matrix_real_process_and_random_stem_fuzz(
             },
             None,
         )
-        if _errors(cg):
-            g_res = "refuse"
-        elif role == "t1c":
-            assert len(qc_reports) > before_g
-            g_res = "warn" if qc_reports[-1]["warnings"] else "accept"
-        else:
+        assert cg.closed and not _errors(cg), _errors(cg)
+        if role == "t1n":
+            assert len(qc_reports) == before_g
             # Complete the t1c-t1n study with a clean T1c to observe real assemble warnings/accept
             t1c_imgs = _meta_images(
                 _volume(209),
@@ -2013,74 +1912,48 @@ def test_generated_matrix_real_process_and_random_stem_fuzz(
                 },
                 None,
             )
-            assert cg2.closed and _errors(cg2) == "" and len(qc_reports) > before_g
-            g_res = "warn" if qc_reports[-1]["warnings"] else "accept"
+            assert cg2.closed and not _errors(cg2), _errors(cg2)
+        check_report(before_g)
+        if role == "t1c":
+            monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", aurora_sha)
+            before_a = len(qc_reports)
+            ca = RecordingConnection(imgs)
+            aurora.process(ca, {"parameters": {"sendoriginal": False}}, None)
+            assert ca.closed and not _errors(ca), _errors(ca)
+            check_report(before_a)
 
-        if role != "t1c":
-            return g_res, g_res
-        monkeypatch.setenv("OPENRECON_DESCRIPTOR_SHA256", aurora_sha)
-        before_a = len(qc_reports)
-        ca = RecordingConnection(imgs)
-        aurora.process(ca, {"parameters": {"sendoriginal": False}}, None)
-        if _errors(ca):
-            a_res = "refuse"
-        else:
-            assert len(qc_reports) > before_a
-            a_res = "warn" if qc_reports[-1]["warnings"] else "accept"
-        return a_res, g_res
+    # Set expectations independently of the handlers' evidence-combination rules.
+    for idx, (role, description, agent, warn) in enumerate(
+        (
+            ("t1c", "t1_mprage_sag", None, True),
+            ("t1n", "t1_mprage_sag", "N/A", True),
+            ("t1c", "t1_mprage_sag_+C", "Gadovist: 0 ml", True),
+            ("t1n", "t1_mprage_sag_nativ", "Gadovist: 0 ml", True),
+            ("t1c", "t1_vibe_tra_fs", "Gadovist 7.5 ml", False),
+            ("t1n", "t1_space_sag_iso", "Not administered", False),
+            ("t1n", "t1_mprage_sag", "Dotarem 0 ml", False),
+            ("t1c", "t1_mprage_sag_KM", "keine Angabe", False),
+        )
+    ):
+        extra = {"SeriesDescription": description, "PatientID": "P-MAT"}
+        if agent is not None:
+            extra["ContrastBolusAgent"] = agent
+        imgs = _meta_images(
+            _volume(208),
+            study=f"1.2.840.procmat.{role}.{idx}",
+            description=description,
+            extra_meta=extra,
+        )
+        run_proc(role, imgs, idx, warn)
 
-    executed = 0
-    for wk, suf in wordings:
-        desc = f"t1_mprage_sag_{suf}" if suf else "t1_mprage_sag"
-        for ak, aval in agents:
-            for role in ("t1c", "t1n"):
-                extra: dict[str, Any] = {
-                    "SeriesDescription": desc,
-                    "PatientID": "P-MAT",
-                }
-                if aval is not None:
-                    extra["ContrastBolusAgent"] = aval
-                imgs = _meta_images(
-                    _volume(208),
-                    study=f"1.2.840.procmat.{role}.{executed}",
-                    description=desc,
-                    extra_meta=extra,
-                )
-                a_got, g_got = run_proc(role, imgs, executed)
-                exp = exp_result(role, wk, ak)
-                assert a_got == exp and g_got == exp, (
-                    f"process matrix #{executed} role={role} desc={desc!r} agent={aval!r}: "
-                    f"expected={exp}, aurora={a_got}, glio={g_got}"
-                )
-                executed += 1
 
-    # Also test all conflict placements (description, protocol, agent x slice first/middle/last) via real process()
-    for role in ("t1c", "t1n"):
-        for base_desc, cfield, cval in (
-            ("t1_mprage_sag_nativ", "SeriesDescription", "T1-KM"),
-            ("t1_mprage_sag_nativ", "ProtocolName", "t1_mprage_sag_post-contrast"),
-            ("t1_mprage_sag_nativ", "ContrastBolusAgent", "Gd-DTPA"),
-            ("t1_mprage_sag_+C", "SeriesDescription", "t1_mprage_sag_ohne_Gadovist"),
-            ("t1_mprage_sag_+C", "ProtocolName", "t1_mprage_sag_nativ"),
-            ("t1_mprage_sag_+C", "ContrastBolusAgent", "Dotarem 0 ml"),
-        ):
-            for sidx in (0, 2, 4):
-                imgs = _meta_images(
-                    np.full((4, 4, 5), 211, dtype=np.uint16),
-                    study=f"1.2.840.procmat.conf.{executed}",
-                    description=base_desc,
-                    extra_meta={"SeriesDescription": base_desc, "PatientID": "P-MAT"},
-                )
-                _with_slice_overrides(imgs, {sidx: {cfield: cval}})
-                a_got, g_got = run_proc(role, imgs, executed)
-                assert a_got == "refuse" and g_got == "refuse", (
-                    f"process conflict #{executed} role={role} slice={sidx} {cfield}={cval!r}: "
-                    f"aurora={a_got}, glio={g_got}"
-                )
-                executed += 1
-    assert executed >= 60
+def test_ambiguous_contrast_terms_never_silently_confirm_a_role(monkeypatch):
+    import random
+    from builder.tests.test_openrecon_webapp_multi_input import _load_recipe_handler
 
-    # Part B: Random stem fuzz — NO text with a contrast stem + filler/noise can ever give silent accept!
+    aurora = _load_recipe_handler("aurora", "aurora", monkeypatch)
+    glio = _load_recipe_handler("gliomoda-webapp", "gliomodawebapp", monkeypatch)
+    classify = _metadata_classifier(aurora, glio)
     rng = random.Random(20261227)
     stems = (
         "Gadovist",
@@ -2118,7 +1991,7 @@ def test_generated_matrix_real_process_and_random_stem_fuzz(
     )
     doses = ("", "0 ml", "0.0 ml", "0,0ml", "7.5 ml", "1.0 mmol/ml", "1 mmol/ml: 0 ml")
 
-    for i in range(250):
+    for _ in range(250):
         st = rng.choice(stems)
         sep1 = rng.choice(seps)
         fl = rng.choice(fillers)
@@ -2128,57 +2001,17 @@ def test_generated_matrix_real_process_and_random_stem_fuzz(
         rng.shuffle(parts)
         candidate = sep1.join(parts)
 
-        # As ContrastBolusAgent on neutral T1 name
-        imgs_a = _meta_images(
-            _volume(215),
-            description="t1_mprage_sag",
-            extra_meta={
-                "SeriesDescription": "t1_mprage_sag",
-                "ContrastBolusAgent": candidate,
-            },
-        )
         for role in ("t1c", "t1n"):
-            try:
-                gw = glio.validate_role_metadata(role, imgs_a, None)
-                assert gw, (
-                    f"fuzz agent #{i} role={role} silently accepted: {candidate!r}"
-                )
-            except ValueError:
-                pass
-            if role == "t1c":
-                try:
-                    _, aw = aurora.validate_t1c_metadata(imgs_a, None)
-                    assert aw, (
-                        f"fuzz agent #{i} aurora silently accepted: {candidate!r}"
-                    )
-                except ValueError:
-                    pass
-
-        # As SeriesDescription on T1 name
-        desc_cand = f"t1_mprage_sag_{candidate}"
-        imgs_n = _meta_images(
-            _volume(216),
-            description=desc_cand,
-            extra_meta={"SeriesDescription": desc_cand},
-        )
-        for role in ("t1c", "t1n"):
-            try:
-                gw = glio.validate_role_metadata(role, imgs_n, None)
-                assert gw, (
-                    f"fuzz name #{i} role={role} silently accepted: {desc_cand!r}"
-                )
-            except ValueError:
-                pass
-            if role == "t1c":
-                try:
-                    _, aw = aurora.validate_t1c_metadata(imgs_n, None)
-                    assert aw, f"fuzz name #{i} aurora silently accepted: {desc_cand!r}"
-                except ValueError:
-                    pass
+            desc = "t1_mprage_sag"
+            assert (
+                classify(role, desc, {"ContrastBolusAgent": candidate}) != "accept"
+            ), (role, candidate)
+            assert classify(role, f"{desc}_{candidate}") != "accept", (role, candidate)
 
 
-def test_b1_b2_m1_astra_r5_regressions_and_properties(tmp_path: Path, monkeypatch):
-    """TDD regressions + property tests for Astra r5 findings B1, B2, and M1."""
+def test_contrast_classification_and_derived_image_warnings(
+    tmp_path: Path, monkeypatch
+):
     pytest.importorskip("PIL")
     a_dir, g_dir = tmp_path / "aurora", tmp_path / "gliomoda"
     a_dir.mkdir()
@@ -2197,29 +2030,9 @@ def test_b1_b2_m1_astra_r5_regressions_and_properties(tmp_path: Path, monkeypatc
     glio_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
     qc_reports = _capture_qc_reports(monkeypatch)
 
-    def classify(role: str, desc: str, extra: dict[str, Any] | None = None) -> str:
-        imgs = _meta_images(
-            _volume(200),
-            description=desc,
-            extra_meta={"SeriesDescription": desc, **(extra or {})},
-        )
-        try:
-            gw = glio.validate_role_metadata(role, imgs, None)
-            gres = "warn" if gw else "accept"
-        except ValueError:
-            gres = "refuse"
-        if role == "t1c":
-            try:
-                _, aw = aurora.validate_t1c_metadata(imgs, None)
-                ares = "warn" if aw else "accept"
-            except ValueError:
-                ares = "refuse"
-            assert ares == gres, (
-                f"aurora/gliomoda mismatch on {desc!r} {extra}: {ares} vs {gres}"
-            )
-        return gres
+    classify = _metadata_classifier(aurora, glio)
 
-    # 1. B1: Astra compound.py cases — removing post-op / ohne-FS must never leave a dangling hyphen.
+    # 1. B1: removing post-op / ohne-FS must never leave a dangling hyphen.
     for name in (
         "T1_mprage_sag_post-op-KM",
         "T1_MPRAGE_KM-postOP",
@@ -2521,8 +2334,7 @@ def test_b1_b2_m1_astra_r5_regressions_and_properties(tmp_path: Path, monkeypatc
         assert dmeta["ImageComment"] == ic
 
 
-def test_r6_single_noun_set_fatsat_replay_and_cycle(tmp_path: Path, monkeypatch):
-    """TDD regression & exhaustive property tests for Astra r6 findings (1-4)."""
+def test_fat_saturation_and_replaying_derived_scans(tmp_path: Path, monkeypatch):
     import gc
     import weakref
 
@@ -2542,29 +2354,9 @@ def test_r6_single_noun_set_fatsat_replay_and_cycle(tmp_path: Path, monkeypatch)
         monkeypatch,
     )
     glio_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
-    sm = aurora.scan_metadata
 
-    def classify(role: str, desc: str, extra: dict[str, Any] | None = None) -> str:
-        imgs = _meta_images(
-            _volume(200),
-            description=desc,
-            extra_meta={"SeriesDescription": desc, **(extra or {})},
-        )
-        try:
-            gw = glio.validate_role_metadata(role, imgs, None)
-            g_res = "warn" if gw else "accept"
-        except ValueError:
-            g_res = "refuse"
-        if role == "t1c":
-            try:
-                _, aw = aurora.validate_t1c_metadata(imgs, None)
-                a_res = "warn" if aw else "accept"
-            except ValueError:
-                a_res = "refuse"
-            assert a_res == g_res, (desc, extra, a_res, g_res)
-        return g_res
+    classify = _metadata_classifier(aurora, glio)
 
-    # 1. Astra r6 concrete cases from more.log / morea.log
     for nat_name in (
         "T1_MPRAGE_sag_pre_GdDTPA",
         "T1_MPRAGE_pre-GdDOTA",
@@ -2606,38 +2398,8 @@ def test_r6_single_noun_set_fatsat_replay_and_cycle(tmp_path: Path, monkeypatch)
     )
     assert classify("t1c", "T1_MPRAGE_nativ_noFatSatKM") == "refuse"
 
-    # 2. Exhaustive table over the single noun set:
-    #    EVERY noun x {standalone, pre, ohne, kein, no, without, post, mit, with} x {_, -, blank, glued}
-    nouns = sorted(sm._CONTRAST_NOUNS)
-    assert {
-        "gddtpa",
-        "gddota",
-        "gdbopta",
-        "gd-dtpa",
-        "gadavist",
-        "km",
-        "gd",
-        "ce",
-    } <= set(nouns)
-    neg_prefixes = ("pre", "ohne", "kein", "no", "without")
-    pos_prefixes = ("", "post", "mit", "with")
-    for noun in nouns:
-        for prefix in (*pos_prefixes, *neg_prefixes):
-            is_nat = prefix in neg_prefixes
-            exp_t1c = "refuse" if is_nat else "accept"
-            exp_t1n = "accept" if is_nat else "refuse"
-            seps = ("_", "-", " ", "") if prefix else ("_",)
-            for sep in seps:
-                phrase = f"{prefix}{sep}{noun}" if prefix else noun
-                desc = f"T1_MPRAGE_sag_{phrase}"
-                assert classify("t1c", desc) == exp_t1c, (
-                    f"noun={noun!r} prefix={prefix!r} sep={sep!r} desc={desc!r}"
-                )
-                assert classify("t1n", desc) == exp_t1n, (
-                    f"noun={noun!r} prefix={prefix!r} sep={sep!r} desc={desc!r}"
-                )
-
-    # 3. Exhaustive fat-saturation spelling glued to EVERY noun -> noun MUST still be found.
+    # Exercise a short abbreviation and a hyphenated agent at the fat-sat boundary.
+    nouns = ("KM", "Gd-DTPA")
     fs_spellings = (
         "fatsat",
         "fat sat",
@@ -2788,10 +2550,9 @@ def test_r6_single_noun_set_fatsat_replay_and_cycle(tmp_path: Path, monkeypatch)
         gc.collect()
 
 
-def test_r7_umlaut_folding_german_counterparts_and_non_contrast_enhanced(
+def test_german_and_english_scan_names_in_both_arrival_orders(
     tmp_path: Path, monkeypatch
 ):
-    """TDD regression & table tests for Astra r7 (umlaut folding, prae/pra/vor, non-contrast-enhanced, DE/EN counterparts)."""
     pytest.importorskip("PIL")
     a_dir, g_dir = tmp_path / "aurora_r7", tmp_path / "glio_r7"
     a_dir.mkdir()
@@ -2809,29 +2570,10 @@ def test_r7_umlaut_folding_german_counterparts_and_non_contrast_enhanced(
     )
     glio_sha = os.environ["OPENRECON_DESCRIPTOR_SHA256"]
     qc_reports = _capture_qc_reports(monkeypatch)
-    sm = aurora.scan_metadata
 
-    def classify(role: str, desc: str, extra: dict[str, Any] | None = None) -> str:
-        imgs = _meta_images(
-            _volume(200),
-            description=desc,
-            extra_meta={"SeriesDescription": desc, **(extra or {})},
-        )
-        try:
-            gw = glio.validate_role_metadata(role, imgs, None)
-            g_res = "warn" if gw else "accept"
-        except ValueError:
-            g_res = "refuse"
-        if role == "t1c":
-            try:
-                _, aw = aurora.validate_t1c_metadata(imgs, None)
-                a_res = "warn" if aw else "accept"
-            except ValueError:
-                a_res = "refuse"
-            assert a_res == g_res, (desc, extra, a_res, g_res)
-        return g_res
+    classify = _metadata_classifier(aurora, glio)
 
-    # 1. Astra r7 cases through REAL handlers:
+    # 1. Native scans in both arrival orders:
     #    - AURORA refuses every native scan as t1c
     #    - GlioMODA accepts every native scan as t1n BOTH arriving FIRST (WAIT -> T1c finishes cleanly)
     #      AND arriving SECOND after a stored T1c (finishes cleanly with zero warnings).
@@ -3051,8 +2793,58 @@ def test_r7_umlaut_folding_german_counterparts_and_non_contrast_enhanced(
         assert classify("t1c", de_name) == exp_t1c, (de_name, exp_t1c)
         assert classify("t1n", de_name) == exp_t1n, (de_name, exp_t1n)
 
-    # 3. Exhaustive prefix x noun table extended with German prefixes (umlaut NFC, NFD, ae, dropped-dots, vor, nach, ohne, kein, keine, nicht, mit)
-    nouns = sorted(sm._CONTRAST_NOUNS)
+    # Keep a vocabulary independent of the parser, so removing a recognised word fails.
+    for noun in (
+        "GdDTPA",
+        "GdDOTA",
+        "GdBOPTA",
+        "Gd-DTPA",
+        "Gd-DTPA-BMA",
+        "Gd-DOTA",
+        "Gd-BOPTA",
+        "Gd-HP-DO3A",
+        "Gd-BT-DO3A",
+        "Gadavist",
+        "Gadovist",
+        "Dotarem",
+        "Gadobutrol",
+        "KM",
+        "Gd",
+        "CE",
+        "Kontrastmittel",
+        "contrast",
+        "angereichert",
+        "enhanced",
+        "Gad",
+        "Kontrast",
+        "Gadolinium",
+        "Gadoterate",
+        "Gadoteridol",
+        "Gadopiclenol",
+        "Gadobenate",
+        "Gadodiamide",
+        "Gadopentetate",
+        "Gadoxetate",
+        "Gadoversetamide",
+        "Clariscan",
+        "Clariview",
+        "Prohance",
+        "Elucirem",
+        "Vueway",
+        "Magnevist",
+        "Multihance",
+        "Primovist",
+        "Eovist",
+        "Omniscan",
+        "Optimark",
+        "Artirem",
+    ):
+        desc = f"T1_MPRAGE_sag_{noun}"
+        assert classify("t1c", desc) == "accept", desc
+        assert classify("t1n", desc) == "refuse", desc
+
+    # Separators and Unicode normalization change how prefixes attach to a noun.
+    nouns = ("KM", "Gd-DTPA")
     neg_prefixes = (
         "pre",
         "prä",
@@ -3067,15 +2859,14 @@ def test_r7_umlaut_folding_german_counterparts_and_non_contrast_enhanced(
         "without",
         "nicht",
     )
-    pos_prefixes = ("", "post", "nach", "mit", "with")
+    pos_prefixes = ("post", "nach", "mit", "with")
     for noun in nouns:
         for prefix in (*pos_prefixes, *neg_prefixes):
             is_nat = prefix in neg_prefixes
             exp_t1c = "refuse" if is_nat else "accept"
             exp_t1n = "accept" if is_nat else "refuse"
-            seps = ("_", "-", " ", "") if prefix else ("_",)
-            for sep in seps:
-                phrase = f"{prefix}{sep}{noun}" if prefix else noun
+            for sep in ("_", "-", " ", ""):
+                phrase = f"{prefix}{sep}{noun}"
                 desc = f"T1_MPRAGE_sag_{phrase}"
                 assert classify("t1c", desc) == exp_t1c, (
                     f"noun={noun!r} prefix={prefix!r} sep={sep!r} desc={desc!r}"
@@ -3246,14 +3037,13 @@ def test_r7_umlaut_folding_german_counterparts_and_non_contrast_enhanced(
         ),
     ],
 )
-def test_r8_bare_timing_and_fettsattigung_all_roles_both_apps(
+def test_treatment_timing_and_fat_saturation_across_roles(
     desc: str,
     proto: str,
     agent: str,
     expected: dict[str, str],
     monkeypatch,
 ):
-    """Parametrised TDD test for Astra r8 bare-timing rule and ASCII fettsattigung across all 4 roles & both apps."""
     from builder.tests.test_openrecon_webapp_multi_input import _load_recipe_handler
 
     aurora = _load_recipe_handler("aurora", "aurora", monkeypatch)

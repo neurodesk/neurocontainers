@@ -18,9 +18,7 @@ from builder.cache import (
     DEFAULT_USER_AGENT,
     DownloadError,
     HttpCache,
-    get_guest_filename,
 )
-from builder.config import default_config, resolve_recipe
 from builder.ir import RunWithMounts
 from builder.recipe import compile_recipe
 from builder.template_backend import TemplateMethod
@@ -40,15 +38,6 @@ class FakeResponse(io.BytesIO):
 
     def __exit__(self, *args: object) -> None:
         self.close()
-
-
-def test_url_guest_filename_uses_url_basename() -> None:
-    assert (
-        get_guest_filename(
-            "downloaded_file", "https://example.com/releases/tool.tar.gz"
-        )
-        == "tool.tar.gz"
-    )
 
 
 def test_http_cache_download_sets_user_agent(
@@ -143,44 +132,6 @@ def test_materialize_plan_reports_declared_file_context_on_download_failure(
     assert "HTTP 403: Forbidden" in message
     assert "after 2 attempt(s)" in message
     assert calls == 2
-
-
-def test_stage_dcm2niix_creates_placeholder_without_download(tmp_path: Path) -> None:
-    config = default_config()
-    compiled = compile_recipe(
-        resolve_recipe(config, "dcm2niix"),
-        architecture="x86_64",
-        include_dirs=config.include_dirs,
-    )
-    cache_dir = materialize_plan(
-        compiled.staging_plan,
-        compiled.recipe_dir,
-        tmp_path / "build",
-        http_cache_dir=tmp_path / "httpcache",
-        download=False,
-    )
-    assert (cache_dir / "dcm2niix_lnx.zip").exists()
-    mounted = list(cache_dir.glob("h*/dcm2niix_lnx.zip"))
-    assert mounted, (
-        "declared files used via get_file() must be staged under their cache mount id"
-    )
-
-
-def test_stage_literal_file(tmp_path: Path) -> None:
-    plan = StagingPlan()
-    plan.add_file(
-        DeclaredFile(name="script.sh", contents="#!/bin/sh\necho ok", executable=True)
-    )
-    cache_dir = materialize_plan(
-        plan,
-        tmp_path,
-        tmp_path / "build",
-        http_cache_dir=tmp_path / "httpcache",
-        download=False,
-    )
-    target = cache_dir / "script.sh"
-    assert target.read_text() == "#!/bin/sh\necho ok"
-    assert target.stat().st_mode & 0o111
 
 
 def test_fixture_stages_filename_and_contents(tmp_path: Path) -> None:

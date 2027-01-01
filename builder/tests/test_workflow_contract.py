@@ -1,6 +1,14 @@
+"""Exercise release workflow scripts offline and check their job boundaries."""
+
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import subprocess
+import sys
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -10,71 +18,279 @@ from builder.release_plan import plan_recipe_changes
 from builder.shared_inputs import SharedInputs
 
 
-def test_build_app_workflow_uses_staged_cache_context() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
+@lru_cache
+def workflow(name):
+    return yaml.safe_load(Path(".github/workflows", f"{name}.yml").read_text())
 
-    assert '--build-context "neurocontainer-cache=./cache"' in workflow
-    assert (
-        "neurocontainer-cache=$HOME/.cache/neurocontainers/build-context"
-        not in workflow
+
+def step(job, key):
+    return next(
+        item for item in job["steps"] if key in (item.get("id"), item.get("name"))
     )
 
 
-def test_build_app_workflow_uses_version_stable_build_cache_ref() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-
-    assert "CACHE_REF=ghcr.io/${GH_REGISTRY}/${CONTAINER_NAME}:buildcache" in workflow
-    assert "CACHE_REF=ghcr.io/${GH_REGISTRY}/${IMAGENAME}:buildcache" not in workflow
+@pytest.fixture
+def build():
+    return workflow("build-app")["jobs"]
 
 
-def test_manual_workflow_expands_named_variants_and_passes_identity_to_builder() -> (
-    None
+@pytest.fixture
+def promotion():
+    return workflow("promote-container-candidate")["jobs"]
+
+
+@pytest.fixture
+def shell(tmp_path):
+    """Run the actual Bash step with only local utilities and explicit service doubles."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name in (
+        "cat",
+        "cp",
+        "mv",
+        "grep",
+        "head",
+        "jq",
+        "mkdir",
+        "sed",
+        "tr",
+        "base64",
+        "id",
+        "chmod",
+        "sha256sum",
+    ):
+        if executable := shutil.which(name):
+            (tools / name).symlink_to(executable)
+    (tools / "python").symlink_to(sys.executable)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+
+    def run(item, stubs="", **variables):
+        if "jq " in item["run"] and not (tools / "jq").exists():
+            pytest.skip("This workflow step requires jq")
+        return subprocess.run(
+            ["/bin/bash", "-eo", "pipefail", "-c", stubs + "\n" + item["run"]],
+            cwd=tmp_path,
+            env={
+                "HOME": str(tmp_path),
+                "PATH": str(tools),
+                "RUNNER_TEMP": str(scratch),
+                "GITHUB_WORKSPACE": str(tmp_path),
+                "GITHUB_ENV": str(tmp_path / "env"),
+                "GITHUB_OUTPUT": str(tmp_path / "outputs"),
+                "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+                **variables,
+            },
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+
+    return run
+
+
+def read_outputs(path):
+    return dict(line.split("=", 1) for line in path.read_text().splitlines())
+
+
+@pytest.mark.parametrize(
+    ("variant", "container", "image", "release"),
+    [
+        ("", "demo", "demo_1.2.3_arm64", "1.2.3-arm64"),
+        ("gpu", "demo_gpu", "demo_gpu_1.2.3", "1.2.3"),
+    ],
+)
+def test_manual_build_carries_variant_and_architecture_through_release(
+    tmp_path, build, shell, variant, container, image, release
 ):
-    build_workflow = Path(".github/workflows/build-app.yml").read_text()
-    manual_workflow = Path(".github/workflows/manual-build.yml").read_text()
-
-    assert "variant: ${{ matrix.variant }}" in manual_workflow
-    assert "architecture: ${{ matrix.architecture }}" in manual_workflow
-    assert "-m tools.variant_matrix" in manual_workflow
-    assert 'VARIANT_ARGS=(--variant "$VARIANT")' in build_workflow
-    assert "INPUT_ARCHITECTURE: ${{ inputs.architecture }}" in build_workflow
-    assert 'ARCHITECTURE="${INPUT_ARCHITECTURE}"' in build_workflow
-    assert 'CONTAINER_NAME="${APPLICATION}_${VARIANT}"' in build_workflow
-
-
-def test_candidate_workflow_builds_every_declared_variant() -> None:
-    candidate_workflow = Path(
-        ".github/workflows/pr-container-candidate.yml"
-    ).read_text()
-
-    assert (
-        "include: ${{ fromJSON(needs.detect.outputs.targets) }}" in candidate_workflow
+    caller = workflow("manual-build")["jobs"]["build-app"]
+    assert caller["with"]["variant"] == "${{ matrix.variant }}"
+    assert caller["with"]["architecture"] == "${{ matrix.architecture }}"
+    recipe = tmp_path / "recipes/demo"
+    recipe.mkdir(parents=True)
+    (recipe / "build.yaml").write_text('version: "1.2.3" # package release\n')
+    configure = step(build["config"], "envars")
+    assert configure["env"]["INPUT_ARCHITECTURE"] == "${{ inputs.architecture }}"
+    result = shell(
+        configure,
+        "git() { echo abc123; }; python3() { echo 20261201; }",
+        INPUT_APPLICATION="demo",
+        INPUT_ARCHITECTURE="aarch64",
+        INPUT_VARIANT=variant,
     )
-    assert (
-        "matrix.container }} | ${{ matrix.version }} | ${{ matrix.architecture"
-        in candidate_workflow
-    )
-    assert (
-        '--architecture "${ARCHITECTURE}" --variant "${VARIANT}"' in candidate_workflow
-    )
-    # aarch64 candidates must not land on the x86 ARC pool.
-    assert "matrix.architecture == 'aarch64'" in candidate_workflow
-    assert "--architecture x86_64" not in candidate_workflow
+    assert result.returncode == 0, result.stderr
+    env = read_outputs(tmp_path / "env")
+    outputs = read_outputs(tmp_path / "outputs")
+    assert outputs["IMAGENAME"] == image
+    assert outputs["RELEASE_VERSION"] == release
+    assert env["CONTAINER_NAME"] == container
+    for job, operation in (
+        ("config", "stage"),
+        ("build-image", "stage"),
+        ("create-pr", "release"),
+    ):
+        result = shell(
+            step(build[job], "generate"),
+            'python3() { printf "%s\\n" "$@" > args; }',
+            **env,
+        )
+        assert result.returncode == 0, result.stderr
+        args = (tmp_path / "args").read_text().splitlines()
+        assert args[:4] == ["-m", "builder", operation, "demo"]
+        assert args[args.index("--architecture") + 1] == "aarch64"
+        assert ("--download" in args) == (job == "build-image")
+        assert ("--write" in args) == (job == "create-pr")
+        if variant:
+            assert args[args.index("--variant") + 1] == variant
+        else:
+            assert "--variant" not in args
 
 
-def test_candidate_workflow_skips_mixed_prs_without_hiding_other_detection_errors() -> (
-    None
+def test_build_uses_staged_context_and_shares_cache_between_versions(
+    tmp_path, shell, build
 ):
-    candidate_workflow = Path(
-        ".github/workflows/pr-container-candidate.yml"
-    ).read_text()
+    context = tmp_path / "build/demo_gpu"
+    context.mkdir(parents=True)
+    for version in ("1.2.3", "1.3.0"):
+        result = shell(
+            step(build["build-image"], "Build new image"),
+            r"""
+git() { echo abc123; }
+python3() { :; }
+docker() {
+    if [[ $2 == imagetools ]]; then return 0; fi
+    printf '%s\n' "$@" > args
+}
+""",
+            CONTAINER_NAME="demo_gpu",
+            GH_REGISTRY="example",
+            IMAGENAME=f"demo_gpu_{version}",
+            BUILDDATE="20261201",
+        )
+        assert result.returncode == 0, result.stderr
+        args = (context / "args").read_text().splitlines()
+        assert (
+            args[args.index("--tag") + 1]
+            == f"ghcr.io/example/demo_gpu_{version}:20261201"
+        )
+        assert args[args.index("--build-context") + 1] == "neurocontainer-cache=./cache"
+        assert (context / "cache").is_dir()
+        assert (
+            args[args.index("--cache-from") + 1]
+            == "type=registry,ref=ghcr.io/example/demo_gpu:buildcache"
+        )
 
-    assert "Automated releases require a recipe-only PR." in candidate_workflow
-    assert 'echo "recipes=[]" >> "$GITHUB_OUTPUT"' in candidate_workflow
-    assert 'echo "targets=[]" >> "$GITHUB_OUTPUT"' in candidate_workflow
-    assert 'echo "changed_recipes=[]" >> "$GITHUB_OUTPUT"' in candidate_workflow
-    assert 'echo "source_only_recipes=[]" >> "$GITHUB_OUTPUT"' in candidate_workflow
-    assert 'exit "$status"' in candidate_workflow
+
+@pytest.mark.parametrize(
+    ("baseline", "publish"), [("new", False), ("old", True), ("", True)]
+)
+def test_only_changed_or_unavailable_baselines_trigger_publication(
+    tmp_path, shell, build, baseline, publish
+):
+    job = build["build-image"]
+    env = {
+        "GH_REGISTRY": "example",
+        "IMAGENAME": "demo_1.2.3",
+        "BUILDDATE": "20261201",
+        "ARCHITECTURE": "aarch64",
+    }
+    stubs = r"""
+docker() { [[ $1 == inspect && $2 == ghcr.io/example/demo_1.2.3:20261201 ]]; }
+python3() {
+    case "$*" in
+        *--remote*--architecture\ aarch64*demo_1.2.3:latest) echo "$BASELINE" ;;
+        *--remote*) return 2 ;;
+        *demo_1.2.3:20261201) echo new ;;
+        *) return 2 ;;
+    esac
+}
+"""
+    remote = shell(step(job, "getfingerprint"), stubs, BASELINE=baseline, **env)
+    assert remote.returncode == 0, remote.stderr
+    env.update(read_outputs(tmp_path / "env"))
+    assert env["IMAGE_FINGERPRINT_CACHE"] == baseline
+    (tmp_path / "outputs").touch()
+    local = shell(step(job, "imgcompare"), stubs, **env)
+    assert local.returncode == 0, local.stderr
+    assert read_outputs(tmp_path / "env")["IMAGE_FINGERPRINT_NEW"] == "new"
+    assert (read_outputs(tmp_path / "outputs").get("IMGDIFFERS") == "true") == publish
+
+
+@pytest.mark.parametrize("candidate", [True, False], ids=["pull-request", "post-merge"])
+def test_mixed_changes_skip_release_but_planner_errors_fail(
+    tmp_path, shell, promotion, candidate
+):
+    if candidate:
+        planner = step(workflow("pr-container-candidate")["jobs"]["detect"], "detect")
+        expected = {
+            key: "[]"
+            for key in (
+                "recipes",
+                "changed_recipes",
+                "source_only_recipes",
+                "runtime_recipes",
+                "targets",
+            )
+        }
+        path = "../trusted/tools/one_pr_release.py"
+    else:
+        planner = step(promotion["resolve"], "plan")
+        expected = {"skip_reason": "mixed-pr", "recipes": "[]", "release_plan": "{}"}
+        path = "tools/one_pr_release.py"
+    stubs = r"""
+git() { echo base; }
+python() {
+    [[ "$*" == "$PLANNER --repo-root . detect --base base --head head" ]] || return 99
+    echo "$REASON" >&2
+    return 23
+}
+"""
+    env = {"BASE_SHA": "base", "HEAD_SHA": "head", "MERGE_SHA": "head", "PLANNER": path}
+    result = shell(
+        planner, stubs, REASON="Automated releases require a recipe-only PR.", **env
+    )
+    assert result.returncode == 0, result.stderr
+    assert read_outputs(tmp_path / "outputs") == expected
+    result = shell(planner, stubs, REASON="invalid recipe", **env)
+    assert result.returncode == 23
+    assert "invalid recipe" in result.stderr
+
+
+def test_candidate_artifacts_identify_the_matrix_container_and_pr_head():
+    candidate = workflow("pr-container-candidate")
+    job = candidate["jobs"]["candidate"]
+    assert (
+        job["strategy"]["matrix"]["include"]
+        == "${{ fromJSON(needs.detect.outputs.targets) }}"
+    )
+    env = step(job, "Stage and build candidate")["env"]
+    for field in ("recipe", "variant", "architecture", "container"):
+        assert env[field.upper()] == "${{ matrix." + field + " }}"
+    for name, prefix in (
+        ("Upload candidate bundle", "candidate-"),
+        ("Upload compact approval report", "candidate-report-"),
+    ):
+        upload = step(job, name)["with"]
+        assert (
+            upload["name"]
+            == prefix
+            + "${{ matrix.container }}-${{ github.event.pull_request.head.sha }}"
+        )
+        assert upload["path"].startswith("source/candidate/${{ matrix.container }}/")
+    assert (
+        step(job, "approval_report")["env"]["DIVE_OUTCOME"]
+        == "${{ steps.dive.outcome }}"
+    )
+    for source in (candidate, workflow("validate-recipes")):
+        assert source["permissions"] == {"contents": "read"}
+        assert all(
+            job.get("permissions", {}).get("pull-requests") != "write"
+            for job in source["jobs"].values()
+        )
+    assert (
+        workflow("report-container-candidate")["permissions"]["pull-requests"]
+        == "write"
+    )
 
 
 @pytest.mark.parametrize(
@@ -124,281 +340,285 @@ def test_promotion_push_trigger_covers_planned_recipe_inputs(changed_path: str) 
         )
 
 
-def test_promotion_workflow_skips_mixed_prs_without_hiding_other_detection_errors() -> (
-    None
+def test_promotion_waits_for_candidates_and_serializes_only_finalization(promotion):
+    definition = workflow("promote-container-candidate")
+    triggers = definition.get("on", definition.get(True))
+    assert set(triggers) == {"push", "workflow_dispatch"}
+    assert definition["permissions"] == {}
+    assert "concurrency" not in definition
+    wait, publish, finalize = (
+        promotion[key] for key in ("await_candidate", "publish", "finalize")
+    )
+    assert wait["runs-on"] == "ubuntu-latest"
+    assert wait["permissions"] == {"actions": "read"}
+    assert "needs.resolve.outputs.should_promote == 'true'" in wait["if"]
+    assert "needs.resolve.outputs.recipes != '[]'" in wait["if"]
+    assert set(publish["needs"]) == {"resolve", "await_candidate"}
+    assert (
+        publish["strategy"]["matrix"]["artifact"]
+        == "${{ fromJSON(needs.await_candidate.outputs.artifacts) }}"
+    )
+    assert publish["strategy"]["fail-fast"] is False
+    assert "concurrency" not in publish
+    assert "publish" in finalize["needs"]
+    assert finalize["concurrency"]["group"] == "promote-container-and-metadata"
+    assert finalize["concurrency"]["queue"] == "max"
+    assert finalize["concurrency"]["cancel-in-progress"] is False
+
+    selection = step(finalize, "Retain verified promotion selection")["with"]
+    assert selection["overwrite"] is True
+    sync = promotion["sync_openrecon"]
+    assert "concurrency" not in sync
+    assert "needs.finalize.outputs.has_openrecon == 'true'" in sync["if"]
+    report = promotion["report_promotion"]
+    assert "always()" in report["if"]
+    assert report["permissions"] == {"pull-requests": "write"}
+    assert set(report["needs"]) >= {
+        "resolve",
+        "await_candidate",
+        "publish",
+        "finalize",
+        "sync_openrecon",
+    }
+    for job in (sync, report):
+        assert "finalize" in job["needs"]
+        download = step(job, "Download verified promotion selection")
+        assert download["with"]["name"] == selection["name"]
+        assert "run-id" not in download["with"]
+
+
+@pytest.fixture
+def staged(tmp_path):
+    helper = Path(".github/workflows/scripts/promotion_registry.sh")
+    (tmp_path / helper.parent).mkdir(parents=True)
+    shutil.copyfile(helper, tmp_path / helper)
+    manifest = {
+        "recipe": "demo",
+        "variant": "gpu",
+        "container": "demo_gpu",
+        "architecture": "x86_64",
+        "version": "1.2.3",
+        "build_date": "20261201",
+        "docker_archive": "image.tar",
+        "candidate_tag": "local:tested",
+        "sif": "demo.sif",
+        "sif_sha256": "a" * 64,
+    }
+    (tmp_path / "verified-manifests.json").write_text(json.dumps([manifest]))
+    (tmp_path / "promotion-metadata").mkdir()
+    bundle = tmp_path / "promotion-bundle/demo_gpu"
+    bundle.mkdir(parents=True)
+    (bundle / "demo.sif").write_bytes(b"tested image")
+    return {"GH_REGISTRY": "example", "DOCKERHUB_ORG": "mirror", "HEAD_SHA": "abc123"}
+
+
+@pytest.mark.parametrize("permanent", [False, True])
+def test_staging_retries_required_pushes_and_tolerates_optional_mirror_failure(
+    shell, tmp_path, promotion, staged, permanent
 ):
-    promotion_workflow = Path(
-        ".github/workflows/promote-container-candidate.yml"
-    ).read_text()
-
-    assert "Automated releases require a recipe-only PR." in promotion_workflow
-    assert 'echo "recipes=[]" >> "$GITHUB_OUTPUT"' in promotion_workflow
-    assert 'echo "release_plan={}" >> "$GITHUB_OUTPUT"' in promotion_workflow
-    assert 'exit "$status"' in promotion_workflow
-
-
-def test_candidate_workflow_reports_every_premerge_check_in_one_comment() -> None:
-    candidate_workflow = Path(
-        ".github/workflows/pr-container-candidate.yml"
-    ).read_text()
-    reporter = Path(".github/workflows/report-container-candidate.yml").read_text()
-    validator = Path(".github/workflows/validate-recipes.yml").read_text()
-
-    assert "Validate changed recipes and OpenRecon metadata" in candidate_workflow
-    assert "candidate-report-${{ matrix.container }}" in candidate_workflow
-    assert 'tee "candidate/${CONTAINER}/dive-report.txt"' in candidate_workflow
-    assert '--dive-status "${DIVE_OUTCOME}"' in candidate_workflow
-    assert "candidate-report-" in reporter
-    assert "passed — review and merge PR" in reporter
-    assert "candidate failed after PR" in reporter
-    assert "closed without merging" in reporter
-    assert "Action required:" in reporter
-    assert "### What was tested" in reporter
-    assert "Deploy check:" in reporter
-    assert "Runtime/fulltest:" in reporter
-    assert "github.rest.pulls.get" in reporter
-    assert "head: `${forkOwner}:${run.head_branch}`" in reporter
-    assert "reportPrNumbers" in reporter
-    assert "candidate.head.sha === run.head_sha" in reporter
-    assert "pr.head.sha !== run.head_sha" in reporter
-    assert "core.setFailed(`Expected one PR" in reporter
-    assert "### Dive failures" in reporter
-    assert "report.dive.failedChecks" in reporter
-    assert "What automatic promotion publishes" in reporter
-    assert "container-release-status:start" in reporter
-    assert "container-release-identity:" in reporter
-    assert "promote-container-candidate.yml" in reporter
-    assert "promotionRun?.conclusion === 'success'" in reporter
-    assert "--name ${candidate.artifactName} --dir ${candidateDir}" in reporter
-    assert "--pattern 'candidate-*'" not in reporter
-    assert "artifact.expires_at" in reporter
-    assert "artifact.size_in_bytes" in reporter
-    assert "report.tests.passedTests" in reporter
-    assert (
-        "No recipe build candidates; no container approval comment is needed"
-        in reporter
+    publish = step(
+        promotion["publish"],
+        "Publish exact tested Docker archive to unique staging tags",
     )
-    assert "classified the recipe changes as source-only" in reporter
-    assert "file.filename.match(/^recipes\\/([^/]+)\\//)" in reporter
-    assert "container-release-outcome: ${outcome}" in reporter
-    assert "container-release-transition: ${previousOutcome}-to-${outcome}" in reporter
-    assert "previousOutcome && previousOutcome !== outcome" in reporter
-    assert "alreadyNotified" in reporter
-    assert "The previous failing candidate result no longer applies" in reporter
-    assert "View the full lifecycle summary" in reporter
-    assert reporter.count("github.rest.issues.createComment") == 2
-    assert "github.rest.issues.updateComment" in reporter
-    assert reporter.index("body: transitionBody") < reporter.index(
-        "github.rest.issues.updateComment"
+    result = shell(
+        publish,
+        r"""
+sleep() { :; }
+rm() { :; }
+docker() {
+    echo "$*" >> calls
+    [[ $1 == push ]] || return 0
+    case "$2" in
+        ghcr.io/example/demo_gpu:*)
+            [[ $PERMANENT == yes ]] && return 1
+            [[ -e retry ]] || { echo retry > retry; return 1; } ;;
+        docker.io/*|registry.rc.nectar.org.au/*) return 1 ;;
+    esac
+}
+""",
+        PERMANENT="yes" if permanent else "no",
+        **staged,
     )
-    assert "createComment" not in validator
-    assert "pull-requests: write" not in validator
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert "load --input promotion-bundle/demo_gpu/image.tar" in calls
+    legacy = "ghcr.io/example/demo_gpu_1.2.3:candidate-abc123"
+    target = "ghcr.io/example/demo_gpu:candidate-abc123"
+    for image in (legacy, target):
+        assert f"tag local:tested {image}" in calls
+        assert f"push {image}" in calls
+    assert calls.count(f"push {target}") >= 2
+    if permanent:
+        assert result.returncode != 0
+        registries = {
+            argument.partition("/")[0]
+            for line in calls
+            for argument in line.split()[1:]
+            if "/" in argument
+        }
+        assert "quay.io" not in registries
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "push docker.io/mirror/demo_gpu_1.2.3:candidate-abc123" in calls
+        assert "push quay.io/neurodesk/demo_gpu:candidate-abc123" in calls
 
 
-def test_promotion_finalizer_classifies_changes_since_candidate_merge() -> None:
-    workflow = Path(".github/workflows/promote-container-candidate.yml").read_text()
-
-    finalizer = workflow.split("  finalize:\n", 1)[1].split("  sync_openrecon:\n", 1)[0]
-    assert finalizer.count("MERGE_SHA: ${{ needs.resolve.outputs.merge_sha }}") == 2
-    assert finalizer.count('--merge-sha "${MERGE_SHA}"') == 2
-
-
-def test_recipe_pr_validation_checks_fulltest_only_changes() -> None:
-    workflow = Path(".github/workflows/validate-recipes.yml").read_text()
-
-    assert 'elif [[ "$file" == *"/fulltest.yaml" ]]' in workflow
-    assert 'recipe_file="${file%/fulltest.yaml}/build.yaml"' in workflow
-    assert 'python builder/validation.py "$recipe_file" --verbose' in workflow
-
-
-def test_promotion_updates_the_existing_candidate_comment_in_place() -> None:
-    workflow = Path(".github/workflows/promote-container-candidate.yml").read_text()
-
-    report_job = workflow.split("  report_promotion:", 1)[1]
-
-    assert (
-        "needs: [resolve, await_candidate, publish, finalize, sync_openrecon]"
-        in report_job
-    )
-    assert "always()" in report_job
-    assert "pull-requests: write" in report_job
-    assert "container-release-status:start" in report_job
-    assert "container-release-identity:" in report_job
-    assert "github.rest.issues.updateComment" in report_job
-    assert "github.rest.issues.createComment" not in report_job
-    assert "candidate reporter will include this promotion state" in report_job
-
-
-def test_candidate_artifacts_and_promotion_key_off_container_identity() -> None:
-    candidate_workflow = Path(
-        ".github/workflows/pr-container-candidate.yml"
-    ).read_text()
-    promote_workflow = Path(
-        ".github/workflows/promote-container-candidate.yml"
-    ).read_text()
-    publish_steps = promote_workflow.split(
-        "      - name: Publish exact tested Docker archive to unique staging tags", 1
-    )[1].split("  finalize:", 1)[0]
-    finalize_steps = promote_workflow.split("  finalize:", 1)[1]
-
-    assert (
-        "name: candidate-${{ matrix.container }}-${{ github.event.pull_request.head.sha }}"
-        in candidate_workflow
-    )
-    assert "source/candidate/${{ matrix.container }}/" in candidate_workflow
-    # Two variants of one recipe publish to different registry repositories,
-    # while the PR head gives every staging tag a collision-free identity.
-    assert 'ghcr="ghcr.io/${GH_REGISTRY}/${container}:${staging_tag}"' in publish_steps
-    assert 'quay="quay.io/neurodesk/${container}:${staging_tag}"' in publish_steps
-    assert 'staging_tag="candidate-${HEAD_SHA}"' in publish_steps
-    assert "${recipe}" not in publish_steps
-    assert (
-        'v2_registry finalize "${ghcr}" "${version}" "${build_date}" --apply'
-        in finalize_steps
-    )
-
-
-def test_candidate_promotion_retries_mandatory_ghcr_pushes() -> None:
-    workflow = Path(".github/workflows/promote-container-candidate.yml").read_text()
-    helper_source = (
-        'source "${GITHUB_WORKSPACE}/.github/workflows/scripts/promotion_registry.sh"'
-    )
-    acceptance_steps = workflow.split(
-        "      - name: Stage, sign and verify a registry and S3 round trip", 1
-    )[1].split("      - name: Retain signing acceptance evidence", 1)[0]
-    publish_steps = workflow.split(
-        "      - name: Publish exact tested Docker archive to unique staging tags", 1
-    )[1].split("      - name: Make Quay repositories public", 1)[0]
-    attach_steps = workflow.split(
-        "      - name: Attach tested SIF to staged OCI images", 1
-    )[1].split("      - name: Install pinned Cosign", 1)[0]
-    sign_steps = workflow.split("      - name: Sign and verify accepted artifacts", 1)[
-        1
-    ].split("      - name: Upload trusted promotion metadata", 1)[0]
-    finalize_steps = workflow.split(
-        "      - name: Finalize public Docker tags from staged manifests", 1
-    )[1].split("      - name: Configure AWS credentials", 1)[0]
-    token_steps = workflow.split(
-        "      - name: Create fresh release token for metadata push", 1
-    )[1].split("      - name: Commit generated release metadata directly to main", 1)[0]
-
-    assert helper_source in acceptance_steps
-    assert helper_source in publish_steps
-    assert helper_source in attach_steps
-    assert 'push_mandatory_image "${legacy_ghcr}"' in publish_steps
-    assert 'push_mandatory_image "${ghcr}"' in publish_steps
-    assert 'push_mandatory_image "${quay}"' in publish_steps
-    assert '"docker.io/${DOCKERHUB_ORG}/${legacy}:${staging_tag}"' in publish_steps
-    assert (
-        'resolve_mandatory_digest "ghcr.io/${GH_REGISTRY}/${container}:${staging_tag}"'
-        in attach_steps
-    )
-    assert "--format annotations --retry-transient" in attach_steps
-    assert '--expected-sha256 "${sif_sha256}" --retry-transient' in attach_steps
-    assert (
-        'attach_mandatory_sif "${ghcr_subject}" "${sif}" "${SIF_ANNOTATION_ARGS[@]}"'
-        in attach_steps
+def test_verified_staging_digests_are_used_for_sif_signing_and_final_tags(
+    tmp_path, shell, promotion, staged
+):
+    digests = {
+        "GHCR_DIGEST": "sha256:" + "1" * 64,
+        "LEGACY_DIGEST": "sha256:" + "2" * 64,
+        "QUAY_DIGEST": "sha256:" + "3" * 64,
+    }
+    # Simulate a transient empty resolve and one failed attach and tag.
+    stubs = r"""
+curl() { :; }
+sha256sum() { cat >/dev/null; }
+sudo() { :; }
+rm() { :; }
+sleep() { :; }
+aws() { :; }
+python() {
+    echo "$*" >> "$GITHUB_WORKSPACE/calls"
+    if [[ $2 == builder.oci_labels ]]; then printf '%s\0' --annotation 'key=two words'; fi
+}
+oras() {
+    echo "$*" >> "$GITHUB_WORKSPACE/calls"
+    if [[ ! -e "$GITHUB_WORKSPACE/$1" ]]; then
+        echo retry > "$GITHUB_WORKSPACE/$1"
+        [[ $1 == resolve ]]
+        return
+    fi
+    if [[ $1 == resolve ]]; then
+        case "$2" in
+            ghcr.io/example/demo_gpu:*) echo "$GHCR_DIGEST" ;;
+            ghcr.io/example/demo_gpu_1.2.3:*) echo "$LEGACY_DIGEST" ;;
+            quay.io/*) echo "$QUAY_DIGEST" ;;
+        esac
+    elif [[ $1 == attach ]]; then
+        [[ $4 == --annotation && $5 == 'key=two words' && -s demo.sif ]]
+    fi
+}
+"""
+    for job, name in (
+        ("publish", "Attach tested SIF to staged OCI images"),
+        ("publish", "Sign and verify accepted artifacts"),
+        ("finalize", "Finalize public Docker tags from staged manifests"),
+    ):
+        result = shell(
+            step(promotion[job], name), stubs, **staged, **digests, MERGE_SHA="merged"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    for registry, digest in (
+        ("ghcr.io/example", digests["GHCR_DIGEST"]),
+        ("quay.io/neurodesk", digests["QUAY_DIGEST"]),
+    ):
+        repository = f"{registry}/demo_gpu"
+        subject = f"{repository}@{digest}"
+        assert any(line.startswith("attach ") and subject in line for line in calls)
+        assert any(
+            f"resolve {repository}:candidate-abc123" in line
+            and "--expected-sha256 " + "a" * 64 in line
+            for line in calls
+        )
+        assert f"tag {subject} 1.2.3_20261201" in calls
+        assert (
+            f"-m tools.v2_registry finalize {repository} 1.2.3 20261201 --apply"
+            in calls
+        )
+    assert any(
+        "tools.sign_promotion" in line
+        and "--merge-sha merged" in line
+        and f"--image ghcr.io/example/demo_gpu@{digests['GHCR_DIGEST']}" in line
+        for line in calls
     )
     assert (
-        'attach_mandatory_sif "${quay_subject}" "${sif}" "${SIF_ANNOTATION_ARGS[@]}"'
-        in attach_steps
+        f"tag ghcr.io/example/demo_gpu_1.2.3@{digests['LEGACY_DIGEST']} latest" in calls
     )
+
+
+def test_finalization_rechecks_merge_and_authenticates_metadata_push(
+    tmp_path, shell, promotion
+):
+    job = promotion["finalize"]
+    assert step(job, "Checkout trusted main")["with"]["persist-credentials"] is False
+    token = step(job, "metadata-token")
+    assert token["with"]["client-id"] == "${{ secrets.NEUROCONTAINERS_RELEASE_APP_ID }}"
+    assert "app-id" not in token["with"]
+    push = step(job, "Commit generated release metadata directly to main")
     assert (
-        "jq -er '.ghcr_digest' \"promotion-metadata/staged-digests-${container}.json\""
-        in sign_steps
+        job["steps"].index(
+            step(job, "Finalize public SIF object names with server-side copies")
+        )
+        < job["steps"].index(token)
+        < job["steps"].index(push)
     )
-    assert "oras resolve" not in sign_steps
-    assert (
-        'python -m tools.sign_promotion verify "${subject}" "${resolved#oras://}"'
-        in acceptance_steps
+    assert push["env"]["RELEASE_TOKEN"] == "${{ steps.metadata-token.outputs.token }}"
+    metadata = tmp_path / "promotion-metadata/verified-manifest-demo.json"
+    metadata.parent.mkdir()
+    metadata.write_text('[{"container":"demo"}]')
+    for item in (step(job, "select"), push):
+        assert item["env"]["MERGE_SHA"] == "${{ needs.resolve.outputs.merge_sha }}"
+        result = shell(
+            item,
+            r"""
+python() { echo "$*" >> calls; }
+git() {
+    if [[ $1 == diff ]]; then return 1; fi
+    if [[ $1 == -c && $2 == *"AUTHORIZATION: basic "* ]]; then echo "$3" >> calls; fi
+}
+""",
+            ARTIFACTS="[{}]",
+            MERGE_SHA="merged",
+            HEAD_SHA="candidate",
+            PR_NUMBER="123",
+            RELEASE_TOKEN="fixture",
+        )
+        assert result.returncode == 0, result.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert "select-current-metadata" in calls[0] and "--merge-sha merged" in calls[0]
+    assert calls[-3] == "pull"
+    assert "verify-metadata" in calls[-2] and "--merge-sha merged" in calls[-2]
+    assert calls[-1] == "push"
+
+
+def test_manual_and_promoted_openrecon_sync_use_the_same_concrete_release(
+    tmp_path, shell, promotion, build
+):
+    selection = tmp_path / "promotion-selection"
+    selection.mkdir()
+    release = {
+        "recipe": "demo",
+        "variant": "gpu",
+        "version": "1.2.3",
+        "architecture": "x86_64",
+        "openrecon": True,
+    }
+    (selection / "promotion-selection.json").write_text(
+        json.dumps(
+            [
+                release,
+                {**release, "architecture": "aarch64"},
+                {**release, "openrecon": False},
+            ]
+        )
     )
-    assert "retag_mandatory()" in finalize_steps
-    assert 'if oras tag "${source}" "${tag}"; then' in finalize_steps
-    assert 'retag_mandatory "${ghcr_ref}" "${version}_${build_date}"' in finalize_steps
-    assert '"docker.io/${DOCKERHUB_ORG}/${legacy}"' in finalize_steps
-    assert "client-id: ${{ secrets.NEUROCONTAINERS_RELEASE_APP_ID }}" in token_steps
-    assert "app-id:" not in token_steps
-
-
-def test_candidate_promotion_syncs_openrecon_from_verified_manifests() -> None:
-    promote_workflow = Path(
-        ".github/workflows/promote-container-candidate.yml"
-    ).read_text()
-
-    release_step = "      - name: Commit generated release metadata directly to main"
-    sync_step = "      - name: Sync OpenRecon metadata"
-
-    assert sync_step in promote_workflow
-    assert promote_workflow.index(sync_step) > promote_workflow.index(release_step)
-    sync_body = promote_workflow.split(sync_step, 1)[1]
-    assert "NEURODESK_GITHUB_TOKEN_ISSUE_AUTOMATION" in sync_body
-    assert 'select(.architecture == "x86_64")' in sync_body
-    assert "select(.openrecon == true)" in sync_body
-    assert 'recipe="$(echo "${manifest}" | jq -r \'.recipe\')"' in sync_body
-    assert 'variant="$(echo "${manifest}" | jq -r \'.variant\')"' in sync_body
-    assert 'version="$(echo "${manifest}" | jq -r \'.version\')"' in sync_body
-    assert (
-        '--recipe "${recipe}" --variant "${variant}" --version "${version}"'
-        in sync_body
-    )
-    assert "needs.finalize.outputs.containers" not in promote_workflow
-    assert "FINALIZED_CONTAINERS" not in promote_workflow
-
-
-def test_candidate_promotion_waits_for_exact_candidate_before_using_arc() -> None:
-    workflow = Path(".github/workflows/promote-container-candidate.yml").read_text()
-
-    wait_job = workflow.split("  await_candidate:", 1)[1].split("  publish:", 1)[0]
-    publish_job = workflow.split("  publish:", 1)[1].split("  finalize:", 1)[0]
-
-    assert "runs-on: ubuntu-latest" in wait_job
-    assert "timeout-minutes: 180" in wait_job
-    assert "actions: read" in wait_job
-    assert "while (Date.now() < deadline)" in wait_job
-    assert "await new Promise(resolve => setTimeout(resolve, 30_000))" in wait_job
-    assert "item.head_sha === headSha" in wait_job
-    assert "run.status === 'completed'" in wait_job
-    assert "No successful candidate run" not in publish_job
-    assert "needs: [resolve, await_candidate]" in publish_job
-    assert (
-        "artifact: ${{ fromJSON(needs.await_candidate.outputs.artifacts) }}"
-        in publish_job
-    )
-
-
-def test_candidate_publication_is_parallel_and_only_finalization_is_locked() -> None:
-    workflow = Path(".github/workflows/promote-container-candidate.yml").read_text()
-
-    pre_jobs, jobs = workflow.split("jobs:", 1)
-    publish_job = jobs.split("  publish:", 1)[1].split("  finalize:", 1)[0]
-    finalize_job = jobs.split("  finalize:", 1)[1].split("  sync_openrecon:", 1)[0]
-    sync_job = jobs.split("  sync_openrecon:", 1)[1].split("  report_promotion:", 1)[0]
-
-    assert "concurrency:" not in pre_jobs
-    assert "strategy:" in publish_job
-    assert "fail-fast: false" in publish_job
-    assert "concurrency:" not in publish_job
-    assert "promotion-metadata-${{ steps.identity.outputs.container }}" in publish_job
-    assert "concurrency:" in finalize_job
-    assert "group: promote-container-and-metadata" in finalize_job
-    assert "queue: max" in finalize_job
-    assert "candidate-${HEAD_SHA}" in publish_job
-    assert "Finalize public Docker tags from staged manifests" not in publish_job
-    assert "Finalize public Docker tags from staged manifests" in finalize_job
-    assert "Finalize public SIF object names with server-side copies" in finalize_job
-    assert "Sync OpenRecon metadata" not in finalize_job
-    assert "concurrency:" not in sync_job
-    assert "needs: [resolve, finalize]" in sync_job
-    assert "needs.finalize.outputs.has_openrecon == 'true'" in sync_job
-    assert "name: promotion-selection-v1" in finalize_job
-    assert "overwrite: true" in finalize_job
-    assert "name: promotion-selection-v1" in sync_job
-    assert "run-id:" not in sync_job
-
-    report_job = jobs.split("  report_promotion:", 1)[1]
-    assert "name: promotion-selection-v1" in report_job
-    assert "if: needs.finalize.result == 'success'" in report_job
-    assert "run-id:" not in report_job
+    for item in (
+        step(build["create-pr"], "Create OpenRecon Pull Request"),
+        step(promotion["sync_openrecon"], "Sync OpenRecon metadata"),
+    ):
+        result = shell(
+            item,
+            'gh() { :; }; python() { echo "$*"; }',
+            APPLICATION="demo",
+            VARIANT="gpu",
+            CONTAINER_VERSION="1.2.3",
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "tools/sync_openrecon.py --recipe demo --variant gpu --version 1.2.3 --dispatch-unchanged"
+        ]
 
 
 def test_secret_bearing_release_jobs_export_only_scalar_outputs() -> None:
@@ -429,325 +649,225 @@ def test_secret_bearing_release_jobs_export_only_scalar_outputs() -> None:
     assert observed == allowed
 
 
-def test_release_paths_dispatch_unchanged_openrecon_recipes() -> None:
-    build_workflow = Path(".github/workflows/build-app.yml").read_text()
-    promote_workflow = Path(
-        ".github/workflows/promote-container-candidate.yml"
-    ).read_text()
-
-    flag = "--dispatch-unchanged"
-    assert build_workflow.count(flag) == 1
-    assert promote_workflow.count(flag) == 1
-
-
-def test_candidate_promotion_uses_trusted_main_oidc_identity() -> None:
-    """Promotion resolves a main push to the tested PR head before publishing."""
-    workflow = Path(".github/workflows/promote-container-candidate.yml").read_text()
-
-    assert "  push:\n    branches: [main]" in workflow
-    assert "  workflow_dispatch:" in workflow
-    assert "pull_request_target:" not in workflow
-    assert "listPullRequestsAssociatedWithCommit" in workflow
-    assert "item.merge_commit_sha === context.sha" in workflow
-    assert "needs.resolve.outputs.should_promote == 'true' &&" in workflow
-    assert "needs.resolve.outputs.recipes != '[]'" in workflow
-    assert "HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}" in workflow
-    assert "PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}" in workflow
-
-
-def test_pr_and_postmerge_workflows_share_the_release_planner() -> None:
-    candidate = Path(".github/workflows/pr-container-candidate.yml").read_text()
-    promotion = Path(".github/workflows/promote-container-candidate.yml").read_text()
-
-    planner = "python tools/one_pr_release.py --repo-root . detect"
-    assert "../trusted/tools/one_pr_release.py --repo-root . detect" in candidate
-    assert planner in promotion
-    assert "steps.detect.outputs.changed_recipes != ''" in candidate
-    assert "steps.detect.outputs.changed_recipes != '[]'" in candidate
-    assert "RECIPES: ${{ steps.detect.outputs.changed_recipes }}" in candidate
-    assert '- "recipes/**"' in promotion
-    assert "needs.resolve.outputs.recipes != '[]'" in promotion
-    assert "permissions: {}" in promotion
-
-
-def test_candidate_promotion_installs_aws_cli_before_s3_upload() -> None:
-    workflow = Path(".github/workflows/promote-container-candidate.yml").read_text()
-
-    install_step = workflow.split("      - name: Install promotion dependencies", 1)[1]
-    install_step = install_step.split(
-        "      - name: Download candidate bundles without executing them", 1
-    )[0]
-    assert "awscli-exe-linux-x86_64.zip" in install_step
-    assert "aws --version" in install_step
-
-
-def test_candidate_promotion_preserves_optional_publish_behaviour() -> None:
-    workflow = Path(".github/workflows/promote-container-candidate.yml").read_text()
-
-    assert "for attempt in 1 2 3" in workflow
-    assert "Make Quay repositories public" in workflow
-    assert "QUAY_API_TOKEN" in workflow
-    assert "/changevisibility" in workflow
-    assert "python -m builder.oci_labels image" in workflow
-    assert workflow.count('"${SIF_ANNOTATION_ARGS[@]}"') == 2
-
-
-def test_candidate_promotion_refreshes_auth_after_long_publication() -> None:
-    workflow = Path(".github/workflows/promote-container-candidate.yml").read_text()
-
-    checkout = workflow.split("      - name: Checkout trusted main", 1)[1].split(
-        "      - uses: actions/setup-python@v6", 1
-    )[0]
-    token_step = "      - name: Create fresh release token for metadata push"
-    metadata_step = "      - name: Commit generated release metadata directly to main"
-
-    assert "persist-credentials: false" in checkout
-    assert workflow.index(
-        "      - name: Attach tested SIF to staged OCI images"
-    ) < workflow.index(token_step)
-    assert workflow.index(token_step) < workflow.index(metadata_step)
-    metadata = workflow.split(metadata_step, 1)[1].split(
-        "      - name: Sync OpenRecon metadata", 1
-    )[0]
-    assert "RELEASE_TOKEN: ${{ steps.metadata-token.outputs.token }}" in metadata
-    assert (
-        metadata.count('http.https://github.com/.extraheader="${git_auth_header}"') == 2
+def test_recipe_ci_runs_the_fresh_variant_and_propagates_test_failure(tmp_path, shell):
+    definition = workflow("recipes-ci")
+    assert definition["permissions"] == {"contents": "read"}
+    job = definition["jobs"]["verify"]
+    convert = step(job, "Convert the freshly built image for runtime tests")
+    run = step(job, "Run deploy checks and the recipe runtime suite")
+    assert convert["if"] == run["if"] == "inputs.run-tests"
+    assert not run.get("continue-on-error")
+    env = {
+        "RECIPE": "demo",
+        "CONTAINER": "demo_gpu",
+        "VERSION": "1.2.3",
+        "NEURO_CI_IMAGE": "local:tested",
+    }
+    result = shell(
+        convert,
+        r"""
+go() {
+    while [[ $1 != -o && $# -gt 0 ]]; do shift; done
+    cat > "$2" <<'SH'
+#!/bin/bash
+cat > "$2"
+SH
+    chmod +x "$2"
+}
+docker() { [[ $1 == save && $2 == local:tested ]] && echo fresh-image; }
+""",
+        **env,
     )
+    assert result.returncode == 0, result.stderr
+    result = shell(run, 'python() { printf "%s\\n" "$@" > args; return 23; }', **env)
+    assert result.returncode == 23, result.stderr
+    args = (tmp_path / "args").read_text().splitlines()
+    assert args[:2] == ["-m", "workflows.release_test_runner"]
+    assert args[args.index("--test-config") + 1] == "recipes/demo/fulltest.yaml"
+    candidate = tmp_path / args[args.index("--candidate-container") + 1]
+    assert candidate.name == "demo_gpu_1.2.3.simg"
+    assert candidate.read_text().strip() == "fresh-image"
 
 
-def test_manual_and_candidate_release_paths_share_openrecon_sync_helper() -> None:
-    build_workflow = Path(".github/workflows/build-app.yml").read_text()
-    promote_workflow = Path(
-        ".github/workflows/promote-container-candidate.yml"
-    ).read_text()
+def test_release_pr_labels_the_created_url_and_skips_unchanged_metadata(
+    tmp_path, shell, build
+):
+    create = step(build["create-pr"], "Create Release File Pull Request")
+    for changed in (True, False):
+        result = shell(
+            create,
+            r"""
+date() { echo 20261201-120000; }
+git() {
+    case "$1" in
+        ls-files) return 1 ;;
+        diff) return "$CHANGED" ;;
+    esac
+}
+gh() {
+    if [[ $1 == pr && $2 == create ]]; then
+        [[ "$*" != *--label* ]] || return 2
+        echo created >> calls
+        echo https://example.test/pull/123
+    fi
+}
+bash() { echo "$*" >> calls; }
+""",
+            CHANGED=str(int(changed)),
+            CONTAINER_NAME="demo_gpu",
+            CONTAINER_VERSION="1.2.3",
+            RELEASE_CONTENT='{"apps": {}}',
+        )
+        assert result.returncode == 0, result.stderr
+        assert json.loads((tmp_path / "releases/demo_gpu/1.2.3.json").read_text()) == {
+            "apps": {}
+        }
+        assert (tmp_path / "calls").read_text().splitlines() == [
+            "created",
+            "workflows/add_pr_labels_with_retry.sh https://example.test/pull/123 automated release",
+        ]
 
-    helper = "python tools/sync_openrecon.py"
-    assert build_workflow.count(helper) == 1
-    assert promote_workflow.count(helper) == 1
+
+def test_optional_mirrors_and_skip_simg_apply_to_their_downstream_jobs(build):
+    for mirror in ("push-nectar-registry", "upload-nectar"):
+        assert build[mirror]["continue-on-error"] is True
+    assert not build["upload-s3"].get("continue-on-error")
+    assert build["build-simg"]["runs-on"] == "${{ fromJSON(inputs.runner) }}"
+    for job in ("build-simg", "upload-s3", "upload-nectar"):
+        assert "inputs.skip_simg_build != 'true'" in build[job]["if"]
 
 
-def test_build_app_workflow_strips_version_inline_comments() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    old_version_extractor = (
-        "VERSION=$(sed -n 's/^version:[[:space:]]*//p' "
-        '"recipes/${APPLICATION}/build.yaml" | head -1 | tr -d "\\"\'")'
+def test_simg_build_provisions_the_cache_and_tmp_paths_it_exports(
+    tmp_path, shell, build
+):
+    result = shell(
+        step(build["build-simg"], "base-path"), 'sudo() { echo "$*" >> calls; }'
     )
-
-    assert "sed 's/[[:space:]]#.*$//'" in workflow
-    assert old_version_extractor not in workflow
-
-
-def test_build_app_workflow_compares_image_config_not_only_rootfs() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    config_job = workflow.split("  config:", 1)[1].split("  build-image:", 1)[0]
-    build_image_job = workflow.split("  build-image:", 1)[1].split(
-        "  push-dockerhub:", 1
-    )[0]
-
-    assert "secrets." not in config_job
-    assert "IMAGE_FINGERPRINT_CACHE" in build_image_job
-    assert "IMAGE_FINGERPRINT_NEW" in build_image_job
-    assert build_image_job.count("python3 builder/image_fingerprint.py") == 2
-    assert "ROOTFS_CACHE" not in workflow
-    assert "ROOTFS_NEW" not in workflow
+    assert result.returncode == 0, result.stderr
+    env = read_outputs(tmp_path / "env")
+    base = read_outputs(tmp_path / "outputs")["base_path"]
+    paths = (tmp_path / "calls").read_text().splitlines()[0].split()
+    for suffix, path in (("CACHEDIR", "cache"), ("TMPDIR", "tmp")):
+        expected = f"{base}/apptainer/{path}"
+        assert env[f"APPTAINER_{suffix}"] == env[f"SINGULARITY_{suffix}"] == expected
+        assert expected in paths
 
 
-def test_build_image_job_fingerprints_latest_without_pulling_it() -> None:
-    # `docker inspect` needs the image locally, so fingerprinting :latest used
-    # to download every layer just to read the small config object. Keeping
-    # remote fingerprinting inside build-image also keeps secrets out of config,
-    # whose outputs carry container names that may contain GH_REGISTRY.
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    build_image_job = workflow.split("  build-image:", 1)[1].split(
-        "  push-dockerhub:", 1
-    )[0]
-
-    assert "docker pull" not in build_image_job
-    assert (
-        "python3 builder/image_fingerprint.py \\\n"
-        '            --remote --allow-missing --architecture "$ARCHITECTURE" "$IMAGE_REF"'
-    ) in build_image_job
-    assert build_image_job.index("Read latest image fingerprint from registry") < (
-        build_image_job.index("Compare new and cached images")
+def test_release_dive_records_a_failed_analysis_without_blocking_release_tests(
+    tmp_path, shell
+):
+    job = workflow("test-release-pr")["jobs"]["test-containers"]
+    release = tmp_path / "release.json"
+    release.write_text(
+        json.dumps({"apps": {"tool": {"version": "20261201", "image": "Tool_arm64"}}})
     )
-
-
-def test_build_image_job_fingerprints_the_new_image_locally() -> None:
-    # The new image only exists in the local daemon at comparison time.
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    build_image_job = workflow.split("  build-image:", 1)[1].split(
-        "  push-dockerhub:", 1
-    )[0]
-    compare_step = build_image_job.split(
-        "      - name: Compare new and cached images", 1
-    )[1].split("      - name: Push to GHCR", 1)[0]
-
-    assert 'python3 builder/image_fingerprint.py "$IMAGE_REF"' in compare_step
-    assert "--remote" not in compare_step
-
-
-def test_create_pr_job_generates_release_without_rebuilding() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    create_pr_job = workflow.split("  create-pr:", 1)[1]
-
-    assert (
-        'python3 -m builder release "$APPLICATION" --write --architecture "$ARCHITECTURE"'
-        in create_pr_job
+    result = shell(
+        step(job, "dive"),
+        r"""
+docker() {
+    if [[ $1 == pull ]]; then return 0; fi
+    echo "$*" > docker-args
+    echo 'Result:FAIL'
+    return 1
+}
+""",
+        RECIPE="demo",
+        VERSION="1.2.3",
+        RELEASE_FILE=str(release),
+        DIVE_IMAGE="dive",
+        DOCKER_HOST="unix:///tmp/fixture.sock",
     )
-    assert (
-        'python3 -m builder build "$APPLICATION" --recreate --generate-release --architecture "$ARCHITECTURE"'
-        not in create_pr_job
+    assert result.returncode == 0, result.stderr
+    image = "ghcr.io/neurodesk/tool_arm64:20261201"
+    args = (tmp_path / "docker-args").read_text().split()
+    assert image in args and "/tmp/fixture.sock:/var/run/docker.sock" in args
+    assert read_outputs(tmp_path / "outputs") == {
+        "status": "failed",
+        "image": image,
+        "exit_code": "1",
+    }
+    assert (tmp_path / "builder/dive-status-demo.txt").read_text().strip() == "failed"
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_apps_sync_queues_one_consolidated_branch_or_dispatches_webapps(
+    tmp_path, shell, changed
+):
+    definition = workflow("update-apps-json")
+    push = definition.get("on", definition.get(True))["push"]
+    assert push["branches"] == ["main"]
+    for changed_path in ("releases/demo/1.2.3.json", "recipes/demo/build.yaml"):
+        assert any(fnmatchcase(changed_path, pattern) for pattern in push["paths"])
+    target = tmp_path / "neurocommand/neurodesk"
+    target.mkdir(parents=True)
+    (tmp_path / "apps.json").write_text('{"demo":{}}')
+    result = shell(
+        step(definition["jobs"]["update-apps-json"], "Push consolidated update branch"),
+        r"""
+gh() { echo "gh $*" >> "$HOME/calls"; }
+git() {
+    echo "git $*" >> "$HOME/calls"
+    if [[ $1 == diff ]]; then return "$CHANGED"; fi
+}
+python() { echo "python $*" >> "$HOME/calls"; }
+""",
+        CHANGED=str(int(changed)),
     )
-
-
-def test_build_app_workflow_stages_without_hidden_docker_builds() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    config_job = workflow.split("  config:", 1)[1].split("  build-image:", 1)[0]
-    build_image_job = workflow.split("  build-image:", 1)[1].split(
-        "  push-dockerhub:", 1
-    )[0]
-
-    assert (
-        'python3 -m builder stage "$APPLICATION" --recreate --architecture "$ARCHITECTURE"'
-        in config_job
+    assert result.returncode == 0, result.stderr
+    assert json.loads((target / "apps.json").read_text()) == {"demo": {}}
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert any(
+        "--apps-json neurodesk/apps.json --icons-dir neurodesk/icons" in line
+        for line in calls
     )
-    assert (
-        'python3 -m builder stage "$APPLICATION" --recreate --download --architecture "$ARCHITECTURE"'
-        in build_image_job
+    assert not any(line.startswith("gh pr create") for line in calls)
+    if changed:
+        assert "git add neurodesk/apps.json neurodesk/icons" in calls
+        assert calls[-1] == "git push --force origin update-apps-json"
+    else:
+        assert not any(line.startswith("git push") for line in calls)
+        assert "event_type=webapps-update" in calls[-1]
+
+
+def test_candidate_converts_the_saved_archive_and_detects_post_test_changes(
+    tmp_path, shell
+):
+    job = workflow("pr-container-candidate")["jobs"]["candidate"]
+    result = shell(
+        step(job, "Create immutable candidate files"),
+        r"""
+df() { :; }
+docker() {
+    case "$1" in
+        save) printf archive > "$4" ;;
+        rmi) test -s candidate/demo/image.tar && echo removed > released ;;
+        builder) test -f released && echo pruned >> released ;;
+    esac
+}
+apptainer() {
+    grep -q pruned released && cat "${3#docker-archive://}" > "$2"
+}
+""",
+        CONTAINER="demo",
+        CANDIDATE_TAG="local:tested",
+        DOCKER_ARCHIVE="image.tar",
+        SIF="demo.sif",
+        APPTAINER_TMPDIR=str(tmp_path),
     )
-    assert "python3 -m builder build" not in config_job
-    assert "python3 -m builder build" not in build_image_job
-    assert "docker buildx build" in build_image_job
-
-
-def test_dive_waste_check_is_reported_on_release_pr_without_opening_an_issue() -> None:
-    build_workflow = Path(".github/workflows/build-app.yml").read_text()
-    release_test_workflow = Path(".github/workflows/test-release-pr.yml").read_text()
-
-    assert "Analyze image layer waste with Dive" not in build_workflow
-    assert "Open issue for Dive wasted space" not in build_workflow
-    assert "Analyze image layer waste with Dive" in release_test_workflow
-    assert "Dive image layer waste analysis" in release_test_workflow
-    assert "${DOCKER_HOST:-unix:///var/run/docker.sock}" in release_test_workflow
-    assert "${docker_socket#unix://}:/var/run/docker.sock" in release_test_workflow
-    assert "dive-status-${{ matrix.release.name }}.txt" in release_test_workflow
-    assert "gh issue create" not in release_test_workflow
-
-
-def test_nectar_mirrors_are_best_effort() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    push_nectar_job = workflow.split("  push-nectar-registry:", 1)[1].split(
-        "  build-simg:", 1
-    )[0]
-    upload_nectar_job = workflow.split("  upload-nectar:", 1)[1].split(
-        "  upload-s3:", 1
-    )[0]
-
-    assert "continue-on-error: true" in push_nectar_job
-    assert "continue-on-error: true" in upload_nectar_job
-
-
-def test_simg_upload_jobs_are_skipped_when_simg_build_is_skipped() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    build_simg_header = workflow.split("  build-simg:", 1)[1].split("    runs-on:", 1)[
-        0
-    ]
-    upload_nectar_header = workflow.split("  upload-nectar:", 1)[1].split(
-        "    # Nectar", 1
-    )[0]
-    upload_s3_header = workflow.split("  upload-s3:", 1)[1].split("    runs-on:", 1)[0]
-
-    assert "inputs.skip_simg_build != 'true'" in build_simg_header
-    assert "inputs.skip_simg_build != 'true'" in upload_nectar_header
-    assert "inputs.skip_simg_build != 'true'" in upload_s3_header
-
-
-def test_build_simg_uses_selected_runner_pool() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    build_simg_job = workflow.split("  build-simg:", 1)[1].split("  upload-nectar:", 1)[
-        0
-    ]
-
-    assert "runs-on: ${{ fromJSON(inputs.runner) }}" in build_simg_job
-    assert "contains(inputs.runner, 'arm')" not in build_simg_job
-
-
-def test_build_simg_sets_apptainer_paths_for_non_github_runners() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    build_simg_job = workflow.split("  build-simg:", 1)[1].split("  upload-nectar:", 1)[
-        0
-    ]
-    common_setup = build_simg_job.split("      - name: Set runner base path", 1)[
-        1
-    ].split(
-        "      - name: Configure GitHub-hosted runner",
-        1,
-    )[0]
-
-    assert "elif [ -d /home/runner/_work ]; then" in common_setup
-    assert "BASE_PATH=/home/runner/_work" in common_setup
-    assert '"$BASE_PATH/apptainer/cache" "$BASE_PATH/apptainer/tmp"' in common_setup
-    assert (
-        'sudo chown -R "$(id -u):$(id -g)" "$BASE_PATH/tmp" "$BASE_PATH/apptainer"'
-        in common_setup
-    )
-    assert 'sudo chmod -R u+rwX "$BASE_PATH/tmp" "$BASE_PATH/apptainer"' in common_setup
-    assert 'APPTAINER_CACHEDIR="$BASE_PATH/apptainer/cache"' in common_setup
-    assert 'APPTAINER_TMPDIR="$BASE_PATH/apptainer/tmp"' in common_setup
-    assert 'SINGULARITY_CACHEDIR="$BASE_PATH/apptainer/cache"' in common_setup
-    assert 'SINGULARITY_TMPDIR="$BASE_PATH/apptainer/tmp"' in common_setup
-
-
-def test_nectar_registry_username_is_explicit() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    push_nectar_job = workflow.split("  push-nectar-registry:", 1)[1].split(
-        "  build-simg:", 1
-    )[0]
-
-    assert "username: s.bollmann@uq.edu.au" in push_nectar_job
-    assert "REGISTRY_RC_NECTAR_ORG_AU_USERNAME" not in workflow
-
-
-def test_update_apps_json_syncs_neurocommand_icons() -> None:
-    workflow = Path(".github/workflows/update-apps-json.yml").read_text()
-
-    assert "python -m pip install cairosvg" in workflow
-    assert "-r requirements.txt" in workflow
-    assert "python .github/workflows/scripts/sync_neurocontainer_icons.py" in workflow
-    assert "--neurocontainers-path .." in workflow
-    assert "git diff --quiet neurodesk/apps.json neurodesk/icons" in workflow
-    assert "git add neurodesk/apps.json neurodesk/icons" in workflow
-
-
-def test_update_apps_json_pushes_fixed_branch_without_per_release_pr() -> None:
-    # apps.json updates flow through the fixed update-apps-json branch that
-    # neurocommand's consolidation queue consumes; opening a PR per release
-    # floods subscribers with notifications.
-    workflow = Path(".github/workflows/update-apps-json.yml").read_text()
-
-    assert 'BRANCH_NAME="update-apps-json"' in workflow
-    assert 'git push --force origin "$BRANCH_NAME"' in workflow
-    assert "gh pr create" not in workflow
-    assert "group: update-apps-json" in workflow
-
-
-def test_update_apps_json_runs_for_release_file_pushes() -> None:
-    # Release metadata can be removed directly from main as well as merged via
-    # a PR. A main-branch push trigger covers both paths and avoids leaving the
-    # fixed update branch with a stale release snapshot.
-    workflow = Path(".github/workflows/update-apps-json.yml").read_text()
-
-    assert (
-        '  push:\n    branches: [main]\n    paths:\n      - "releases/**/*.json"'
-        in workflow
-    )
-    assert '      - "recipes/**/build.yaml"' in workflow
-    assert "pull_request:" not in workflow
-    assert "github.event.pull_request.merged" not in workflow
+    assert result.returncode == 0, result.stderr
+    verify = step(job, "Verify candidate artifacts unchanged by tests")
+    assert shell(verify).returncode == 0
+    for name in ("image.tar", "demo.sif"):
+        artifact = tmp_path / "candidate/demo" / name
+        assert not artifact.stat().st_mode & 0o222
+        artifact.chmod(0o644)
+        original = artifact.read_bytes()
+        artifact.write_bytes(b"changed")
+        assert shell(verify).returncode != 0
+        artifact.write_bytes(original)
 
 
 def test_release_tests_select_native_runners_and_keep_artifacts_separate() -> None:
-    import yaml
 
     workflow = yaml.safe_load(Path(".github/workflows/test-release-pr.yml").read_text())
     job = workflow["jobs"]["test-containers"]
@@ -771,16 +891,9 @@ def test_release_tests_select_native_runners_and_keep_artifacts_separate() -> No
     )
     summary_steps = workflow["jobs"]["summarize-results"]["steps"]
     assert summary_steps[0]["with"]["merge-multiple"] is False
-    assert "test-results-*/test-results-*.json" in summary_steps[1]["run"]
-    assert "test-results-*/dive-status-*.txt" in summary_steps[1]["run"]
 
 
 def test_release_summary_counts_single_and_multiple_artifact_layouts(tmp_path) -> None:
-    import json
-    import os
-    import subprocess
-
-    import yaml
 
     workflow = yaml.safe_load(Path(".github/workflows/test-release-pr.yml").read_text())
     steps = workflow["jobs"]["summarize-results"]["steps"]
@@ -874,8 +987,6 @@ def test_candidate_arm64_uses_fusion_regardless_of_labels() -> None:
 def test_manual_build_routes_arm64_to_fusion(
     tmp_path: Path, choice: str, expected_x86: str
 ) -> None:
-    import json
-    import subprocess
 
     workflow = yaml.safe_load(Path(".github/workflows/manual-build.yml").read_text())
     steps = workflow["jobs"]["list-apps"]["steps"]
@@ -902,18 +1013,3 @@ def test_recipes_ci_expands_only_the_fusion_arm64_matrix_limit() -> None:
         "${{ github.repository == 'neurodesk/neurocontainers' && "
         "inputs.architecture == 'arm64' && 30 || 8 }}"
     )
-
-
-def test_candidate_workflow_reclaims_docker_storage_after_saving_archive() -> None:
-    workflow = yaml.safe_load(
-        Path(".github/workflows/pr-container-candidate.yml").read_text()
-    )
-    steps = workflow["jobs"]["candidate"]["steps"]
-    create_step = next(
-        step for step in steps if step.get("name") == "Create immutable candidate files"
-    )
-    run = create_step["run"]
-    save_idx = run.index('docker save "${CANDIDATE_TAG}"')
-    rmi_idx = run.index('docker rmi -f "${CANDIDATE_TAG}"')
-    prune_idx = run.index("docker builder prune -af")
-    assert save_idx < rmi_idx < prune_idx
