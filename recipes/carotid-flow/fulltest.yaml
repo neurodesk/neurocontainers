@@ -4,7 +4,7 @@
 # velocities are sent as unsigned 12-bit phase images, as a Siemens scanner stores them.
 
 name: carotid-flow
-version: "0.5.20261225"
+version: "0.5.20261230"
 default_timeout: 900
 
 test_data:
