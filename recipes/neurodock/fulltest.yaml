@@ -273,11 +273,6 @@ tests:
     ignore_exit_code: true
     expected_output_contains: "Binary operations"
 
-  - name: FSL fslinfo help
-    description: Verify fslinfo is available
-    command: fslinfo 2>&1 || true
-    expected_exit_code: 0
-
   - name: FSL fslhd help
     description: Verify fslhd is available
     command: fslhd 2>&1 | head -5

@@ -64,19 +64,20 @@ tests:
   # LOGIN AND AUTHENTICATION HELP
   # ==========================================================================
   - name: Login help
-    description: Verify login command help and options
     command: bl login --help
     expected_output_contains:
       - "--username"
       - "--password"
       - "--ttl"
+      - "7"
+      - "ldap"
 
   - name: Refresh help
-    description: Verify refresh command help
     command: bl refresh --help
     expected_output_contains:
       - "--ttl"
       - "time to live"
+      - "1"
 
   # ==========================================================================
   # PROFILE COMMANDS
@@ -105,7 +106,6 @@ tests:
       - "query"
 
   - name: Resource query help
-    description: Verify resource query options
     command: bl resource query --help
     expected_output_contains:
       - "--id"
@@ -146,7 +146,6 @@ tests:
       - "update"
 
   - name: Project query help
-    description: Verify project query options
     command: bl project query --help
     expected_output_contains:
       - "--id"
@@ -159,7 +158,6 @@ tests:
       - "--json"
 
   - name: Project update help
-    description: Verify project update options
     command: bl project update --help
     expected_output_contains:
       - "--id"
@@ -167,6 +165,7 @@ tests:
       - "--readme"
       - "--participants"
       - "--json"
+      - "--participant_columns"
 
   # ==========================================================================
   # PUBLICATION COMMANDS
@@ -178,7 +177,6 @@ tests:
       - "query"
 
   - name: Publication query help
-    description: Verify publication query options
     command: bl pub query --help
     expected_output_contains:
       - "--id"
@@ -211,12 +209,10 @@ tests:
       - "upload"
 
   - name: Data query help
-    description: Verify data query options
     command: bl data query --help
     expected_output_contains:
       - "--id"
       - "--query"
-      - "--datatype"
       - "--datatype_tag"
       - "--tag"
       - "--project"
@@ -238,11 +234,9 @@ tests:
       - "--json"
 
   - name: Data upload help
-    description: Verify data upload options
     command: bl data upload --help
     expected_output_contains:
       - "--project"
-      - "--datatype"
       - "--datatype_tag"
       - "--desc"
       - "--subject"
@@ -253,7 +247,6 @@ tests:
       - "--json"
 
   - name: Data update help
-    description: Verify data update options
     command: bl data update --help
     expected_output_contains:
       - "--id"
@@ -285,7 +278,6 @@ tests:
       - "upload"
 
   - name: BIDS upload help
-    description: Verify BIDS upload options
     command: bl bids upload --help
     expected_output_contains:
       - "--directory"
@@ -294,12 +286,10 @@ tests:
       - "bids"
 
   - name: BIDS download help
-    description: Verify BIDS download options
     command: bl bids download --help
     expected_output_contains:
       - "--output"
       - "--id"
-      - "--datatype"
       - "--datatype_tag"
       - "--tag"
       - "--project"
@@ -320,7 +310,6 @@ tests:
       - "wait"
 
   - name: App query help
-    description: Verify app query options
     command: bl app query --help
     expected_output_contains:
       - "--id"
@@ -333,7 +322,6 @@ tests:
       - "--json"
 
   - name: App run help
-    description: Verify app run options
     command: bl app run --help
     expected_output_contains:
       - "--id"
@@ -344,6 +332,7 @@ tests:
       - "--config"
       - "--tag"
       - "--json"
+      - "master"
 
   - name: App wait help
     description: Verify app wait options
@@ -364,265 +353,6 @@ tests:
     description: Verify CLI reports missing authentication token
     command: bl data download 2>&1 || true
     expected_output_contains: "access token"
-
-  # ==========================================================================
-  # JSON OUTPUT FORMAT TESTS
-  # ==========================================================================
-  - name: Help displays json option for data query
-    description: Verify JSON output option is documented
-    command: bl data query --help
-    expected_output_contains: "--json"
-
-  - name: Help displays json option for app query
-    description: Verify JSON output option for app query
-    command: bl app query --help
-    expected_output_contains: "--json"
-
-  - name: Help displays json option for project query
-    description: Verify JSON output option for project query
-    command: bl project query --help
-    expected_output_contains: "--json"
-
-  # ==========================================================================
-  # PAGINATION OPTIONS
-  # ==========================================================================
-  - name: Skip and limit in data query
-    description: Verify pagination options are available
-    command: bl data query --help
-    expected_output_contains:
-      - "--skip"
-      - "--limit"
-
-  - name: Skip and limit in app query
-    description: Verify pagination options in app query
-    command: bl app query --help
-    expected_output_contains:
-      - "--skip"
-      - "--limit"
-
-  # ==========================================================================
-  # METADATA OPTIONS
-  # ==========================================================================
-  - name: Subject metadata in data upload
-    description: Verify subject metadata option
-    command: bl data upload --help
-    expected_output_contains: "--subject"
-
-  - name: Session metadata in data upload
-    description: Verify session metadata option
-    command: bl data upload --help
-    expected_output_contains: "--session"
-
-  - name: Run metadata in data upload
-    description: Verify run metadata option
-    command: bl data upload --help
-    expected_output_contains: "--run"
-
-  # ==========================================================================
-  # FILTER OPTIONS
-  # ==========================================================================
-  - name: Datatype filter in data query
-    description: Verify datatype filter option
-    command: bl data query --help
-    expected_output_contains: "--datatype"
-
-  - name: Datatype tag filter in data query
-    description: Verify datatype tag filter option
-    command: bl data query --help
-    expected_output_contains: "--datatype_tag"
-
-  - name: Input datatype filter in app query
-    description: Verify input datatype filter for apps
-    command: bl app query --help
-    expected_output_contains: "--input-datatype"
-
-  - name: Output datatype filter in app query
-    description: Verify output datatype filter for apps
-    command: bl app query --help
-    expected_output_contains: "--output-datatype"
-
-  # ==========================================================================
-  # DOI SUPPORT
-  # ==========================================================================
-  - name: DOI filter in app query
-    description: Verify DOI filter option for apps
-    command: bl app query --help
-    expected_output_contains: "--doi"
-
-  - name: DOI filter in publication query
-    description: Verify DOI filter option for publications
-    command: bl pub query --help
-    expected_output_contains: "--doi"
-
-  # ==========================================================================
-  # AUTHENTICATION TOKEN OPTIONS
-  # ==========================================================================
-  - name: TTL option in login
-    description: Verify TTL (time to live) option in login
-    command: bl login --help
-    expected_output_contains:
-      - "--ttl"
-      - "7"
-
-  - name: TTL option in refresh
-    description: Verify TTL option in refresh
-    command: bl refresh --help
-    expected_output_contains:
-      - "--ttl"
-      - "1"
-
-  - name: LDAP login option
-    description: Verify LDAP authentication option
-    command: bl login --help
-    expected_output_contains: "ldap"
-
-  # ==========================================================================
-  # RESOURCE STATUS FILTERING
-  # ==========================================================================
-  - name: Status filter in resource query
-    description: Verify status filter for resources
-    command: bl resource query --help
-    expected_output_contains: "--status"
-
-  - name: Service filter in resource query
-    description: Verify service filter for resources
-    command: bl resource query --help
-    expected_output_contains: "--service"
-
-  # ==========================================================================
-  # PROJECT ACCESS FILTERING
-  # ==========================================================================
-  - name: Admin filter in project query
-    description: Verify admin filter for projects
-    command: bl project query --help
-    expected_output_contains: "--admin"
-
-  - name: Member filter in project query
-    description: Verify member filter for projects
-    command: bl project query --help
-    expected_output_contains: "--member"
-
-  - name: Guest filter in project query
-    description: Verify guest filter for projects
-    command: bl project query --help
-    expected_output_contains: "--guest"
-
-  # ==========================================================================
-  # PROJECT METADATA MANAGEMENT
-  # ==========================================================================
-  - name: Participants file in project update
-    description: Verify participants.tsv support
-    command: bl project update --help
-    expected_output_contains: "--participants"
-
-  - name: Participants columns in project update
-    description: Verify participants.json support
-    command: bl project update --help
-    expected_output_contains: "--participant_columns"
-
-  - name: Readme file in project update
-    description: Verify README.md support
-    command: bl project update --help
-    expected_output_contains: "--readme"
-
-  # ==========================================================================
-  # APP EXECUTION OPTIONS
-  # ==========================================================================
-  - name: Input specification in app run
-    description: Verify input data specification for app run
-    command: bl app run --help
-    expected_output_contains: "--input"
-
-  - name: Config specification in app run
-    description: Verify config specification for app run
-    command: bl app run --help
-    expected_output_contains: "--config"
-
-  - name: Preferred resource in app run
-    description: Verify preferred resource option for app run
-    command: bl app run --help
-    expected_output_contains: "--preferred-resource"
-
-  - name: Branch specification in app run
-    description: Verify github branch option for app run
-    command: bl app run --help
-    expected_output_contains:
-      - "--branch"
-      - "master"
-
-  # ==========================================================================
-  # TAGGING SUPPORT
-  # ==========================================================================
-  - name: Tag option in data upload
-    description: Verify tag option for data upload
-    command: bl data upload --help
-    expected_output_contains: "--tag"
-
-  - name: Add tag in data update
-    description: Verify add_tag option for data update
-    command: bl data update --help
-    expected_output_contains: "--add_tag"
-
-  - name: Remove tag in data update
-    description: Verify remove_tag option for data update
-    command: bl data update --help
-    expected_output_contains: "--remove_tag"
-
-  - name: Datatype tag management in data update
-    description: Verify datatype tag modification options
-    command: bl data update --help
-    expected_output_contains:
-      - "--add_dtag"
-      - "--remove_dtag"
-
-  - name: Tag option in app run
-    description: Verify tag option for app run output
-    command: bl app run --help
-    expected_output_contains: "--tag"
-
-  - name: Tag option in bids upload
-    description: Verify tag option for BIDS upload
-    command: bl bids upload --help
-    expected_output_contains: "--tag"
-
-  # ==========================================================================
-  # SIDECAR METADATA
-  # ==========================================================================
-  - name: Meta option in data upload
-    description: Verify sidecar metadata option for upload
-    command: bl data upload --help
-    expected_output_contains: "--meta"
-
-  - name: Meta option in data update
-    description: Verify sidecar metadata option for update
-    command: bl data update --help
-    expected_output_contains: "--meta"
-
-  # ==========================================================================
-  # PUBLICATION FILTERING
-  # ==========================================================================
-  - name: Author filter in publication query
-    description: Verify author filter for publications
-    command: bl pub query --help
-    expected_output_contains: "--author"
-
-  - name: Publication filter in data query
-    description: Verify publication filter for data
-    command: bl data query --help
-    expected_output_contains: "--pub"
-
-  - name: Publication filter in bids download
-    description: Verify publication filter for BIDS download
-    command: bl bids download --help
-    expected_output_contains: "--pub"
-
-  # ==========================================================================
-  # TASK/PROVENANCE FILTERING
-  # ==========================================================================
-  - name: Task ID filter in data query
-    description: Verify task ID filter for provenance
-    command: bl data query --help
-    expected_output_contains: "--taskid"
 
 cleanup:
   script: |

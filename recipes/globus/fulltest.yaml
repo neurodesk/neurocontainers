@@ -30,11 +30,27 @@ tests:
   # BASIC FUNCTIONALITY - globusconnectpersonal
   # ==========================================================================
   - name: Help display
-    description: Verify globusconnectpersonal displays help information
     command: |
       set -euo pipefail
       globusconnectpersonal --help 2>&1
-    expected_output_contains: "Usage"
+    expected_output_contains:
+      - "Usage"
+      - "Run GUI"
+      - "-setup"
+      - "-start"
+      - "-stop"
+      - "-status"
+      - "-debug"
+      - "-trace"
+      - "-pause"
+      - "-dir"
+      - "-restrict-paths"
+      - "-shared-paths"
+      - "-gui"
+      - "rw~/"
+      - "r/pub"
+      - "*.txt"
+      - "[a-c]"
 
   - name: Help display with -h flag
     description: Test short help flag
@@ -50,172 +66,40 @@ tests:
       globusconnectpersonal -version 2>&1
     expected_output_contains: "Globus Connect Personal ${version}"
 
-  - name: Help shows GUI mode
-    description: Verify help includes GUI mode documentation
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "Run GUI"
-
-  - name: Help shows setup mode
-    description: Verify help includes setup documentation
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "-setup"
-
-  - name: Help shows start mode
-    description: Verify help includes start documentation
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "-start"
-
-  - name: Help shows stop mode
-    description: Verify help includes stop documentation
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "-stop"
-
-  - name: Help shows status mode
-    description: Verify help includes status documentation
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "-status"
-
-  - name: Help shows debug mode
-    description: Verify help includes debug mode documentation
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "-debug"
-
-  - name: Help shows trace mode
-    description: Verify help includes trace documentation
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "-trace"
-
-  - name: Help shows pause options
-    description: Verify help includes pause/unpause documentation
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "-pause"
-
-  - name: Help shows dir option
-    description: Verify help includes dir option documentation
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "-dir"
-
-  - name: Help shows restrict-paths option
-    description: Verify help includes restrict-paths documentation
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "-restrict-paths"
-
-  - name: Help shows shared-paths option
-    description: Verify help includes shared-paths documentation
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "-shared-paths"
-
-  - name: Help shows GUI force option
-    description: Verify help includes -gui force option
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "-gui"
-
   # ==========================================================================
   # SETUP SUBCOMMAND HELP
   # ==========================================================================
   - name: Setup help display
-    description: Verify setup subcommand help
     command: |
       set -euo pipefail
       globusconnectpersonal -setup --help 2>&1
-    expected_output_contains: "Register a new Globus Connect Personal Endpoint"
-
-  - name: Setup help shows name option
-    description: Verify setup includes name option
-    command: |
-      set -euo pipefail
-      globusconnectpersonal -setup --help 2>&1
-    expected_output_contains: "--name"
-
-  - name: Setup help shows description option
-    description: Verify setup includes description option
-    command: |
-      set -euo pipefail
-      globusconnectpersonal -setup --help 2>&1
-    expected_output_contains: "--description"
-
-  - name: Setup help shows owner option
-    description: Verify setup includes owner option
-    command: |
-      set -euo pipefail
-      globusconnectpersonal -setup --help 2>&1
-    expected_output_contains: "--owner"
-
-  - name: Setup help shows setup-key option
-    description: Verify setup includes setup-key option
-    command: |
-      set -euo pipefail
-      globusconnectpersonal -setup --help 2>&1
-    expected_output_contains: "--setup-key"
-
-  - name: Setup help shows high-assurance option
-    description: Verify setup includes high-assurance option
-    command: |
-      set -euo pipefail
-      globusconnectpersonal -setup --help 2>&1
-    expected_output_contains: "--high-assurance"
-
-  - name: Setup help shows environment option
-    description: Verify setup includes environment option
-    command: |
-      set -euo pipefail
-      globusconnectpersonal -setup --help 2>&1
-    expected_output_contains: "--environment"
-
-  - name: Setup help shows auto-description option
-    description: Verify setup includes auto-description option
-    command: |
-      set -euo pipefail
-      globusconnectpersonal -setup --help 2>&1
-    expected_output_contains: "--auto-description"
-
-  - name: Setup help shows attributes option
-    description: Verify setup includes attributes option
-    command: |
-      set -euo pipefail
-      globusconnectpersonal -setup --help 2>&1
-    expected_output_contains: "--attributes"
-
-  - name: Setup help shows authentication timeout option
-    description: Verify setup includes authentication-timeout-minutes option
-    command: |
-      set -euo pipefail
-      globusconnectpersonal -setup --help 2>&1
-    expected_output_contains: "--authentication-timeout-minutes"
+    expected_output_contains:
+      - "Register a new Globus Connect Personal Endpoint"
+      - "--name"
+      - "--description"
+      - "--owner"
+      - "--setup-key"
+      - "--high-assurance"
+      - "--environment"
+      - "--auto-description"
+      - "--attributes"
+      - "--authentication-timeout-minutes"
 
   # ==========================================================================
   # GRIDFTP SERVER TESTS
   # ==========================================================================
   - name: GridFTP server help
-    description: Verify globus-gridftp-server displays help
     command: |
       set -euo pipefail
       bash -c '${toolkit_dir}/sbin/globus-gridftp-server -help 2>&1'
-    expected_output_contains: "Informational Options"
+    expected_output_contains:
+      - "Informational Options"
+      - "-daemon"
+      - "-inetd"
+      - "-ssh"
+      - "-detach"
+      - "-fork"
+      - "-single"
 
   - name: GridFTP server version
     description: Verify globus-gridftp-server displays version
@@ -225,133 +109,34 @@ tests:
     expected_output_contains: "globus_connect_gridftp_server"
 
   - name: GridFTP server library versions
-    description: Verify globus-gridftp-server shows all library versions
     command: |
       set -euo pipefail
       bash -c '${toolkit_dir}/sbin/globus-gridftp-server -versions 2>&1'
-    expected_output_contains: "globus_gridftp_server"
+    expected_output_contains:
+      - "globus_gridftp_server"
+      - "globus_xio:"
+      - "globus_gsi_gssapi:"
+      - "globus_credential:"
+      - "globus_ftp_control:"
+      - "globus_common:"
+      - "globus_io:"
 
   - name: GridFTP server longhelp
-    description: Verify globus-gridftp-server long help display
     command: |
       set -euo pipefail
       bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains: "Informational Options"
-
-  - name: GridFTP help shows daemon mode
-    description: Verify help includes daemon mode
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -help 2>&1'
-    expected_output_contains: "-daemon"
-
-  - name: GridFTP help shows inetd mode
-    description: Verify help includes inetd mode
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -help 2>&1'
-    expected_output_contains: "-inetd"
-
-  - name: GridFTP help shows SSH mode
-    description: Verify help includes SSH mode
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -help 2>&1'
-    expected_output_contains: "-ssh"
-
-  - name: GridFTP help shows detach option
-    description: Verify help includes detach option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -help 2>&1'
-    expected_output_contains: "-detach"
-
-  - name: GridFTP help shows threading option
-    description: Verify help includes threads option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains: "-threads"
-
-  - name: GridFTP help shows fork option
-    description: Verify help includes fork option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -help 2>&1'
-    expected_output_contains: "-fork"
-
-  - name: GridFTP help shows single connection option
-    description: Verify help includes single connection option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -help 2>&1'
-    expected_output_contains: "-single"
-
-  - name: GridFTP help shows chroot option
-    description: Verify help includes chroot-path option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains: "-chroot-path"
-
-  # ==========================================================================
-  # GRIDFTP SECURITY OPTIONS
-  # ==========================================================================
-  - name: GridFTP help shows auth-level option
-    description: Verify help includes auth-level option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains: "-auth-level"
-
-  - name: GridFTP help shows process-user option
-    description: Verify help includes process-user option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains: "-process-user"
-
-  - name: GridFTP help shows allow-from option
-    description: Verify help includes allow-from option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains: "-allow-from"
-
-  - name: GridFTP help shows deny-from option
-    description: Verify help includes deny-from option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains: "-deny-from"
-
-  - name: GridFTP help shows encrypt-data option
-    description: Verify help includes encrypt-data option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains: "-encrypt-data"
-
-  - name: GridFTP help shows anonymous access option
-    description: Verify help includes allow-anonymous option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains: "-allow-anonymous"
-
-  - name: GridFTP help shows sharing-dn option
-    description: Verify help includes sharing-dn option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains: "-sharing-dn"
-
-  - name: GridFTP help shows sharing-control option
-    description: Verify help includes sharing-control option
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains: "-sharing-control"
+    expected_output_contains:
+      - "Informational Options"
+      - "-threads"
+      - "-chroot-path"
+      - "-auth-level"
+      - "-process-user"
+      - "-allow-from"
+      - "-deny-from"
+      - "-encrypt-data"
+      - "-allow-anonymous"
+      - "-sharing-dn"
+      - "-sharing-control"
 
   # ==========================================================================
   # VERSION FILE AND INSTALLATION VERIFICATION
@@ -383,82 +168,6 @@ tests:
       set -euo pipefail
       cat /README.md 2>&1
     expected_output_contains: "globus"
-
-  # ==========================================================================
-  # PATH RESTRICTION EXAMPLES IN HELP
-  # ==========================================================================
-  - name: Help shows path restriction examples
-    description: Verify help includes path restriction examples
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "rw~/"
-
-  - name: Help shows read-only path example
-    description: Verify help includes read-only path example
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "r/pub"
-
-  - name: Help shows wildcard path example
-    description: Verify help includes wildcard path example
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "*.txt"
-
-  - name: Help shows character class example
-    description: Verify help includes character class path example
-    command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains: "[a-c]"
-
-  # ==========================================================================
-  # GLOBUS LIBRARY VERIFICATION
-  # ==========================================================================
-  - name: Globus XIO library present
-    description: Verify globus_xio library is loaded
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -versions 2>&1'
-    expected_output_contains: "globus_xio:"
-
-  - name: Globus GSI library present
-    description: Verify globus_gsi_gssapi library is loaded
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -versions 2>&1'
-    expected_output_contains: "globus_gsi_gssapi:"
-
-  - name: Globus credential library present
-    description: Verify globus_credential library is loaded
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -versions 2>&1'
-    expected_output_contains: "globus_credential:"
-
-  - name: Globus FTP control library present
-    description: Verify globus_ftp_control library is loaded
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -versions 2>&1'
-    expected_output_contains: "globus_ftp_control:"
-
-  - name: Globus common library present
-    description: Verify globus_common library is loaded
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -versions 2>&1'
-    expected_output_contains: "globus_common:"
-
-  - name: Globus IO library present
-    description: Verify globus_io library is loaded
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -versions 2>&1'
-    expected_output_contains: "globus_io:"
 
   # ==========================================================================
   # BINARY EXISTENCE VERIFICATION
