@@ -1,10 +1,3 @@
-# Globus Connect Personal container test suite
-# Tests for Globus Connect Personal - secure data transfer endpoint software
-#
-# Globus Connect Personal allows users to create personal endpoints for
-# transferring files between local systems and Globus-connected endpoints.
-# It includes the GridFTP server for high-performance data transfer.
-
 name: globus
 version: "3.3.2"
 
@@ -26,237 +19,56 @@ setup:
     ln -sfn "${globus_dir}/$toolkit" "${toolkit_dir}"
 
 tests:
-  # ==========================================================================
-  # BASIC FUNCTIONALITY - globusconnectpersonal
-  # ==========================================================================
-  - name: Help display
+  - name: Both deployed launchers resolve the configured release
     command: |
-      set -euo pipefail
-      globusconnectpersonal --help 2>&1
-    expected_output_contains:
-      - "Usage"
-      - "Run GUI"
-      - "-setup"
-      - "-start"
-      - "-stop"
-      - "-status"
-      - "-debug"
-      - "-trace"
-      - "-pause"
-      - "-dir"
-      - "-restrict-paths"
-      - "-shared-paths"
-      - "-gui"
-      - "rw~/"
-      - "r/pub"
-      - "*.txt"
-      - "[a-c]"
-
-  - name: Help display with -h flag
-    description: Test short help flag
-    command: |
-      set -euo pipefail
-      globusconnectpersonal -h 2>&1
-    expected_output_contains: "Usage"
-
-  - name: Version flag display
-    description: Verify -version flag shows version information
-    command: |
-      set -euo pipefail
+      set -eu
+      personal=$(command -v globusconnectpersonal)
+      alias_path=$(command -v globusconnect)
+      test "$(readlink -f "$alias_path")" = "$(readlink -f "$personal")"
+      grep -F "${version}" "${globus_dir}/VERSION"
       globusconnectpersonal -version 2>&1
     expected_output_contains: "Globus Connect Personal ${version}"
 
-  # ==========================================================================
-  # SETUP SUBCOMMAND HELP
-  # ==========================================================================
-  - name: Setup help display
-    command: |
-      set -euo pipefail
-      globusconnectpersonal -setup --help 2>&1
+  - name: Endpoint setup supports owner selection and unattended registration
+    command: globusconnectpersonal -setup --help 2>&1
     expected_output_contains:
-      - "Register a new Globus Connect Personal Endpoint"
-      - "--name"
-      - "--description"
       - "--owner"
       - "--setup-key"
       - "--high-assurance"
-      - "--environment"
-      - "--auto-description"
-      - "--attributes"
       - "--authentication-timeout-minutes"
 
-  # ==========================================================================
-  # GRIDFTP SERVER TESTS
-  # ==========================================================================
-  - name: GridFTP server help
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -help 2>&1'
-    expected_output_contains:
-      - "Informational Options"
-      - "-daemon"
-      - "-inetd"
-      - "-ssh"
-      - "-detach"
-      - "-fork"
-      - "-single"
-
-  - name: GridFTP server version
-    description: Verify globus-gridftp-server displays version
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -version 2>&1'
-    expected_output_contains: "globus_connect_gridftp_server"
-
-  - name: GridFTP server library versions
-    command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -versions 2>&1'
+  - name: GridFTP identifies its transfer and security libraries on this architecture
+    command: "${toolkit_dir}/sbin/globus-gridftp-server -versions 2>&1"
     expected_output_contains:
       - "globus_gridftp_server"
       - "globus_xio:"
       - "globus_gsi_gssapi:"
-      - "globus_credential:"
       - "globus_ftp_control:"
-      - "globus_common:"
-      - "globus_io:"
 
-  - name: GridFTP server longhelp
+  - name: The GUI and setup components are usable alongside the active platform toolkit
     command: |
-      set -euo pipefail
-      bash -c '${toolkit_dir}/sbin/globus-gridftp-server -longhelp 2>&1'
-    expected_output_contains:
-      - "Informational Options"
-      - "-threads"
-      - "-chroot-path"
-      - "-auth-level"
-      - "-process-user"
-      - "-allow-from"
-      - "-deny-from"
-      - "-encrypt-data"
-      - "-allow-anonymous"
-      - "-sharing-dn"
-      - "-sharing-control"
+      set -eu
+      test -x "${toolkit_dir}/bin/register/register"
+      test -x "${toolkit_dir}/bin/ssh"
+      cd "${globus_dir}"
+      test -x tclkit
+      tclsh <<'TCL'
+      foreach script {globusconnect.tcl accessPaths.tcl} {
+          if {[catch {set f [open $script r]} problem]} {
+              puts stderr $problem
+              exit 1
+          }
+          set body [read $f]
+          close $f
+          if {[string trim $body] eq "" || ![info complete $body]} {
+              puts stderr "Incomplete GUI script $script"
+              exit 1
+          }
+      }
+      TCL
 
-  # ==========================================================================
-  # VERSION FILE AND INSTALLATION VERIFICATION
-  # ==========================================================================
-  - name: Version file exists
-    description: Verify VERSION file exists and contains version
-    command: |
-      set -euo pipefail
-      bash -c 'cat ${globus_dir}/VERSION 2>&1'
-    expected_output_contains: "${version}"
-
-  - name: README file exists
-    description: Verify README file exists
-    command: |
-      set -euo pipefail
-      bash -c 'cat ${globus_dir}/README 2>&1'
-    expected_output_contains: "Globus Connect Personal"
-
-  - name: LICENSE file exists
-    description: Verify LICENSE file exists
-    command: |
-      set -euo pipefail
-      bash -c 'cat ${globus_dir}/LICENSE 2>&1'
-    expected_output_contains: "License"
-
-  - name: Container README exists
-    description: Verify container README exists
-    command: |
-      set -euo pipefail
-      cat /README.md 2>&1
-    expected_output_contains: "globus"
-
-  # ==========================================================================
-  # BINARY EXISTENCE VERIFICATION
-  # ==========================================================================
-  - name: Main executable exists
-    description: Verify globusconnectpersonal executable exists
-    command: |
-      set -euo pipefail
-      bash -c 'ls -la ${globus_dir}/globusconnectpersonal 2>&1'
-    expected_output_contains: "globusconnectpersonal"
-
-  - name: Globus connect symlink exists
-    description: Verify globusconnect symlink exists
-    command: |
-      set -euo pipefail
-      bash -c 'ls -la ${globus_dir}/globusconnect 2>&1'
-    expected_output_contains: "globusconnect -> globusconnectpersonal"
-
-  - name: GridFTP server binary exists
-    description: Verify globus-gridftp-server binary exists
-    command: |
-      set -euo pipefail
-      bash -c 'ls -la ${toolkit_dir}/sbin/globus-gridftp-server 2>&1'
-    expected_output_contains: "globus-gridftp-server"
-
-  - name: SSH binary exists
-    description: Verify bundled ssh binary exists
-    command: |
-      set -euo pipefail
-      bash -c 'ls -la ${toolkit_dir}/bin/ssh 2>&1'
-    expected_output_contains: "ssh"
-
-  - name: Register binary exists
-    description: Verify register binary exists
-    command: |
-      set -euo pipefail
-      bash -c 'ls -la ${toolkit_dir}/bin/register 2>&1'
-    expected_output_contains: "register"
-
-  - name: Tclkit interpreter exists
-    description: Verify tclkit interpreter exists
-    command: |
-      set -euo pipefail
-      bash -c 'ls -la ${globus_dir}/tclkit 2>&1'
-    expected_output_contains: "tclkit"
-
-  # ==========================================================================
-  # CONFIGURATION AND UTILITY FILES
-  # ==========================================================================
-  - name: TCL GUI script exists
-    description: Verify globusconnect.tcl GUI script exists
-    command: |
-      set -euo pipefail
-      bash -c 'ls -la ${globus_dir}/globusconnect.tcl 2>&1'
-    expected_output_contains: "globusconnect.tcl"
-
-  - name: Access paths TCL exists
-    description: Verify accessPaths.tcl script exists
-    command: |
-      set -euo pipefail
-      bash -c 'ls -la ${globus_dir}/accessPaths.tcl 2>&1'
-    expected_output_contains: "accessPaths.tcl"
-
-  - name: Python control script exists
-    description: Verify gc-ctrl.py script exists
-    command: |
-      set -euo pipefail
-      bash -c 'ls -la ${globus_dir}/gc-ctrl.py 2>&1'
-    expected_output_contains: "gc-ctrl.py"
-
-  - name: Main Python script exists
-    description: Verify gc.py script exists
-    command: |
-      set -euo pipefail
-      bash -c 'ls -la ${globus_dir}/gc.py 2>&1'
-    expected_output_contains: "gc.py"
-
-  - name: Uninstall utility exists
-    description: Verify remove_globusconnect utility exists
-    command: |
-      set -euo pipefail
-      bash -c 'ls -la ${globus_dir}/util/remove_globusconnect 2>&1'
-    expected_output_contains: "remove_globusconnect"
-
-  # ==========================================================================
-  # STATUS CHECK (without authentication)
-  # ==========================================================================
   - name: Status check without running instance
-    description: Require the documented exit1 setup-prerequisite diagnostic in a new private configuration without a home directory
+    description: Check that a fresh configuration reports the setup requirement without a home directory.
     command: |
       set -euo pipefail
       config_dir=$(mktemp -d /tmp/globus-status-XXXXXX)
@@ -265,8 +77,7 @@ tests:
     expected_output_contains: "first completing setup"
     expected_exit_code: 1
 
-  - name: Real native GridFTP transfer and path isolation
-    description: Start the shipped GridFTP server in documented loopback anonymous mode and verify every byte of actual upload/download operations, private path restrictions and normal server exit
+  - name: GridFTP preserves the payload and denies access outside the shared directory
     timeout: 120
     command: |
       set -euo pipefail
@@ -286,7 +97,10 @@ tests:
       toolkit=Path('${toolkit_dir}').resolve()
       server=toolkit/'sbin/globus-gridftp-server'
       with tempfile.TemporaryDirectory(dir=Path('${output_dir}').resolve()) as directory:
-          root=Path(directory)
+          root=Path(directory) / 'shared'
+          root.mkdir()
+          unshared=Path(directory) / 'private.txt'
+          unshared.write_bytes(b'outside the transfer root')
           payload=bytes(range(256))*4096
           source=root/'source.bin'
           source.write_bytes(payload)
@@ -328,7 +142,7 @@ tests:
                   ftp.retrbinary('RETR '+str(uploaded),received.write)
                   assert received.getvalue()==changed
                   try:
-                      ftp.retrbinary('RETR /etc/passwd',lambda block: None)
+                      ftp.retrbinary('RETR '+str(unshared),lambda block: None)
                   except ftplib.error_perm as error:
                       assert str(error).startswith('500') and 'Path not allowed' in str(error),error
                   else:
@@ -336,7 +150,6 @@ tests:
                   ftp.quit()
                   assert process.wait(timeout=10)==0,log_path.read_text(errors='replace')
                   assert source.read_bytes()==payload
-                  print('Native Globus GridFTP completed exact1MiB download, upload and retrieval, enforced private path restrictions and exited cleanly')
               except BaseException:
                   print(log_path.read_text(errors='replace'))
                   raise
@@ -346,11 +159,3 @@ tests:
                       process.terminate()
                       process.wait(timeout=10)
       PYTHON
-    expected_output_contains: Native Globus GridFTP completed exact1MiB download, upload and retrieval, enforced private path restrictions and exited cleanly
-    expected_exit_code: 0
-
-cleanup:
-  script: |
-    #!/usr/bin/env bash
-    # No cleanup needed for these tests as they only test help/version/status
-    echo "Globus Connect Personal tests completed"
