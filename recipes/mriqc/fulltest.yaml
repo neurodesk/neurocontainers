@@ -635,6 +635,32 @@ tests:
       PY
     expected_output_contains: "planned for the uncompressed series"
 
+  - name: Head motion correction maps coordinates volume by volume
+    description: Applying the motion matrices must not hold the coordinates of the whole series
+    command: |
+      HOME=/tmp python - <<'PY'
+      import tracemalloc
+      import nibabel as nb
+      import numpy as np
+      from nitransforms.linear import LinearTransformsMapping
+      from nitransforms.resampling import apply
+
+      shape = (64, 64, 32, 60)
+      data = np.random.default_rng(0).integers(0, 1000, shape, dtype="int16")
+      bold = nb.Nifti1Image(data, np.eye(4))
+      motion = LinearTransformsMapping([np.eye(4)] * shape[-1], reference=bold.slicer[..., 0])
+
+      tracemalloc.start()
+      moved = apply(motion, bold, dtype_width=4, serialize_nvols=2, max_concurrent=2)
+      peak = tracemalloc.get_traced_memory()[1]
+
+      coordinates = np.prod(shape) * 3 * 8
+      assert np.array_equal(np.asanyarray(moved.dataobj), data), "wrong values"
+      assert peak < coordinates / 2, f"{peak} of {coordinates} bytes"
+      print("coordinates mapped volume by volume")
+      PY
+    expected_output_contains: "coordinates mapped volume by volume"
+
   # ==========================================================================
   # ENVIRONMENT AND DEPENDENCY CHECKS
   # ==========================================================================
