@@ -1,5 +1,5 @@
 name: carotid-flow
-version: "0.5.20261225"
+version: "0.5.20261230"
 
 copyright:
   - license: MIT
@@ -14,9 +14,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  carotid_flow_version: "0.5.20261225"
-  carotid_flow_descriptor_sha256: "013322340b27f4aec161a4fab4db3842dc03fbe57c933b6ed6bb339ead34c841"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  carotid_flow_version: "0.5.20261230"
+  carotid_flow_descriptor_sha256: "8ffb011c2b936552552dfc0603afe8202d6315fee838241bfed6dbfc018594ee"
 
 auto_update:
   container_version: carotid-flow
@@ -125,8 +125,8 @@ categories:
 
 files:
   - name: carotid_flow_archive
-    url: https://github.com/neurodesk/webapps/releases/download/carotid-flow-v{{ context.carotid_flow_version }}/carotid-flow-{{ context.carotid_flow_version }}-linux-x64.tar.gz
-    sha256: 3a93a84c2675ba3181d9c72340954a26492efe5726cbad3d8bd9d07265fd2a7a
+    url: "https://github.com/neurodesk/webapps/releases/download/carotid-flow-v0.5.20261230/carotid-flow-0.5.20261230-linux-x64.tar.gz"
+    sha256: "d7870c329cee8e257b05b65d18a9d2e3e7124925ce17e145e073dd9a11613114"
   - name: carotidflow.py
     filename: carotidflow.py
   - name: openrecon_profile.json
