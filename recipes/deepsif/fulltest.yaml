@@ -2,277 +2,172 @@ name: deepsif
 version: "0.0.1"
 default_timeout: 240
 
-python_bin: /opt/miniconda-4.7.12/envs/deepsif-0.0.1/bin/python3
-
 test_data:
   output_dir: test_output
 
 env_setup: |
-  export PATH=/opt/miniconda-4.7.12/envs/deepsif-0.0.1/bin:$PATH
-  export PYTHONPATH=/opt/DeepSIF-main:$PYTHONPATH
-  export LD_LIBRARY_PATH=/opt/miniconda-4.7.12/envs/deepsif-0.0.1/lib:$LD_LIBRARY_PATH:/usr/local/cuda/lib64
-  export RUNLEVEL=3
-  export XDG_RUNTIME_DIR=/neurodesktop-storage
-
-setup:
-  script: |
-    set -e
-    mkdir -p ${output_dir}
+  set -e
+  export PATH="/opt/miniconda-4.7.12/envs/deepsif-${version}/bin:$PATH"
+  export HOME="${output_dir}/home" MPLBACKEND=Agg PYTHONDONTWRITEBYTECODE=1
+  export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+  mkdir -p "$HOME"
+  cd /opt/DeepSIF-main
 
 tests:
-  - name: generate_tvb_data entrypoint is deployed
-    description: Verify the deployed DeepSIF data-generation wrapper exists.
-    command: |
-      set -e
-      which generate_tvb_data
-      head -1 /usr/bin/generate_tvb_data
-    expected_output_contains: /usr/bin/generate_tvb_data
-
-  - name: DeepSIF Python environment is available
-    description: Verify the DeepSIF conda environment Python runs.
-    command: |
-      ${python_bin} --version
-      ${python_bin} -c 'import sys; print(sys.executable)'
-    expected_output_contains:
-      - Python 3.7
-      - /opt/miniconda-4.7.12/envs/deepsif-0.0.1/bin/python3
-
-  - name: Source tree and model weights exist
-    description: Verify DeepSIF source, anatomy, and model assets are bundled.
-    command: |
-      set -e
-      test -d /opt/DeepSIF-main
-      test -f /opt/DeepSIF-main/model_weights/model_weights.pt
-      test -f /opt/DeepSIF-main/anatomy/connectivity_76.zip
-      test -f /opt/DeepSIF-main/anatomy/leadfield_75_20k.mat
-      echo "assets present"
-    expected_output_contains: assets present
-
-  - name: Scientific Python stack imports
-    description: Verify the main numerical and neuroimaging dependencies import.
-    command: |
-      ${python_bin} - <<'PY'
-      import h5py
-      import mne
-      import networkx
-      import numpy
-      import scipy
-      import sklearn
-      import skimage
-      print("numpy", numpy.__version__)
-      print("mne", mne.__version__)
-      print("h5py", h5py.__version__)
-      PY
-    expected_output_contains:
-      - numpy
-      - mne
-      - h5py
-
-  - name: PyTorch imports and CPU tensor math works
-    description: Verify DeepSIF's PyTorch runtime is usable without a GPU.
-    command: |
-      ${python_bin} - <<'PY'
-      import torch
-      x = torch.arange(12, dtype=torch.float32).reshape(3, 4)
-      assert x.sum().item() == 66.0
-      print("torch", torch.__version__, "cuda", torch.cuda.is_available())
-      PY
-    expected_output_contains: torch
-
-  - name: TVB imports
-    description: Verify The Virtual Brain dependency used for simulations imports.
-    command: |
-      ${python_bin} - <<'PY'
-      import tvb
-      from tvb.simulator.lab import connectivity, models
-      print("tvb", getattr(tvb, "__version__", "installed"))
-      print(connectivity.Connectivity.__name__, models.JansenRit.__name__)
-      PY
-    expected_output_contains:
-      - tvb
-      - JansenRit
-
-  - name: DeepSIF modules import
-    description: Verify project modules import from the bundled source tree.
-    command: |
-      cd /opt/DeepSIF-main
-      ${python_bin} - <<'PY'
-      import loaders
-      import network
-      import utils
-      import numpy as np
-      print(loaders.SpikeEEGBuild.__name__)
-      print(network.TemporalInverseNet.__name__)
-      print(utils.ispadding(np.array([0, 15213, 1])).tolist())
-      PY
-    expected_output_contains:
-      - SpikeEEGBuild
-      - TemporalInverseNet
-
-  - name: TemporalInverseNet forward pass works
-    description: Exercise the DeepSIF neural network on a small synthetic batch.
-    command: |
-      cd /opt/DeepSIF-main
-      ${python_bin} - <<'PY'
-      import torch
-      from network import TemporalInverseNet
-
-      model = TemporalInverseNet(num_sensor=4, num_source=5, temporal_input_size=6)
-      x = torch.randn(2, 4)
-      out = model(x)
-      assert out["last"].shape == (2, 5)
-      print("forward", tuple(out["last"].shape))
-      PY
-    expected_output_contains: forward (2, 5)
-
-  - name: Model parameter counting works
-    description: Verify the DeepSIF model reports trainable parameter counts.
-    command: |
-      cd /opt/DeepSIF-main
-      ${python_bin} - <<'PY'
-      from network import TemporalInverseNet
-
-      model = TemporalInverseNet(num_sensor=4, num_source=5, temporal_input_size=6)
-      assert model.count_parameters() > 0
-      print("params", model.count_parameters())
-      PY
-    expected_output_contains: params
-
-  - name: White noise utility works
-    description: Exercise DeepSIF signal-noise helper on synthetic EEG.
-    command: |
-      cd /opt/DeepSIF-main
-      ${python_bin} - <<'PY'
-      import numpy as np
-      from utils import add_white_noise
-
-      sig = np.ones((4, 100), dtype=float)
-      noisy = add_white_noise(sig, 10)
-      assert noisy.shape == sig.shape
-      print("noise shape", noisy.shape)
-      PY
-    expected_output_contains: noise shape (4, 100)
-
-  - name: Padding utility works
-    description: Verify label-padding helper identifies sentinel values.
-    command: |
-      cd /opt/DeepSIF-main
-      ${python_bin} - <<'PY'
-      import numpy as np
-      from utils import ispadding
-
-      labels = np.array([1, 15213, 2, 0])
-      mask = ispadding(labels)
-      assert mask.tolist() == [False, True, False, False]
-      print("padding", mask.tolist())
-      PY
-    expected_output_contains: padding [False, True, False, False]
-
-  - name: Leadfield MATLAB file loads
-    description: Verify bundled leadfield anatomy data is readable.
-    command: |
-      cd /opt/DeepSIF-main
-      ${python_bin} - <<'PY'
-      from scipy.io import loadmat
-
-      data = loadmat("anatomy/leadfield_75_20k.mat")
-      assert len(data) > 0
-      print("leadfield keys", len(data))
-      PY
-    expected_output_contains: leadfield keys
-
-  - name: Connectivity zip is readable by TVB
-    description: Verify TVB can parse the bundled connectivity archive.
-    timeout: 300
-    command: |
-      cd /opt/DeepSIF-main
-      ${python_bin} - <<'PY'
-      from tvb.simulator.lab import connectivity
-
-      conn = connectivity.Connectivity.from_file(source_file="anatomy/connectivity_76.zip")
-      conn.configure()
-      assert conn.number_of_regions > 0
-      print("regions", conn.number_of_regions)
-      PY
-    expected_output_contains: regions
-
-  - name: Model weights load with torch
-    description: Verify bundled model weights are readable by torch.
-    command: |
-      cd /opt/DeepSIF-main
-      ${python_bin} - <<'PY'
-      import torch
-
-      weights = torch.load("model_weights/model_weights.pt", map_location="cpu")
-      assert weights is not None
-      print("weights", type(weights).__name__)
-      PY
-    expected_output_contains: weights
-
-  - name: Ictal simulation source is bundled
-    description: Verify optional ictal simulation source files are present and syntactically valid.
-    command: |
-      cd /opt/DeepSIF-main
-      test -f ictal/jansen_rit_wendling.py
-      test -f ictal/ictal_simulation.py
-      ${python_bin} -m py_compile ictal/jansen_rit_wendling.py ictal/ictal_simulation.py
-      echo "ictal source ok"
-    expected_output_contains:
-      - ictal source ok
-
-  - name: Synthetic MAT output can be written
-    description: Verify scipy can write MATLAB files used by DeepSIF workflows.
-    command: |
-      ${python_bin} - <<'PY'
-      import numpy as np
-      from scipy.io import savemat, loadmat
-
-      savemat("${output_dir}/synthetic_source.mat", {"data": np.ones((3, 4), dtype="float32")})
-      loaded = loadmat("${output_dir}/synthetic_source.mat")["data"]
-      assert loaded.shape == (3, 4)
-      print("mat shape", loaded.shape)
-      PY
-    validate:
-      - output_exists: ${output_dir}/synthetic_source.mat
-
-  - name: Synthetic HDF5 output can be written
-    description: Verify h5py can write data in the format used by loaders.
-    command: |
-      ${python_bin} - <<'PY'
-      import h5py
-      import numpy as np
-
-      with h5py.File("${output_dir}/synthetic_nmm.h5", "w") as f:
-          f.create_dataset("data", data=np.zeros((2, 10, 3), dtype="float32"))
-      print("h5 ok")
-      PY
-    validate:
-      - output_exists: ${output_dir}/synthetic_nmm.h5
-
-  - name: DataLoader batches synthetic tensors
-    description: Exercise PyTorch DataLoader support.
-    command: |
-      ${python_bin} - <<'PY'
-      import torch
-      from torch.utils.data import DataLoader, TensorDataset
-
-      loader = DataLoader(TensorDataset(torch.arange(20).float()), batch_size=5)
-      assert len(list(loader)) == 4
-      print("batches", len(loader))
-      PY
-    expected_output_contains: batches 4
-
-  - name: generate_tvb_data help is available
-    description: Verify the deployed simulation wrapper exposes its CLI arguments.
-    command: generate_tvb_data --help 2>&1 | head -40
+  - name: The deployed TVB generator accepts region ranges
+    command: generate_tvb_data --help
     expected_output_contains:
       - --a_start
       - --a_end
 
-  - name: CUDA and cuDNN files are visible
-    description: Verify CUDA/cuDNN runtime files copied by the recipe exist.
+  - name: The trained inverse model reconstructs projected EEG without mixing samples or future frames
+    timeout: 360
     command: |
-      set -e
-      test -d /usr/local/cuda/lib64
-      ls /usr/local/cuda/lib64/libcudnn* | head -3
-    expected_output_contains: libcudnn
+      python3 - <<'PY'
+      import numpy as np
+      from scipy.io import loadmat
+      import torch
+      from network import TemporalInverseNet
+
+      field = loadmat('anatomy/leadfield_75_20k.mat')['fwd']
+      assert field.shape == (75, 994) and np.isfinite(field).all()
+      model = TemporalInverseNet(num_sensor=75, num_source=994, rnn_layer=3)
+      weights = torch.load('model_weights/model_weights.pt', map_location='cpu', weights_only=True)
+      model.load_state_dict(weights, strict=True)
+      model.eval()
+
+      # Both recordings share a prefix. Only the second has a later burst.
+      sources = np.zeros((2, 16, 994))
+      sources[:, 1:5, 10] = [0.25, 0.75, 1., 0.5]
+      sources[1, 8:12, 40] = [0.5, 1., 0.75, 0.25]
+      eeg = sources @ field.T
+      eeg -= eeg.mean(axis=-1, keepdims=True)
+      batch = torch.tensor(eeg / np.abs(eeg).max(), dtype=torch.float32)
+      with torch.no_grad():
+          out = model(batch)['last']
+          reversed_batch = model(batch.flip(0))['last']
+      assert out.shape == (2, 16, 994) and torch.isfinite(out).all()
+      torch.testing.assert_close(reversed_batch, out.flip(0))
+      torch.testing.assert_close(out[0, :8], out[1, :8])
+      assert not torch.allclose(out[0, 8:], out[1, 8:])
+      PY
+
+  - name: The EEG loader projects a weighted source patch and ignores padded labels
+    command: |
+      python3 - <<'PY'
+      from pathlib import Path
+      import h5py
+      import numpy as np
+      from scipy.io import savemat
+      from loaders import SpikeEEGBuild
+
+      folder = Path('${output_dir}')
+      time = np.linspace(0., 1., 500)
+      field = np.array([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]])
+      with h5py.File(folder / 'spike_nmm.h5', 'w') as f:
+          data = f.create_dataset('data', (1, 500, 4), dtype='f8')
+          data[0, :, 1] = time
+      path = folder / 'spike_dataset.mat'
+      savemat(str(path), {
+          'selected_region': [[[1, 2, 15213]]], 'nmm_idx': [[0]],
+          'scale_ratio': [[[1.]]], 'mag_change': [[[1., 0.25, 15213]]],
+          'sensor_snr': [[np.inf]],
+      })
+      sample = SpikeEEGBuild(str(path), field, args_params={})[0]
+      expected = time[:, None] * [0., 1., 0.25, 0.]
+      np.testing.assert_allclose(sample['nmm'], expected, atol=1e-6)
+      # The loader centres both time and channels before peak normalisation.
+      projected = (time - time.mean())[:, None] * (np.array([0., 1., 0.25]) - 1.25 / 3)
+      np.testing.assert_allclose(sample['data'], projected / np.abs(projected).max(), atol=1e-6)
+      PY
+
+  - name: Source scoring accounts for a missed region, a false positive and label padding
+    command: |
+      python3 - <<'PY'
+      import numpy as np
+      from utils import get_otsu_regions
+
+      # Regions 0 and 3 are active, while the labelled regions are 0 and 2.
+      signal = np.zeros((1, 12, 4))
+      signal[0, :, [0, 3]] = 1
+      labels = np.array([[[0, 2, 15213]]])
+      positions = np.array([0, 2, 5, 9])
+      distances = np.abs(positions[:, None] - positions)
+      score = get_otsu_regions(signal, labels, {'dis_matrix': distances})
+      np.testing.assert_array_equal(score['all_regions'][0], [0, 3])
+      np.testing.assert_allclose(score['precision'], [0.5])
+      np.testing.assert_allclose(score['recall'], [0.5])
+      np.testing.assert_allclose(score['le'], [2.])
+      PY
+
+  - name: Raising requested SNR by 20 dB divides the noise amplitude by ten
+    command: |
+      python3 - <<'PY'
+      import numpy as np
+      from utils import add_white_noise
+
+      signal = np.array([1., 3., 0.])[:, None] * np.sin(np.arange(4096) * 0.02)
+      np.random.seed(11)
+      low_snr = add_white_noise(signal, 10) - signal
+      np.random.seed(11)
+      high_snr = add_white_noise(signal, 30) - signal
+      np.testing.assert_allclose(low_snr, 10 * high_snr, atol=1e-12)
+      np.testing.assert_array_equal(low_snr[2], 0.)
+      assert low_snr[0].std() > 0
+      np.testing.assert_allclose(low_snr[1].std() / low_snr[0].std(), 3., rtol=0.08)
+      PY
+
+  - name: TVB reads the 76-region network used by the simulation launcher
+    command: |
+      python3 - <<'PY'
+      from pathlib import Path
+      import numpy as np
+      from tvb.simulator.lab import connectivity
+
+      path = Path('anatomy/connectivity_76.zip').resolve()
+      graph = connectivity.Connectivity.from_file(source_file=str(path))
+      graph.configure()
+      assert graph.number_of_regions == len(graph.region_labels) == 76
+      assert graph.weights.shape == graph.tract_lengths.shape == (76, 76)
+      edges = graph.weights > 0
+      assert edges.any() and np.isfinite(graph.weights).all()
+      assert np.isfinite(graph.tract_lengths).all() and np.all(graph.tract_lengths[edges] > 0)
+      PY
+
+  - name: The bundled ictal model agrees with its NumPy equations under regional coupling
+    timeout: 360
+    command: |
+      python3 - <<'PY'
+      from importlib import util
+      from pathlib import Path
+      import sys
+      import numpy as np
+      import tvb.simulator.models
+
+      # The optional model imports .base from the TVB models package.
+      # Load it in that namespace without copying into the read-only installation.
+      source = Path('ictal/jansen_rit_wendling.py')
+      spec = util.spec_from_file_location('tvb.simulator.models.jansen_rit_wendling', source)
+      module = util.module_from_spec(spec)
+      sys.modules[spec.name] = module
+      spec.loader.exec_module(module)
+      model = module.JansenRit_Wendling()
+      state = np.linspace(-0.01, 0.01, 30).reshape(10, 3, 1)
+      coupling = np.linspace(0., 0.1, 6).reshape(2, 3, 1)
+      actual = model.dfun(state, coupling, local_coupling=0.2)
+      expected = model._numpy_dfun(state, coupling, local_coupling=0.2)
+      assert np.isfinite(actual).all() and actual.shape == state.shape
+      np.testing.assert_allclose(actual, expected, rtol=1e-7, atol=1e-10)
+      driver = Path('ictal/ictal_simulation.py')
+      compile(driver.read_bytes(), str(driver), 'exec')
+      PY
+
+  - name: The CUDA installation exposes a loadable cuDNN 8 runtime
+    command: |
+      python3 - <<'PY'
+      import ctypes
+      library = ctypes.CDLL('/usr/local/cuda/lib64/libcudnn.so.8')
+      library.cudnnGetVersion.restype = ctypes.c_size_t
+      version = library.cudnnGetVersion()
+      assert 8000 <= version < 9000, version
+      PY

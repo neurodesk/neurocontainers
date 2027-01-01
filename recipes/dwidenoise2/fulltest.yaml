@@ -24,34 +24,40 @@ setup:
     PY
 
 tests:
-  - name: dwidenoise2 help
-    description: Verify the container runtime smoke test for this tool.
-    command: |
-      dwidenoise2 -help
-
-  - name: dwi2noise help
-    description: Verify the container runtime smoke test for this tool.
-    command: |
-      dwi2noise -help
-
-  - name: bundled MRtrix3 helper help
-    description: Verify the container runtime smoke test for this tool.
-    command: |
-      mrconvert -help
-
-  - name: bundled noise estimation schedules
-    description: Verify the release's default runtime schedules were installed.
-    command: |
-      test -s /opt/mrtrix3/share/mrtrix3/dwidenoise2/default.txt
-      test -s /opt/mrtrix3/share/mrtrix3/dwi2noise/default.txt
-      echo "bundled schedules available"
-    expected_output_contains: "bundled schedules available"
-
-  - name: Denoise a seeded image and reduce its noise variance
-    description: Denoise a constant signal with Gaussian noise; preserve dimensions and mean, reduce variance, and require finite output.
+  - name: The estimated noise level scales with the input amplitude
+    description: Exercise dwi2noise with its installed default schedule on two copies of the same noisy acquisition.
     timeout: 300
     command: |
-      set -eu
+      set -euo pipefail
+      cd "${output_dir}"
+      mrcalc noisy.mif 2 -mult doubled.mif
+      for scan in noisy doubled; do
+        dwi2noise "$scan.mif" "$scan-noise.mif" -nthreads 1
+        mrconvert "$scan-noise.mif" "$scan-sigma.mif" -datatype float32
+        offset=$(awk '/^file:/ {print $3} /^END$/ {exit}' "$scan-sigma.mif")
+        case "$offset" in ''|*[!0-9]*) exit 1 ;; esac
+        od -An -v -j "$offset" -t f4 "$scan-sigma.mif" | awk '
+          { for (i=1; i<=NF; i++) print $i }
+        ' > "$scan.txt"
+      done
+      paste noisy.txt doubled.txt | awk '
+        NF != 2 || tolower($0) ~ /nan|inf/ || $1 < 0 || $2 < 0 { bad = 1 }
+        {
+          total += $1
+          squared += $1 * $1
+          error += ($2 - 2 * $1)^2
+        }
+        END {
+          if (bad || !NR || total / NR < 0.5 || total / NR > 1.5) exit 1
+          # A change of intensity units multiplies sigma by the same factor.
+          if (error > 1e-4 * squared) exit 1
+        }'
+
+  - name: Denoise a seeded image and reduce its noise variance
+    description: Use the default dwidenoise2 schedule and check the geometry, mean and variance of the reconstructed image.
+    timeout: 300
+    command: |
+      set -euo pipefail
       dwidenoise2 "${output_dir}/noisy.mif" "${output_dir}/denoised.mif" \
         -noise_out "${output_dir}/noise.mif" -nthreads 2
       test -s "${output_dir}/noise.mif"
