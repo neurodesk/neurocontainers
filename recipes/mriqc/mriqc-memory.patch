@@ -1,0 +1,46 @@
+--- a/mriqc/engine/plugin.py
++++ b/mriqc/engine/plugin.py
+@@ -75,6 +75,10 @@
+         crashfile = report_crash(node, traceback=tb)
+         config.loggers.workflow.error(f'Node {node._id} (taskid={taskid}) crashed: {crashfile}')
+ 
++    # Workers are reused: free reference cycles (e.g., matplotlib figures holding
++    # a full BOLD series) before this worker takes the next node
++    gc.collect()
++
+     # Return the result dictionary
+     return result
+ 
+--- a/mriqc/utils/misc.py
++++ b/mriqc/utils/misc.py
+@@ -373,6 +373,10 @@
+         nifti_len = None
+     except IndexError:  # shape has only 3 elements
+         nifti_len = 1 if nii.dataobj.ndim == 3 else -1
++    else:
++        # Nodes load the uncompressed series as float32 or wider, so schedule on
++        # that size rather than on the size of the (compressed) file
++        size = max(size, float(np.prod(nii.shape, dtype=float)) * 4 / (1024**3))
+ 
+     valid = True
+     if volmin is not None:
+@@ -515,7 +519,7 @@
+ 
+         config.loggers.cli.log(
+             25,
+-            f"File size ('{mod}'): {_max_size:.2f}|{np.mean(size):.2f} GB [maximum|average].",
++            f"Size in memory ('{mod}'): {_max_size:.2f}|{np.mean(size):.2f} GB [maximum|average].",
+         )
+ 
+ 
+--- a/mriqc/workflows/functional/base.py
++++ b/mriqc/workflows/functional/base.py
+@@ -134,7 +134,7 @@
+     tsnr = pe.MapNode(
+         TSNR(),
+         name='compute_tsnr',
+-        mem_gb=mem_gb * 2.5,
++        mem_gb=mem_gb * 4.5,
+         iterfield=['in_file'],
+     )
+ 

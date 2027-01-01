@@ -20,15 +20,28 @@ build:
   pkg-manager: apt
   directives:
     - install:
+        - patch
         - strace
     - run:
         - mv /home/mriqc/.cache/templateflow /opt/templateflow
+    # MRIQC schedules nodes on the compressed file size and its workers keep the
+    # garbage of finished nodes, so long or high-resolution BOLD runs exceed the
+    # memory limit (nipreps/mriqc#1532). Fails the build if a new release changes
+    # this code: check whether upstream fixed it, then refresh or drop the patch.
+    - run:
+        - cd "$(python -c 'import mriqc, pathlib; print(pathlib.Path(mriqc.__file__).parents[1])')"
+        - patch --batch --forward --fuzz=0 -p1 < {{ get_file("mriqc-memory.patch") }}
+        - python -m compileall -q mriqc/engine mriqc/utils mriqc/workflows/functional
     - environment:
         TEMPLATEFLOW_HOME: /opt/templateflow
 
 deploy:
   bins:
     - mriqc
+
+files:
+  - name: mriqc-memory.patch
+    filename: mriqc-memory.patch
 
 prefetch:
   profiles:

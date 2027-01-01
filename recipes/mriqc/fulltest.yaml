@@ -587,6 +587,55 @@ tests:
     expected_output_contains: "despike"
 
   # ==========================================================================
+  # MEMORY SCHEDULING (mriqc-memory.patch)
+  # ==========================================================================
+  - name: Workers free the memory of finished nodes
+    description: A reused worker must not carry the garbage of one node into the next
+    command: |
+      HOME=/tmp python - <<'PY'
+      import weakref
+      from types import SimpleNamespace
+      from mriqc.engine.plugin import run_node
+
+      class Garbage:
+          pass
+
+      refs = []
+
+      def run(updatehash=False):
+          item = Garbage()
+          item.cycle = item
+          refs.append(weakref.ref(item))
+
+      run_node(SimpleNamespace(run=run), False, 1)
+      assert refs[0]() is None, "node garbage is still in memory"
+      print("node memory freed")
+      PY
+    expected_output_contains: "node memory freed"
+
+  - name: BOLD memory is planned from the uncompressed series
+    description: The scheduler must reserve memory for the loaded series, not the compressed file
+    command: |
+      HOME=/tmp BOLD=${bold} python - <<'PY'
+      import os
+      from types import SimpleNamespace
+      import nibabel as nb
+      import numpy as np
+      from mriqc import config
+      from mriqc.utils.misc import _file_meta_and_size
+
+      bold = os.environ["BOLD"]
+      config.execution.layout = SimpleNamespace(
+          get_metadata=lambda _: {}, parse_file_entities=lambda _: {}
+      )
+      size, valid = _file_meta_and_size(bold, volmin=2)[2:]
+      assert valid
+      assert size >= np.prod(nb.load(bold).shape) * 4 / 1024**3, size
+      print("planned for the uncompressed series")
+      PY
+    expected_output_contains: "planned for the uncompressed series"
+
+  # ==========================================================================
   # ENVIRONMENT AND DEPENDENCY CHECKS
   # ==========================================================================
   - name: Check ANTS environment
