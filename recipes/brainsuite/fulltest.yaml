@@ -708,22 +708,19 @@ tests:
   # ATLAS FILES CHECK
   # ==========================================================================
   - name: Atlas directory check
-    description: Verify atlas files are present
-    command: "bash -lc 'ls /opt/BrainSuite${version}/atlas/ | head -10'"
-    expected_output_contains: ""
+    description: Verify the atlas directory contains installed data.
+    command: test -n "$(find "/opt/BrainSuite${version}/atlas" -type f -size +0c -print -quit)"
 
   - name: SVReg atlas check
-    description: Verify SVReg atlases are present
-    command: "bash -lc 'ls /opt/BrainSuite${version}/svreg/BCI-DNI_brain_atlas/ 2>/dev/null | head -5 || ls /opt/BrainSuite${version}/svreg/ | head -5'"
-    expected_output_contains: ""
+    description: Verify the svreg/BCI-DNI_brain_atlas directory contains installed data.
+    command: test -n "$(find "/opt/BrainSuite${version}/svreg/BCI-DNI_brain_atlas" -type f -size +0c -print -quit)"
 
   # ==========================================================================
   # BSSR (BrainSuite Statistics in R) CHECK
   # ==========================================================================
   - name: BSSR directory check
-    description: Verify bssr files are present
-    command: "bash -lc 'ls /opt/BrainSuite${version}/bssr/ | head -10'"
-    expected_output_contains: ""
+    description: Verify the bssr directory contains installed data.
+    command: test -n "$(find "/opt/BrainSuite${version}/bssr" -type f -size +0c -print -quit)"
 
   # ==========================================================================
   # CHAINED PROCESSING PIPELINE

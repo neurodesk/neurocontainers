@@ -37,7 +37,6 @@ tests:
       set -e
       test -d /opt/matlab-runtime/runtime/glnxa64
       test -d /opt/matlab-runtime/bin/glnxa64
-      ls /opt/matlab-runtime/runtime/glnxa64 | head
     expected_exit_code: 0
 
   - name: Legacy ncurses runtime library exists
@@ -58,8 +57,9 @@ tests:
 
   - name: SPM batch mode help starts
     description: Verify SPM starts far enough to print command help.
-    command: /opt/spm12/run_spm12.sh /opt/matlab-runtime/ help 2>&1 | head -40
+    command: /opt/spm12/run_spm12.sh /opt/matlab-runtime/ help 2>&1
     expected_exit_code: 0
+    expected_output_contains: batch
 
   - name: Python runtime imports
     description: Verify the Python runtime intended for nipype integration imports.
@@ -79,18 +79,6 @@ tests:
       - numpy
       - scipy
       - h5py
-
-  - name: Nipype SPM interface imports
-    description: Verify nipype can import SPM interfaces from the bundled Python environment.
-    command: |
-      python - <<'PY'
-      import nipype.interfaces.spm as spm
-      print(spm.SPMCommand.__name__)
-      print(spm.Normalize12.__name__)
-      PY
-    expected_output_contains:
-      - SPMCommand
-      - Normalize12
 
   - name: Nipype MATLAB command configuration works
     description: Verify nipype can be configured to call SPM standalone through the wrapper.
@@ -126,14 +114,7 @@ tests:
       test -f /opt/spm12/spm12
       test -f /opt/spm12/spm12.ctf
       test -f /opt/spm12/run_spm12.sh
-      find /opt/spm12 -maxdepth 1 -type f | head
     expected_exit_code: 0
-
-  - name: SPM CTF archive exists
-    description: Verify the compiled component archive is present.
-    command: |
-      ls -lh /opt/spm12/*.ctf
-    expected_output_contains: .ctf
 
   - name: Java runtime is available
     description: Verify Java dependency required by parts of MATLAB runtime is installed.
@@ -142,10 +123,7 @@ tests:
 
   - name: OpenGL runtime libraries exist
     description: Verify runtime library directories referenced by LD_LIBRARY_PATH exist.
-    command: |
-      set -e
-      test -d /opt/matlab-runtime/sys/opengl/lib/glnxa64
-      find /opt/matlab-runtime/sys/opengl/lib/glnxa64 -maxdepth 1 -type f | head
+    command: test -n "$(find /opt/matlab-runtime/sys/opengl/lib/glnxa64 -name '*.so*' -size +0c -print -quit)"
     expected_exit_code: 0
 
   - name: Python scipy linear algebra works

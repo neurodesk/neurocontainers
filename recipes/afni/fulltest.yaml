@@ -593,10 +593,6 @@ tests:
   description: Read dataset attributes
   command: 3dAttribute BRICK_TYPES ${t1w}
   expected_exit_code: 0
-- name: 3dNotes - view notes
-  description: View dataset notes
-  command: 3dNotes ${t1w} 2>&1 || true
-  expected_exit_code: 0
 - name: 3drefit - show help
   description: Verify 3drefit is available
   command: 3drefit -help 2>&1 | head -10

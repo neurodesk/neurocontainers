@@ -533,11 +533,6 @@ tests:
     command: mriqc --help 2>&1 | grep "no-sub"
     expected_output_contains: "no-sub"
 
-  - name: MRIQC participant-label filtering
-    description: Test participant label parsing
-    command: mriqc ${bids_dir} test_output/mriqc_test participant --participant-label 01 02 --dry-run --no-sub 2>&1 | head -20
-    expected_exit_code: 0
-
   - name: MRIQC task filtering
     description: Test task-id filtering option
     command: mriqc --help 2>&1 | grep "task-id"

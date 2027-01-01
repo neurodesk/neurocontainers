@@ -51,29 +51,13 @@ tests:
     expected_output_contains: "${upstream_version}"
 
   - name: giga_connectome help
-    description: Verify giga_connectome displays help information
     command: giga_connectome --help
-    expected_output_contains: "Generate denoised timeseries"
-
-  - name: giga_connectome help - participant label
-    description: Verify participant label option is documented
-    command: giga_connectome --help
-    expected_output_contains: "--participant-label"
-
-  - name: giga_connectome help - atlas option
-    description: Verify atlas option shows available choices
-    command: giga_connectome --help
-    expected_output_contains: "Schaefer2018"
-
-  - name: giga_connectome help - denoise strategy
-    description: Verify denoise strategy option shows available choices
-    command: giga_connectome --help
-    expected_output_contains: "simple"
-
-  - name: giga_connectome help - smoothing option
-    description: Verify smoothing FWHM option is documented
-    command: giga_connectome --help
-    expected_output_contains: "--smoothing_fwhm"
+    expected_output_contains:
+      - "Generate denoised timeseries"
+      - "--participant-label"
+      - "Schaefer2018"
+      - "simple"
+      - "--smoothing_fwhm"
 
   # ==========================================================================
   # PYTHON ENVIRONMENT
@@ -216,8 +200,9 @@ tests:
 
   - name: nib-diff different images
     description: Compare different images (T1w vs inplane T2)
-    command: nib-diff ${t1w} ${t2} 2>&1 || true
-    expected_exit_code: 0
+    command: nib-diff ${t1w} ${t2}
+    expected_exit_code: 1
+    expected_output_contains: different
 
   - name: nib-conform help
     description: Verify nib-conform shows help
@@ -868,11 +853,6 @@ tests:
     expected_output_contains:
       - "IndexError: list index out of range"
       - "invalid_bids_root"
-
-  - name: nib-ls nonexistent file
-    description: Verify proper error for nonexistent file
-    command: nib-ls /nonexistent/file.nii.gz 2>&1 || true
-    expected_exit_code: 0
 
   - name: nib-conform missing output
     description: Verify proper error when output not specified

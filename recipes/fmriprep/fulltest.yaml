@@ -415,7 +415,19 @@ tests:
 
   - name: FSL fslstats 4D timeseries
     description: Get per-volume statistics for BOLD
-    command: fslstats -t ${bold} -m | head -10
+    command: |
+      python - <<'PY'
+      import subprocess
+
+      import nibabel as nib
+      import numpy as np
+
+      bold = nib.load("${bold}")
+      output = subprocess.check_output(["fslstats", "-t", "${bold}", "-m"])
+      means = np.array(output.split(), dtype=float)
+      assert means.shape == (bold.shape[3],)
+      np.testing.assert_allclose(means, bold.get_fdata(dtype=np.float32).mean(axis=(0, 1, 2), dtype=np.float64), rtol=1e-5)
+      PY
     expected_exit_code: 0
 
   # ==========================================================================

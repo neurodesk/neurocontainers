@@ -151,28 +151,6 @@ tests:
     expected_output_contains: "cat_standalone.sh"
 
   # ==========================================================================
-  # CAT12 TEMPLATES VERIFICATION
-  # ==========================================================================
-  - name: TPM templates directory exists
-    description: Verify tissue probability map templates are present
-    command: "bash -lc 'find /opt/cat12 -type d -path \"*templates_MNI152NLin2009cAsym\" 2>/dev/null | head -5 || echo \"templates search complete\"'"
-    expected_exit_code: 0
-
-  - name: CAT12 atlas files present
-    description: Verify CAT12 atlas files are available
-    command: "bash -lc 'find /opt/cat12 -name \"*atlas*\" -type f 2>/dev/null | head -3 || echo \"atlas search complete\"'"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # SPM/CAT12 INITIALIZATION TEST
-  # ==========================================================================
-  - name: SPM MCR initialization
-    description: Test SPM can initialize with MCR (basic startup test)
-    command: "bash -lc 'cd ${output_dir}/cat12_work && \\\ntimeout 120 /opt/cat12/run_spm.sh /opt/mcr/R2023b/ quit 2>&1 | tail -20 || echo \"SPM init test complete\"'"
-    expected_exit_code: 0
-    timeout: 180
-
-  # ==========================================================================
   # INPUT DATA PREPARATION
   # ==========================================================================
   - name: Prepare uncompressed T1w for CAT12
@@ -240,24 +218,20 @@ tests:
       - output_exists: ${output_dir}/anon_sub-01_T1w.nii
 
   # ==========================================================================
-  # CAT12 STANDALONE SHELL SCRIPT INTEGRATION TESTS
-  # ==========================================================================
-  - name: CAT standalone segment help
-    description: Test cat_standalone.sh with segment batch help
-    command: |
-      bash -lc '/opt/cat12/standalone/cat_standalone.sh \
-        -s /opt/cat12 \
-        -m /opt/mcr/R2023b \
-        -b /opt/cat12/standalone/cat_standalone_segment.m \
-        --help 2>&1 | head -30 || echo "Help displayed"'
-    expected_exit_code: 0
-
-  # ==========================================================================
   # CAT12 SEGMENT (VOLUME ONLY - FASTER)
   # ==========================================================================
   - name: Prepare no-surface segmentation batch
     description: Create segmentation batch without surface processing (faster)
-    command: "bash -lc 'cp /opt/cat12/standalone/cat_standalone_segment.m ${output_dir}/cat12_work/test_segment_nosurf.m && \\\n# Disable surface processing for faster test\nsed -i \"s/output.surface = 1/output.surface = 0/g\" ${output_dir}/cat12_work/test_segment_nosurf.m && \\\n# Disable verbose printing\nsed -i \"s/admin.print = 2/admin.print = 0/g\" ${output_dir}/cat12_work/test_segment_nosurf.m && \\\nNIIFILE=\"${output_dir}/sub-01_T1w.nii\" && \\\nsed -i \"s|'\"'\"'<UNDEFINED>'\"'\"'|{'\"'\"'${NIIFILE}'\"'\"'}|g\" ${output_dir}/cat12_work/test_segment_nosurf.m && \\\ngrep \"output.surface\" ${output_dir}/cat12_work/test_segment_nosurf.m'"
+    command: |
+      set -e
+      batch="${output_dir}/cat12_work/test_segment_nosurf.m"
+      image=$(realpath "${output_dir}/sub-01_T1w.nii")
+      sed -e 's/output.surface = 1/output.surface = 0/g' \
+          -e 's/admin.print = 2/admin.print = 0/g' \
+          -e "s|'<UNDEFINED>'|{'$image'}|g" \
+          /opt/cat12/standalone/cat_standalone_segment.m > "$batch"
+      grep -F "$image" "$batch"
+      grep -F 'output.surface' "$batch"
     depends_on: Prepare uncompressed T1w for CAT12
     expected_output_contains: "surface = 0"
 
@@ -272,43 +246,20 @@ tests:
   # POST-SEGMENTATION VERIFICATION
   # ==========================================================================
   - name: Verify segmentation report generated
-    description: Check CAT12 generated a report PDF
-    command: |
-      ls ${output_dir}/report/catreport_sub-01_T1w.pdf 2>/dev/null && echo "report exists" || echo "no report"
-    depends_on: Run CAT12 segmentation (no surface)
-    expected_exit_code: 0
-
-  - name: Verify segmentation output directories created
-    description: Check that CAT12 created mri/ report/ directories
-    command: |
-      echo "=== mri directory ===" && \
-      ls ${output_dir}/mri/ 2>/dev/null || echo "mri dir empty/missing" && \
-      echo "=== report directory ===" && \
-      ls ${output_dir}/report/ 2>/dev/null || echo "report dir empty/missing" && \
-      echo "=== label directory ===" && \
-      ls ${output_dir}/label/ 2>/dev/null || echo "label dir empty/missing"
+    description: Verify the subject XML consumed by the TIV and image quality batches.
+    command: test -s "${output_dir}/report/cat_sub-01_T1w.xml"
     depends_on: Run CAT12 segmentation (no surface)
     expected_exit_code: 0
 
   - name: Verify MEX file dependencies
     description: Confirm CAT12 native extension dependencies can be inspected
-    command: "bash -lc 'mex=$(find /opt/cat12 -name \"cat_sanlm.mexa64\" -type f 2>/dev/null | head -1); test -n \"$mex\" && ldd \"$mex\" 2>&1 || echo \"cat_sanlm.mexa64 not found\"'"
-    expected_exit_code: 0
-
-  - name: Verify all CAT12 MEX files present
-    description: Check that CAT12 MEX files exist
     command: |
-      bash -lc 'count=$(find /opt/cat12 -name "*.mexa64" -type f 2>/dev/null | wc -l)
-      echo "Found $count MEX files"
-      [ "$count" -gt 10 ] && echo "MEX files present" || echo "MEX files missing"'
-    expected_output_contains: "MEX files present"
-
-  - name: Verify CAT12 batch error handling
-    description: Check that the no-surface segmentation batch can be run through SPM
-    command: "bash -lc 'cd ${output_dir}/cat12_work && \\\ntimeout 3600 /opt/cat12/run_spm.sh /opt/mcr/R2023b/ batch test_segment_nosurf.m 2>&1 | tail -5'"
-    depends_on: Prepare no-surface segmentation batch
-    timeout: 3660
-    expected_output_contains: "Bye for now"
+      set -eu
+      mex=$(find /opt/cat12 -name cat_sanlm.mexa64 -type f -print -quit)
+      test -n "$mex"
+      libraries=$(ldd "$mex")
+      if grep -F 'not found' <<< "$libraries"; then exit 1; fi
+    expected_exit_code: 0
 
   # ==========================================================================
   # TIV EXTRACTION TEST
@@ -397,39 +348,6 @@ tests:
     description: Verify nipype SPM interface is accessible
     command: python3 -c "from nipype.interfaces.spm import SPMCommand; print('SPMCommand available')"
     expected_output_contains: "SPMCommand available"
-
-  # ==========================================================================
-  # FULL SEGMENTATION WITH SURFACES (OPTIONAL - VERY LONG)
-  # ==========================================================================
-  # Uncomment to run full segmentation with surface extraction (~45-60 min)
-  # - name: Run CAT12 full segmentation with surfaces
-  #   description: Run complete CAT12 segmentation including cortical surfaces
-  #   command: |
-  #     cd ${output_dir}/cat12_work && \
-  #     /opt/cat12/standalone/cat_standalone.sh \
-  #       -s /opt/cat12 \
-  #       -m /opt/mcr/R2023b \
-  #       -b /opt/cat12/standalone/cat_standalone_segment.m \
-  #       $(pwd)/../sub-01_T1w.nii 2>&1 | tail -50
-  #   depends_on: Prepare uncompressed T1w for CAT12
-  #   timeout: 7200
-  #   validate:
-  #     - output_exists: ${output_dir}/surf/lh.thickness.sub-01_T1w
-  #     - output_exists: ${output_dir}/surf/rh.thickness.sub-01_T1w
-
-  # ==========================================================================
-  # CAT12 OUTPUT STRUCTURE VERIFICATION
-  # ==========================================================================
-  - name: Verify CAT12 output directory structure
-    description: Check CAT12 work directory and batch files were properly created
-    command: |
-      echo "=== cat12_work directory ===" && \
-      ls ${output_dir}/cat12_work/*.m 2>/dev/null | head -10 && \
-      echo "=== Batch files created ===" && \
-      count=$(ls ${output_dir}/cat12_work/*.m 2>/dev/null | wc -l) && \
-      echo "$count batch files prepared"
-    depends_on: Prepare uncompressed T1w for CAT12
-    expected_exit_code: 0
 
 cleanup:
   script: |
