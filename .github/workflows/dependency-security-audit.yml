@@ -19,10 +19,15 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+concurrency:
+  group: dependency-security-audit-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   python-audit:
     name: Python dependency audit (pip-audit)
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -59,6 +64,7 @@ jobs:
   go-audit:
     name: Go vulnerability audit (govulncheck)
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:

@@ -15,6 +15,7 @@ jobs:
   process-contribution:
     if: ${{ github.repository == 'neurodesk/neurocontainers' && (contains(github.event.issue.title, '[CONTRIBUTION]')) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       issues: write
       contents: write

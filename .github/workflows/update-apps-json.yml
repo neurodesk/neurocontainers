@@ -25,6 +25,7 @@ jobs:
   update-apps-json:
     if: github.repository == 'neurodesk/neurocontainers'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout neurocontainers repo

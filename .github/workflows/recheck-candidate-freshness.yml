@@ -25,6 +25,7 @@ jobs:
   rerun-gates:
     if: github.repository == 'neurodesk/neurocontainers'
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     steps:
       - name: Rerun passing release gates on open pull requests
         env:

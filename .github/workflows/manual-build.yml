@@ -76,6 +76,7 @@ jobs:
   list-apps:
     if: github.repository == 'neurodesk/neurocontainers'
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:

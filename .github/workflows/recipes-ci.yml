@@ -56,6 +56,7 @@ jobs:
   prepare-matrix:
     name: Select recipe builds
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     outputs:
       targets: ${{ steps.matrix.outputs.targets }}
     steps:

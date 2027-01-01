@@ -34,6 +34,7 @@ env:
 jobs:
   prepare-matrix:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       containers: ${{ steps.collect.outputs.containers }}
       count: ${{ steps.collect.outputs.count }}
@@ -87,6 +88,7 @@ jobs:
   create-issue:
     needs: prepare-matrix
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       issue-number: ${{ steps.issue.outputs.issue-number }}
       issue-url: ${{ steps.issue.outputs.issue-url }}
@@ -189,6 +191,7 @@ jobs:
   test-containers:
     needs: [prepare-matrix, create-issue]
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -531,6 +534,7 @@ jobs:
   finalize:
     needs: [test-containers, create-issue]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always()
     steps:
       - name: Checkout

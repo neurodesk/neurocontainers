@@ -40,6 +40,7 @@ jobs:
   plan:
     name: Select fulltest suites
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     outputs:
       suites: ${{ steps.plan.outputs.suites }}
     steps:
