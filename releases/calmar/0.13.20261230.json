@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "calmar 0.13.20261230": {
+      "version": "20270101",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "structural imaging",
+    "image segmentation",
+    "machine learning"
+  ]
+}
