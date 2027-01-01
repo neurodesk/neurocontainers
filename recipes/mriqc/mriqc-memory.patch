@@ -71,7 +71,7 @@
  async def _apply_serial(
      data: np.ndarray,
      spatialimage: SpatialImage,
-@@ -114,13 +123,7 @@
+@@ -114,27 +123,21 @@
              transform if (n_resamplings == 1 or transform.ndim < 4) else transform[t]
          )
  
@@ -84,9 +84,14 @@
 -        )
 +        targets_t = None if targets is None else targets[t, ...]
  
-         data_t = (
-             data
-@@ -132,9 +135,13 @@
+-        data_t = (
+-            data
+-            if data is not None
+-            else spatialimage.dataobj[..., t].astype(input_dtype, copy=False)
+-        )
++        data_t = data if spatialimage.ndim < 4 else data[..., t]
+ 
+         tasks.append(
              asyncio.create_task(
                  worker(
                      partial(
@@ -101,7 +106,7 @@
                          output=output[..., t],
                          order=order,
                          mode=mode,
-@@ -260,16 +267,15 @@
+@@ -260,23 +263,19 @@
      ref_ndcoords = _ref.ndcoords
  
      # Targets' shape is (Nt, 3, Nv) with Nv = Num. voxels, Nt = Num. timepoints.
@@ -123,8 +128,17 @@
 +            targets = targets.T[np.newaxis, ...]
  
      if serialize_4d:
-         data = (
-@@ -284,7 +290,7 @@
+-        data = (
+-            np.asanyarray(spatialimage.dataobj, dtype=input_dtype)
+-            if data_nvols == 1
+-            else None
+-        )
++        # Read the series once: slicing a compressed file restarts at its first volume
++        data = np.asanyarray(spatialimage.dataobj, dtype=input_dtype)
+ 
+         # Order F ensures individual volumes are contiguous in memory
+         # Also matches NIfTI, making final save more efficient
+@@ -284,7 +283,7 @@
              (len(ref_ndcoords), n_resamplings), dtype=input_dtype, order="F"
          )
  
