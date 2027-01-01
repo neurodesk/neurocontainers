@@ -198,6 +198,8 @@ variables:
   upstream_version: 1.9.18
   minc_source_commit: 2037a070b102ed1425969ca7257dd14ea399f827
   volgenmodel_revision: 9e2d8d9cb9e42925a612c9c81bd081c095879aec
+  mni_09a_sha256: "e3b366e0e308f644422a60f3f833dfd7e261c4ce5797834274e87b543c91759c"
+  mni_09c_sha256: "7ca0b9234b4b6e50559af559fd76fe1bb441e7d443c989618af43f449ddf560b"
 files:
 - name: archive
   condition: arch == "x86_64"
@@ -208,6 +210,8 @@ files:
 - name: beast
   url: https://packages.bic.mni.mcgill.ca/tgz/beast-library-1.1.tar.gz
 - name: mni_09a
-  url: https://www.bic.mni.mcgill.ca/~vfonov/icbm/2009/mni_icbm152_nlin_sym_09a_minc2.zip
+  url: https://packages.bic.mni.mcgill.ca/mni-models/icbm152/mni_icbm152_nlin_sym_09a_minc2.zip
+  sha256: "{{ context.mni_09a_sha256 }}"
 - name: mni_09c
-  url: https://www.bic.mni.mcgill.ca/~vfonov/icbm/2009/mni_icbm152_nlin_sym_09c_minc2.zip
+  url: https://packages.bic.mni.mcgill.ca/mni-models/icbm152/mni_icbm152_nlin_sym_09c_minc2.zip
+  sha256: "{{ context.mni_09c_sha256 }}"
