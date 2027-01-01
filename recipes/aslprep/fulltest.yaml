@@ -168,11 +168,12 @@ tests:
       import subprocess
 
       image = nib.load("${t1w}")
-      reference = nib.as_closest_canonical(image)
-      for name in ("swapped", "reoriented"):
-          result = nib.as_closest_canonical(nib.load(name + ".nii.gz"))
-          np.testing.assert_array_equal(result.dataobj, reference.dataobj)
-          np.testing.assert_allclose(result.affine, reference.affine, atol=1e-3)
+      # The source is RAS. Swapping x, -z, y flips the old z axis and exchanges y and z.
+      swapped = image.as_reoriented(np.array([[0, 1], [2, 1], [1, -1]]))
+      for name, expected in (("swapped", swapped), ("reoriented", image)):
+          result = nib.load(name + ".nii.gz")
+          np.testing.assert_array_equal(result.dataobj, expected.dataobj)
+          np.testing.assert_allclose(result.affine, expected.affine, atol=1e-3)
       shifted = image.affine.copy()
       shifted[0, 3] += 25
       labels = (np.asarray(image.dataobj) >= 100).astype(np.uint8)
@@ -529,10 +530,6 @@ tests:
     command: |
       set -eu
       cd "${output_dir}"
-      mean=$(fslstats crop -m)
-      sd=$(fslstats crop -s)
-      fslmaths crop -sub "$mean" -div "$sd" zscores
-      fslmaths crop -inm 1000 normalized
       python - <<'PY'
       import subprocess
       import nibabel as nib
@@ -541,12 +538,17 @@ tests:
       def read(name):
           return nib.load(name + ".nii.gz").get_fdata()
 
+      # fslstats pads numeric fields with spaces. Pass only the two scalar tokens.
+      mean, sd = subprocess.check_output(["fslstats", "crop", "-m", "-s"], text=True).split()
+      subprocess.run(["fslmaths", "crop", "-sub", mean, "-div", sd, "zscores"], check=True)
+      subprocess.run(["fslmaths", "crop", "-inm", "1000", "normalized"], check=True)
       data = read("crop")
       np.testing.assert_allclose(read("zscores"), (data - data.mean()) / data.std(ddof=1), atol=1e-5)
       np.testing.assert_allclose(read("normalized"), data * 1000 / data[data > 0].mean(), rtol=1e-5)
       for axis, label in enumerate("XYZ"):
-          subprocess.run(["fslmaths", "crop", f"-{label}mean", "projection"], check=True)
-          np.testing.assert_allclose(read("projection").squeeze(), data.mean(axis=axis), rtol=1e-5)
+          output = f"projection_{label}"
+          subprocess.run(["fslmaths", "crop", f"-{label}mean", output], check=True)
+          np.testing.assert_allclose(read(output).squeeze(), data.mean(axis=axis), rtol=1e-5)
       PY
 
   - name: Temporal filtering suppresses fast oscillations and retains the slower signal

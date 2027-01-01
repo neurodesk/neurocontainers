@@ -39,7 +39,7 @@ build:
   pkg-manager: apt
   directives:
     # Upstream's Pixi environment includes BET but omits dc and the standard
-    # images used by standard_space_roi during bias and neck cleanup.
+    # images used by standard_space_roi and the orientation check in fslswapdim.
     # The Jammy base adds third-party PPAs for already installed libraries.
     # Use only Ubuntu's /etc/apt/sources.list for these two packages.
     - run:
@@ -50,6 +50,7 @@ build:
         - >-
           tar -xjf {{ get_file("fsl-standard.tar.bz2") }} -C "$FSLDIR"
           data/standard/MNI152_T1_2mm.nii.gz
+          data/standard/MNI152_T1_2mm_brain.nii.gz
           data/standard/MNI152_T1_2mm_brain_mask_dil.nii.gz
     - deploy:
         bins:
