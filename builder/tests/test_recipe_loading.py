@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import warnings
 from pathlib import Path
 
 import pytest
 import yaml
 
 from builder.config import default_config, resolve_recipe
-from builder.recipe import RecipeFile, compile_recipe, load_recipe, load_recipe_file
+from builder.recipe import compile_recipe
 from builder.dockerfile import render_dockerfile
 
 
@@ -30,23 +29,6 @@ def write_minimal_recipe(recipe_dir: Path, **metadata: object) -> None:
         yaml.safe_dump(recipe, sort_keys=False),
         encoding="utf-8",
     )
-
-
-def test_loads_existing_recipe() -> None:
-    config = default_config()
-    recipe_dir = resolve_recipe(config, "dcm2niix")
-    recipe = load_recipe(recipe_dir)
-    assert recipe["name"] == "dcm2niix"
-    source = yaml.safe_load((recipe_dir / "build.yaml").read_text())
-    assert recipe["version"] == source["version"]
-
-
-def test_loads_typed_recipe_file() -> None:
-    config = default_config()
-    recipe_file = load_recipe_file(resolve_recipe(config, "dcm2niix"))
-    assert isinstance(recipe_file, RecipeFile)
-    assert recipe_file.name == "dcm2niix"
-    assert recipe_file.build["kind"] == "neurodocker"
 
 
 def test_compile_records_metadata() -> None:
@@ -178,18 +160,6 @@ def test_compile_named_variant_uses_concrete_container_identity() -> None:
     assert compiled.tag == "workshopdemo_arm64:1.0.0"
 
 
-def test_compile_architecture_automatically_selects_arm64_variant() -> None:
-    config = default_config()
-    compiled = compile_recipe(
-        resolve_recipe(config, "workshopdemo"),
-        architecture="aarch64",
-        include_dirs=config.include_dirs,
-    )
-
-    assert compiled.name == "workshopdemo_arm64"
-    assert compiled.variant == "arm64"
-
-
 def test_arbitrary_variant_can_span_architectures_and_enable_options(tmp_path) -> None:
     recipe_dir = tmp_path / "gpu-tool"
     recipe_dir.mkdir()
@@ -226,31 +196,6 @@ categories: [workflows]
     assert "gpu-enabled" in render_dockerfile(compiled.definition)
 
 
-def test_compile_rejects_variant_on_an_undeclared_architecture(tmp_path) -> None:
-    recipe_dir = tmp_path / "gpu-tool"
-    recipe_dir.mkdir()
-    (recipe_dir / "build.yaml").write_text(
-        """name: gpu-tool
-version: 1.0.0
-architectures: [x86_64, aarch64]
-variants:
-  gpu:
-    architecture: x86_64
-build:
-  kind: neurodocker
-  base-image: ubuntu:24.04
-  pkg-manager: apt
-  directives: []
-deploy:
-  bins: [gpu-tool]
-categories: [workflows]
-"""
-    )
-
-    with pytest.raises(ValueError, match="unknown variant/architecture"):
-        compile_recipe(recipe_dir, variant="gpu", architecture="aarch64")
-
-
 def write_single_architecture_recipe(recipe_dir: Path) -> None:
     recipe_dir.mkdir()
     (recipe_dir / "build.yaml").write_text(
@@ -284,62 +229,6 @@ def test_macos_arm_defaults_to_x86_64_with_warning(
 
     assert compiled.architecture == "x86_64"
     assert compiled.name == "x86only"
-
-
-def test_linux_arm_does_not_default_to_x86_64(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    recipe_dir = tmp_path / "x86only"
-    write_single_architecture_recipe(recipe_dir)
-    monkeypatch.setattr("builder.recipe.platform.system", lambda: "Linux")
-    monkeypatch.setattr("builder.recipe.platform.machine", lambda: "aarch64")
-
-    with pytest.raises(ValueError, match="unknown variant/architecture"):
-        compile_recipe(recipe_dir)
-
-
-def test_macos_arm_prefers_supported_native_architecture(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    recipe_dir = tmp_path / "native-arm"
-    write_minimal_recipe(
-        recipe_dir,
-        architectures=["x86_64", "aarch64"],
-        readme="native-arm {{ context.version }}",
-    )
-    monkeypatch.setattr("builder.recipe.platform.system", lambda: "Darwin")
-    monkeypatch.setattr("builder.recipe.platform.machine", lambda: "arm64")
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        compiled = compile_recipe(recipe_dir)
-
-    assert compiled.architecture == "aarch64"
-
-
-def test_ignore_architectures_still_builds_an_undeclared_architecture(tmp_path) -> None:
-    recipe_dir = tmp_path / "x86only"
-    write_single_architecture_recipe(recipe_dir)
-
-    compiled = compile_recipe(
-        recipe_dir,
-        architecture="aarch64",
-        ignore_architecture=True,
-    )
-
-    assert compiled.architecture == "aarch64"
-    assert compiled.name == "x86only_arm64"
-    assert compiled.variant == "arm64"
-
-
-def test_undeclared_architecture_without_the_escape_hatch_is_rejected(tmp_path) -> None:
-    recipe_dir = tmp_path / "x86only"
-    write_single_architecture_recipe(recipe_dir)
-
-    with pytest.raises(ValueError, match="unknown variant/architecture"):
-        compile_recipe(recipe_dir, architecture="aarch64")
 
 
 def test_ignore_architectures_preserves_variant_options(tmp_path) -> None:

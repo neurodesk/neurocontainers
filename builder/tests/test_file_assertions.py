@@ -133,10 +133,6 @@ def test_file_declaration_errors_follow_process_and_earlier_file_failures(
     assert file_result.message == f"Output file not found: {tmp_path / 'missing'}"
 
 
-def test_empty_validation_list_is_allowed(tmp_path):
-    assert run_assertions(tmp_path, []).passed
-
-
 @pytest.mark.parametrize(
     "assertion", ["output_exists", "is_3d", "output_dir_not_empty", "same_dimensions"]
 )

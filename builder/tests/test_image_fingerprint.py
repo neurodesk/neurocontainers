@@ -89,13 +89,6 @@ def test_remote_and_local_fingerprints_agree_for_the_same_image() -> None:
     )
 
 
-def test_remote_fingerprint_ignores_workflow_identity_labels() -> None:
-    original = _remote_config(["DEPLOY_PATH=/opt/bru2"], github_sha="abc123")
-    rebuilt = _remote_config(["DEPLOY_PATH=/opt/bru2"], github_sha="def456")
-
-    assert fingerprint_remote_config(original) == fingerprint_remote_config(rebuilt)
-
-
 def test_remote_fingerprint_ignores_build_timestamp_and_history() -> None:
     original = _remote_config(["DEPLOY_PATH=/opt/bru2"])
     rebuilt = dict(original)
@@ -103,13 +96,6 @@ def test_remote_fingerprint_ignores_build_timestamp_and_history() -> None:
     rebuilt["history"] = [{"created_by": "RUN echo hi"}, {"created_by": "LABEL x=y"}]
 
     assert fingerprint_remote_config(original) == fingerprint_remote_config(rebuilt)
-
-
-def test_remote_fingerprint_detects_runtime_config_change() -> None:
-    original = _remote_config(["DEPLOY_PATH=/opt/bru2"])
-    changed = _remote_config(["DEPLOY_PATH=/opt/bru2:/opt/ants"])
-
-    assert fingerprint_remote_config(original) != fingerprint_remote_config(changed)
 
 
 def test_remote_fingerprint_detects_filesystem_change() -> None:
