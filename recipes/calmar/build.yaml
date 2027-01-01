@@ -1,5 +1,5 @@
 name: calmar
-version: "0.13.20261219"
+version: "0.13.20261230"
 
 copyright:
   - license: MIT
@@ -16,9 +16,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  calmar_version: "0.13.20261219"
-  calmar_descriptor_sha256: "bbcfef541bc4cbce9c9ce171adbbb72bd89df5c24d104aca45f045d687c7a9bb"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  calmar_version: "0.13.20261230"
+  calmar_descriptor_sha256: "3a95c7f3a69c8863d80f20bb069c56c7fc6148d92b79704396e6e9e6410093a5"
 
 auto_update:
   container_version: calmar
@@ -128,8 +128,8 @@ categories:
 
 files:
   - name: calmar_archive
-    url: https://github.com/neurodesk/webapps/releases/download/calmar-v{{ context.calmar_version }}/calmar-{{ context.calmar_version }}-linux-x64.tar.gz
-    sha256: f77ed43f7753aff0d11896ee8c9c4353f428653dcb2a9249c672f7a665702920
+    url: "https://github.com/neurodesk/webapps/releases/download/calmar-v0.13.20261230/calmar-0.13.20261230-linux-x64.tar.gz"
+    sha256: "ccad41d7e7be275cdb5027a0dd443c12304c105c70104297b6e176626362830c"
   - name: calmar.py
     filename: calmar.py
   - name: openrecon_profile.json
