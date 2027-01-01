@@ -87,7 +87,15 @@ def test_acceptance_cannot_finalize_or_report_a_production_release(workflow):
 
 @pytest.mark.parametrize(
     "failure",
-    ["", "upload", "download", "verify", "accept-tampered", "accept-identity"],
+    [
+        "",
+        "upload",
+        "download",
+        "verify",
+        "verify-registry",
+        "accept-tampered",
+        "accept-identity",
+    ],
 )
 def test_acceptance_roundtrip_stays_in_staging_and_fails_closed(
     workflow, tmp_path, failure
@@ -98,6 +106,11 @@ def test_acceptance_roundtrip_stays_in_staging_and_fails_closed(
         if step.get("name") == "Stage, sign and verify a registry and S3 round trip"
     )
     script = step["run"][step["run"].index("manifest=") :]
+    helper_dest = tmp_path / ".github/workflows/scripts/promotion_registry.sh"
+    helper_dest.parent.mkdir(parents=True, exist_ok=True)
+    helper_dest.write_text(
+        Path(".github/workflows/scripts/promotion_registry.sh").read_text()
+    )
     candidate = tmp_path / "promotion-bundle/demo"
     candidate.mkdir(parents=True)
     data = b"tested SIF bytes"
@@ -128,8 +141,12 @@ if command == 'oras' and args[0] == 'resolve':
     print('sha256:' + 'a' * 64)
 elif command == 'python':
     if args[1] == 'tools.sign_promotion':
-        for suffix in ('.sigstore.json', '.promotion.json', '.promotion.sigstore.json'):
-            pathlib.Path('promotion-bundle/demo/demo.simg' + suffix).write_text('{}')
+        if len(args) > 2 and args[2] == 'verify':
+            if failure == 'verify-registry':
+                raise SystemExit(19)
+        else:
+            for suffix in ('.sigstore.json', '.promotion.json', '.promotion.sigstore.json'):
+                pathlib.Path('promotion-bundle/demo/demo.simg' + suffix).write_text('{}')
     else:
         print('oras://ghcr.io/neurodesk/signing-acceptance-demo@sha256:' + 'b' * 64)
 elif command == 'aws':
@@ -168,6 +185,7 @@ elif command == 'cosign':
         env={
             **os.environ,
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "GITHUB_WORKSPACE": str(tmp_path),
             "CONTAINER": "demo",
             "MERGE_SHA": "c" * 40,
             "RUNNER_TEMP": str(tmp_path),
@@ -205,6 +223,14 @@ elif command == 'cosign':
         # multi-GB SIFs do not OOM cosign verify-blob.
         assert f"sha256:{digest}" in verify_blob_targets
         assert not any(target.endswith("/demo.simg") for target in verify_blob_targets)
+        assert [
+            "python",
+            "-m",
+            "tools.sign_promotion",
+            "verify",
+            "ghcr.io/neurodesk/signing-acceptance-demo@sha256:" + "a" * 64,
+            "ghcr.io/neurodesk/signing-acceptance-demo@sha256:" + "b" * 64,
+        ] in calls
     assert evidence.exists() == (failure == "")
     if not failure:
         assert json.loads(evidence.read_text())["sif_sha256"] == digest

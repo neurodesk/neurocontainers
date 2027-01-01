@@ -8,6 +8,7 @@ import pytest
 
 from builder.image_fingerprint import RegistryError, TransientRegistryError
 from tools import sign_promotion as signing
+from tools import v2_registry
 from tools.v2_registry import SifReference
 
 
@@ -21,12 +22,16 @@ def candidate(tmp_path, monkeypatch):
     reference = SifReference(
         image, "sha256:" + "a" * 64, "sha256:" + "b" * 64, "sha256:" + digest
     )
-    monkeypatch.setattr(signing, "resolve_sif", lambda image: reference)
+    monkeypatch.setattr(v2_registry, "resolve_sif", lambda image: reference)
     monkeypatch.setenv("GITHUB_WORKFLOW_REF", signing.WORKFLOW)
     monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
     calls = []
     blob_signs = []
     cwds = []
+
+    def fake_sign_reference(ref: str):
+        calls.append(("sign", "--yes", ref))
+        cwds.append(None)
 
     def fake_run(*args, cwd=None):
         calls.append(args)
@@ -35,6 +40,7 @@ def candidate(tmp_path, monkeypatch):
     def fake_sign_blob(artifact: Path, bundle: Path):
         blob_signs.append((artifact, bundle))
 
+    monkeypatch.setattr(signing, "sign_reference", fake_sign_reference)
     monkeypatch.setattr(signing, "run", fake_run)
     monkeypatch.setattr(signing, "sign_blob", fake_sign_blob)
     return (
@@ -172,7 +178,7 @@ def test_refuses_to_sign_invalid_or_untrusted_candidate(candidate, monkeypatch, 
         (path / "demo.simg").write_bytes(b"changed")
     elif fault == "published-bytes":
         monkeypatch.setattr(
-            signing,
+            v2_registry,
             "resolve_sif",
             lambda image: SifReference(
                 image, "subject", "artifact", "sha256:" + "e" * 64
@@ -189,8 +195,7 @@ def test_refuses_to_sign_invalid_or_untrusted_candidate(candidate, monkeypatch, 
 
 
 def test_failed_signature_verification_stops_before_sidecars(candidate, monkeypatch):
-    path, manifest, image, _, blob_signs, _ = candidate
-    calls = []
+    path, manifest, image, calls, blob_signs, _ = candidate
 
     def run(*args, cwd=None):
         calls.append(args)
@@ -221,6 +226,11 @@ def test_failed_signature_verification_stops_before_sidecars(candidate, monkeypa
         (
             "verify",
             "Error: no signatures found\n",
+            10,
+        ),
+        (
+            "verify",
+            "Error: no valid bundles exist in registry\n",
             10,
         ),
     ],
@@ -295,6 +305,16 @@ def test_run_retries_transient_registry_cosign_failures_with_capped_backoff(
         (
             "sign",
             "Error: no signatures found\n",
+            1,
+        ),
+        (
+            "verify",
+            "Error: no matching attestations\n",
+            10,
+        ),
+        (
+            "sign",
+            "Error: no valid bundles exist in registry\n",
             1,
         ),
         (
@@ -397,7 +417,7 @@ def test_sign_retries_transient_sif_resolution_errors(candidate, monkeypatch):
             raise TransientRegistryError(f"Manifest {target_image}: HTTP 404")
         return reference
 
-    monkeypatch.setattr(signing, "resolve_sif", flaky_resolve_sif)
+    monkeypatch.setattr(v2_registry, "resolve_sif", flaky_resolve_sif)
     monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
 
     artifacts = signing.sign(path, manifest, "d" * 40, image)
@@ -436,7 +456,7 @@ def test_sign_does_not_retry_integrity_errors_even_if_later_response_is_valid(
             raise RegistryError(integrity_error)
         return reference
 
-    monkeypatch.setattr(signing, "resolve_sif", integrity_then_valid)
+    monkeypatch.setattr(v2_registry, "resolve_sif", integrity_then_valid)
     monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
 
     with pytest.raises(RegistryError, match=integrity_error):
@@ -458,7 +478,7 @@ def test_exhausted_verification_retries_through_sign_produce_no_sidecars(
     reference = SifReference(
         image, "sha256:" + "a" * 64, "sha256:" + "b" * 64, "sha256:" + digest
     )
-    monkeypatch.setattr(signing, "resolve_sif", lambda img: reference)
+    monkeypatch.setattr(v2_registry, "resolve_sif", lambda img: reference)
     monkeypatch.setenv("GITHUB_WORKFLOW_REF", signing.WORKFLOW)
     monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
     calls = []
@@ -495,3 +515,199 @@ def test_exhausted_verification_retries_through_sign_produce_no_sidecars(
     assert not (tmp_path / "demo.simg.sigstore.json").exists()
     assert not (tmp_path / "demo.simg.promotion.json").exists()
     assert not (tmp_path / "demo.simg.promotion.sigstore.json").exists()
+
+
+def test_sign_reference_reuses_written_bundle_via_attach_on_transient_upload_failure(
+    monkeypatch,
+):
+    reference = "ghcr.io/neurodesk/relion-rocm@sha256:" + "a" * 64
+    calls = []
+    attached_payloads = []
+    sleeps = []
+    bundle_content = json.dumps(
+        {
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "verificationMaterial": {"tlogEntries": [{"logIndex": "42"}]},
+            "dsseEnvelope": {"payloadType": "application/vnd.in-toto+json"},
+        }
+    )
+
+    def fake_subprocess_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[1] == "sign":
+            bundle_path = Path(cmd[cmd.index("--bundle") + 1])
+            bundle_path.write_text(bundle_content)
+            return subprocess.CompletedProcess(
+                cmd,
+                1,
+                stdout="",
+                stderr="Error: MANIFEST_BLOB_UNKNOWN: blob unknown to registry\n",
+            )
+        assert cmd[1:3] == ["attach", "signature"]
+        payload_path = Path(cmd[cmd.index("--payload") + 1])
+        attached_payloads.append(payload_path.read_text())
+        if len(calls) <= 3:
+            return subprocess.CompletedProcess(
+                cmd,
+                1,
+                stdout="",
+                stderr="Error: MANIFEST_BLOB_UNKNOWN: blob unknown to registry\n",
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    signing.sign_reference(reference)
+    assert [cmd[1] for cmd in calls] == ["sign", "attach", "attach", "attach"]
+    assert attached_payloads == [bundle_content] * 3
+    assert sleeps == [15, 30, 45]
+
+
+def test_sign_reference_retries_sign_when_no_valid_bundle_was_written(monkeypatch):
+    reference = "ghcr.io/neurodesk/membrain-seg_arm64@sha256:" + "a" * 64
+    calls = []
+    sleeps = []
+
+    def fake_subprocess_run(cmd, **kwargs):
+        calls.append(cmd)
+        bundle_path = Path(cmd[cmd.index("--bundle") + 1])
+        if len(calls) == 1:
+            return subprocess.CompletedProcess(
+                cmd,
+                1,
+                stdout="",
+                stderr="Error: HEAD https://ghcr.io/v2/org/repo/manifests/sha256:abc: unexpected status code 404 Not Found\n",
+            )
+        if len(calls) == 2:
+            # Corrupt/non-UTF-8 bundle must be discarded rather than attached.
+            bundle_path.write_bytes(b"\xff\xfe{truncated")
+            return subprocess.CompletedProcess(
+                cmd,
+                1,
+                stdout="",
+                stderr="Error: unexpected EOF\n",
+            )
+        if len(calls) == 3:
+            # JSON missing Sigstore bundle fields must also trigger re-signing.
+            bundle_path.write_text('{"unrelated": true}')
+            return subprocess.CompletedProcess(
+                cmd,
+                1,
+                stdout="",
+                stderr="Error: unexpected EOF\n",
+            )
+        bundle_path.write_text(
+            json.dumps(
+                {
+                    "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+                    "verificationMaterial": {},
+                    "dsseEnvelope": {},
+                }
+            )
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    signing.sign_reference(reference)
+    assert [cmd[1] for cmd in calls] == ["sign", "sign", "sign", "sign"]
+    assert sleeps == [15, 30, 45]
+
+
+def test_sign_reference_fails_immediately_on_permanent_error_even_if_bundle_written(
+    monkeypatch,
+):
+    reference = "ghcr.io/neurodesk/relion-rocm@sha256:" + "a" * 64
+    calls = []
+    sleeps = []
+
+    def fake_subprocess_run(cmd, **kwargs):
+        calls.append(cmd)
+        Path(cmd[cmd.index("--bundle") + 1]).write_text('{"ok": true}')
+        return subprocess.CompletedProcess(
+            cmd, 1, stdout="", stderr="Error: UNAUTHORIZED: authentication required\n"
+        )
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        signing.sign_reference(reference)
+    assert [cmd[1] for cmd in calls] == ["sign"]
+    assert sleeps == []
+
+
+def test_exhausted_attach_retries_through_sign_prevent_verification_and_sidecars(
+    tmp_path, monkeypatch
+):
+    data = b"tested candidate bytes"
+    (tmp_path / "demo.simg").write_bytes(data)
+    (tmp_path / "test-results.json").write_text('{"passed": 2, "failed": 0}')
+    digest = hashlib.sha256(data).hexdigest()
+    image = "ghcr.io/neurodesk/demo@sha256:" + "a" * 64
+    reference = SifReference(
+        image, "sha256:" + "a" * 64, "sha256:" + "b" * 64, "sha256:" + digest
+    )
+    monkeypatch.setattr(v2_registry, "resolve_sif", lambda img: reference)
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF", signing.WORKFLOW)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    calls = []
+    blob_signs = []
+    sleeps = []
+
+    def fake_subprocess_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[1] == "sign":
+            Path(cmd[cmd.index("--bundle") + 1]).write_text(
+                json.dumps(
+                    {
+                        "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+                        "verificationMaterial": {},
+                        "dsseEnvelope": {},
+                    }
+                )
+            )
+        return subprocess.CompletedProcess(
+            cmd,
+            1,
+            stdout="",
+            stderr="Error: MANIFEST_BLOB_UNKNOWN: blob unknown to registry\n",
+        )
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(
+        signing,
+        "sign_blob",
+        lambda artifact, bundle: blob_signs.append((artifact, bundle)),
+    )
+    monkeypatch.setattr("builder.image_fingerprint.time.sleep", sleeps.append)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        signing.sign(
+            tmp_path,
+            {"sif": "demo.simg", "sif_sha256": digest, "head_sha": "c" * 40},
+            "d" * 40,
+            image,
+        )
+    assert [cmd[1] for cmd in calls] == ["sign"] + ["attach"] * 7
+    assert sleeps == [15, 30, 45, 60, 60, 60, 60]
+    assert blob_signs == []
+    assert not (tmp_path / "demo.simg.sigstore.json").exists()
+    assert not (tmp_path / "demo.simg.promotion.json").exists()
+    assert not (tmp_path / "demo.simg.promotion.sigstore.json").exists()
+
+
+def test_verify_cli_verifies_immutable_references_and_rejects_mutable_tags(monkeypatch):
+    seen = []
+    monkeypatch.setattr(signing, "run", lambda *args, cwd=None: seen.append(args))
+    ref1 = "ghcr.io/neurodesk/demo@sha256:" + "a" * 64
+    ref2 = "ghcr.io/neurodesk/demo@sha256:" + "b" * 64
+    signing.main(["verify", ref1, ref2])
+    assert seen == [
+        ("verify", *signing.verification_arguments(), ref1),
+        ("verify", *signing.verification_arguments(), ref2),
+    ]
+    with pytest.raises(ValueError, match="immutable GHCR digest"):
+        signing.main(["verify", "ghcr.io/neurodesk/demo:latest"])

@@ -14,17 +14,18 @@ import tempfile
 
 from builder.image_fingerprint import (
     PROMOTION_RETRY_ATTEMPTS,
-    TransientRegistryError,
     retry_transient,
 )
-from tools.v2_registry import SifReference, resolve_sif
+from tools.v2_registry import resolve_sif_with_retry
 
 
 WORKFLOW = "neurodesk/neurocontainers/.github/workflows/promote-container-candidate.yml@refs/heads/main"
 IDENTITY = "https://github.com/" + WORKFLOW
 ISSUER = "https://token.actions.githubusercontent.com"
 
-_REGISTRY_COSIGN_COMMANDS = frozenset({"sign", "verify"})
+IMMUTABLE_GHCR_REFERENCE = re.compile(r"ghcr\.io/[^@]+@sha256:[0-9a-f]{64}")
+
+_REGISTRY_COSIGN_COMMANDS = frozenset({"sign", "attach", "verify"})
 _TRANSIENT_COSIGN_PATTERNS = (
     "manifest_blob_unknown",
     "blob_unknown",
@@ -56,7 +57,10 @@ _TRANSIENT_COSIGN_PATTERNS = (
     "temporary failure in name resolution",
     "server misbehaving",
 )
-_TRANSIENT_VERIFY_PATTERNS = ("no signatures found",)
+_TRANSIENT_VERIFY_PATTERNS = (
+    "no signatures found",
+    "no valid bundles exist in registry",
+)
 
 
 def sha256(path: Path) -> str:
@@ -84,14 +88,52 @@ def _is_transient_cosign_failure(command: str, stderr: str) -> bool:
     return False
 
 
+def _invoke_cosign(*arguments: str, cwd: Path | None = None) -> None:
+    cmd = ["cosign", *arguments]
+    result = subprocess.run(
+        cmd,
+        check=False,
+        cwd=cwd,
+        stdout=sys.stderr,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    stderr = result.stderr or ""
+    if stderr:
+        sys.stderr.write(stderr)
+        sys.stderr.flush()
+    if result.returncode != 0:
+        raise subprocess.CalledProcessError(result.returncode, cmd, stderr=stderr)
+
+
+def _has_valid_bundle(bundle: Path) -> bool:
+    if not bundle.is_file():
+        return False
+    try:
+        parsed = json.loads(bundle.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        bundle.unlink(missing_ok=True)
+        return False
+    if (
+        not isinstance(parsed, dict)
+        or not isinstance(parsed.get("mediaType"), str)
+        or "verificationMaterial" not in parsed
+        or not ("dsseEnvelope" in parsed or "messageSignature" in parsed)
+    ):
+        bundle.unlink(missing_ok=True)
+        return False
+    return True
+
+
 def run(*arguments: str, cwd: Path | None = None) -> None:
-    """Run Cosign, retrying registry-backed sign/verify on transient GHCR lag.
+    """Run Cosign, retrying registry-backed commands on transient GHCR lag.
 
     Newly pushed GHCR manifests and signature referrers can transiently fail
-    with MANIFEST_BLOB_UNKNOWN, 404 Not Found, or "no signatures found" before
-    registry storage and referrers indexes converge. Permanent identity,
-    certificate, permission, configuration, and local verify-blob failures fail
-    immediately without retries.
+    with MANIFEST_BLOB_UNKNOWN, 404 Not Found, "no signatures found", or
+    "no valid bundles exist in registry" before registry storage and referrers
+    indexes converge. Permanent identity, certificate, permission,
+    configuration, and local verify-blob failures fail immediately without
+    retries.
     """
     command = arguments[0] if arguments else ""
     cmd = ["cosign", *arguments]
@@ -101,25 +143,8 @@ def run(*arguments: str, cwd: Path | None = None) -> None:
 
     target = arguments[-1] if arguments else ""
     description = f"Cosign {command} for {target}".strip()
-
-    def _invoke() -> None:
-        result = subprocess.run(
-            cmd,
-            check=False,
-            cwd=cwd,
-            stdout=sys.stderr,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        stderr = result.stderr or ""
-        if stderr:
-            sys.stderr.write(stderr)
-            sys.stderr.flush()
-        if result.returncode != 0:
-            raise subprocess.CalledProcessError(result.returncode, cmd, stderr=stderr)
-
     retry_transient(
-        _invoke,
+        lambda: _invoke_cosign(*arguments, cwd=cwd),
         retryable=(subprocess.CalledProcessError,),
         attempts=PROMOTION_RETRY_ATTEMPTS,
         description=description,
@@ -127,6 +152,49 @@ def run(*arguments: str, cwd: Path | None = None) -> None:
             command, error.stderr or ""
         ),
     )
+
+
+def sign_reference(reference: str) -> None:
+    """Sign an immutable GHCR digest once, retrying publication of the same bundle.
+
+    Attempt 1 runs ``cosign sign --yes --bundle <path>``, which writes the
+    Sigstore bundle before uploading. If upload fails transiently (e.g. GHCR
+    MANIFEST_BLOB_UNKNOWN), subsequent attempts reuse that exact bundle via
+    ``cosign attach signature --payload <path>`` (Cosign v3 detects the v0.3
+    Sigstore bundle and uses the same referrer writer as ``cosign sign``) so
+    retries do not mint duplicate Fulcio certificates or Rekor entries. If
+    signing fails before writing a valid bundle (e.g. transient HEAD 404),
+    signing itself is retried.
+    """
+    if not IMMUTABLE_GHCR_REFERENCE.fullmatch(reference):
+        raise ValueError("Signing requires an immutable GHCR image digest")
+    with tempfile.TemporaryDirectory(prefix="cosign-bundle-") as tmp:
+        bundle = Path(tmp) / "bundle.sigstore.json"
+
+        def _attempt() -> None:
+            if _has_valid_bundle(bundle):
+                _invoke_cosign(
+                    "attach", "signature", "--payload", str(bundle), reference
+                )
+            else:
+                _invoke_cosign("sign", "--yes", "--bundle", str(bundle), reference)
+
+        retry_transient(
+            _attempt,
+            retryable=(subprocess.CalledProcessError,),
+            attempts=PROMOTION_RETRY_ATTEMPTS,
+            description=f"Cosign sign for {reference}",
+            should_retry=lambda error: _is_transient_cosign_failure(
+                "sign", error.stderr or ""
+            ),
+        )
+
+
+def verify_reference(reference: str) -> None:
+    """Verify an immutable GHCR digest against the official promotion workflow."""
+    if not IMMUTABLE_GHCR_REFERENCE.fullmatch(reference):
+        raise ValueError("Verification requires an immutable GHCR digest")
+    run("verify", *verification_arguments(), reference)
 
 
 def sign_blob(artifact: Path, bundle: Path) -> None:
@@ -159,15 +227,6 @@ def sign_blob(artifact: Path, bundle: Path) -> None:
     )
 
 
-def _resolve_sif_with_retry(image: str) -> SifReference:
-    return retry_transient(
-        lambda: resolve_sif(image),
-        retryable=(TransientRegistryError,),
-        attempts=PROMOTION_RETRY_ATTEMPTS,
-        description=f"SIF referrer resolution for {image}",
-    )
-
-
 def verify_blob(blob: str, bundle: Path) -> None:
     """Verify a Sigstore bundle against an absolute path or ``sha256:<hex>`` digest.
 
@@ -193,7 +252,7 @@ def sign(candidate: Path, manifest: dict, merge_sha: str, image: str) -> list[Pa
         raise ValueError("Signing requires the official main-branch promotion workflow")
     if not re.fullmatch(r"[0-9a-f]{40}", merge_sha):
         raise ValueError("Merge commit must be a full SHA")
-    if not re.fullmatch(r"ghcr\.io/[^@]+@sha256:[0-9a-f]{64}", image):
+    if not IMMUTABLE_GHCR_REFERENCE.fullmatch(image):
         raise ValueError("Signing requires an immutable GHCR image digest")
     filename = manifest["sif"]
     if not isinstance(filename, str) or Path(filename).name != filename:
@@ -202,7 +261,7 @@ def sign(candidate: Path, manifest: dict, merge_sha: str, image: str) -> list[Pa
     sif_sha256 = sha256(sif)
     if sif_sha256 != manifest["sif_sha256"]:
         raise ValueError("SIF differs from the verified candidate")
-    resolved = _resolve_sif_with_retry(image)
+    resolved = resolve_sif_with_retry(image)
     if resolved.layer_digest != "sha256:" + manifest["sif_sha256"]:
         raise ValueError("Published SIF differs from the verified candidate")
     results = candidate / "test-results.json"
@@ -210,8 +269,8 @@ def sign(candidate: Path, manifest: dict, merge_sha: str, image: str) -> list[Pa
         raise ValueError("Candidate test results are required for the signed statement")
     sif_reference = resolved.pull_uri.removeprefix("oras://")
     for reference in (image, sif_reference):
-        run("sign", "--yes", reference)
-        run("verify", *verification_arguments(), reference)
+        sign_reference(reference)
+        verify_reference(reference)
     statement = candidate / (filename + ".promotion.json")
     statement.write_text(
         json.dumps(
@@ -252,13 +311,25 @@ def sign(candidate: Path, manifest: dict, merge_sha: str, image: str) -> list[Pa
     return [sif_bundle, statement, statement_bundle]
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    args_list = sys.argv[1:] if argv is None else argv
+    if args_list and args_list[0] == "verify":
+        parser = argparse.ArgumentParser(
+            prog="sign_promotion verify",
+            description="Verify immutable GHCR promotion signatures with Cosign.",
+        )
+        parser.add_argument("references", nargs="+")
+        args = parser.parse_args(args_list[1:])
+        for reference in args.references:
+            verify_reference(reference)
+        return
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--manifests", type=Path, required=True)
     parser.add_argument("--merge-sha", required=True)
     parser.add_argument("--image", required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(args_list)
     manifests = json.loads(args.manifests.read_text())
     if not isinstance(manifests, list) or len(manifests) != 1:
         raise ValueError("Signing expects exactly one verified candidate")
