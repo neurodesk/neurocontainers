@@ -129,9 +129,11 @@ tests:
       graph.configure()
       assert graph.number_of_regions == len(graph.region_labels) == 76
       assert graph.weights.shape == graph.tract_lengths.shape == (76, 76)
-      edges = graph.weights > 0
+      # The network includes local self-connections with zero tract length.
+      edges = (graph.weights > 0) & ~np.eye(76, dtype=bool)
       assert edges.any() and np.isfinite(graph.weights).all()
       assert np.isfinite(graph.tract_lengths).all() and np.all(graph.tract_lengths[edges] > 0)
+      np.testing.assert_allclose(graph.tract_lengths, graph.tract_lengths.T)
       PY
 
   - name: The bundled ictal model agrees with its NumPy equations under regional coupling
