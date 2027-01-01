@@ -166,7 +166,6 @@ tests:
     command: >-
       /opt/slicersalt-libs/cli-modules/Decimation --method Quadric --reductionFactor 0.5 test_output/sample_mesh.vtp
       test_output/mesh_decimated.vtp 2>&1
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_decimated.vtp
   - name: Mesh decimation with boundary preservation
@@ -174,7 +173,6 @@ tests:
     command: >-
       /opt/slicersalt-libs/cli-modules/Decimation --reductionFactor 0.7 --method DecimatePro test_output/sample_mesh.vtp
       test_output/mesh_decimated_boundary.vtp 2>&1
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_decimated_boundary.vtp
   - name: Laplacian smoothing
@@ -182,7 +180,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py smooth test_output/sample_mesh.vtp
       test_output/mesh_laplace_smooth.vtp '{"method": "Laplace", "iterations": 50, "laplaceRelaxationFactor": 0.1}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_laplace_smooth.vtp
   - name: Taubin smoothing
@@ -190,7 +187,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py smooth test_output/sample_mesh.vtp
       test_output/mesh_taubin_smooth.vtp '{"method": "Taubin", "iterations": 50, "taubinPassBand": 0.1}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_taubin_smooth.vtp
   - name: Smoothing with boundary preservation
@@ -198,7 +194,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py smooth test_output/sample_mesh.vtp
       test_output/mesh_smooth_boundary.vtp '{"method": "Laplace", "iterations": 30, "boundarySmoothing": false}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_smooth_boundary.vtp
   - name: Extract mesh borders
@@ -206,7 +201,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py extractBoundaryEdges
       test_output/sample_mesh.vtp test_output/mesh_borders.vtp '{"boundary": true}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_borders.vtp
   - name: Clean mesh
@@ -214,7 +208,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py clean test_output/sample_mesh.vtp
       test_output/mesh_cleaned.vtp '{}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_cleaned.vtp
   - name: Extract largest connected component
@@ -222,7 +215,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py extractLargestConnectedComponent
       test_output/sample_mesh.vtp test_output/mesh_connected.vtp '{}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_connected.vtp
   - name: Fill holes in mesh
@@ -230,7 +222,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py fillHoles
       test_output/sample_mesh.vtp test_output/mesh_filled.vtp '{"maximumHoleSize": 500.0}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_filled.vtp
   - name: Move mesh center to origin
@@ -238,7 +229,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py translateCenterToOrigin
       test_output/sample_mesh.vtp test_output/mesh_centered.vtp '{}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_centered.vtp
   - name: Mirror mesh over X axis
@@ -246,7 +236,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py transform
       test_output/sample_mesh.vtp test_output/mesh_mirror_x.vtp '{"scaleX": -1.0}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_mirror_x.vtp
   - name: Mirror mesh over Y axis
@@ -254,7 +243,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py transform
       test_output/sample_mesh.vtp test_output/mesh_mirror_y.vtp '{"scaleY": -1.0}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_mirror_y.vtp
   - name: Mirror mesh over Z axis
@@ -262,7 +250,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py transform
       test_output/sample_mesh.vtp test_output/mesh_mirror_z.vtp '{"scaleZ": -1.0}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_mirror_z.vtp
   - name: Compute and orient normals
@@ -270,7 +257,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py computeNormals
       test_output/sample_mesh.vtp test_output/mesh_normals.vtp '{"autoOrient": true}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_normals.vtp
   - name: Flip mesh normals
@@ -278,7 +264,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py computeNormals
       test_output/sample_mesh.vtp test_output/mesh_normals_flipped.vtp '{"flip": true}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_normals_flipped.vtp
   - name: Split normals by feature angle
@@ -286,7 +271,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py computeNormals
       test_output/sample_mesh.vtp test_output/mesh_normals_split.vtp '{"split": true, "splitAngle": 30.0}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_normals_split.vtp
   - name: Relax mesh polygons
@@ -294,7 +278,6 @@ tests:
     command: >-
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py smooth test_output/sample_mesh.vtp
       test_output/mesh_relaxed.vtp '{"method": "Taubin", "iterations": 30}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_relaxed.vtp
   - name: Scale mesh uniformly
@@ -303,7 +286,6 @@ tests:
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py transform
       test_output/sample_mesh.vtp test_output/mesh_scaled_uniform.vtp '{"scaleX": 2.0, "scaleY": 2.0, "scaleZ":
       2.0}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_scaled_uniform.vtp
   - name: Scale mesh non-uniformly
@@ -312,7 +294,6 @@ tests:
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py transform
       test_output/sample_mesh.vtp test_output/mesh_scaled_nonuniform.vtp '{"scaleX": 1.5, "scaleY": 2.0, "scaleZ":
       0.5}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_scaled_nonuniform.vtp
   - name: Translate mesh
@@ -321,7 +302,6 @@ tests:
       /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py transform
       test_output/sample_mesh.vtp test_output/mesh_translated.vtp '{"translateX": 10.0, "translateY": 20.0, "translateZ":
       30.0}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_translated.vtp
   - name: Merge two models
@@ -353,7 +333,6 @@ tests:
     command: >-
       /opt/slicersalt-libs/cli-modules/ModelToModelDistance -s test_output/sample_mesh.vtp -t test_output/sample_mesh.vtp
       -o test_output/distance_p2p.vtp -d corresponding_point_to_point 2>&1
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/distance_p2p.vtp
   - name: Model to model distance with target field names
@@ -364,10 +343,6 @@ tests:
     depends_on: Laplacian smoothing
     validate:
       - output_exists: ${output_dir}/distance_with_fields.vtp
-  - name: Mesh to mesh registration
-    description: Register template mesh to target mesh (skipped - too slow, >300s)
-    command: echo "Skipped - mesh registration too slow (>300s)"
-    expected_output_contains: Skipped
   - name: Diffeomorphic mesh registration
     description: Perform diffeomorphic registration between meshes
     command: >-
@@ -385,7 +360,6 @@ tests:
       test_output/surface_toolbox.py smooth test_output/pipeline_step2.vtp test_output/pipeline_step3.vtp '{"method":
       "Taubin", "iterations": 30}' && /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer test_output/surface_toolbox.py
       computeNormals test_output/pipeline_step3.vtp test_output/mesh_preprocessed.vtp '{"autoOrient": true}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_preprocessed.vtp
   - name: Mesh simplification pipeline
@@ -396,7 +370,6 @@ tests:
       clean test_output/simplified_step1.vtp test_output/simplified_step2.vtp '{}' && /opt/SlicerSALT-${upstream_version}-linux-amd64/bin/PythonSlicer
       test_output/surface_toolbox.py extractLargestConnectedComponent test_output/simplified_step2.vtp test_output/mesh_simplified.vtp
       '{}'
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_simplified.vtp
   - name: Surface features extraction
@@ -404,7 +377,6 @@ tests:
     command: >-
       /opt/slicersalt-libs/cli-modules/surfacefeaturesextractor test_output/sample_mesh.vtp test_output/mesh_features.vtp
       2>&1
-    depends_on: setup
     validate:
       - output_exists: ${output_dir}/mesh_features.vtp
 cleanup:

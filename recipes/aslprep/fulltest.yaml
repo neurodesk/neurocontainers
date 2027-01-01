@@ -296,7 +296,8 @@ tests:
   - name: BET robust
     description: Robust brain extraction with center estimation
     command: bet ${t1w} ${output_dir}/t1w_brain_robust.nii.gz -R
-    ignore_exit_code: true  # container bug: dc (desk calculator) not installed
+    validate:
+      - same_dimensions: ["${t1w}", "${output_dir}/t1w_brain_robust.nii.gz"]
 
   - name: BET with fractional intensity
     description: BET with custom fractional intensity threshold
@@ -307,7 +308,8 @@ tests:
   - name: BET with bias field cleanup
     description: BET with bias field and neck cleanup
     command: bet ${t1w} ${output_dir}/t1w_brain_B.nii.gz -B
-    ignore_exit_code: true  # container bug: standard_space_roi internal failures
+    validate:
+      - same_dimensions: ["${t1w}", "${output_dir}/t1w_brain_B.nii.gz"]
 
   # ==========================================================================
   # FAST - TISSUE SEGMENTATION
