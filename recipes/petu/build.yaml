@@ -196,10 +196,20 @@ files:
           if threads:
               os.environ["OMP_NUM_THREADS"] = str(threads)
               torch.set_num_threads(threads)
+              # nnU-Net 2.5.2 reads its separate process limit on import and
+              # otherwise spawns eight exporters, even for a single scan.
+              workers = int(os.environ.get("nnUNet_def_n_proc", "8"))
+              os.environ["nnUNet_def_n_proc"] = str(min(threads, workers))
+              os.environ.setdefault("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", str(threads))
 
           from petu import Inferer
+          from nnunetv2.configuration import default_num_processes
 
-          print(f"running on {device} with {torch.get_num_threads()} thread(s)", flush=True)
+          print(
+              f"running on {device} with {torch.get_num_threads()} thread(s) "
+              f"and {default_num_processes} nnU-Net worker(s)",
+              flush=True,
+          )
           Inferer(device=device).infer(
               t1c=a.t1c, fla=a.fla, t1=a.t1, t2=a.t2,
               ET_segmentation_file=a.et,
@@ -289,11 +299,11 @@ readme: |-
   A GPU is used when present. On a CPU-only node the tool selects CPU
   automatically; expect roughly 9 minutes per case on 4 cores, within 12 GB.
 
-  The thread count defaults to every core on the machine. Under Slurm pass
-  `--threads $SLURM_CPUS_PER_TASK` to stay inside your allocation: the module
-  wrapper runs the container with `--cleanenv`, so $SLURM_CPUS_PER_TASK and
-  $OMP_NUM_THREADS never reach the tool and a 4-CPU job would otherwise use
-  every core on the node. Force a device with `--device cpu` or `--device cuda`.
+  Use `--threads` to set the Torch thread count and cap the nnU-Net worker
+  pool. A lower `nnUNet_def_n_proc` setting still takes precedence. Under
+  Slurm pass `--threads $SLURM_CPUS_PER_TASK` explicitly because the module
+  wrapper uses `--cleanenv` to clear scheduler variables. Force a device
+  with `--device cpu` or `--device cuda`.
 
   ### From Python
 
