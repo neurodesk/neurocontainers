@@ -1,4 +1,7 @@
 variables:
+  ants_version: "2.3.4"
+  ants_record: "15230173"
+  ants_sha256: "25990e0d0e9cf31c68058b1623fba0528a878b10b3d6f646656c37020fd126ca"
   model_commit: "7d1fa721f1e54925d4110f76eeae9f7a02f9c5e4"
   upstream_commit: fb589591de78c3c82417d2c72470b640d4f7a1e5
 
@@ -49,6 +52,24 @@ auto_update:
     ref: HEAD
     target:
       variable: model_commit
+  - id: ants_archive
+    dependency: true
+    method: zenodo
+    record: "15230173"
+    required_files: [ants-Linux-centos6_x86_64-v2.3.4.tar.gz]
+    target:
+      variable: ants_record
+  - id: ants_digest
+    dependency: true
+    method: http_digest
+    url: https://zenodo.org/records/{{ context.ants_record }}/files/ants-Linux-centos6_x86_64-v{{ context.ants_version }}.tar.gz?download=1
+    target:
+      variable: ants_sha256
+
+files:
+  - name: ants.tar.gz
+    url: https://zenodo.org/records/{{ context.ants_record }}/files/ants-Linux-centos6_x86_64-v{{ context.ants_version }}.tar.gz?download=1
+    sha256: "{{ context.ants_sha256 }}"
 
 build:
   kind: neurodocker
@@ -59,7 +80,7 @@ build:
         path:
           - /opt/fsl-6.0.4/bin
           - /opt/mrtrix3-3.0.3/bin
-          - /opt/ants-2.3.4
+          - /opt/ants-{{ context.ants_version }}
           - /opt/convert3d-1.0.0/bin
         bins:
           - braid_one_sample_inference
@@ -86,22 +107,30 @@ build:
     - template:
         name: convert3d
         version: 1.0.0
-    - template:
-        name: ants
-        version: 2.3.4
-        method: binaries
+    # Stage the pinned archive through the builder. Zenodo denied the
+    # template's in-build API request on the release runner.
+    - environment:
+        ANTSPATH: /opt/ants-{{ context.ants_version }}/
+        PATH: /opt/ants-{{ context.ants_version }}:$PATH
+    - run:
+        - mkdir -p "$ANTSPATH"
+        - tar -xzf {{ get_file("ants.tar.gz") }} -C "$ANTSPATH" --strip-components=1
     - workdir: /opt
     - run:
         - mkdir -p /opt/BRAID
         - git clone https://github.com/MASILab/BRAID.git /opt/BRAID && git -C /opt/BRAID checkout {{ context.upstream_commit }}
         - /usr/bin/python3 -m pip install --no-cache-dir setuptools==80.9.0 wheel==0.45.1
         - /usr/bin/python3 -m pip install --no-cache-dir --no-build-isolation /opt/BRAID
-        - /usr/bin/python3 -c "import braid, monai, nibabel, torch"
+        - /usr/bin/python3 -c "import braid.scripts.braid_one_sample_inference, torchaudio, torchvision"
         - test -x /usr/local/bin/braid_one_sample_inference
         - test -x /usr/local/bin/braid_io_dir_wrapper
     - run:
         - git lfs install
-        - git clone https://huggingface.co/chenyugoal/braid-v1.0 /opt/braid-v1.0 && git -C /opt/braid-v1.0 checkout {{ context.model_commit }}
+        # Fetch LFS weights for the selected revision only. The checkout already
+        # contains the 5 GB of weights, so leave the duplicate LFS cache out.
+        - git clone --no-checkout https://huggingface.co/chenyugoal/braid-v1.0 /opt/braid-v1.0
+        - git -C /opt/braid-v1.0 checkout --detach {{ context.model_commit }}
+        - rm -rf /opt/braid-v1.0/.git
 domains:
   - neuroimaging
 categories:

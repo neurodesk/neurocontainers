@@ -32,56 +32,199 @@ env_setup: |
     done
   }
 tests:
-  - name: BRAID entry points and their shared libraries resolve
-    command: assert_tools braid_one_sample_inference braid_io_dir_wrapper
-  - name: FSL executables and their shared libraries resolve
-    command: assert_tools bet flirt fnirt applywarp fslmaths fslstats fslroi fslmerge dtifit eddy_openmp
-  - name: MRtrix executables and their shared libraries resolve
-    command: assert_tools mrconvert dwi2tensor tensor2metric mrtransform dwiextract mrcalc mrinfo mrgrid
-  - name: ANTs executables and their shared libraries resolve
-    command: assert_tools antsRegistration antsApplyTransforms N4BiasFieldCorrection ImageMath
-  - name: Convert3D executables and their shared libraries resolve
-    command: assert_tools c3d c3d_affine_tool
-  - name: Load the inference, imaging and reporting dependencies in the same Python process
+  - name: Registration and diffusion tools load their shared libraries
+    command: |
+      set -e
+      # The tensor test below exercises the other binaries with image data.
+      assert_tools bet epi_reg fast flirt convert_xfm fnirt applywarp fslstats fslroi fslmerge dtifit eddy_openmp
+      assert_tools mrconvert mrtransform mrcalc mrinfo mrgrid
+      assert_tools antsRegistrationSyN.sh antsRegistration PrintHeader N4BiasFieldCorrection ImageMath c3d
+      # The SyN script locates these two tools through ANTSPATH.
+      for tool in antsRegistration PrintHeader; do
+        test "$ANTSPATH/$tool" -ef "$(command -v "$tool")"
+      done
+
+  - name: BRAID keeps gradients aligned and recovers a known diffusion tensor on the masked grid
+    timeout: 150
+    command: |
+      set -eu
+      work=$(mktemp -d)
+      trap 'rm -rf -- "$work"' EXIT
+      cd "$work"
+      export MRTRIX_NTHREADS=1 ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS=1
+      python3 - <<'PY'
+      import subprocess
+
+      import nibabel as nib
+      import numpy as np
+      from braid import calculate_dti_scalars as dti
+      from braid.scripts.braid_one_sample_inference import convert_to_brain_mask
+
+      grid = np.diag([2., 2., 2., 1.])
+      grid[:3, 3] = [-10, -12, -14]
+      x, y, z = np.indices((11, 13, 15))
+      baseline = 900 + 3*x + 2*y + z
+      labels = np.where((x > 1) & (x < 8) & (y > 2) & (z < 11), 1 + (z > 5), 0)
+      brain = labels != 0
+
+      def save(name, data):
+          nib.save(nib.Nifti1Image(data.astype(np.float32), grid), name)
+
+      def read(name):
+          image = nib.load(name)
+          np.testing.assert_allclose(image.affine, grid, atol=1e-4)
+          return image.get_fdata()
+
+      # Two b=0 volumes, nine directions and a higher shell interleaved with them.
+      g = np.array([[0,0,0], [1,0,0], [0,1,0], [0,0,1], [1,1,0], [1,0,1],
+                    [0,1,1], [1,-1,0], [1,0,-1], [0,1,-1], [0,0,0]], dtype=float)
+      g[1:-1] /= np.linalg.norm(g[1:-1], axis=1, keepdims=True)
+      b = np.array([0] + [1000]*9 + [0])
+      eigenvalues = np.array([0.0014, 0.0006, 0.0004])
+      signal = baseline[..., None] * np.exp(-b * (g**2 @ eigenvalues))
+      # Outside the mask, the two baselines differ so selecting just one fails.
+      signal[0, :, :, 0] -= 30
+      signal[0, :, :, -1] += 30
+      save("scan.nii.gz", np.insert(signal, 3, 42, axis=3))
+      np.savetxt("scan.bval", np.insert(b, 3, 1500)[None, :])
+      np.savetxt("scan.bvec", np.insert(g, 3, [1,0,0], axis=0).T)
+      shell = ("shell.nii.gz", "shell.bval", "shell.bvec")
+      dti.extract_single_shell("scan.nii.gz", "scan.bval", "scan.bvec", *shell, threshold=1500)
+      np.testing.assert_allclose(read(shell[0]), signal, rtol=1e-6)
+      np.testing.assert_array_equal(np.loadtxt(shell[1]), b)
+      np.testing.assert_allclose(np.loadtxt(shell[2]), g.T)
+      dti.extract_b0_volume(*shell, "b0.nii.gz")
+      np.testing.assert_allclose(read("b0.nii.gz"), baseline, atol=1e-4)
+
+      save("labels.nii.gz", labels)
+      convert_to_brain_mask("labels.nii.gz", "t1mask.nii.gz")
+      # A forward FLIRT translation of 4 mm moves the labels up two slices.
+      transform = np.eye(4)
+      transform[2, 3] = 4
+      np.savetxt("t1-to-b0.mat", transform)
+      subprocess.run(["c3d_affine_tool", "-ref", "b0.nii.gz", "-src", "t1mask.nii.gz",
+                      "t1-to-b0.mat", "-fsl2ras", "-oitk", "t1-to-b0.txt"], check=True)
+      dti.calculate_fa_md_maps(*shell, "b0.nii.gz", "t1mask.nii.gz", "t1-to-b0.txt",
+                              "mask.nii.gz", "dilated.nii.gz", "tensor.nii.gz", "fa.nii.gz", "md.nii.gz")
+      registered = np.zeros_like(brain)
+      registered[:, :, 2:] = brain[:, :, :-2]
+      np.testing.assert_array_equal(read("mask.nii.gz"), registered)
+      md = eigenvalues.mean()
+      fa = np.sqrt(1.5 * np.sum((eigenvalues - md)**2) / (eigenvalues @ eigenvalues))
+      for name, expected in [("fa", fa), ("md", md)]:
+          out = name + "_brain.nii.gz"
+          dti.apply_skull_strip_mask(name + ".nii.gz", "mask.nii.gz", out)
+          np.testing.assert_allclose(read(out), np.where(registered, expected, 0), rtol=1e-4, atol=1e-8)
+      PY
+
+  - name: Every cross-validation fold matches its manifest and has usable bias correction
+    timeout: 420
     command: |
       python3 - <<'PY'
-      import braid
-      import monai
-      import nibabel
-      import numpy
-      import pandas
-      import seaborn
-      import statsmodels
-      import torch
-      import torchaudio
-      import torchvision
-      import yaml
-      from matplotlib import pyplot
+      import json
+      import math
+      from pathlib import Path
 
-      # A CPU call crosses the PyTorch / torchvision binary interface.
-      boxes = torch.tensor([[0., 0., 2., 2.], [0., 0., 2., 2.], [3., 3., 4., 4.]])
-      kept = torchvision.ops.nms(boxes, torch.tensor([0.8, 0.9, 0.7]), 0.5)
-      assert kept.tolist() == [1, 2], kept
+      import yaml
+      from braid.utls import verify_downloaded_model_weights
+
+      root = Path("/opt/braid-v1.0")
+      manifest = json.loads((root / "md5.json").read_text())
+      # The upstream verifier logs missing files but only fails on a checksum mismatch.
+      for family, channels in [("gm-age-ours", 1), ("wm-age-affine", 2), ("wm-age-nonrigid", 2)]:
+          directory = root / family
+          config = yaml.safe_load((directory / "config.yaml").read_text())
+          assert config["model"]["n_input_channels"] == channels, family
+          for fold in range(1, 6):
+              stem = f"{family}-fold-{fold}"
+              weight = directory / (stem + ".pth")
+              assert weight.is_file() and weight.name in manifest[family], weight
+              correction = json.loads((directory / (stem + "-bc-params.json")).read_text())
+              assert math.isfinite(correction["slope"] * 50 + correction["intercept"]), stem
+      verify_downloaded_model_weights(root)
       PY
-    timeout: 120
-  - name: The model checkout contains weight data instead of Git LFS pointers
+
+  - name: White matter inference is repeatable and responds to each reoriented diffusion map
+    timeout: 240
     command: |
       python3 - <<'PY'
       from pathlib import Path
+      from tempfile import TemporaryDirectory
 
-      weights = [p for p in Path("/opt/braid-v1.0").rglob("*") if p.suffix in {".pt", ".pth", ".ckpt"}]
-      assert weights, "No model weights found"
-      for path in weights:
-          with path.open("rb") as stream:
-              prefix = stream.read(128)
-          assert prefix and not prefix.startswith(b"version https://git-lfs.github.com/spec/"), path
+      import nibabel as nib
+      import numpy as np
+      import torch
+      import yaml
+      from braid.evaluations import load_trained_model
+      from braid.scripts.braid_one_sample_inference import load_braid_sample
+
+      torch.set_num_threads(1)
+      x, y, z = np.indices((32, 36, 40))
+      fa = (1 + x + y) / 80
+      md = (1 + z) / 40000
+      ras = np.diag([1.5, 1.5, 1.5, 1.])
+      las = ras.copy()
+      las[0, 0], las[0, 3] = -1.5, 1.5 * (fa.shape[0] - 1)
+      with TemporaryDirectory() as tmp:
+          path_fa, path_md = Path(tmp) / "fa.nii.gz", Path(tmp) / "md.nii.gz"
+          nib.save(nib.Nifti1Image(fa[::-1], las), path_fa)
+          nib.save(nib.Nifti1Image(md[::-1], las), path_md)
+          image, features = load_braid_sample("DTI", path_fa, path_md, sex=1, race=2)
+      np.testing.assert_allclose(image.numpy(), np.stack([fa, md])[None], atol=1e-6)
+      np.testing.assert_array_equal(features.numpy(), [[0, 1, 0, 1, 0, 0]])
+
+      folder = Path("/opt/braid-v1.0/wm-age-affine")
+      config = yaml.safe_load((folder / "config.yaml").read_text())["model"]
+      model = load_trained_model(config["name"], config["mlp_hidden_layer_sizes"],
+                                 config["feature_vector_length"], config["n_input_channels"],
+                                 str(folder / "wm-age-affine-fold-1.pth"), device="cpu")
+      model.eval()
+      # Two identical inputs give a noise check. Halve each channel separately.
+      samples = image.repeat(4, 1, 1, 1, 1)
+      samples[2, 0] *= 0.5
+      samples[3, 1] *= 0.5
+      with torch.no_grad():
+          estimates = model(samples, features.repeat(4, 1))
+      assert estimates.shape == (4, 1) and torch.isfinite(estimates).all(), estimates
+      torch.testing.assert_close(estimates[0], estimates[1], rtol=0, atol=1e-4)
+      assert ((estimates[2:] - estimates[0]).abs() > 1e-3).all(), estimates
       PY
-  - name: BRAID package metadata is installed
-    command: python3 -c 'import importlib.metadata as m; assert m.distribution("braid").entry_points'
-    expected_exit_code: 0
-  - name: FSL environment is configured
-    command: test "$FSLDIR" = /opt/fsl-6.0.4
-    expected_exit_code: 0
-  - name: BRAID inference help starts
-    command: braid_one_sample_inference --help >/dev/null
-    expected_exit_code: 0
+
+  - name: Directory wrapper passes scans, demographics and model paths to inference
+    timeout: 120
+    command: |
+      python3 - <<'PY'
+      import json
+      import os
+      from pathlib import Path
+      import subprocess
+      from tempfile import TemporaryDirectory
+
+      help_text = subprocess.check_output(["braid_one_sample_inference", "--help"], text=True)
+      for option in ("--dwi", "--t1w_mask", "--weights", "--outdir"):
+          assert option in help_text, option
+
+      with TemporaryDirectory() as tmp:
+          root = Path(tmp)
+          scans, out = root / "subject 1", root / "results"
+          scans.mkdir()
+          files = {"-d": "dwmri.nii.gz", "-v": "dwmri.bval", "-c": "dwmri.bvec",
+                   "-t": "T1w.nii.gz", "-tm": "T1w_seg.nii.gz"}
+          for name in files.values():
+              (scans / name).touch()
+          demographics = {"age": 52, "sex": 0, "race": None}
+          (scans / "demog.json").write_text(json.dumps(demographics))  # codespell:ignore demog
+
+          # Capture the child process arguments in the wrapper's own log.
+          capture = root / "braid_one_sample_inference"
+          capture.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+          capture.chmod(0o755)
+          template, weights = root / "MNI.nii.gz", root / "model weights"
+          subprocess.run(["braid_io_dir_wrapper", "-i", scans, "-o", out, "-m", template, "-w", weights],
+                         env={**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"]}, check=True)
+          args = (out / "log.txt").read_text().splitlines()
+          args.remove("-i")  # Keep intermediate images.
+          expected = {flag: str(scans / name) for flag, name in files.items()}
+          expected.update({"-m": str(template), "-w": str(weights), "-o": str(out), "-a": "52", "-s": "0"})
+          assert len(args) == 2 * len(expected) and dict(zip(args[::2], args[1::2])) == expected, args
+      PY
