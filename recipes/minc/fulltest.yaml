@@ -298,9 +298,13 @@ tests:
   - name: A mask and its inverse partition the original signal
     depends_on: Range segmentation includes its endpoints and agrees with Boolean masks
     command: |
-      mincmask -clobber ramp.mnc segment.mnc inside.mnc
-      mincmask -clobber -invert_mask ramp.mnc segment.mnc outside.mnc
-      near "$(mincstats -quiet -sum inside.mnc)" 2275 0.001
+      # The ramp starts at 1. Recompute each output range so the zero
+      # background is valid when mincmath reads the two masked images.
+      mincmask -clobber -normalize ramp.mnc segment.mnc inside.mnc
+      mincmask -clobber -normalize -invert_mask ramp.mnc segment.mnc outside.mnc
+      voxels inside.mnc | awk '
+        { if ($1 != (NR >= 21 && NR <= 70 ? NR : 0)) exit 1 }
+        END { if (NR != 120) exit 1 }'
       mincmath -clobber -float -add inside.mnc outside.mnc recombined.mnc
       check_ramp recombined.mnc 1 0
 
