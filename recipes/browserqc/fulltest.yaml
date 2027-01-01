@@ -1,5 +1,5 @@
 name: browserqc
-version: "1.8.20261225"
+version: "1.8.20261230"
 default_timeout: 7200
 
 test_data:
