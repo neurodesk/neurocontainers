@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "cryodrgn 4.3.2": {
+      "version": "20261231",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "cryo EM",
+    "image reconstruction",
+    "machine learning"
+  ]
+}
