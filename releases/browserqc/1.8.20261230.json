@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "browserqc 1.8.20261230": {
+      "version": "20270101",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "quality control",
+    "image segmentation"
+  ]
+}
