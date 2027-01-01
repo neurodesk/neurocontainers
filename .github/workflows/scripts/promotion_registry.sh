@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared registry retry helpers for promote-container-candidate.yml.
 # Sourced by publish and signing_acceptance steps; defines functions only.
 
