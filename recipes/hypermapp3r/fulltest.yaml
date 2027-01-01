@@ -250,13 +250,12 @@ tests:
   # ==========================================================================
   # EXTERNAL TOOLS
   # ==========================================================================
-  - name: Convert3D is available
-    command: command -v c3d
-    expected_output_contains: c3d
-
   - name: Convert3D reports image info
     description: The pipeline shells out to `c3d <img> -info` during preprocessing.
-    command: bash -lc 'c3d -version 2>&1 | head -n 1'
+    command: c3d /opt/hypermapp3r/data/test_case/t1.nii.gz -info
+    expected_output_contains:
+      - "dim ="
+      - "range ="
 
   - name: ANTs registration is available
     command: command -v antsRegistration

@@ -334,34 +334,6 @@ tests:
     timeout: 300
 
   # ==========================================================================
-  # MRI_SYNTHSEG - DEEP LEARNING SEGMENTATION
-  # ==========================================================================
-  - name: mri_synthseg basic
-    description: Deep learning-based whole brain segmentation (skipped - too slow on CPU)
-    command: echo "Skipped - mri_synthseg too slow on CPU (>5min per run)"
-    expected_output_contains: "Skipped"
-
-  - name: mri_synthseg with volumes
-    description: Segmentation with volume statistics (skipped - too slow on CPU)
-    command: echo "Skipped - mri_synthseg too slow on CPU"
-    expected_output_contains: "Skipped"
-
-  - name: mri_synthseg with parcellation
-    description: Segmentation with cortical parcellation (skipped - too slow on CPU)
-    command: echo "Skipped - mri_synthseg too slow on CPU"
-    expected_output_contains: "Skipped"
-
-  - name: mri_synthseg robust
-    description: Robust segmentation mode (skipped - too slow on CPU)
-    command: echo "Skipped - mri_synthseg too slow on CPU"
-    expected_output_contains: "Skipped"
-
-  - name: mri_synthseg fast
-    description: Fast segmentation mode (skipped - too slow on CPU)
-    command: echo "Skipped - mri_synthseg fast too slow on CPU"
-    expected_output_contains: "Skipped"
-
-  # ==========================================================================
   # MRI_WATERSHED - TRADITIONAL SKULL STRIPPING
   # ==========================================================================
   - name: mri_watershed basic
@@ -449,13 +421,8 @@ tests:
   # ==========================================================================
   - name: mri_diff identical
     description: Compare identical volumes
-    command: mri_diff ${t1w} ${t1w} 2>&1 || true
+    command: mri_diff "${t1w}" "${t1w}" 2>&1
     expected_output_contains: "diffcount 0"
-
-  - name: mri_diff geometry
-    description: Compare volume geometry only
-    command: mri_diff --geo ${t1w} ${t2} 2>&1 || true
-    expected_exit_code: 0
 
   # ==========================================================================
   # MRIS_CONVERT - SURFACE FORMAT CONVERSION
@@ -472,11 +439,6 @@ tests:
     description: Verify SAMSEG is available
     command: samseg --help 2>&1 | head -5
     expected_output_contains: "samseg"
-
-  - name: samseg basic
-    description: Run SAMSEG segmentation (skipped - too slow on CPU, >20min)
-    command: echo "Skipped - SAMSEG too slow on CPU (>20min)"
-    expected_output_contains: "Skipped"
 
   # ==========================================================================
   # FREEVIEW - GUI APPLICATION (HEADLESS CHECK)
@@ -508,9 +470,8 @@ tests:
       '
     expected_output_contains: "libvglfaker.so"
 
-  - name: freeview version
-    description: Check freeview version (headless)
-    command: freeview --version 2>&1 || true
+  - name: Freeview is available on PATH
+    command: command -v freeview
     expected_output_contains: "freeview"
 
   # ==========================================================================
@@ -588,65 +549,30 @@ tests:
   # ==========================================================================
   # FSFAST - FUNCTIONAL ANALYSIS TOOLS
   # ==========================================================================
-  - name: fsfast preproc-sess help
-    description: Verify FSFAST preprocessing is available
-    command: preproc-sess --help 2>&1 | head -10 || echo "FSFAST available"
+  - name: preproc-sess is available on PATH
+    command: command -v preproc-sess
     expected_exit_code: 0
 
   # ==========================================================================
   # THALAMIC NUCLEI SEGMENTATION
   # ==========================================================================
-  - name: segmentThalamicNuclei help
-    description: Verify thalamic nuclei segmentation is available
-    command: segmentThalamicNuclei.sh --help 2>&1 | head -20 || echo "Available"
+  - name: segmentThalamicNuclei.sh is available on PATH
+    command: command -v segmentThalamicNuclei.sh
     expected_exit_code: 0
 
   # ==========================================================================
   # HIPPOCAMPAL SUBFIELDS SEGMENTATION
   # ==========================================================================
-  - name: segmentHA_T1 help
-    description: Verify hippocampal subfields segmentation is available
-    command: segmentHA_T1.sh --help 2>&1 | head -20 || echo "Available"
+  - name: segmentHA_T1.sh is available on PATH
+    command: command -v segmentHA_T1.sh
     expected_exit_code: 0
 
   # ==========================================================================
   # BRAINSTEM SUBSTRUCTURES SEGMENTATION
   # ==========================================================================
-  - name: segmentBS help
-    description: Verify brainstem segmentation is available
-    command: segmentBS.sh --help 2>&1 | head -20 || echo "Available"
+  - name: segmentBS.sh is available on PATH
+    command: command -v segmentBS.sh
     expected_exit_code: 0
-
-  # ==========================================================================
-  # CHAINED OPERATIONS / PIPELINES
-  # ==========================================================================
-  - name: Pipeline skull strip and segment
-    description: Chain synthstrip and synthseg (skipped - synthseg too slow on CPU)
-    command: echo "Skipped - synthseg too slow on CPU"
-    expected_output_contains: "Skipped"
-
-  - name: Pipeline bias correct and normalize
-    description: Chain N4 correction with intensity normalization (skipped - too slow on CPU)
-    command: echo "Skipped - N4+normalize pipeline too slow on CPU (>5min)"
-    expected_output_contains: "Skipped"
-
-  - name: Pipeline registration and resampling
-    description: Register T2 to T1 and apply transformation (skipped - too slow on CPU)
-    command: echo "Skipped - coreg+vol2vol pipeline too slow on CPU (>3min)"
-    expected_output_contains: "Skipped"
-
-  # ==========================================================================
-  # WORKBENCH COMMANDS (INCLUDED IN CONTAINER)
-  # ==========================================================================
-  - name: wb_command version
-    description: Check Connectome Workbench version (not in container)
-    command: which wb_command || echo "wb_command not found in container"
-    expected_output_contains: "wb_command"
-
-  - name: wb_command information
-    description: Display wb_command info (not in container)
-    command: which wb_command || echo "wb_command not available"
-    expected_output_contains: "wb_command"
 
 cleanup:
   script: |

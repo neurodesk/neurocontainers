@@ -20,12 +20,10 @@ required_files:
     files:
       - sub-01/anat/sub-01_T1w.nii.gz
       - sub-01/anat/sub-01_inplaneT2.nii.gz
-      - sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
 
 test_data:
   t1w: ds000001/sub-01/anat/sub-01_T1w.nii.gz
   t2: ds000001/sub-01/anat/sub-01_inplaneT2.nii.gz
-  bold: ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
   output_dir: test_output
 
 env_setup: |
@@ -230,10 +228,16 @@ tests:
     depends_on: C3D threshold
     expected_output_contains: "CENTROID"
 
-  - name: C3D split components
-    description: Split 4D image into 3D volumes
-    command: $ASHS_ROOT/ext/Linux/bin/c3d -mcs ${bold} -oo ${output_dir}/bold_vol%03d.nii.gz 2>&1 | head -5
+  - name: Convert3D splits both channels of a multi-component volume
+    command: |
+      set -e
+      c3d="$ASHS_ROOT/ext/Linux/bin/c3d"
+      "$c3d" "${t1w}" "${t1w}" -scale 2 -omc "${output_dir}/channels.nii.gz"
+      "$c3d" -mcs "${output_dir}/channels.nii.gz" -oo "${output_dir}/channel%03d.nii.gz"
     expected_exit_code: 0
+    validate:
+      - same_dimensions: ["${t1w}", "${output_dir}/channel000.nii.gz"]
+      - same_dimensions: ["${t1w}", "${output_dir}/channel001.nii.gz"]
 
   # ==========================================================================
   # C3D_AFFINE_TOOL - AFFINE TRANSFORM MANIPULATION
@@ -435,14 +439,12 @@ tests:
     command: $ASHS_ROOT/ext/Linux/bin/subfield_slice_rules 2>&1 | head -10
     expected_output_contains: "subfield_slice_rules"
 
-  - name: Subfield mask slices help
-    description: Verify subfield_mask_slices is available
-    command: $ASHS_ROOT/ext/Linux/bin/subfield_mask_slices 2>&1 | head -5
+  - name: Subfield mask slices executable
+    command: test -x "$ASHS_ROOT/ext/Linux/bin/subfield_mask_slices"
     expected_exit_code: 0
 
-  - name: Subfield leveler help
-    description: Verify subfield_leveler is available
-    command: $ASHS_ROOT/ext/Linux/bin/subfield_leveler 2>&1 | head -5
+  - name: Subfield leveler executable
+    command: test -x "$ASHS_ROOT/ext/Linux/bin/subfield_leveler"
     expected_exit_code: 0
 
   # ==========================================================================

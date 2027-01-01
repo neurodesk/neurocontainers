@@ -32,44 +32,16 @@ tests:
   expected_output_contains: ${version}
   expected_exit_code: 1
 - name: Help display
-  description: Verify mri_synthstrip binary runs and shows help message
   command: mri_synthstrip --help 2>&1
-  expected_output_contains: Robust, universal skull-stripping
-  expected_exit_code: 1
-- name: Help mentions input argument
-  description: Verify help shows input argument documentation
-  command: mri_synthstrip --help 2>&1
-  expected_output_contains: -i
-  expected_exit_code: 1
-- name: Help mentions output argument
-  description: Verify help shows output argument documentation
-  command: mri_synthstrip --help 2>&1
-  expected_output_contains: -o
-  expected_exit_code: 1
-- name: Help mentions mask argument
-  description: Verify help shows mask output argument
-  command: mri_synthstrip --help 2>&1
-  expected_output_contains: -m
-  expected_exit_code: 1
-- name: Help mentions GPU option
-  description: Verify help shows GPU option
-  command: mri_synthstrip --help 2>&1
-  expected_output_contains: -g
-  expected_exit_code: 1
-- name: Help mentions border option
-  description: Verify help shows border threshold option
-  command: mri_synthstrip --help 2>&1
-  expected_output_contains: border
-  expected_exit_code: 1
-- name: Help mentions no-csf option
-  description: Verify help shows CSF exclusion option
-  command: mri_synthstrip --help 2>&1
-  expected_output_contains: csf
-  expected_exit_code: 1
-- name: Citation displayed
-  description: Verify citation information is displayed
-  command: mri_synthstrip --help 2>&1
-  expected_output_contains: SynthStrip
+  expected_output_contains:
+    - "Robust, universal skull-stripping"
+    - "-i"
+    - "-o"
+    - "-m"
+    - "-g"
+    - "border"
+    - "csf"
+    - "SynthStrip"
   expected_exit_code: 1
 - name: Brain extraction T1w basic
   description: Test basic skull-stripping on T1w image (CPU mode)

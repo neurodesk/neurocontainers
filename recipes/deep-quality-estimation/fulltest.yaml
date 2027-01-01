@@ -44,11 +44,9 @@ tests:
       so a user supplying native-space images gets a plausible number and no
       warning anywhere.
     command: env NO_COLOR=1 COLUMNS=200 deep-quality-estimation --help
-    expected_output_contains: "atlas space"
-
-  - name: help documents the overestimation bias
-    command: env NO_COLOR=1 COLUMNS=200 deep-quality-estimation --help
-    expected_output_contains: "overestimate segmentation quality"
+    expected_output_contains:
+      - "atlas space"
+      - "overestimate segmentation quality"
 
   - name: inputs are validated before the model is loaded
     description: >-
