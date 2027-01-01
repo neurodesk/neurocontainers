@@ -5,16 +5,53 @@ copyright:
     url: https://github.com/pennlinc/aslprep/blob/main/LICENSE.md
 architectures:
   - x86_64
+variables:
+  upstream_version: "26.1.0"
+
 auto_update:
-  method: dockerhub
-  repo: pennlinc/aslprep
-  version_regex: ^(?P<version>[0-9]+\.[0-9]+\.[0-9]+)$
+  method: sources
+  container_version: aslprep
+  sources:
+    - id: aslprep
+      method: dockerhub
+      repo: pennlinc/aslprep
+      version_regex: '^(?P<version>[0-9]+\.[0-9]+\.[0-9]+)$'
+      target:
+        variable: upstream_version
+        fulltest_variable: upstream_version
+    - id: fsl-standard
+      method: artifact_listing
+      dependency: true
+      url: https://fsl.fmrib.ox.ac.uk/fsldownloads/fslconda/public/noarch/
+      download_base: https://fsl.fmrib.ox.ac.uk/fsldownloads/fslconda/public/noarch/
+      version_regex: 'fsl-data_standard-(?P<version>\d+\.\d+)-\d+\.tar\.bz2'
+      target:
+        file: fsl-standard.tar.bz2
+
+files:
+  - name: fsl-standard.tar.bz2
+    url: https://fsl.fmrib.ox.ac.uk/fsldownloads/fslconda/public/noarch/fsl-data_standard-2208.0-0.tar.bz2
+    sha256: 2faefb4d366b6427cbf4e5c3e54c63c040ec9bcfe11b1f10848f89a1571b828a
 
 build:
   kind: neurodocker
-  base-image: pennlinc/aslprep:{{ context.version }}
+  base-image: pennlinc/aslprep:{{ context.upstream_version }}
   pkg-manager: apt
   directives:
+    # Upstream's Pixi environment includes BET but omits dc and the standard
+    # images used by standard_space_roi and the orientation check in fslswapdim.
+    # The Jammy base adds third-party PPAs for already installed libraries.
+    # Use only Ubuntu's /etc/apt/sources.list for these two packages.
+    - run:
+        - apt-get -o Dir::Etc::sourceparts=- update -qq
+        - apt-get -o Dir::Etc::sourceparts=- install -y --no-install-recommends bzip2 dc
+        - rm -rf /var/lib/apt/lists/*
+    - run:
+        - >-
+          tar -xjf {{ get_file("fsl-standard.tar.bz2") }} -C "$FSLDIR"
+          data/standard/MNI152_T1_2mm.nii.gz
+          data/standard/MNI152_T1_2mm_brain.nii.gz
+          data/standard/MNI152_T1_2mm_brain_mask_dil.nii.gz
     - deploy:
         bins:
           - aslprep

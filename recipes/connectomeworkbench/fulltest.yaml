@@ -13,6 +13,29 @@ test_data:
   bold: ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
   output_dir: test_output
 setup:
+  host_script: |
+    python3 - <<'PY'
+    from pathlib import Path
+    import struct
+
+    root = Path('${output_dir}') / 'workbench'
+    root.mkdir(parents=True, exist_ok=True)
+    # NIfTI-1 float32 grid, one cubic millimetre per voxel, identity sform.
+    header = bytearray(352)
+    struct.pack_into('<i', header, 0, 348)
+    struct.pack_into('<8h', header, 40, 3, 5, 5, 5, 1, 1, 1, 1)
+    struct.pack_into('<2h', header, 70, 16, 32)
+    struct.pack_into('<8f', header, 76, 1, 1, 1, 1, 1, 0, 0, 0)
+    struct.pack_into('<3f', header, 108, 352, 1, 0)
+    header[123] = 2
+    struct.pack_into('<h', header, 254, 1)
+    struct.pack_into('<12f', header, 280, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
+    header[344:348] = b'n+1\0'
+    (root / 'ramp.nii').write_bytes(header + struct.pack('<125f', *range(125)))
+    spikes = [0.0] * 125
+    spikes[31], spikes[93] = 9.0, -3.0  # (1, 1, 1) and (3, 3, 3)
+    (root / 'spikes.nii').write_bytes(header + struct.pack('<125f', *spikes))
+    PY
   script: '#!/usr/bin/env bash
 
     set -e
@@ -291,54 +314,28 @@ tests:
   command: wb_command -volume-reduce ${bold} MEAN ${output_dir}/bold_mean_nooutliers.nii.gz -exclude-outliers 2 2
   validate:
   - output_exists: ${output_dir}/bold_mean_nooutliers.nii.gz
-- name: Volume stats - mean
-  description: Compute spatial mean of volume
-  command: wb_command -volume-stats ${t1w} -reduce MEAN
-  expected_output_contains: ''
-- name: Volume stats - max
-  description: Compute spatial maximum of volume
-  command: wb_command -volume-stats ${t1w} -reduce MAX
-  expected_output_contains: ''
-- name: Volume stats - min
-  description: Compute spatial minimum of volume
-  command: wb_command -volume-stats ${t1w} -reduce MIN
-  expected_output_contains: ''
-- name: Volume stats - stdev
-  description: Compute spatial standard deviation
-  command: wb_command -volume-stats ${t1w} -reduce STDEV
-  expected_output_contains: ''
-- name: Volume stats - percentile
-  description: Compute 50th percentile (median)
-  command: wb_command -volume-stats ${t1w} -percentile 50
-  expected_output_contains: ''
-- name: Volume stats - percentile 95
-  description: Compute 95th percentile
-  command: wb_command -volume-stats ${t1w} -percentile 95
-  expected_output_contains: ''
-- name: Volume stats - BOLD subvolume
-  description: Stats for single BOLD subvolume
-  command: wb_command -volume-stats ${bold} -reduce MEAN -subvolume 1
-  expected_output_contains: ''
-- name: Volume stats - show map names
-  description: Show map names with stats
-  command: wb_command -volume-stats ${bold} -reduce MEAN -show-map-name | head -5
-  expected_output_contains: ''
-- name: Volume weighted stats - mean
-  description: Compute volume-weighted mean
-  command: wb_command -volume-weighted-stats ${t1w} -mean
-  expected_output_contains: ''
-- name: Volume weighted stats - stdev
-  description: Compute volume-weighted standard deviation
-  command: wb_command -volume-weighted-stats ${t1w} -stdev
-  expected_output_contains: ''
-- name: Volume weighted stats - sum
-  description: Compute volume-weighted sum (integration)
-  command: wb_command -volume-weighted-stats ${t1w} -sum
-  expected_output_contains: ''
-- name: Volume weighted stats - percentile
-  description: Compute volume-weighted percentile
-  command: wb_command -volume-weighted-stats ${t1w} -percentile 50
-  expected_output_contains: ''
+- name: Spatial statistics and integration on a known intensity ramp
+  command: |
+    set -euo pipefail
+    cd "${output_dir}/workbench"
+    # The mean of 0..124 is 62. Population variance is (125^2 - 1) / 12.
+    test "$(wb_command -volume-stats ramp.nii -reduce MIN)" = 0
+    test "$(wb_command -volume-stats ramp.nii -reduce MAX)" = 124
+    test "$(wb_command -volume-stats ramp.nii -reduce MEAN)" = 62
+    test "$(wb_command -volume-stats ramp.nii -percentile 50)" = 62
+    test "$(wb_command -volume-weighted-stats ramp.nii -mean)" = 62
+    test "$(wb_command -volume-weighted-stats ramp.nii -sum)" = 7750
+    test "$(wb_command -volume-weighted-stats ramp.nii -percentile 50)" = 62
+    for sd in "$(wb_command -volume-stats ramp.nii -reduce STDEV)" "$(wb_command -volume-weighted-stats ramp.nii -stdev)"; do
+      awk -v sd="$sd" 'BEGIN { delta = sd - sqrt((125^2-1)/12); exit !(delta > -0.0001 && delta < 0.0001) }'
+    done
+    wb_command -volume-stats ramp.nii -percentile 95 | awk 'NF == 1 && $1 > 117.799 && $1 < 117.801 { ok=1 } END { exit !ok }'
+- name: Named maps agree with the first individual BOLD subvolume
+  command: |
+    set -euo pipefail
+    first=$(wb_command -volume-stats "${bold}" -reduce MEAN -subvolume 1)
+    wb_command -volume-stats "${bold}" -reduce MEAN -show-map-name |
+      awk -v first="$first" 'NR==1 { if ($1 != "1:" || $NF != first) exit 1 } END { if (NR < 2) exit 1 }'
 - name: Volume dilate - nearest
   description: Dilate volume using nearest neighbor method
   command: 'wb_command -volume-math "(x > 100)" ${output_dir}/t1w_mask.nii.gz -var x ${t1w} && \
@@ -395,40 +392,38 @@ tests:
   validate:
   - output_exists: ${output_dir}/t1w_gradient_mag.nii.gz
   - output_exists: ${output_dir}/t1w_gradient_vec.nii.gz
-- name: Volume extrema - basic
-  description: Find local extrema in volume (flaky SIGABRT container bug - free() invalid pointer)
-  command: wb_command -volume-extrema ${t1w} 10 ${output_dir}/t1w_extrema.nii.gz
-  ignore_exit_code: true
-- name: Volume extrema - with threshold
-  description: Find extrema with threshold
-  command: wb_command -volume-extrema ${t1w} 10 ${output_dir}/t1w_extrema_thr.nii.gz -threshold 50 200
-  validate:
-  - output_exists: ${output_dir}/t1w_extrema_thr.nii.gz
-- name: Volume extrema - only maxima
-  description: Find only local maxima (flaky SIGABRT container bug - free() invalid pointer)
-  command: wb_command -volume-extrema ${t1w} 10 ${output_dir}/t1w_maxima.nii.gz -only-maxima
-  ignore_exit_code: true
-- name: Volume extrema - only minima
-  description: Find only local minima
-  command: wb_command -volume-extrema ${t1w} 10 ${output_dir}/t1w_minima.nii.gz -only-minima
-  validate:
-  - output_exists: ${output_dir}/t1w_minima.nii.gz
-- name: Volume extrema - presmooth
-  description: Find extrema with presmoothing (SIGABRT container bug - free() invalid pointer)
-  command: wb_command -volume-extrema ${t1w} 15 ${output_dir}/t1w_extrema_smooth.nii.gz -presmooth 3
-  expected_exit_code: 134
-- name: Volume find clusters
-  description: Find clusters above threshold (SIGSEGV container bug)
-  command: wb_command -volume-find-clusters ${t1w} 100 1000 ${output_dir}/t1w_clusters.nii.gz
-  expected_exit_code: 139
-- name: Volume find clusters - less than
-  description: Find clusters below threshold (SIGSEGV container bug)
-  command: wb_command -volume-find-clusters ${t1w} 50 500 ${output_dir}/t1w_clusters_lt.nii.gz -less-than
-  expected_exit_code: 139
-- name: Volume find clusters - size ratio
-  description: Find clusters with size ratio filter (SIGSEGV container bug)
-  command: wb_command -volume-find-clusters ${t1w} 100 500 ${output_dir}/t1w_clusters_ratio.nii.gz -size-ratio 0.1
-  expected_exit_code: 139
+- name: Signed extrema and the extent of a spherical ROI
+  command: |
+    set -euo pipefail
+    export OMP_NUM_THREADS=1
+    cd "${output_dir}/workbench"
+    wb_command -volume-extrema spikes.nii 1.5 extrema.nii
+    wb_command -volume-extrema spikes.nii 1.5 maxima.nii -only-maxima
+    wb_command -volume-extrema spikes.nii 1.5 minima.nii -only-minima
+    wb_command -volume-extrema spikes.nii 1.5 thresholded.nii -threshold -5 8
+    test "$(wb_command -volume-stats thresholded.nii -reduce SUM)" = 1
+    wb_command -volume-extrema spikes.nii 1.5 smoothed.nii -presmooth 0.25
+    # Compare the signed peak locations, including the smoothed case, voxel by voxel.
+    for image in extrema smoothed; do
+      wb_command -volume-math 'abs(e - (x > 0) + (x < 0))' diff.nii -var e "$image.nii" -var x spikes.nii
+      test "$(wb_command -volume-stats diff.nii -reduce MAX)" = 0
+    done
+    test "$(wb_command -volume-stats maxima.nii -reduce SUM)" = 1
+    test "$(wb_command -volume-stats minima.nii -reduce SUM)" = -1
+    # A 1.05 mm sphere covers just the centre and its six face neighbours.
+    wb_command -volume-rois-from-extrema maxima.nii 1.05 roi.nii
+    test "$(wb_command -volume-stats roi.nii -reduce SUM)" = 7
+- name: Positive and negative clusters obey the minimum volume
+  command: |
+    set -euo pipefail
+    export OMP_NUM_THREADS=1
+    cd "${output_dir}/workbench"
+    wb_command -volume-find-clusters spikes.nii 4 0.5 positive.nii -size-ratio 0.1
+    wb_command -volume-find-clusters spikes.nii -1 0.5 negative.nii -less-than
+    wb_command -volume-find-clusters spikes.nii 4 1.5 filtered.nii
+    wb_command -volume-math 'abs(p - (x > 4)) + abs(n - (x < -1))' cluster_error.nii -var p positive.nii -var n negative.nii -var x spikes.nii
+    test "$(wb_command -volume-stats cluster_error.nii -reduce MAX)" = 0
+    test "$(wb_command -volume-stats filtered.nii -reduce MAX)" = 0
 - name: Volume TFCE - basic
   description: Threshold-free cluster enhancement
   command: wb_command -volume-tfce ${t1w} ${output_dir}/t1w_tfce.nii.gz
@@ -493,19 +488,21 @@ tests:
 - name: Volume estimate FWHM - T1w
   description: Estimate smoothness of T1w volume
   command: wb_command -volume-estimate-fwhm ${t1w}
-  expected_output_contains: ''
-- name: Volume estimate FWHM - BOLD subvolume
-  description: Estimate smoothness of single BOLD subvolume
-  command: wb_command -volume-estimate-fwhm ${bold} -subvolume 1
-  expected_output_contains: ''
-- name: Volume estimate FWHM - whole file
-  description: Estimate smoothness across whole 4D file
-  command: wb_command -volume-estimate-fwhm ${bold} -whole-file
-  expected_output_contains: ''
-- name: Volume estimate FWHM - demean
-  description: Estimate smoothness with demeaning
-  command: wb_command -volume-estimate-fwhm ${bold} -whole-file -demean
-  expected_output_contains: ''
+  expected_output_contains: "FWHM:"
+- name: Finite positive smoothness estimates in each BOLD dimension
+  command: |
+    set -euo pipefail
+    for option in "-subvolume 1" "-whole-file" "-whole-file -demean"; do
+      wb_command -volume-estimate-fwhm "${bold}" $option | awk -F 'FWHM: ' '
+        NF == 2 {
+          if (split($2, value, ",") != 3) exit 1
+          for (i = 1; i <= 3; i++) {
+            if (value[i] !~ /^[[:space:]]*[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$/ || value[i] + 0 <= 0) exit 1
+          }
+          ok = 1
+        }
+        END { if (!ok) exit 1 }'
+    done
 - name: Volume resample - cubic
   description: Resample volume using cubic interpolation
   command: wb_command -volume-resample ${t2} ${t1w} CUBIC ${output_dir}/t2_to_t1w_cubic.nii.gz
@@ -522,14 +519,6 @@ tests:
   depends_on: Volume dilate - nearest
   validate:
   - output_exists: ${output_dir}/mask_to_t2.nii.gz
-- name: Volume ROIs from extrema
-  description: Create ROIs around extrema (skipped - extrema crashes with SIGABRT, rois-from-extrema hangs on dense data)
-  command: 'echo "Skipped: volume-extrema -only-maxima crashes (SIGABRT) and volume-rois-from-extrema hangs on dense data"
-
-    echo "Container bug in wb_command volume-extrema and volume-rois-from-extrema"
-
-    '
-  expected_output_contains: Container bug
 - name: Pipeline - brain masking
   description: Simple brain masking pipeline
   command: 'wb_command -volume-math "(x > 100)" ${output_dir}/brain_thresh.nii.gz -var x ${t1w} && \
@@ -581,14 +570,6 @@ tests:
   validate:
   - output_exists: ${output_dir}/t1w_edges.nii.gz
   - output_exists: ${output_dir}/t1w_edges_norm.nii.gz
-- name: Pipeline - cluster analysis
-  description: Threshold and cluster analysis pipeline (find-clusters SIGSEGV container bug)
-  command: 'wb_command -volume-smoothing ${t1w} 2 ${output_dir}/t1w_for_cluster.nii.gz && \
-
-    wb_command -volume-find-clusters ${output_dir}/t1w_for_cluster.nii.gz 150 2000 ${output_dir}/t1w_cluster_labels.nii.gz
-
-    '
-  expected_exit_code: 139
 - name: Convert affine - create identity
   description: Create and convert identity affine matrix
   command: 'echo "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1" > ${output_dir}/identity.txt && \
