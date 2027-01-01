@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "carotid-flow 0.5.20261230": {
+      "version": "20270101",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "quantitative imaging",
+    "image segmentation"
+  ]
+}
