@@ -1,5 +1,5 @@
 name: browserqc
-version: "1.8.20261225"
+version: "1.8.20261230"
 
 copyright:
   - license: BSD-2-Clause
@@ -14,9 +14,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  browserqc_version: "1.8.20261225"
-  browserqc_descriptor_sha256: "ca01c4634fd2bf0360e252dc6761d0403571c21ac8c809bc45d8042145e017db"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  browserqc_version: "1.8.20261230"
+  browserqc_descriptor_sha256: "261243c36f5d01367912c2632e97c9da9e505981add8178ae11e685f546d2a7f"
 
 auto_update:
   container_version: browserqc
@@ -125,8 +125,8 @@ categories:
 
 files:
   - name: browserqc_archive
-    url: https://github.com/neurodesk/webapps/releases/download/browserqc-v{{ context.browserqc_version }}/browserqc-{{ context.browserqc_version }}-linux-x64.tar.gz
-    sha256: 4aceb61e4c6fe78b9e8014140b164776f21de0476b631af3f8215b99c9099ce3
+    url: "https://github.com/neurodesk/webapps/releases/download/browserqc-v1.8.20261230/browserqc-1.8.20261230-linux-x64.tar.gz"
+    sha256: "cf6fc8323932b01fccd7dec53cefc870bb7c2c7c3a185f79c435e7d8050ee46c"
   - name: browserqc.py
     filename: browserqc.py
   - name: openrecon_profile.json
