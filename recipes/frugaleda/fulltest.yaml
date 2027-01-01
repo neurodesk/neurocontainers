@@ -13,21 +13,30 @@ setup:
     mkdir -p "${output_dir}"
 
 tests:
-  - name: Check bundled ELF shared library resolution
-    description: Verify every binary and shared library under /opt/frugaleda resolves with no missing system libraries.
+  - name: Bundled applications and shared libraries resolve their dependencies
     command: |
-      missing=$(find /opt/frugaleda -type f \( -perm -u+x -o -name '*.so*' \) -print0 \
-        | xargs -0 -n1 sh -c '
-            case "$0" in *.sh|*.txt|*.md|*.html|*.xml|*.ini|*.png|*.svg|*.qm|*.py) exit 0 ;; esac
-            out=$(ldd "$0" 2>/dev/null | grep "not found" || true)
-            [ -n "$out" ] && printf "%s:\n%s\n" "$0" "$out"
-          ' || true)
-      if [ -n "$missing" ]; then
-        printf '%s\n' "$missing" >&2
-        exit 1
-      fi
-      echo "ldd ok"
-    expected_output_contains: "ldd ok"
+      python3 - <<'PY'
+      from pathlib import Path
+      import subprocess
+
+      checked = 0
+      for path in Path('/opt/frugaleda').rglob('*'):
+          if not path.is_file() or path.is_symlink():
+              continue
+          if not (path.stat().st_mode & 0o111 or '.so' in path.name):
+              continue
+          with path.open('rb') as stream:
+              if stream.read(4) != b'\x7fELF':
+                  continue
+          result = subprocess.run(['ldd', str(path)], text=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT)
+          if 'not a dynamic executable' in result.stdout:
+              continue
+          if result.returncode or 'not found' in result.stdout:
+              raise RuntimeError(f'{path}: {result.stdout}')
+          checked += 1
+      assert checked, 'No ELF dependencies were inspected'
+      PY
 
   - name: JoSIM follows the RC response to a 10 ps voltage ramp
     command: |
@@ -65,25 +74,39 @@ tests:
       .print nodev 1 0
       .end
       EOF
-      jsim_n "${output_dir}/jsim_test.js" | awk '
+      # JSIM 2.1 uses void main. The pinned ARM64 build returns 80 even
+      # after a completed simulation. Require both completion and all samples.
+      trace="${output_dir}/jsim.log"
+      status=0
+      jsim_n "${output_dir}/jsim_test.js" > "$trace" || status=$?
+      case "$(uname -m):$status" in
+        *:0|aarch64:80) ;;
+        *) cat "$trace" >&2; exit "$status" ;;
+      esac
+      awk '
         /^time / { trace = 1; next }
+        /^Simulation ran / { finished = 1; next }
+        /JOB ABORTED|## Error/ { bad = 1 }
         trace && NF == 2 && $1 ~ /^[0-9]/ {
           expected = (n < 10 ? n : 10) * 1e-4
-          if (($1 - n * 1e-12)^2 > 1e-30 || ($2 - expected)^2 > 1e-18) bad = 1
+          if ($2 !~ /^[-+]?[0-9]+([.][0-9]*)?([eE][-+]?[0-9]+)?$/ ||
+              ($1 - n * 1e-12)^2 > 1e-30 || ($2 - expected)^2 > 1e-18) bad = 1
           n++
         }
-        END { exit (bad || n != 50) }
-      '
+        END { exit (bad || !finished || n != 50) }
+      ' "$trace" || { cat "$trace" >&2; exit 1; }
 
-  - name: Initialize user workspace and check LibrePCB CLI and GUI startup
-    description: Verify first-run initialization (FrugalEDA.ini, LibrePCB-Workspace, SuperLibre) and LibrePCB startup under Xvfb.
+  - name: LibrePCB initializes a workspace and preserves the user's settings on relaunch
     command: |
+      set -eu
       export HOME="${output_dir}/home"
-      mkdir -p "${HOME}"
+      mkdir -p "$HOME"
       xvfb-run -a librepcb-cli --version
+      settings="$HOME/.config/FrugalEDA/FrugalEDA.ini"
+      grep -Fx 'version=${frugaleda_version}' "$settings"
+      test -s "$HOME/.config/LibrePCB/LibrePCB.ini"
+      library="$HOME/LibrePCB-Workspace/data/libraries/local/Superconductors.lplib"
+      test -d "$library"
+      printf '\n[custom]\nkeep=true\n' >> "$settings"
       xvfb-run -a timeout 60 librepcb --exit-after-startup
-      test -f "${HOME}/.config/FrugalEDA/FrugalEDA.ini"
-      test -f "${HOME}/.config/LibrePCB/LibrePCB.ini"
-      test -d "${HOME}/LibrePCB-Workspace/data/libraries/local/Superconductors.lplib"
-      echo "librepcb ok"
-    expected_output_contains: "librepcb ok"
+      grep -Fx 'keep=true' "$settings"
