@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "membrain-seg_arm64 0.0.10": {
+      "version": "20261231",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "cryo EM"
+  ],
+  "variant": "arm64",
+  "architecture": "aarch64",
+  "recipe": "membrain-seg"
+}
