@@ -1,0 +1,17 @@
+diff --git a/bin/fslswapdim b/bin/fslswapdim
+--- a/bin/fslswapdim
++++ b/bin/fslswapdim
+@@ -153,3 +153,4 @@
+ # check if just a simple copy is good enough (only if an output filename is specified)
+-if [ "$swaplabs" = " x y z" ] ; then
++if [ "$swaplabs" = " x y z" ] && [ -x "$FSLDIR/bin/imcp" ] &&
++    [ -s "$FSLDIR/etc/flirtsch/ident.mat" ]; then
+     if [ X$5 != X ] ; then
+diff --git a/bin/tmpnam b/bin/tmpnam
+--- a/bin/tmpnam
++++ b/bin/tmpnam
+@@ -1,3 +1,3 @@
+-#!/usr/bin/env fslpython
++#!/usr/bin/python3
+ """tmpnam - create temporary file names. tmpnam has the following usage
+ scenarios:

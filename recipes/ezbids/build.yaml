@@ -132,6 +132,9 @@ build:
     - run:
         - mkdir -p /usr/local/fsl
         - git clone https://github.com/dlevitas/FSL_binaries /usr/local/fsl && git -C /usr/local/fsl checkout {{ context.fsl_binaries_commit }}
+        # The reduced FSL bundle lacks imcp, ident.mat and the fslpython stdlib.
+        # Use the native swap engine for identity transforms and system Python for tmpnam.
+        - git -C /usr/local/fsl apply {{ get_file("fsl_reorient_patch") }}
         - rm -rf /usr/local/fsl/README.md
         - mkdir -p /usr/local/fsl/data/standard
         - mv /usr/local/fsl/bin/MNI152_T1_2mm_brain.nii.gz /usr/local/fsl/data/standard
@@ -241,6 +244,9 @@ files:
 
   - name: tornado_multipart_limit_patch
     filename: tornado-multipart-limit.patch
+
+  - name: fsl_reorient_patch
+    filename: fsl-reorient.patch
 
   - name: start-ezbids.sh
     contents: |
