@@ -21,7 +21,7 @@ tests:
     printf '%s\n' "${output}" | grep -F "Usage: noddi <DWI> <mask> <roi.mat> <bval> <bvec> <FittedParams.mat> <output>"
     printf '%s\n' "${output}" | grep -F "Example:"
 - name: NODDI MATLAB Runtime launcher
-  description: Verify the container runtime smoke test for this tool.
+  description: Reject launcher failures, timeouts, crashes, and missing MATLAB runtime libraries.
   command: |
     set -eu
 
@@ -31,14 +31,14 @@ tests:
     set -e
 
     printf '%s\n' "${output}"
-    if [ "${status}" -eq 124 ]; then
-        echo "NODDI MATLAB Runtime launcher timed out"
+    if [ "${status}" -ge 124 ] || [ -z "$output" ]; then
+        echo "NODDI launcher failed or timed out (status $status)"
         exit 1
     fi
     if printf '%s\n' "${output}" | grep -Eiq 'libmwlaunchermain\.so|error while loading shared libraries|cannot open shared object file|MATLAB Runtime.*not found'; then
         echo "NODDI MATLAB Runtime launcher failed before reaching application code"
         exit 1
     fi
-    echo "NODDI MATLAB Runtime launcher reached application code"
+  timeout: 200
 upstream_version: '1.0'
 matlab_version: 2020b

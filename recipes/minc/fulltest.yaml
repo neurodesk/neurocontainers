@@ -823,7 +823,12 @@ tests:
 
   - name: Statistics on 4D data
     description: Compute statistics on 4D MINC file
-    command: mincstats test_output/bold.mnc -mean -stddev -quiet 2>&1 | head -5
+    command: |
+      set -euo pipefail
+      mincstats test_output/bold.mnc -mean -stddev -quiet | awk '
+        { for (i=1; i<=NF; i++) values[++n]=$i }
+        END { exit !(n == 2 && values[1]+0 > 0 && values[2]+0 > 0) }
+      '
     depends_on: Convert BOLD NIfTI to MINC
     expected_exit_code: 0
 
@@ -845,9 +850,10 @@ tests:
 
   - name: Get history
     description: Show processing history of MINC file
-    command: minchistory test_output/t1w_blur_blur.mnc 2>&1 | head -10
+    command: minchistory test_output/t1w_blur_blur.mnc
     depends_on: Gaussian blur
     expected_exit_code: 0
+    expected_output_contains: mincblur
 
   # ==========================================================================
   # CHAINED OPERATIONS (complex pipelines)

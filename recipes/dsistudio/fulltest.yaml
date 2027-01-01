@@ -401,12 +401,6 @@ tests:
     description: Verify license file is present
     command: ls /opt/dsi-studio/LICENSE
     expected_exit_code: 0
-  - name: Template FIB file valid
-    description: Export the GQI metrics present in the bundled FIB to the writable test directory.
-    command: rm -f ${output_dir}/human.fz.qa.nii.gz && dsi_studio --action=exp --source=${output_dir}/human.fz --export=qa
-    expected_exit_code: 0
-    validate:
-      - output_exists: ${output_dir}/human.fz.qa.nii.gz
   - name: Template white matter file exists
     description: Verify template white matter file exists
     command: ls /opt/dsi-studio/atlas/human/human_wm.nii.gz

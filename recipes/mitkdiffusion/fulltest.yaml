@@ -39,10 +39,14 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkDiffusionIndices help
-    description: Verify MitkDiffusionIndices shows help with available indices
     command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionIndices.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Diffusion Indices"
+    expected_output_contains:
+      - "Diffusion Indices"
+      - "md"
+      - "ad"
+      - "rd"
+      - "gfa"
 
   - name: MitkTensorReconstruction version
     description: Verify MitkTensorReconstruction reports version
@@ -51,10 +55,12 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkTensorReconstruction help
-    description: Verify MitkTensorReconstruction shows help
     command: bash -lc '/opt/mitkdiffusion/apps/MitkTensorReconstruction.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Tensor Reconstruction"
+    expected_output_contains:
+      - "Tensor Reconstruction"
+      - "b0_threshold"
+      - "correct_negative_eigenv"
 
   - name: MitkQballReconstruction version
     description: Verify MitkQballReconstruction reports version
@@ -63,10 +69,15 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkQballReconstruction help
-    description: Verify MitkQballReconstruction shows help with spherical harmonics options
     command: bash -lc '/opt/mitkdiffusion/apps/MitkQballReconstruction.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Qball Reconstruction"
+    expected_output_contains:
+      - "Qball Reconstruction"
+      - "sh_order"
+      - "lambda"
+      - "round_bvalues"
+      - ".dwi"
+      - ".nii"
 
   - name: MitkStreamlineTractography version
     description: Verify MitkStreamlineTractography reports version
@@ -75,10 +86,20 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkStreamlineTractography help
-    description: Verify MitkStreamlineTractography shows help with tracking options
     command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Streamline Tractography"
+    expected_output_contains:
+      - "Streamline Tractography"
+      - "Peaks"
+      - "Tensor"
+      - "ODF"
+      - "seeds"
+      - "cutoff"
+      - "step_size"
+      - "min_tract_length"
+      - "max_tract_length"
+      - "angular_threshold"
+      - "probabilistic"
 
   - name: MitkGlobalTractography version
     description: Verify MitkGlobalTractography (Gibbs tracking) reports version
@@ -102,10 +123,24 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkFiberProcessing help
-    description: Verify MitkFiberProcessing shows help with resampling options
     command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Fiber Processing"
+    expected_output_contains:
+      - "Fiber Processing"
+      - "spline_resampling"
+      - "linear_resampling"
+      - "compress"
+      - "min_length"
+      - "max_length"
+      - "max_angle"
+      - "rotate_x"
+      - "scale_x"
+      - "translate_x"
+      - "mirror"
+      - "subsample"
+      - ".fib"
+      - ".trk"
+      - ".tck"
 
   - name: MitkFiberClustering version
     description: Verify MitkFiberClustering reports version
@@ -114,10 +149,14 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkFiberClustering help
-    description: Verify MitkFiberClustering shows help with clustering options
     command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberClustering.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Fiber Clustering"
+    expected_output_contains:
+      - "Fiber Clustering"
+      - "cluster_size"
+      - "fiber_points"
+      - "metrics"
+      - "output_centroids"
 
   - name: MitkFiberColoring version
     description: Verify MitkFiberColoring reports version
@@ -126,10 +165,14 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkFiberColoring help
-    description: Verify MitkFiberColoring shows help with lookup table options
     command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberColoring.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Fiber Coloring"
+    expected_output_contains:
+      - "Fiber Coloring"
+      - "scalar_map"
+      - "lookup"
+      - "interpolate"
+      - "normalize"
 
   - name: MitkFiberJoin version
     description: Verify MitkFiberJoin reports version
@@ -162,10 +205,13 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkFiberExtractionRoi help
-    description: Verify MitkFiberExtractionRoi shows help with label-based extraction
     command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberExtractionRoi.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Fiber Extraction With ROI Image"
+    expected_output_contains:
+      - "Fiber Extraction With ROI Image"
+      - "both_ends"
+      - "overlap_fraction"
+      - "split_labels"
 
   - name: MitkFiberDirectionExtraction version
     description: Verify MitkFiberDirectionExtraction reports version
@@ -174,10 +220,14 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkFiberDirectionExtraction help
-    description: Verify MitkFiberDirectionExtraction shows help
     command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberDirectionExtraction.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Fiber Direction Extraction"
+    expected_output_contains:
+      - "Fiber Direction Extraction"
+      - "athresh"
+      - "peakthresh"
+      - "numdirs"
+      - "normalization"
 
   - name: MitkPrintFiberStatistics version
     description: Verify MitkPrintFiberStatistics reports version
@@ -201,10 +251,15 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkTractDensity help
-    description: Verify MitkTractDensity shows help with density options
     command: bash -lc '/opt/mitkdiffusion/apps/MitkTractDensity.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Tract Density"
+    expected_output_contains:
+      - "Tract Density"
+      - "binary"
+      - "normalize"
+      - "endpoints"
+      - "reference_image"
+      - "upsampling"
 
   - name: MitkTractDensityFilter version
     description: Verify MitkTractDensityFilter reports version
@@ -225,10 +280,13 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkFitFibersToImage help
-    description: Verify MitkFitFibersToImage shows help with fitting options
     command: bash -lc '/opt/mitkdiffusion/apps/MitkFitFibersToImage.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Fit Fibers To Image"
+    expected_output_contains:
+      - "Fit Fibers To Image"
+      - "max_iter"
+      - "regu"
+      - "filter_zero"
 
   # ==========================================================================
   # DIFFUSION MODEL FITTING TOOLS
@@ -240,10 +298,13 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkDiffusionIvimFit help
-    description: Verify MitkDiffusionIvimFit shows help with IVIM fitting options
     command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionIvimFit.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Diffusion IVIM Fit"
+    expected_output_contains:
+      - "Diffusion IVIM Fit"
+      - "b_threshold"
+      - "fit_type"
+      - "output_type"
 
   - name: MitkDiffusionKurtosisFit version
     description: Verify MitkDiffusionKurtosisFit reports version
@@ -252,10 +313,13 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkDiffusionKurtosisFit help
-    description: Verify MitkDiffusionKurtosisFit shows help with kurtosis options
     command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionKurtosisFit.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Diffusion Kurtosis Fit"
+    expected_output_contains:
+      - "Diffusion Kurtosis Fit"
+      - "mask"
+      - "omitbzero"
+      - "lowerkbound"
 
   - name: MitkMultishellMethods version
     description: Verify MitkMultishellMethods reports version
@@ -264,10 +328,14 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkMultishellMethods help
-    description: Verify MitkMultishellMethods shows help for multi-shell processing
     command: bash -lc '/opt/mitkdiffusion/apps/MitkMultishellMethods.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Multishell Methods"
+    expected_output_contains:
+      - "Multishell Methods"
+      - "adc"
+      - "akc"
+      - "biexp"
+      - "targetbvalue"
 
   # ==========================================================================
   # SIMULATION TOOLS
@@ -279,10 +347,14 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkFiberfox help
-    description: Verify MitkFiberfox shows help for diffusion simulation
     command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberfox.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Fiberfox"
+    expected_output_contains:
+      - "Fiberfox"
+      - "parameters"
+      - "template"
+      - "verbose"
+      - "fix_seed"
 
   - name: MitkRandomFiberPhantom version
     description: Verify MitkRandomFiberPhantom reports version
@@ -291,10 +363,15 @@ tests:
     expected_output_contains: "${mitk_revision}"
 
   - name: MitkRandomFiberPhantom help
-    description: Verify MitkRandomFiberPhantom shows help for phantom generation
     command: bash -lc '/opt/mitkdiffusion/apps/MitkRandomFiberPhantom.sh --help 2>&1'
     ignore_exit_code: true
-    expected_output_contains: "Random Fiber Phantom"
+    expected_output_contains:
+      - "Random Fiber Phantom"
+      - "num_bundles"
+      - "min_density"
+      - "size_x"
+      - "min_curve"
+      - "min_radius"
 
   # ==========================================================================
   # ADDITIONAL TOOLS
@@ -310,498 +387,6 @@ tests:
     command: bash -lc '/opt/mitkdiffusion/apps/MitkSift2WeightCopy.sh --help 2>&1'
     ignore_exit_code: true
     expected_output_contains: "SIFT2"
-
-  # ==========================================================================
-  # DIFFUSION INDICES - ARGUMENT VERIFICATION
-  # ==========================================================================
-  - name: DiffusionIndices FA index available
-    description: Verify FA (fractional anisotropy) index is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionIndices.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "fa"
-
-  - name: DiffusionIndices MD index available
-    description: Verify MD (mean diffusivity) index is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionIndices.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "md"
-
-  - name: DiffusionIndices AD index available
-    description: Verify AD (axial diffusivity) index is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionIndices.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "ad"
-
-  - name: DiffusionIndices RD index available
-    description: Verify RD (radial diffusivity) index is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionIndices.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "rd"
-
-  - name: DiffusionIndices GFA index available
-    description: Verify GFA (generalized fractional anisotropy) index is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionIndices.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "gfa"
-
-  # ==========================================================================
-  # TRACTOGRAPHY OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: StreamlineTractography tracker types
-    description: Verify tracker type options are available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "Peaks"
-
-  - name: StreamlineTractography tensor tracking option
-    description: Verify tensor tracking is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "Tensor"
-
-  - name: StreamlineTractography ODF tracking option
-    description: Verify ODF tracking is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "ODF"
-
-  - name: StreamlineTractography seed parameters
-    description: Verify seeding parameters are available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "seeds"
-
-  - name: StreamlineTractography cutoff parameter
-    description: Verify FA/GFA cutoff parameter is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "cutoff"
-
-  - name: StreamlineTractography step size parameter
-    description: Verify step size parameter is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "step_size"
-
-  - name: StreamlineTractography min tract length
-    description: Verify minimum tract length parameter is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "min_tract_length"
-
-  - name: StreamlineTractography max tract length
-    description: Verify maximum tract length parameter is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "max_tract_length"
-
-  - name: StreamlineTractography angular threshold
-    description: Verify angular threshold parameter is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "angular_threshold"
-
-  - name: StreamlineTractography probabilistic option
-    description: Verify probabilistic tractography option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "probabilistic"
-
-  # ==========================================================================
-  # FIBER PROCESSING OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: FiberProcessing spline resampling
-    description: Verify spline resampling option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "spline_resampling"
-
-  - name: FiberProcessing linear resampling
-    description: Verify linear resampling option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "linear_resampling"
-
-  - name: FiberProcessing compression
-    description: Verify compression option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "compress"
-
-  - name: FiberProcessing min length filtering
-    description: Verify minimum length filter is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "min_length"
-
-  - name: FiberProcessing max length filtering
-    description: Verify maximum length filter is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "max_length"
-
-  - name: FiberProcessing max angle filtering
-    description: Verify maximum angle filter is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "max_angle"
-
-  - name: FiberProcessing rotation transformation
-    description: Verify rotation transformation options are available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "rotate_x"
-
-  - name: FiberProcessing scale transformation
-    description: Verify scale transformation options are available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "scale_x"
-
-  - name: FiberProcessing translate transformation
-    description: Verify translation transformation options are available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "translate_x"
-
-  - name: FiberProcessing mirror transformation
-    description: Verify mirror transformation option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "mirror"
-
-  - name: FiberProcessing subsample option
-    description: Verify subsampling option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "subsample"
-
-  # ==========================================================================
-  # FIBER CLUSTERING OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: FiberClustering cluster size option
-    description: Verify cluster size option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberClustering.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "cluster_size"
-
-  - name: FiberClustering fiber points option
-    description: Verify fiber points option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberClustering.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "fiber_points"
-
-  - name: FiberClustering metrics option
-    description: Verify clustering metrics option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberClustering.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "metrics"
-
-  - name: FiberClustering centroids output
-    description: Verify centroids output option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberClustering.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "output_centroids"
-
-  # ==========================================================================
-  # FIBER EXTRACTION ROI OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: FiberExtractionRoi both ends option
-    description: Verify both endpoints option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberExtractionRoi.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "both_ends"
-
-  - name: FiberExtractionRoi overlap fraction option
-    description: Verify overlap fraction option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberExtractionRoi.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "overlap_fraction"
-
-  - name: FiberExtractionRoi labels option
-    description: Verify labels option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberExtractionRoi.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "labels"
-
-  - name: FiberExtractionRoi split labels option
-    description: Verify split labels option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberExtractionRoi.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "split_labels"
-
-  # ==========================================================================
-  # TRACT DENSITY OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: TractDensity binary option
-    description: Verify binary envelope option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkTractDensity.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "binary"
-
-  - name: TractDensity normalize option
-    description: Verify normalize option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkTractDensity.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "normalize"
-
-  - name: TractDensity endpoints option
-    description: Verify endpoints image option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkTractDensity.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "endpoints"
-
-  - name: TractDensity reference image option
-    description: Verify reference image option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkTractDensity.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "reference_image"
-
-  - name: TractDensity upsampling option
-    description: Verify upsampling option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkTractDensity.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "upsampling"
-
-  # ==========================================================================
-  # TENSOR RECONSTRUCTION OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: TensorReconstruction b0 threshold option
-    description: Verify b0 threshold option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkTensorReconstruction.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "b0_threshold"
-
-  - name: TensorReconstruction eigenvalue correction
-    description: Verify negative eigenvalue correction option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkTensorReconstruction.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "correct_negative_eigenv"
-
-  # ==========================================================================
-  # QBALL RECONSTRUCTION OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: QballReconstruction spherical harmonics order
-    description: Verify spherical harmonics order option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkQballReconstruction.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "sh_order"
-
-  - name: QballReconstruction lambda regularization
-    description: Verify lambda regularization option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkQballReconstruction.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "lambda"
-
-  - name: QballReconstruction round bvalues option
-    description: Verify round bvalues option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkQballReconstruction.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "round_bvalues"
-
-  # ==========================================================================
-  # IVIM FIT OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: IvimFit b threshold option
-    description: Verify b threshold option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionIvimFit.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "b_threshold"
-
-  - name: IvimFit fit type option
-    description: Verify fit type option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionIvimFit.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "fit_type"
-
-  - name: IvimFit output type option
-    description: Verify output type option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionIvimFit.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "output_type"
-
-  # ==========================================================================
-  # KURTOSIS FIT OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: KurtosisFit mask option
-    description: Verify mask option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionKurtosisFit.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "mask"
-
-  - name: KurtosisFit omit bzero option
-    description: Verify omit b0 option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionKurtosisFit.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "omitbzero"
-
-  - name: KurtosisFit kurtosis bounds
-    description: Verify kurtosis bounds options are available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkDiffusionKurtosisFit.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "lowerkbound"
-
-  # ==========================================================================
-  # FIT FIBERS TO IMAGE OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: FitFibersToImage max iterations option
-    description: Verify max iterations option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFitFibersToImage.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "max_iter"
-
-  - name: FitFibersToImage regularization option
-    description: Verify regularization type option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFitFibersToImage.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "regu"
-
-  - name: FitFibersToImage filter zero option
-    description: Verify filter zero weights option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFitFibersToImage.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "filter_zero"
-
-  # ==========================================================================
-  # FIBERFOX SIMULATION OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: Fiberfox parameters file option
-    description: Verify parameters file option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberfox.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "parameters"
-
-  - name: Fiberfox template option
-    description: Verify template image option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberfox.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "template"
-
-  - name: Fiberfox verbose option
-    description: Verify verbose output option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberfox.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "verbose"
-
-  - name: Fiberfox fix seed option
-    description: Verify fix seed option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberfox.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "fix_seed"
-
-  # ==========================================================================
-  # RANDOM FIBER PHANTOM OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: RandomFiberPhantom num bundles option
-    description: Verify number of bundles option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkRandomFiberPhantom.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "num_bundles"
-
-  - name: RandomFiberPhantom density options
-    description: Verify fiber density options are available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkRandomFiberPhantom.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "min_density"
-
-  - name: RandomFiberPhantom size options
-    description: Verify phantom size options are available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkRandomFiberPhantom.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "size_x"
-
-  - name: RandomFiberPhantom curvature options
-    description: Verify fiber curvature options are available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkRandomFiberPhantom.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "min_curve"
-
-  - name: RandomFiberPhantom radius options
-    description: Verify fiber radius options are available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkRandomFiberPhantom.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "min_radius"
-
-  # ==========================================================================
-  # FIBER DIRECTION EXTRACTION OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: FiberDirectionExtraction angular threshold
-    description: Verify angular threshold option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberDirectionExtraction.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "athresh"
-
-  - name: FiberDirectionExtraction peak threshold
-    description: Verify peak threshold option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberDirectionExtraction.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "peakthresh"
-
-  - name: FiberDirectionExtraction num directions
-    description: Verify number of directions option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberDirectionExtraction.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "numdirs"
-
-  - name: FiberDirectionExtraction normalization option
-    description: Verify normalization option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberDirectionExtraction.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "normalization"
-
-  # ==========================================================================
-  # FIBER COLORING OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: FiberColoring scalar map option
-    description: Verify scalar map option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberColoring.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "scalar_map"
-
-  - name: FiberColoring lookup table option
-    description: Verify lookup table option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberColoring.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "lookup"
-
-  - name: FiberColoring interpolate option
-    description: Verify interpolation option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberColoring.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "interpolate"
-
-  - name: FiberColoring normalize option
-    description: Verify normalize option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberColoring.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "normalize"
-
-  # ==========================================================================
-  # MULTISHELL METHODS OPTIONS VERIFICATION
-  # ==========================================================================
-  - name: MultishellMethods ADC average option
-    description: Verify ADC average option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkMultishellMethods.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "adc"
-
-  - name: MultishellMethods kurtosis fit option
-    description: Verify kurtosis fit option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkMultishellMethods.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "akc"
-
-  - name: MultishellMethods biexp fit option
-    description: Verify bi-exponential fit option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkMultishellMethods.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "biexp"
-
-  - name: MultishellMethods target bvalue option
-    description: Verify target bvalue option is available
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkMultishellMethods.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: "targetbvalue"
 
   # ==========================================================================
   # XML OUTPUT VERIFICATION
@@ -823,39 +408,6 @@ tests:
     command: bash -lc '/opt/mitkdiffusion/apps/MitkStreamlineTractography.sh --xml 2>&1 | head -20'
     ignore_exit_code: true
     expected_output_contains: "<executable>"
-
-  # ==========================================================================
-  # FILE FORMAT SUPPORT VERIFICATION
-  # ==========================================================================
-  - name: FiberProcessing fib format support
-    description: Verify .fib format is supported
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: ".fib"
-
-  - name: FiberProcessing trk format support
-    description: Verify .trk (TrackVis) format is supported
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: ".trk"
-
-  - name: FiberProcessing tck format support
-    description: Verify .tck (MRtrix) format is supported
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkFiberModification.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: ".tck"
-
-  - name: QballReconstruction dwi format support
-    description: Verify .dwi format is supported for input
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkQballReconstruction.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: ".dwi"
-
-  - name: QballReconstruction nii format support
-    description: Verify .nii format is supported for input
-    command: bash -lc '/opt/mitkdiffusion/apps/MitkQballReconstruction.sh --help 2>&1'
-    ignore_exit_code: true
-    expected_output_contains: ".nii"
 
 cleanup:
   script: |
