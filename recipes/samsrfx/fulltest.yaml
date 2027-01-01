@@ -119,19 +119,11 @@ tests:
   # SAMSRF CONFIGURATION
   # ==========================================================================
   - name: SamSrf defaults JSON
-    description: Verify default configuration file exists
     command: "bash -lc 'cat /opt/samsrfx-${upstream_version}/samsrf/SamSrf_defaults.json'"
-    expected_output_contains: "def_cmap_angle"
-
-  - name: Default colormap settings
-    description: Verify colormap defaults are configured
-    command: "bash -lc 'cat /opt/samsrfx-${upstream_version}/samsrf/SamSrf_defaults.json'"
-    expected_output_contains: "berlin"
-
-  - name: Default ROI list
-    description: Verify default ROI list includes visual areas
-    command: "bash -lc 'cat /opt/samsrfx-${upstream_version}/samsrf/SamSrf_defaults.json'"
-    expected_output_contains: "V1"
+    expected_output_contains:
+      - "def_cmap_angle"
+      - "berlin"
+      - "V1"
 
   - name: Load defaults function
     description: Verify LoadSamSrfDefaults function exists
@@ -651,12 +643,7 @@ tests:
   - name: Deploy bins environment
     description: Verify deployed samsrfx command is available
     command: command -v samsrfx
-    expected_output_contains: "samsrfx"
-
-  - name: PATH includes samsrfx
-    description: Verify PATH resolves samsrfx from the expected installation
-    command: command -v samsrfx
-    expected_output_contains: "/opt/samsrfx-${upstream_version}/"
+    expected_output_contains: /opt/samsrfx-${upstream_version}/
 
   - name: Samsrfx directory structure
     description: Verify samsrf subdirectory structure

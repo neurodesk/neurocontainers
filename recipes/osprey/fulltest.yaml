@@ -79,11 +79,6 @@ tests:
     command: "bash -lc 'ls -d /opt/MCR/R2023a/'"
     expected_output_contains: "/opt/MCR/R2023a/"
 
-  - name: MCR library path accessible
-    description: Verify MCR runtime libraries exist
-    command: "bash -lc 'ls /opt/MCR/R2023a/runtime/glnxa64/ | head -5'"
-    expected_exit_code: 0
-
   # ==========================================================================
   # EXAMPLE DATA VERIFICATION
   # ==========================================================================
@@ -249,40 +244,21 @@ tests:
     expected_exit_code: 0
 
   # ==========================================================================
-  # LCMODEL BASIS FORMAT
-  # ==========================================================================
-  - name: LCModel BASIS file format available (Philips)
-    description: Verify LCModel-compatible BASIS format file exists
-    command: "bash -lc 'ls -la /opt/basissets/3T/philips/unedited/press/35/3T_PRESS_Philips_35ms_noMM.BASIS 2>/dev/null || echo \"No LCModel BASIS file\"'"
-    expected_exit_code: 0
-
-  - name: LCModel BASIS file format available (Siemens)
-    description: Verify LCModel-compatible BASIS format file exists for Siemens
-    command: "bash -lc 'ls -la /opt/basissets/3T/siemens/unedited/press/35/3T_PRESS_Siemens_35ms_noMM.BASIS 2>/dev/null || echo \"Checked\"'"
-    expected_exit_code: 0
-
-  # ==========================================================================
   # WRAPPER SCRIPTS VERIFICATION
   # ==========================================================================
   - name: ospreyCMD wrapper script content
     description: Verify ospreyCMD wrapper script calls correct binary
     command: "bash -lc 'cat /opt/ospreyCMD'"
-    expected_output_contains: "run_OspreyCMD.sh"
-
-  - name: ospreyCMD wrapper uses correct MCR path
-    description: Verify ospreyCMD wrapper uses R2023a runtime
-    command: "bash -lc 'cat /opt/ospreyCMD'"
-    expected_output_contains: "/opt/MCR/R2023a/"
+    expected_output_contains:
+      - "run_OspreyCMD.sh"
+      - "/opt/MCR/R2023a/"
 
   - name: ospreyGUI wrapper script content
     description: Verify ospreyGUI wrapper script calls correct binary
     command: "bash -lc 'cat /opt/ospreyGUI'"
-    expected_output_contains: "run_Osprey.sh"
-
-  - name: ospreyGUI wrapper uses correct MCR path
-    description: Verify ospreyGUI wrapper uses R2023a runtime
-    command: "bash -lc 'cat /opt/ospreyGUI'"
-    expected_output_contains: "/opt/MCR/R2023a/"
+    expected_output_contains:
+      - "run_Osprey.sh"
+      - "/opt/MCR/R2023a/"
 
   - name: Underlying OspreyCMD binary exists
     description: Verify compiled MATLAB binary exists
@@ -366,12 +342,12 @@ tests:
   # ==========================================================================
   - name: MCR runtime libraries present
     description: Verify MATLAB Runtime shared libraries exist
-    command: bash -lc 'ls /opt/MCR/R2023a/runtime/glnxa64/*.so | head -3'
+    command: test -n "$(find /opt/MCR/R2023a/runtime/glnxa64 -name '*.so*' -size +0c -print -quit)"
     expected_exit_code: 0
 
   - name: MCR bin directory present
     description: Verify MATLAB Runtime binaries directory
-    command: "bash -lc 'ls /opt/MCR/R2023a/bin/glnxa64/ | head -3'"
+    command: test -n "$(find /opt/MCR/R2023a/bin/glnxa64 -name '*.so*' -size +0c -print -quit)"
     expected_exit_code: 0
 
   - name: Required MCR products file
@@ -400,12 +376,9 @@ tests:
   - name: MRS directory structure (sub-01)
     description: Verify MRS data organized in mrs subdirectory
     command: "bash -lc 'ls /opt/exampledata/MEGA/sub-01/ses-01/'"
-    expected_output_contains: "mrs"
-
-  - name: Anatomical directory structure (sub-01)
-    description: Verify anatomical data organized in anat subdirectory
-    command: "bash -lc 'ls /opt/exampledata/MEGA/sub-01/ses-01/'"
-    expected_output_contains: "anat"
+    expected_output_contains:
+      - "mrs"
+      - "anat"
 
   # ==========================================================================
   # EDITING TARGET VERIFICATION

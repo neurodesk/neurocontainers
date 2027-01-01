@@ -147,19 +147,15 @@ setup:
         print("SigViewer verified", mode, Path(file_path).name if file_path else "empty input", "and clean application exit")
     CHECK
 tests:
-- name: Version check
-  description: Verify sigviewer binary runs and reports version
+- name: Installed distribution version
   command: dpkg-query -W -f='${Version}\n' sigviewer
   expected_output_contains: ${package_version}
 - name: Help information
   description: Display command-line help
   command: sigviewer --help
-  expected_output_contains: SigViewer - a biosignal viewer
-  expected_exit_code: 0
-- name: Help shows file argument
-  description: Verify help shows file input option
-  command: sigviewer --help
-  expected_output_contains: Input file (optional)
+  expected_output_contains:
+    - "SigViewer - a biosignal viewer"
+    - "Input file (optional)"
   expected_exit_code: 0
 - name: Full help with Qt options
   description: Display all options including Qt-specific options
@@ -171,11 +167,6 @@ tests:
   command: sigviewer --invalid-option
   expected_output_contains: Unknown option
   expected_exit_code: 1
-- name: Platform option test
-  description: Verify Qt platform option is accepted
-  command: sigviewer --platform offscreen --help
-  expected_output_contains: SigViewer
-  expected_exit_code: 0
 - name: Offscreen startup test
   description: Test that sigviewer can start in offscreen mode
   command: |
@@ -198,11 +189,6 @@ tests:
     PY
   expected_exit_code: 0
   expected_output_contains: SigViewer offscreen event loop remained alive until intentional termination
-- name: Minimal platform startup
-  description: Test startup with minimal Qt platform
-  command: QT_QPA_PLATFORM=minimal sigviewer --help
-  expected_output_contains: SigViewer
-  expected_exit_code: 0
 - name: Nonexistent file handling
   description: Test behavior when opening nonexistent file
   command: xvfb-run -a python3 test_output/viewer_check.py reject "/nonexistent/file.edf"
@@ -213,33 +199,10 @@ tests:
   command: xvfb-run -a python3 test_output/viewer_check.py reject "test_output/invalid.txt"
   expected_output_contains: SigViewer verified reject
   expected_exit_code: 0
-- name: Window geometry option
-  description: Test window geometry specification
-  command: sigviewer --qwindowgeometry 800x600+100+100 --help
-  expected_output_contains: SigViewer
-  expected_exit_code: 0
-- name: Window title option
-  description: Test custom window title option
-  command: sigviewer --qwindowtitle "Test SigViewer" --help
-  expected_output_contains: SigViewer
-  expected_exit_code: 0
-- name: Binary exists
-  description: Verify sigviewer binary is in expected location
-  command: ls -la /usr/bin/sigviewer
-  expected_output_contains: sigviewer
 - name: Libbiosig present
   description: Verify libbiosig library is available
   command: dpkg -L libbiosig3 | grep -E '/libbiosig\.so\.3(\.|$)'
   expected_output_contains: libbiosig.so.3
-- name: Qt libraries present
-  description: Verify Qt platform plugins are available
-  command: sigviewer --help
-  expected_exit_code: 0
-  expected_output_contains: SigViewer
-- name: README available
-  description: Verify container README is accessible
-  command: dpkg-query -W -f='${Version}\n' sigviewer
-  expected_output_contains: ${package_version}
 - name: Documentation files present
   description: Check documentation directory
   command: ls /usr/share/doc/sigviewer/
@@ -268,30 +231,6 @@ tests:
   expected_output_contains: SigViewer verified open sample.xdf
   expected_exit_code: 0
   timeout: 60
-- name: Multiple help invocations
-  description: Test stability with repeated invocations
-  command: |
-    python3 - <<'PY'
-    import subprocess
-    for _ in range(3):
-     result = subprocess.run(["sigviewer", "--help"], capture_output=True, text=True, check=True)
-     assert "SigViewer - a biosignal viewer" in result.stdout, result
-    print("Three SigViewer help invocations passed")
-    PY
-  expected_output_contains: Three SigViewer help invocations passed
-  expected_exit_code: 0
-- name: Rapid startup shutdown
-  description: Test rapid application cycling
-  command: |
-    python3 - <<'PY'
-    import subprocess
-    for _ in range(3):
-     result = subprocess.run(["sigviewer", "--help"], capture_output=True, text=True, check=True)
-     assert "SigViewer - a biosignal viewer" in result.stdout, result
-    print("Three SigViewer help invocations passed")
-    PY
-  expected_exit_code: 0
-  expected_output_contains: Three SigViewer help invocations passed
 - name: Check shared libraries
   description: Verify all required shared libraries are present
   command: |
@@ -339,10 +278,6 @@ tests:
     chmod 644 test_output/unreadable.edf
   expected_output_contains: SigViewer verified reject
   expected_exit_code: 0
-- name: Module load message
-  description: Verify module loading instructions are documented
-  command: dpkg-query -W -f='${Version}\n' sigviewer
-  expected_output_contains: ${package_version}
 - name: Example usage documented
   description: Verify example command is in README
   command: cat /README.md | grep -A2 "Example:"
@@ -351,9 +286,6 @@ tests:
   description: Verify GitHub documentation link
   command: cat /README.md | grep github
   expected_output_contains: github.com/cbrnr/sigviewer
-- name: installed distribution version
-  command: dpkg-query -W -f='${Version}\n' sigviewer
-  expected_output_contains: ${package_version}
 cleanup:
   script: |
     #!/usr/bin/env bash

@@ -23,12 +23,10 @@ required_files:
   - dataset: ds000001
     files:
       - sub-01/anat/sub-01_T1w.nii.gz
-      - sub-01/anat/sub-01_inplaneT2.nii.gz
       - sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
 
 test_data:
   t1w: ds000001/sub-01/anat/sub-01_T1w.nii.gz
-  t2: ds000001/sub-01/anat/sub-01_inplaneT2.nii.gz
   bold: ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
   output_dir: test_output
 
@@ -39,40 +37,11 @@ setup:
     mkdir -p test_output
 
 tests:
-  # ==========================================================================
-  # OCTAVE ENVIRONMENT TESTS
-  # ==========================================================================
   - name: Octave version check
     description: Verify Octave is installed and reports version
     command: octave --version 2>&1
     expected_output_contains: "GNU Octave"
     expected_exit_code: 0
-
-  - name: Octave basic functionality
-    description: Test Octave can execute basic MATLAB commands
-    command: octave --no-gui --eval "disp('Hello from Octave'); exit(0);" 2>&1
-    expected_output_contains: "Hello from Octave"
-    expected_exit_code: 0
-
-  - name: Octave matrix operations
-    description: Test Octave matrix computation capabilities
-    command: octave --no-gui --eval "A = [1 2; 3 4]; B = inv(A); disp(det(B)); exit(0);" 2>&1
-    expected_output_contains: "-0.5"
-    expected_exit_code: 0
-
-  - name: Octave statistics package
-    description: Verify basic statistics functions work
-    command: octave --no-gui --eval "x = [1 2 3 4 5]; disp(mean(x)); disp(std(x)); exit(0);" 2>&1
-    expected_output_contains: "3"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # SPM12 ENVIRONMENT TESTS
-  # ==========================================================================
-  - name: SPM12 path exists
-    description: Verify SPM12 installation directory exists
-    command: ls -la /opt/spm12-r7771/spm.m 2>&1
-    expected_output_contains: "spm.m"
 
   - name: SPM12 version check
     description: Verify SPM12 loads and reports correct version
@@ -80,106 +49,44 @@ tests:
     expected_output_contains: "SPM12"
     expected_exit_code: 0
 
-  - name: SPM12 nifti functions available
-    description: Test SPM12 NIfTI file handling functions are accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); which spm_vol; exit(0);" 2>&1
-    expected_output_contains: "spm_vol"
-    expected_exit_code: 0
+  - name: NiiStat analysis, conversion and GUI entry points resolve from the installed paths
+    command: |
+      octave --no-gui --quiet <<'OCTAVE'
+      root = '/opt/niistat-${version}';
+      addpath('/opt/spm12-r7771', root, fullfile(root, 'glm'), fullfile(root, 'NiiStatGUI'));
+      functions_to_check = {
+        'NiiStat', 'nii_stat_core', 'tfceMex', 'xl_glm', ...
+        'fexact', 'nii_reslice_target', 'nii_nii2mat', 'nii_mat2nii', ...
+        'nii_roi2stats', 'nii_nii2roi', 'nii_stat_svm', 'nii_stat_svm_core', ...
+        'nii_stat_svr_core', 'nii_pca', 'nii_power', 'nii_read_design', ...
+        'nii_tab2mat', 'nii_xls2mat', 'nii_val2mat', 'nii_plot', ...
+        'nii_powermap', 'nii_save_nodz', 'nii_array2node', 'nii_sphere', ...
+        'nii_custom_roi', 'nii_make_roi', 'nii_roi2mm', 'nii_array2roi', ...
+        'nii_fiberQA', 'nii_mergestruct', 'nii_matPurgeRois', 'nii_matver', ...
+        'GetROIFilesGivenDirectory', 'GetROINamesFromFile', 'nii_mat2ortho', 'nii_xl2roi', ...
+        'xl_xls2mat', 'nii_modality_table', 'nii_nii2matReport'
+      };
+      for k = 1:numel(functions_to_check)
+        name = functions_to_check{k};
+        assert(~isempty(which(name)), ['Missing NiiStat entry point: ' name]);
+      end
+      OCTAVE
 
-  - name: SPM12 file_array class
-    description: Verify SPM12 file_array class is functional
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); exist('file_array'); exit(0);" 2>&1
-    expected_exit_code: 0
+  - name: SPM can read the shipped ROI atlases with their corresponding labels and nodes
+    command: |
+      octave --no-gui --quiet <<'OCTAVE'
+      addpath('/opt/spm12-r7771');
+      folder = '/opt/niistat-${version}/roi';
+      for base = {'aal', 'jhu', 'bro', 'AICHA', 'fox', 'cat'}
+        prefix = fullfile(folder, base{1});
+        header = spm_vol([prefix '.nii']);
+        assert(numel(header) == 1 && all(header.dim > 1));
+        assert(all(isfinite(header.mat(:))) && det(header.mat(1:3, 1:3)) ~= 0);
+        assert(~isempty(strtrim(fileread([prefix '.txt']))));
+        assert(~isempty(strtrim(fileread([prefix '.node']))));
+      end
+      OCTAVE
 
-  - name: SPM12 matrix functions
-    description: Test SPM matrix/transformation functions
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); M = spm_matrix([0 0 0]); disp(size(M)); exit(0);" 2>&1
-    expected_output_contains: "4"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # NIISTAT INSTALLATION TESTS
-  # ==========================================================================
-  - name: NiiStat path exists
-    description: Verify NiiStat installation directory exists
-    command: ls -la /opt/niistat-${version}/NiiStat.m 2>&1
-    expected_output_contains: "NiiStat.m"
-
-  - name: NiiStat main function accessible
-    description: Test NiiStat main function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which NiiStat; exit(0);" 2>&1
-    expected_output_contains: "NiiStat"
-    expected_exit_code: 0
-
-  - name: NiiStat core functions available
-    description: Verify nii_stat_core function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_stat_core; exit(0);" 2>&1
-    expected_output_contains: "nii_stat_core"
-    expected_exit_code: 0
-
-  - name: NiiStat ROI functions available
-    description: Verify nii_roi_list function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_roi_list; exit(0);" 2>&1
-    expected_output_contains: "nii_roi_list"
-    expected_exit_code: 0
-
-  - name: NiiStat modality list available
-    description: Verify nii_modality_list function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_modality_list; exit(0);" 2>&1
-    expected_output_contains: "nii_modality_list"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # NIISTAT ROI ATLAS TESTS
-  # ==========================================================================
-  - name: ROI atlas directory exists
-    description: Verify ROI atlas files are present
-    command: ls /opt/niistat-${version}/roi/*.nii 2>&1 | wc -l
-    expected_output_contains: "9"
-
-  - name: AAL atlas present
-    description: Verify AAL (Automated Anatomical Labeling) atlas is available
-    command: ls /opt/niistat-${version}/roi/aal.nii 2>&1
-    expected_output_contains: "aal.nii"
-
-  - name: JHU atlas present
-    description: Verify JHU (Johns Hopkins University) white matter atlas is available
-    command: ls /opt/niistat-${version}/roi/jhu.nii 2>&1
-    expected_output_contains: "jhu.nii"
-
-  - name: Brodmann atlas present
-    description: Verify Brodmann areas atlas is available
-    command: ls /opt/niistat-${version}/roi/bro.nii 2>&1
-    expected_output_contains: "bro.nii"
-
-  - name: AICHA atlas present
-    description: Verify AICHA (Atlas of Intrinsic Connectivity of Homotopic Areas) is available
-    command: ls /opt/niistat-${version}/roi/AICHA.nii 2>&1
-    expected_output_contains: "AICHA.nii"
-
-  - name: Fox atlas present
-    description: Verify Fox atlas for resting state networks is available
-    command: ls /opt/niistat-${version}/roi/fox.nii 2>&1
-    expected_output_contains: "fox.nii"
-
-  - name: Catani atlas present
-    description: Verify Catani white matter tract atlas is available
-    command: ls /opt/niistat-${version}/roi/cat.nii 2>&1
-    expected_output_contains: "cat.nii"
-
-  - name: ROI label files present
-    description: Verify ROI label text files are present
-    command: ls /opt/niistat-${version}/roi/*.txt 2>&1 | wc -l
-    expected_output_contains: "8"
-
-  - name: ROI node files present
-    description: Verify ROI node files for BrainNet Viewer are present
-    command: ls /opt/niistat-${version}/roi/*.node 2>&1 | wc -l
-    expected_output_contains: "7"
-
-  # ==========================================================================
-  # NIISTAT UTILITY FUNCTION TESTS
-  # ==========================================================================
   - name: ROI list function
     description: Test nii_roi_list returns available atlases
     command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); [files, nums] = nii_roi_list(); disp(nums); exit(0);" 2>&1
@@ -192,566 +99,66 @@ tests:
     expected_output_contains: "lesion"
     expected_exit_code: 0
 
-  - name: Binary check function
-    description: Test nii_isBinary function with binary data
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); [isBin, dat] = nii_isBinary([1 0 1 1]); disp(isBin); exit(0);" 2>&1
-    expected_output_contains: "1"
-    expected_exit_code: 0
-
-  - name: Binary check function non-binary
-    description: Test nii_isBinary function with non-binary data
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); [isBin, dat] = nii_isBinary([1 2 3 4]); disp(isBin); exit(0);" 2>&1
-    expected_output_contains: "0"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # LIBSVM TESTS
-  # ==========================================================================
-  - name: LibSVM directory exists
-    description: Verify LibSVM installation directory exists
-    command: ls -la /opt/niistat-${version}/libsvm/ 2>&1
-    expected_output_contains: "svmtrain"
-
-  - name: LibSVM svmtrain available
-    description: Verify svmtrain resolves after adding the LibSVM path
-    command: octave --no-gui --eval "addpath('/opt/niistat-${version}/libsvm'); which svmtrain; exit(0);" 2>&1
-    expected_output_contains: "svmtrain"
-    expected_exit_code: 0
-
-  - name: LibSVM svmpredict available
-    description: Verify svmpredict resolves after adding the LibSVM path
-    command: octave --no-gui --eval "addpath('/opt/niistat-${version}/libsvm'); which svmpredict; exit(0);" 2>&1
-    expected_output_contains: "svmpredict"
-    expected_exit_code: 0
-
-  - name: LibSVM read/write functions available
-    description: Verify libsvmread and libsvmwrite resolve after adding the LibSVM path
+  - name: NiiStat converts binary labels to a mask without reversing the two classes
     command: |
-      octave --no-gui --eval "
-        addpath('/opt/niistat-${version}/libsvm');
-        which libsvmread;
-        which libsvmwrite;
-        exit(0);
-      " 2>&1
-    expected_output_contains: "libsvmread"
-    expected_exit_code: 0
+      octave --no-gui --quiet <<'OCTAVE'
+      addpath('/opt/niistat-${version}');
+      [is_binary, mask] = nii_isBinary([-1 0; 0 -1]);
+      assert(is_binary && isequal(mask, [0 1; 1 0]));
+      [is_binary, mask] = nii_isBinary([0 5; 5 0]);
+      assert(is_binary && isequal(mask, [0 1; 1 0]));
+      assert(~nii_isBinary([0 5; 2 0]));
+      OCTAVE
 
-  # ==========================================================================
-  # TFCE (Threshold-Free Cluster Enhancement) TESTS
-  # ==========================================================================
-  - name: TFCE compiled function available
-    description: Verify TFCE resolves after adding the NiiStat path
-    command: octave --no-gui --eval "addpath('/opt/niistat-${version}'); which tfceMex; exit(0);" 2>&1
-    expected_output_contains: "tfceMex"
-    expected_exit_code: 0
-
-  - name: TFCE function file present
-    description: Verify TFCE MATLAB function file exists
-    command: ls /opt/niistat-${version}/tfceMex.m 2>&1
-    expected_output_contains: "tfceMex.m"
-
-  - name: TFCE C source present
-    description: Verify TFCE C source code is included
-    command: ls /opt/niistat-${version}/tfceMex.c 2>&1
-    expected_output_contains: "tfceMex.c"
-
-  # ==========================================================================
-  # GLM (General Linear Model) TESTS
-  # ==========================================================================
-  - name: GLM directory exists
-    description: Verify GLM functions directory exists
-    command: ls -la /opt/niistat-${version}/glm/ 2>&1
-    expected_output_contains: "xl_glm.m"
-
-  - name: GLM function accessible
-    description: Verify xl_glm function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); addpath('/opt/niistat-${version}/glm'); which xl_glm; exit(0);" 2>&1
-    expected_output_contains: "xl_glm"
-    expected_exit_code: 0
-
-  - name: SPM T-distribution function
-    description: Test spm_Tcdf function for T-distribution
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}/glm'); p = spm_Tcdf(2.0, 10); disp(p); exit(0);" 2>&1
-    expected_output_contains: "0.9"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # FDR (False Discovery Rate) TESTS
-  # ==========================================================================
-  - name: FDR function present
-    description: Verify FDR correction function is present
-    command: ls /opt/niistat-${version}/fdr_bh.m 2>&1
-    expected_output_contains: "fdr_bh.m"
-
-  - name: FDR function accessible
-    description: Verify fdr_bh function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which fdr_bh; exit(0);" 2>&1
-    expected_output_contains: "fdr_bh"
-    expected_exit_code: 0
-
-  - name: FDR Benjamini-Hochberg correction
-    description: Test FDR correction on p-values
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); pvals = [0.01 0.02 0.03 0.5 0.6]; [h, crit_p] = fdr_bh(pvals, 0.05); disp(sum(h)); exit(0);" 2>&1
-    expected_output_contains: "3"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # FISHER EXACT TEST
-  # ==========================================================================
-  - name: Fisher exact test function present
-    description: Verify Fisher exact test function is present
-    command: ls /opt/niistat-${version}/fexact.m 2>&1
-    expected_output_contains: "fexact.m"
-
-  - name: Fisher exact test accessible
-    description: Verify fexact function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which fexact; exit(0);" 2>&1
-    expected_output_contains: "fexact"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # NIFTI IMAGE I/O TESTS
-  # ==========================================================================
-  - name: SPM volume read function
-    description: Test SPM can read NIfTI header (copy to /tmp since SPM deletes .nii.gz after decompression)
+  - name: SPM normal quantiles round-trip and the squared t statistic has the F distribution
     command: |
-      cp ${t1w} /tmp/t1w.nii.gz
-      octave --no-gui --eval "addpath('/opt/spm12-r7771'); hdr = spm_vol('/tmp/t1w.nii.gz'); disp(hdr.dim); exit(0);" 2>&1
-    expected_output_contains: "160"
-    expected_exit_code: 0
+      octave --no-gui --quiet <<'OCTAVE'
+      addpath('/opt/spm12-r7771');
+      p = [0.025 0.5 0.975];
+      z = spm_invNcdf(p);
+      assert(max(abs(spm_Ncdf(z) - p)) < 1e-6);
+      assert(abs(z(1) + z(3)) < 1e-6 && abs(z(3) - 1.959964) < 1e-5);
+      t = [0.5 1 2 4];
+      assert(max(abs(spm_Fcdf(t.^2, 1, 10) - (2 * spm_Tcdf(t, 10) - 1))) < 1e-6);
+      OCTAVE
 
-  - name: SPM volume data read
-    description: Test SPM can read NIfTI image data
+  - name: A thresholded structural mask retains its affine and selects the brighter voxels
     command: |
-      cp ${t1w} /tmp/t1w.nii.gz
-      octave --no-gui --eval "addpath('/opt/spm12-r7771'); hdr = spm_vol('/tmp/t1w.nii.gz'); img = spm_read_vols(hdr); disp(size(img)); exit(0);" 2>&1
-    expected_output_contains: "160"
-    expected_exit_code: 0
+      set -e
+      gzip -dc "${t1w}" > "${output_dir}/t1w.nii"
+      octave --no-gui --quiet <<'OCTAVE'
+      addpath('/opt/spm12-r7771');
+      header = spm_vol('${output_dir}/t1w.nii');
+      image = spm_read_vols(header);
+      assert(isequal(header.dim, size(image)) && header.dim(1) == 160);
+      mask = image > mean(image(:));
+      assert(any(mask(:)) && any(~mask(:)));
+      header.fname = '${output_dir}/t1w_mask.nii';
+      header.dt = [2 0];
+      header.pinfo = [1; 0; 0];
+      spm_write_vol(header, double(mask));
+      restored = spm_vol(header.fname);
+      assert(max(abs(restored.mat(:) - header.mat(:))) < 1e-5);
+      selected = spm_read_vols(restored) > 0;
+      assert(isequal(selected, mask));
+      assert(mean(image(selected)) > mean(image(~selected)));
+      OCTAVE
 
-  - name: NIfTI header information
-    description: Extract NIfTI header information using SPM
+  - name: SPM indexes every functional volume on a common spatial grid
     command: |
-      cp ${t1w} /tmp/t1w.nii.gz
-      octave --no-gui --eval "addpath('/opt/spm12-r7771'); hdr = spm_vol('/tmp/t1w.nii.gz'); disp(hdr.mat); exit(0);" 2>&1
-    expected_exit_code: 0
-
-  - name: 4D NIfTI read
-    description: Test reading 4D functional data (copy to /tmp since SPM deletes .nii.gz after decompression)
-    command: |
-      cp ${bold} /tmp/bold.nii.gz
-      octave --no-gui --eval "addpath('/opt/spm12-r7771'); hdr = spm_vol('/tmp/bold.nii.gz'); disp(length(hdr)); exit(0);" 2>&1
-    expected_output_contains: "300"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # IMAGE PROCESSING FUNCTION TESTS
-  # ==========================================================================
-  - name: Reslice function accessible
-    description: Verify nii_reslice_target function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_reslice_target; exit(0);" 2>&1
-    expected_output_contains: "nii_reslice_target"
-    expected_exit_code: 0
-
-  - name: NII to MAT conversion function
-    description: Verify nii_nii2mat function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_nii2mat; exit(0);" 2>&1
-    expected_output_contains: "nii_nii2mat"
-    expected_exit_code: 0
-
-  - name: MAT to NII conversion function
-    description: Verify nii_mat2nii function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_mat2nii; exit(0);" 2>&1
-    expected_output_contains: "nii_mat2nii"
-    expected_exit_code: 0
-
-  - name: ROI to stats function
-    description: Verify nii_roi2stats function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_roi2stats; exit(0);" 2>&1
-    expected_output_contains: "nii_roi2stats"
-    expected_exit_code: 0
-
-  - name: NII to ROI function
-    description: Verify nii_nii2roi function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_nii2roi; exit(0);" 2>&1
-    expected_output_contains: "nii_nii2roi"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # STATISTICAL ANALYSIS FUNCTION TESTS
-  # ==========================================================================
-  - name: SVM analysis function accessible
-    description: Verify nii_stat_svm function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_stat_svm; exit(0);" 2>&1
-    expected_output_contains: "nii_stat_svm"
-    expected_exit_code: 0
-
-  - name: SVM core function accessible
-    description: Verify nii_stat_svm_core function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_stat_svm_core; exit(0);" 2>&1
-    expected_output_contains: "nii_stat_svm_core"
-    expected_exit_code: 0
-
-  - name: SVR core function accessible
-    description: Verify nii_stat_svr_core function for Support Vector Regression
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_stat_svr_core; exit(0);" 2>&1
-    expected_output_contains: "nii_stat_svr_core"
-    expected_exit_code: 0
-
-  - name: PCA function accessible
-    description: Verify nii_pca function for Principal Component Analysis
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_pca; exit(0);" 2>&1
-    expected_output_contains: "nii_pca"
-    expected_exit_code: 0
-
-  - name: Power analysis function accessible
-    description: Verify nii_power function for statistical power analysis
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_power; exit(0);" 2>&1
-    expected_output_contains: "nii_power"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # DESIGN FILE READING TESTS
-  # ==========================================================================
-  - name: Design file reader accessible
-    description: Verify nii_read_design function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_read_design; exit(0);" 2>&1
-    expected_output_contains: "nii_read_design"
-    expected_exit_code: 0
-
-  - name: Tab to MAT converter accessible
-    description: Verify nii_tab2mat function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_tab2mat; exit(0);" 2>&1
-    expected_output_contains: "nii_tab2mat"
-    expected_exit_code: 0
-
-  - name: XLS to MAT converter accessible
-    description: Verify nii_xls2mat function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_xls2mat; exit(0);" 2>&1
-    expected_output_contains: "nii_xls2mat"
-    expected_exit_code: 0
-
-  - name: VAL to MAT converter accessible
-    description: Verify nii_val2mat function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_val2mat; exit(0);" 2>&1
-    expected_output_contains: "nii_val2mat"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # VISUALIZATION AND OUTPUT FUNCTIONS
-  # ==========================================================================
-  - name: Plot function accessible
-    description: Verify nii_plot function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_plot; exit(0);" 2>&1
-    expected_output_contains: "nii_plot"
-    expected_exit_code: 0
-
-  - name: Power map function accessible
-    description: Verify nii_powermap function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_powermap; exit(0);" 2>&1
-    expected_output_contains: "nii_powermap"
-    expected_exit_code: 0
-
-  - name: Node file save function accessible
-    description: Verify nii_save_nodz function for BrainNet Viewer output
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_save_nodz; exit(0);" 2>&1
-    expected_output_contains: "nii_save_nodz"
-    expected_exit_code: 0
-
-  - name: Array to node conversion accessible
-    description: Verify nii_array2node function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_array2node; exit(0);" 2>&1
-    expected_output_contains: "nii_array2node"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # ROI MANIPULATION FUNCTIONS
-  # ==========================================================================
-  - name: Sphere creation function accessible
-    description: Verify nii_sphere function for creating spherical ROIs
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_sphere; exit(0);" 2>&1
-    expected_output_contains: "nii_sphere"
-    expected_exit_code: 0
-
-  - name: Custom ROI function accessible
-    description: Verify nii_custom_roi function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_custom_roi; exit(0);" 2>&1
-    expected_output_contains: "nii_custom_roi"
-    expected_exit_code: 0
-
-  - name: Make ROI function accessible
-    description: Verify nii_make_roi function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_make_roi; exit(0);" 2>&1
-    expected_output_contains: "nii_make_roi"
-    expected_exit_code: 0
-
-  - name: ROI to mm conversion accessible
-    description: Verify nii_roi2mm function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_roi2mm; exit(0);" 2>&1
-    expected_output_contains: "nii_roi2mm"
-    expected_exit_code: 0
-
-  - name: Array to ROI conversion accessible
-    description: Verify nii_array2roi function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_array2roi; exit(0);" 2>&1
-    expected_output_contains: "nii_array2roi"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # DTI/FIBER ANALYSIS FUNCTIONS
-  # ==========================================================================
-  - name: Fiber QA function accessible
-    description: Verify nii_fiberQA function for DTI quality assessment
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_fiberQA; exit(0);" 2>&1
-    expected_output_contains: "nii_fiberQA"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # DATA STRUCTURE UTILITY FUNCTIONS
-  # ==========================================================================
-  - name: Structure merge function accessible
-    description: Verify nii_mergestruct function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_mergestruct; exit(0);" 2>&1
-    expected_output_contains: "nii_mergestruct"
-    expected_exit_code: 0
-
-  - name: MAT purge ROIs function accessible
-    description: Verify nii_matPurgeRois function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_matPurgeRois; exit(0);" 2>&1
-    expected_output_contains: "nii_matPurgeRois"
-    expected_exit_code: 0
-
-  - name: MAT version function accessible
-    description: Verify nii_matver function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_matver; exit(0);" 2>&1
-    expected_output_contains: "nii_matver"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # SPM STATISTICAL FUNCTIONS
-  # ==========================================================================
-  - name: SPM normal CDF available
-    description: Test SPM normal cumulative distribution function
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); p = spm_Ncdf(1.96); disp(p); exit(0);" 2>&1
-    expected_output_contains: "0.97"
-    expected_exit_code: 0
-
-  - name: SPM inverse normal CDF available
-    description: Test SPM inverse normal CDF function
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); z = spm_invNcdf(0.95); disp(z); exit(0);" 2>&1
-    expected_output_contains: "1.64"
-    expected_exit_code: 0
-
-  - name: SPM F-distribution CDF available
-    description: Test SPM F-distribution function
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); p = spm_Fcdf(4.0, 1, 10); disp(p); exit(0);" 2>&1
-    expected_output_contains: "0.9"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # IMAGE MANIPULATION TESTS
-  # ==========================================================================
-  - name: Create binary mask from T1
-    description: Test creating a binary mask using SPM (copy to /tmp since SPM deletes .nii.gz)
-    command: |
-      cp ${t1w} /tmp/t1w.nii.gz
-      octave --no-gui --eval "
-        addpath('/opt/spm12-r7771');
-        hdr = spm_vol('/tmp/t1w.nii.gz');
-        img = spm_read_vols(hdr);
-        mask = img > mean(img(:));
-        hdr.fname = 'test_output/t1w_mask.nii';
-        spm_write_vol(hdr, double(mask));
-        disp('Mask created successfully');
-        exit(0);
-      " 2>&1
-    expected_output_contains: "Mask created successfully"
-    validate:
-      - output_exists: ${output_dir}/t1w_mask.nii
-
-  - name: Extract ROI statistics
-    description: Test extracting mean value from image using mask
-    command: |
-      cp ${t1w} /tmp/t1w.nii.gz
-      octave --no-gui --eval "
-        addpath('/opt/spm12-r7771');
-        hdr = spm_vol('/tmp/t1w.nii.gz');
-        img = spm_read_vols(hdr);
-        mask = img > mean(img(:));
-        roi_mean = mean(img(mask));
-        disp(['ROI mean: ' num2str(roi_mean)]);
-        exit(0);
-      " 2>&1
-    expected_output_contains: "ROI mean:"
-
-  - name: Compute image statistics
-    description: Calculate basic image statistics
-    command: |
-      cp ${t1w} /tmp/t1w.nii.gz
-      octave --no-gui --eval "
-        addpath('/opt/spm12-r7771');
-        hdr = spm_vol('/tmp/t1w.nii.gz');
-        img = spm_read_vols(hdr);
-        disp(['Min: ' num2str(min(img(:)))]);
-        disp(['Max: ' num2str(max(img(:)))]);
-        disp(['Mean: ' num2str(mean(img(:)))]);
-        disp(['Std: ' num2str(std(img(:)))]);
-        exit(0);
-      " 2>&1
-    expected_output_contains: "Mean:"
-
-  # ==========================================================================
-  # ADVANCED STATISTICAL TESTS
-  # ==========================================================================
-  - name: T-test computation
-    description: Test two-sample t-statistic using base Octave (ttest2 requires statistics package)
-    command: |
-      octave --no-gui --eval "
-        addpath('/opt/spm12-r7771');
-        addpath('/opt/niistat-${version}');
-        x1 = [1 2 3 4 5];
-        x2 = [6 7 8 9 10];
-        mean_diff = mean(x2) - mean(x1);
-        pooled_se = sqrt(var(x1)/length(x1) + var(x2)/length(x2));
-        t_stat = mean_diff / pooled_se;
-        disp(['T-statistic: ' num2str(t_stat)]);
-        exit(0);
-      " 2>&1
-    expected_output_contains: "T-statistic:"
-
-  - name: Correlation computation
-    description: Test Pearson correlation computation
-    command: |
-      octave --no-gui --eval "
-        addpath('/opt/spm12-r7771');
-        x = [1 2 3 4 5];
-        y = [2 4 5 4 5];
-        r = corr(x', y');
-        disp(['Correlation: ' num2str(r)]);
-        exit(0);
-      " 2>&1
-    expected_output_contains: "Correlation:"
-
-  - name: Permutation test setup
-    description: Test permutation testing infrastructure
-    command: |
-      octave --no-gui --eval "
-        addpath('/opt/spm12-r7771');
-        rng(42);
-        x = randn(10, 1);
-        y = randn(10, 1);
-        nperm = 100;
-        orig_corr = corr(x, y);
-        perm_corrs = zeros(nperm, 1);
-        for i = 1:nperm
-          perm_y = y(randperm(length(y)));
-          perm_corrs(i) = corr(x, perm_y);
-        end
-        p = sum(abs(perm_corrs) >= abs(orig_corr)) / nperm;
-        disp(['Permutation p-value: ' num2str(p)]);
-        exit(0);
-      " 2>&1
-    expected_output_contains: "Permutation p-value:"
-
-  # ==========================================================================
-  # GUI COMPONENT TESTS (Non-interactive)
-  # ==========================================================================
-  - name: GUI helper functions present
-    description: Verify NiiStatGUI helper functions are present
-    command: ls /opt/niistat-${version}/NiiStatGUI/*.m 2>&1 | wc -l
-    expected_output_contains: "5"
-
-  - name: GetROIFilesGivenDirectory accessible
-    description: Verify GetROIFilesGivenDirectory function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); addpath('/opt/niistat-${version}/NiiStatGUI'); which GetROIFilesGivenDirectory; exit(0);" 2>&1
-    expected_output_contains: "GetROIFilesGivenDirectory"
-    expected_exit_code: 0
-
-  - name: GetROINamesFromFile accessible
-    description: Verify GetROINamesFromFile function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); addpath('/opt/niistat-${version}/NiiStatGUI'); which GetROINamesFromFile; exit(0);" 2>&1
-    expected_output_contains: "GetROINamesFromFile"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # MAT2ORTHO VISUALIZATION TESTS
-  # ==========================================================================
-  - name: MAT to ortho function accessible
-    description: Verify nii_mat2ortho function for visualization
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_mat2ortho; exit(0);" 2>&1
-    expected_output_contains: "nii_mat2ortho"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # EXCEL/SPREADSHEET INTERACTION TESTS
-  # ==========================================================================
-  - name: XL to ROI function accessible
-    description: Verify nii_xl2roi function for Excel-based ROI definition
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_xl2roi; exit(0);" 2>&1
-    expected_output_contains: "nii_xl2roi"
-    expected_exit_code: 0
-
-  - name: xl_xls2mat function accessible
-    description: Verify xl_xls2mat function in glm directory
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); addpath('/opt/niistat-${version}/glm'); which xl_xls2mat; exit(0);" 2>&1
-    expected_output_contains: "xl_xls2mat"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # MODALITY TABLE FUNCTION
-  # ==========================================================================
-  - name: Modality table function accessible
-    description: Verify nii_modality_table function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_modality_table; exit(0);" 2>&1
-    expected_output_contains: "nii_modality_table"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # REPORT GENERATION TESTS
-  # ==========================================================================
-  - name: NII to MAT report function accessible
-    description: Verify nii_nii2matReport function is accessible
-    command: octave --no-gui --eval "addpath('/opt/spm12-r7771'); addpath('/opt/niistat-${version}'); which nii_nii2matReport; exit(0);" 2>&1
-    expected_output_contains: "nii_nii2matReport"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # INTEGRATION TEST: FULL PIPELINE SETUP
-  # ==========================================================================
-  - name: Full environment setup test
-    description: Test that all paths can be added and NiiStat reports version
-    command: |
-      octave --no-gui --eval "
-        addpath('/opt/spm12-r7771');
-        addpath('/opt/niistat-${version}');
-        addpath('/opt/niistat-${version}/glm');
-        addpath('/opt/niistat-${version}/libsvm');
-        disp('All paths added successfully');
-        spm_ver = spm('Version');
-        disp(['SPM version: ' spm_ver]);
-        [~, mods] = nii_modality_list();
-        disp(['Modalities: ' mods]);
-        exit(0);
-      " 2>&1
-    expected_output_contains: "All paths added successfully"
-
-  - name: Memory and matrix operations test
-    description: Test large matrix operations typical in neuroimaging
-    command: |
-      octave --no-gui --eval "
-        addpath('/opt/spm12-r7771');
-        % Create a moderate-sized matrix (simulating voxel data)
-        X = randn(50, 1000);  % 50 subjects, 1000 voxels
-        Y = randn(50, 1);     % behavioral scores
-        % Compute correlation for each voxel
-        r = zeros(1, 1000);
-        for v = 1:1000
-          r(v) = corr(X(:,v), Y);
-        end
-        disp(['Max correlation: ' num2str(max(r))]);
-        disp(['Min correlation: ' num2str(min(r))]);
-        exit(0);
-      " 2>&1
-    expected_output_contains: "Max correlation:"
+      set -e
+      gzip -dc "${bold}" > "${output_dir}/bold.nii"
+      octave --no-gui --quiet <<'OCTAVE'
+      addpath('/opt/spm12-r7771');
+      frames = spm_vol('${output_dir}/bold.nii');
+      assert(numel(frames) == 300);
+      assert(isequal(frames(1).dim, [64 64 33]));
+      for k = 1:numel(frames)
+        assert(frames(k).n(1) == k);
+        assert(isequal(frames(k).dim, frames(1).dim));
+        assert(max(abs(frames(k).mat(:) - frames(1).mat(:))) < 1e-5);
+      end
+      OCTAVE
 
   - name: NiiStat exact multiple-comparison correction
     description: Check unsorted matrix BH and BY decisions and adjusted p-values against independent analytical values
@@ -837,11 +244,3 @@ tests:
       " 2>&1
     expected_output_contains: SPM all60 voxels and spatial affine roundtrip verified
     expected_exit_code: 0
-
-
-cleanup:
-  script: |
-    #!/usr/bin/env bash
-    # Optionally remove test outputs
-    # rm -rf test_output
-    echo "Test outputs preserved in test_output/"

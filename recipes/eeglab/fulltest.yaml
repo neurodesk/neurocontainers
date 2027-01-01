@@ -89,11 +89,6 @@ tests:
     command: "bash -lc 'cat /opt/matlab-runtime/VersionInfo.xml'"
     expected_output_contains: "R${matlab_version}"
 
-  - name: MCR version number
-    description: Verify MCR version 9.8 is installed
-    command: "bash -lc 'cat /opt/matlab-runtime/VersionInfo.xml'"
-    expected_output_contains: "R${matlab_version}"
-
   - name: MCR runtime libraries exist
     description: Verify MCR runtime library directory is present
     command: bash -lc 'test -d /opt/matlab-runtime/runtime/glnxa64 && echo "MCR runtime found"'
@@ -123,11 +118,6 @@ tests:
     description: Verify core MATLAB toolbox is installed
     command: bash -lc 'test -d /opt/matlab-runtime/toolbox/matlab && echo "MATLAB toolbox found"'
     expected_output_contains: "MATLAB toolbox found"
-
-  - name: MCR signal processing toolbox
-    description: Check if signal processing toolbox components are present
-    command: bash -lc 'ls -d /opt/matlab-runtime/toolbox/shared/signal* 2>/dev/null && echo "Signal processing found" || echo "Signal processing not separate"'
-    expected_exit_code: 0
 
   # ==========================================================================
   # ENVIRONMENT VARIABLES VERIFICATION
@@ -201,24 +191,11 @@ tests:
     expected_output_contains: "README found"
 
   - name: README contains EEGLAB info
-    description: Verify README mentions EEGLAB
     command: cat /README.md
-    expected_output_contains: "eeglab"
-
-  - name: README contains version info
-    description: Verify README mentions version 2020.0
-    command: cat /README.md
-    expected_output_contains: "2020.0"
-
-  - name: README contains example usage
-    description: Verify README includes usage example
-    command: cat /README.md
-    expected_output_contains: "EEGLAB"
-
-  - name: README contains documentation link
-    description: Verify README includes link to documentation
-    command: cat /README.md
-    expected_output_contains: "eeglab.org"
+    expected_output_contains:
+      - "2020.0"
+      - "EEGLAB"
+      - "eeglab.org"
 
   - name: EEGLAB license file exists
     description: Verify EEGLAB license file is present
@@ -238,12 +215,9 @@ tests:
   - name: EEGLAB readme mentions MCR requirements
     description: Verify readme mentions MATLAB Runtime requirements
     command: "bash -lc 'cat /opt/eeglab-${upstream_version}/readme.txt'"
-    expected_output_contains: "MATLAB Runtime"
-
-  - name: EEGLAB readme mentions version 9.8
-    description: Verify readme specifies MCR version 9.8 (R${matlab_version})
-    command: "bash -lc 'cat /opt/eeglab-${upstream_version}/readme.txt'"
-    expected_output_contains: "R${matlab_version}"
+    expected_output_contains:
+      - "MATLAB Runtime"
+      - "R${matlab_version}"
 
   - name: MCR license file exists
     description: Verify MCR license file is present
@@ -388,38 +362,17 @@ tests:
     command: bash -lc 'test -d /opt/matlab-runtime/toolbox/parallel && echo "Parallel toolbox found"'
     expected_output_contains: "Parallel toolbox found"
 
-  - name: MCR statistics functions available
-    description: Check for statistics-related toolbox components
-    command: bash -lc 'ls -d /opt/matlab-runtime/toolbox/shared/statslib* 2>/dev/null && echo "Stats lib found" || ls /opt/matlab-runtime/toolbox/shared/ | grep -i stat || echo "Stats in shared"'
-    expected_exit_code: 0
-
   # ==========================================================================
   # RUN SCRIPT VERIFICATION
   # ==========================================================================
   - name: Run script sets MCRROOT
-    description: Verify run_EEGLAB.sh configures MCRROOT
     command: "bash -lc 'cat /opt/eeglab-${upstream_version}/run_EEGLAB.sh'"
-    expected_output_contains: "MCRROOT"
-
-  - name: Run script sets LD_LIBRARY_PATH
-    description: Verify run_EEGLAB.sh configures LD_LIBRARY_PATH
-    command: "bash -lc 'cat /opt/eeglab-${upstream_version}/run_EEGLAB.sh'"
-    expected_output_contains: "LD_LIBRARY_PATH"
-
-  - name: Run script includes runtime path
-    description: Verify run_EEGLAB.sh includes runtime/glnxa64 path
-    command: "bash -lc 'cat /opt/eeglab-${upstream_version}/run_EEGLAB.sh'"
-    expected_output_contains: "runtime/glnxa64"
-
-  - name: Run script includes bin path
-    description: Verify run_EEGLAB.sh includes bin/glnxa64 path
-    command: "bash -lc 'cat /opt/eeglab-${upstream_version}/run_EEGLAB.sh'"
-    expected_output_contains: "bin/glnxa64"
-
-  - name: Run script includes OpenGL path
-    description: Verify run_EEGLAB.sh includes OpenGL library path
-    command: "bash -lc 'cat /opt/eeglab-${upstream_version}/run_EEGLAB.sh'"
-    expected_output_contains: "opengl"
+    expected_output_contains:
+      - "MCRROOT"
+      - "LD_LIBRARY_PATH"
+      - "runtime/glnxa64"
+      - "bin/glnxa64"
+      - "opengl"
 
   # ==========================================================================
   # CONTAINER DIRECTORY STRUCTURE

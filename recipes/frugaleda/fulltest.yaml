@@ -29,9 +29,9 @@ tests:
       echo "ldd ok"
     expected_output_contains: "ldd ok"
 
-  - name: Run JoSIM transient simulation
-    description: Simulate a minimal resistor-voltage circuit with josim-cli and verify output generation.
+  - name: JoSIM follows the RC response to a 10 ps voltage ramp
     command: |
+      set -e
       cat > "${output_dir}/rc.cir" <<'EOF'
       * Minimal JoSIM smoke test
       V1 1 0 PWL(0 0 10p 1m 50p 1m)
@@ -42,22 +42,38 @@ tests:
       .end
       EOF
       josim-cli -o "${output_dir}/rc.csv" "${output_dir}/rc.cir"
-      head -n 3 "${output_dir}/rc.csv"
-    validate:
-      - output_exists: ${output_dir}/rc.csv
+      # R*C is 10 ps. After the ramp stops, the resistor voltage decays exponentially.
+      awk -F, '
+        NR > 1 && $1 == 1e-11 { peak = $2 }
+        NR > 1 && $1 == 2e-11 { later = $2 }
+        END {
+          if (peak <= 0 || later <= 0) exit 1
+          amplitude = peak / (1e-3 * (1 - exp(-1)))
+          decay = later / (peak * exp(-1))
+          exit (amplitude < 0.99 || amplitude > 1.01 || decay < 0.99 || decay > 1.01)
+        }
+      ' "${output_dir}/rc.csv"
 
-  - name: Check JSIM simulator binary
-    description: Run jsim_n on a minimal netlist.
+  - name: JSIM reports the voltage ramp and plateau at every timestep
     command: |
+      set -euo pipefail
       cat > "${output_dir}/jsim_test.js" <<'EOF'
       * Minimal JSIM smoke test
       v1 1 0 pwl(0 0 10p 1m 50p 1m)
       r1 1 0 10
       .tran 1p 50p
-      .print nodev 1
+      .print nodev 1 0
       .end
       EOF
-      jsim_n "${output_dir}/jsim_test.js" | head -n 10
+      jsim_n "${output_dir}/jsim_test.js" | awk '
+        /^time / { trace = 1; next }
+        trace && NF == 2 && $1 ~ /^[0-9]/ {
+          expected = (n < 10 ? n : 10) * 1e-4
+          if (($1 - n * 1e-12)^2 > 1e-30 || ($2 - expected)^2 > 1e-18) bad = 1
+          n++
+        }
+        END { exit (bad || n != 50) }
+      '
 
   - name: Initialize user workspace and check LibrePCB CLI and GUI startup
     description: Verify first-run initialization (FrugalEDA.ini, LibrePCB-Workspace, SuperLibre) and LibrePCB startup under Xvfb.
