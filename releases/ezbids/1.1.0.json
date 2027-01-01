@@ -1,7 +1,7 @@
 {
   "apps": {
     "ezbids 1.1.0": {
-      "version": "20261226",
+      "version": "20270101",
       "exec": "",
       "apptainer_args": []
     }
