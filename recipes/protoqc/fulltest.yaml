@@ -1,5 +1,5 @@
 name: protoqc
-version: "0.2.0"
+version: "0.3.0"
 
 tests:
   - name: protoqc version
@@ -41,6 +41,23 @@ tests:
       grep -q '"missing_estimated": 1' "$TD/out_gap/report.json"
       echo "fulltest end-to-end ok"
     expected_output_contains: "fulltest end-to-end ok"
+
+  - name: summarize tabulates several reports
+    description: Run two phantoms (one clean, one with a zeroed slice) and check the summary table lists both verdicts.
+    command: |
+      set -eu
+      TD=$(mktemp -d /tmp/protoqc-summarize.XXXXXX)
+      trap 'rm -rf "$TD"' EXIT
+      protoqc phantom --shape 64,64,32 --voxel 2,2,2 --seed 42 --out "$TD/clean.nii.gz"
+      protoqc phantom --shape 64,64,32 --voxel 2,2,2 --seed 42 --inject zero-slice:16 --out "$TD/blank.nii.gz"
+      protoqc run "$TD/clean.nii.gz" --preset t1w-3d --out "$TD/qc/clean" -q
+      protoqc run "$TD/blank.nii.gz" --preset t1w-3d --out "$TD/qc/blank" -q || test $? -eq 1
+      protoqc summarize "$TD/qc" --out "$TD/summary.tsv"
+      grep -q "PASS" "$TD/summary.tsv"
+      grep -q "FAIL" "$TD/summary.tsv"
+      grep -q "blank_slice" "$TD/summary.tsv"
+      echo "summarize ok"
+    expected_output_contains: "summarize ok"
 
   - name: bundled real MRI scans do not falsely fail
     description: Verify protoqc runs cleanly on NiBabel's real MRI test images without false FAIL verdicts.
