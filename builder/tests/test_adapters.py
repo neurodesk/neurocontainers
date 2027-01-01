@@ -6,40 +6,49 @@ from builder.adapters import BuildInputs, BuildKitAdapter, DockerAdapter, SifAda
 from builder.tester import ContainerTesterAdapter, TestRequest
 
 
-def inputs(tmp_path: Path) -> BuildInputs:
-    return BuildInputs(
+def test_docker_build_and_offline_smoke_test_use_the_same_image(tmp_path: Path) -> None:
+    inputs = BuildInputs(
+        name="tool",
+        version="1.0",
+        tag="tool:1.0",
+        architecture="aarch64",
+        build_dir=tmp_path,
+        dockerfile_path=tmp_path / "tool.Dockerfile",
+    )
+    build = DockerAdapter().command(inputs)
+    run = ContainerTesterAdapter().command(
+        TestRequest(tag=inputs.tag, architecture=inputs.architecture, offline_mode=True)
+    )
+
+    assert build[build.index("-t") + 1] == run[run.index("/bin/sh") - 1] == "tool:1.0"
+    for command in (build, run):
+        assert command[command.index("--platform") + 1] == "linux/arm64"
+    assert (
+        build[build.index("--build-context") + 1]
+        == f"neurocontainer-cache={tmp_path / 'cache'}"
+    )
+    assert run[run.index("--network") + 1] == "none"
+    assert run.index("--network") < run.index(inputs.tag)
+
+
+def test_buildkit_archive_can_be_handed_to_the_sif_builder(tmp_path: Path) -> None:
+    inputs = BuildInputs(
         name="tool",
         version="1.0",
         tag="tool:1.0",
         architecture="x86_64",
         build_dir=tmp_path,
-        dockerfile_path=tmp_path / "Dockerfile",
+        dockerfile_path=tmp_path / "tool.Dockerfile",
     )
+    archive = tmp_path / "image archive.tar"
+    image = tmp_path / "tool.sif"
+    build = BuildKitAdapter().command(inputs, archive)
+    convert = SifAdapter().command(archive, image)
 
-
-def test_docker_adapter_command(tmp_path: Path) -> None:
-    command = DockerAdapter().command(inputs(tmp_path))
-    assert command[:3] == ["docker", "buildx", "build"]
-    assert "--build-context" in command
-    assert "linux/amd64" in command
-
-
-def test_buildkit_adapter_command(tmp_path: Path) -> None:
-    command = BuildKitAdapter().command(inputs(tmp_path), tmp_path / "image.tar")
-    assert command[:2] == ["buildctl", "build"]
-    assert "platform=linux/amd64" in command
-
-
-def test_sif_adapter_dry_command(tmp_path: Path) -> None:
-    command = SifAdapter().command(tmp_path / "image.tar", tmp_path / "tool.sif")
-    assert command[1:3] == ["build", "--force"]
-    assert command[-1].startswith("docker-archive://")
-
-
-def test_container_tester_command() -> None:
-    command = ContainerTesterAdapter().command(
-        TestRequest(tag="tool:1.0", architecture="x86_64", offline_mode=True)
+    assert "platform=linux/amd64" in build
+    assert "filename=tool.Dockerfile" in build
+    assert (
+        build[build.index("--output") + 1]
+        == f"type=docker,name=tool:1.0,dest={archive}"
     )
-    assert command[:2] == ["docker", "run"]
-    assert "--network" in command
-    assert "tool:1.0" in command
+    assert convert[-2:] == [str(image), f"docker-archive://{archive}"]

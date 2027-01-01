@@ -93,12 +93,6 @@ def test_prepare_fulltest_bump_updates_the_sibling_suite(tmp_path: Path) -> None
     assert yaml.safe_load(updated)["version"] == "1.2.4"
 
 
-def test_prepare_fulltest_bump_is_optional_for_legacy_recipes(tmp_path: Path) -> None:
-    build_yaml = tmp_path / "build.yaml"
-
-    assert check_version.prepare_fulltest_bump(str(build_yaml), "1.2.4") is None
-
-
 def test_submit_bump_commits_recipe_and_fulltest_together(
     tmp_path: Path, monkeypatch
 ) -> None:

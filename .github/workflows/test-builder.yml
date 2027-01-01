@@ -92,6 +92,11 @@ jobs:
         run: python -m pip install -r requirements.txt -e '.[dev,boutiques]'
       - name: Run unit tests
         run: python -m pytest builder/tests
+      - name: Test EPI reconstruction and MRD conversion
+        if: matrix.python-version == '3.12'
+        run: |
+          python -m pip install ismrmrd==1.15.0
+          python -m pytest recipes/epirecon/test_epirecon.py
 
   test-go:
     needs: detect-changes

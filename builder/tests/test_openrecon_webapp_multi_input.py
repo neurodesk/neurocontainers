@@ -1443,15 +1443,12 @@ def _capture_qc_reports(monkeypatch) -> list[dict]:
 
 
 def test_shared_scan_metadata_files_are_identical():
-    repo_root = Path(__file__).resolve().parents[2]
-    aurora_sm = repo_root / "recipes" / "aurora" / "scan_metadata.py"
-    glio_sm = repo_root / "recipes" / "gliomoda-webapp" / "scan_metadata.py"
-    assert aurora_sm.is_file() and glio_sm.is_file()
-    assert aurora_sm.read_bytes() == glio_sm.read_bytes()
+    recipes = Path(__file__).resolve().parents[2] / "recipes"
+    assert (recipes / "aurora/scan_metadata.py").read_bytes() == (
+        recipes / "gliomoda-webapp/scan_metadata.py"
+    ).read_bytes()
 
 
-# Shared classification corpus under Design E (strict accept / strict refuse / warn otherwise):
-# covers all Astra R2 + R3 cases plus realistic Siemens, GE and Philips names in English & German.
 _SHARED_CLASSIFICATION_CORPUS: list[tuple[str, dict, object, dict[str, str]]] = [
     # --- Astra R2 + R3 cases ---
     (

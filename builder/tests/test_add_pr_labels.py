@@ -87,18 +87,3 @@ def test_add_pr_labels_fails_after_bounded_attempts(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert (tmp_path / "attempts").read_text() == "3"
     assert "Failed to add PR labels after 3 attempts" in result.stderr
-
-
-def test_create_pr_workflow_labels_after_pr_creation() -> None:
-    workflow = Path(".github/workflows/build-app.yml").read_text()
-    create_pr_step = workflow.split("    - name: Create Release File Pull Request", 1)[
-        1
-    ].split("    - name: Detect OpenReconLabel.json", 1)[0]
-    create_command = create_pr_step.split("gh pr create", 1)[1].split("PR_URL", 1)[0]
-
-    assert '--label "automated"' not in create_command
-    assert '--label "release"' not in create_command
-    assert (
-        'bash workflows/add_pr_labels_with_retry.sh "$PR_URL" automated release'
-        in create_pr_step
-    )

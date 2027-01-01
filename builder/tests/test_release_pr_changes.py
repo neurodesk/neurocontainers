@@ -35,37 +35,11 @@ def write_release(
     return release_file
 
 
-def test_existing_recipe_fulltest_yaml_ignores_placeholder_latest_metadata(
-    tmp_path: Path,
-) -> None:
-    latest_release = write_release(
-        tmp_path,
-        "mrtrix3",
-        "3.0.8",
-        build_date="20260107",
-    )
-    write_release(tmp_path, "mrtrix3", "latest", build_date="latest")
-
-    result = detect_release_pr_changes(
-        ["recipes/mrtrix3/fulltest.yaml"], repo_root=tmp_path
-    )
-
-    assert result.skipped_new_recipe_tests == ()
-    assert result.matrix() == [
-        {
-            "name": "mrtrix3",
-            "recipe": "mrtrix3",
-            "version": "3.0.8",
-            "architecture": "x86_64",
-            "file": latest_release.relative_to(tmp_path).as_posix(),
-        }
-    ]
-
-
 def test_existing_recipe_fulltest_yaml_uses_latest_release_metadata(
     tmp_path: Path,
 ) -> None:
-    write_release(tmp_path, "cat12", "26.0.rc2", build_date="20260520")
+    write_release(tmp_path, "cat12", "latest", build_date="latest")
+    write_release(tmp_path, "cat12", "26.0.rc4", build_date="20260520")
     latest_release = write_release(tmp_path, "cat12", "26.0.rc3", build_date="20260521")
 
     result = detect_release_pr_changes(

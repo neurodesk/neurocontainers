@@ -5,15 +5,15 @@ import (
 	"bytes"
 	"compress/gzip"
 	"compress/zlib"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"math/rand"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 )
 
 func TestCleanArchiveNameRejectsAbsoluteAndTraversalPaths(t *testing.T) {
@@ -39,12 +39,21 @@ func TestRegularFileUsesLongInodeWhenDataStartExceeds32Bit(t *testing.T) {
 
 	assignInodeTypesAndSizes([]*node{n})
 
-	if n.inodeType != squashInodeLongFile {
-		t.Fatalf("inodeType = %d, want %d", n.inodeType, squashInodeLongFile)
+	encoded, err := encodeInode(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A SquashFS extended regular file stores the 64-bit block offset
+	// immediately after the 16-byte common inode header.
+	if kind := binary.LittleEndian.Uint16(encoded); kind != squashInodeLongFile {
+		t.Fatalf("encoded inode type = %d, want extended regular file", kind)
+	}
+	if offset := binary.LittleEndian.Uint64(encoded[16:]); offset != 1<<32 {
+		t.Fatalf("encoded file offset = %d, want 4 GiB", offset)
 	}
 }
 
-func TestDockerSaveAcceptsPlainAndCompressedLayers(t *testing.T) {
+func TestDockerSavePreservesPayloadInPlainAndCompressedLayers(t *testing.T) {
 	for _, compressed := range []bool{false, true} {
 		name := "plain"
 		if compressed {
@@ -106,6 +115,26 @@ func TestDockerSaveAcceptsPlainAndCompressedLayers(t *testing.T) {
 			if err := convertDockerSave(input, output, "", 0); err != nil {
 				t.Fatal(err)
 			}
+			image, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var header sifHeader
+			if err := binary.Read(bytes.NewReader(image), binary.LittleEndian, &header); err != nil {
+				t.Fatal(err)
+			}
+			var partition sifDescriptor
+			if err := binary.Read(bytes.NewReader(image[header.DescriptorsOffset:]), binary.LittleEndian, &partition); err != nil {
+				t.Fatal(err)
+			}
+			if !partition.Used || partition.Offset < header.DataOffset || partition.Offset+partition.Size != int64(len(image)) {
+				t.Fatalf("invalid partition at %d, size %d in %d bytes", partition.Offset, partition.Size, len(image))
+			}
+			// The tiny payload is smaller than its compressed representation.
+			rootfs := image[partition.Offset:]
+			if !bytes.HasPrefix(rootfs, []byte("hsqs")) || !bytes.Contains(rootfs, payload) {
+				t.Fatal("SIF root filesystem is missing the layer payload")
+			}
 		})
 	}
 }
@@ -152,6 +181,7 @@ func TestLayerHardlinksPreserveTheirOriginalTargets(t *testing.T) {
 		want   map[string]string
 		absent []string
 	}{
+		{"absolute layer path", [][]testLayerEntry{{file("///opt/app/config", "config")}}, map[string]string{"opt/app/config": "config"}, nil},
 		{"backward", [][]testLayerEntry{{file("target", "old"), link("alias", "target")}}, map[string]string{"target": "old", "alias": "old"}, nil},
 		{"forward", [][]testLayerEntry{{link("dir/alias", "dir/target"), file("dir/target", "forward")}}, map[string]string{"dir/target": "forward", "dir/alias": "forward"}, nil},
 		{"forward chain", [][]testLayerEntry{{link("first", "second"), link("second", "target"), file("target", "chain")}}, map[string]string{"target": "chain", "first": "chain", "second": "chain"}, nil},
@@ -336,32 +366,26 @@ func TestLayerHardlinkRetainsTargetModeAndOwnership(t *testing.T) {
 	}
 }
 
-func TestCleanRelPathAndEnsureLayerParentsHandleMultipleLeadingSlashes(t *testing.T) {
-	got, err := cleanRelPath("///etc/passwd")
-	if err != nil {
-		t.Fatalf("cleanRelPath(///etc/passwd) returned error: %v", err)
-	}
-	if got != "etc/passwd" {
-		t.Fatalf("cleanRelPath(///etc/passwd) = %q, want %q", got, "etc/passwd")
-	}
-	nodes := map[string]*node{"": {kind: nodeDirectory}}
-	ensureLayerParents(nodes, "/etc", time.Now())
-	if nodes["/etc"] == nil {
-		t.Fatalf("expected ensureLayerParents to terminate safely without recursing infinitely")
-	}
-}
-
-func TestRenderRunscriptEscapesSingleQuotesInEntrypointAndCmd(t *testing.T) {
+func TestRunscriptPreservesEntrypointAndArgumentBoundaries(t *testing.T) {
 	cfg := OCIContainerConfig{
-		Entrypoint: []string{"/bin/sh", "-c", "echo 'hello'; id"},
-		Cmd:        []string{"arg'$(touch /tmp/pwn)"},
+		Entrypoint: []string{"printf", "<%s>\\n", "tool's name"},
+		Cmd:        []string{"default's value", "$HOME", ""},
 	}
-	script := renderOCIRunscript(cfg)
-	if strings.Contains(script, "OCI_ENTRYPOINT='\"/bin/sh\" \"-c\" \"echo 'hello'; id\"'") {
-		t.Fatalf("single quote broke out of OCI_ENTRYPOINT single-quoted literal:\n%s", script)
-	}
-	if !strings.Contains(script, `eval "set -- ${SINGULARITY_OCI_RUN}"`) {
-		t.Fatalf("expected safe set -- in eval path:\n%s", script)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"defaults", nil, "<tool's name>\n<default's value>\n<$HOME>\n<>\n"},
+		{"override", []string{"user's value", "two words"}, "<tool's name>\n<user's value>\n<two words>\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command("sh", append([]string{"-c", renderOCIRunscript(cfg), "runscript"}, tc.args...)...)
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/unused"}
+			if out, err := cmd.CombinedOutput(); err != nil || string(out) != tc.want {
+				t.Fatalf("runscript returned %v, output %q, want %q", err, out, tc.want)
+			}
+		})
 	}
 }
 

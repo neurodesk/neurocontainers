@@ -359,17 +359,6 @@ def test_prepare_recipe_resolves_named_variant_to_concrete_container(
     )
 
 
-def test_prepare_recipe_skips_recipes_without_openrecon_label(tmp_path: Path) -> None:
-    source_root = tmp_path / "neurocontainers"
-    (source_root / "recipes" / "demo").mkdir(parents=True)
-
-    prepared = sync_openrecon.prepare_recipe(
-        source_root, tmp_path / "openrecon", "demo", "1.2.3"
-    )
-
-    assert prepared is None
-
-
 def test_prepare_recipe_rejects_unsupported_params_file(tmp_path: Path) -> None:
     source_root = tmp_path / "neurocontainers"
     openrecon_root = tmp_path / "openrecon"
@@ -578,14 +567,18 @@ def write_research_source(root: Path) -> Path:
     return recipe
 
 
-def test_stock_sync_declines_raw_before_any_external_access(tmp_path, monkeypatch):
+@pytest.mark.parametrize("label", ["missing", "experimental"])
+def test_stock_sync_skips_ineligible_recipes_before_external_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str
+) -> None:
     source = tmp_path / "source"
-    write_research_source(source)
+    if label == "experimental":
+        write_research_source(source)
+    else:
+        (source / "recipes" / "demo").mkdir(parents=True)
 
     def external_access(*args, **kwargs):
-        pytest.fail(
-            "Stock sync attempted external access for experimental raw metadata"
-        )
+        pytest.fail(f"Stock sync attempted external access with {label} label")
 
     monkeypatch.setattr(sync_openrecon, "existing_pull_request", external_access)
     monkeypatch.setattr(sync_openrecon, "run_command", external_access)

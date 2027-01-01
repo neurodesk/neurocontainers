@@ -44,12 +44,16 @@ def test_blank_lines_do_not_change_rendered_shell_execution(with_mount, tmp_path
 def test_matlab_template_renders_valid_shell(version):
     directives = []
     apply_builtin_template("matlabmcr", {"version": version}, "apt", directives.append)
-    for directive in directives:
-        if isinstance(directive, Run):
-            rendered = render_directive(directive)[0].removeprefix("RUN ")
-            subprocess.run(
-                ["sh", "-n"], input=rendered.replace("\\\n", " "), text=True, check=True
-            )
+    commands = [
+        render_directive(item)[0].removeprefix("RUN ")
+        for item in directives
+        if isinstance(item, Run)
+    ]
+    assert commands, f"No installer generated for MATLAB Runtime {version}"
+    for command in commands:
+        subprocess.run(
+            ["sh", "-n"], input=command.replace("\\\n", " "), text=True, check=True
+        )
 
 
 @pytest.mark.parametrize("manager", ["apt", "rpm"])
@@ -156,14 +160,13 @@ def test_fsl_installer_download_failure_is_not_masked_by_pipe(tmp_path):
     )
     write_stub("python3", f'printf "%s\\n" "$*" > {shlex.quote(str(marker))}')
 
-    succeeded = subprocess.run(
+    subprocess.run(
         ["sh", "-c", rendered],
         env=env,
         text=True,
         capture_output=True,
         check=True,
     )
-    assert succeeded.returncode == 0
     recorded = marker.read_text().strip()
     installer_path = recorded.split()[0]
     assert installer_path.startswith(f"{tmp_path}/fslinstaller.")

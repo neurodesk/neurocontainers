@@ -468,9 +468,11 @@ def test_resolve_recon_matrix_x_falls_back_to_fov_ratio(monkeypatch):
     assert epirecon._resolve_recon_matrix_x(EncodingWithZeroMatrix(), 128) == 64
 
 
-def test_process_raw_reconstructs_streamed_cartesian_acquisitions(monkeypatch):
+def test_process_raw_reconstructs_streamed_cartesian_acquisitions(monkeypatch, tmp_path):
     """End-to-end: fake acquisitions in, a correctly reconstructed image out."""
     epirecon = _import_epirecon_with_runtime_stubs(monkeypatch)
+
+    monkeypatch.setattr(epirecon, "debugFolder", str(tmp_path))
 
     class FakeHead:
         read_dir = ReferenceHead.read_dir
@@ -498,17 +500,11 @@ def test_process_raw_reconstructs_streamed_cartesian_acquisitions(monkeypatch):
 
     num_coils, num_partitions, num_lines, num_samples = 2, 2, 4, 8
     rng = np.random.default_rng(1)
-    true_volume = rng.normal(size=(num_partitions, num_lines, num_samples)).astype(
-        np.complex64
-    )
-    axes = (0, 1, 2)
-    kspace_true = np.stack(
-        [
-            np.fft.fftshift(
-                np.fft.fftn(np.fft.ifftshift(true_volume, axes=axes), axes=axes), axes=axes
-            )
-            for _ in range(num_coils)
-        ]
+    shape = (num_coils, num_partitions, num_lines, num_samples)
+    coils = (rng.normal(size=shape) + 1j * rng.normal(size=shape)).astype(np.complex64)
+    axes = (1, 2, 3)
+    kspace_true = np.fft.fftshift(
+        np.fft.fftn(np.fft.ifftshift(coils, axes=axes), axes=axes), axes=axes
     )
 
     acquisitions = [
@@ -562,27 +558,26 @@ def test_process_raw_reconstructs_streamed_cartesian_acquisitions(monkeypatch):
     )
 
     assert len(images) == 1
-    expected_magnitude = np.sqrt(num_coils) * np.abs(true_volume)
     header = images[0].getHead()
     assert [int(value) for value in header.matrix_size] == [
         num_samples,
         num_lines,
         num_partitions,
     ]
-    # The reconstructed magnitude, before display scaling, must match a plain
-    # per-coil FFT + root-sum-of-squares combination of the known input.
-    display_meta_max = expected_magnitude.max()
-    assert display_meta_max > 0.0
-
-
-def test_process_raw_returns_empty_list_for_no_acquisitions(monkeypatch):
-    epirecon = _import_epirecon_with_runtime_stubs(monkeypatch)
-
-    class FakeConnection:
-        def send_logging(self, level, message):
-            del level, message
-
-    assert epirecon.process_raw([], FakeConnection(), {}, Metadata()) == []
+    # Undo scanner scaling using only the metadata available to a consumer.
+    # The negative read direction and ICE frame stacking reverse x and z.
+    meta = ismrmrd.Meta.deserialize(images[0].attribute_string)
+    scale = float(meta["epireconDisplayScale"])
+    offset = float(meta["epireconDisplayInputMin"])
+    pixels = images[0].data[0].astype(float)
+    assert (pixels.min(), pixels.max()) == (0, 4096)
+    expected = np.hypot(np.abs(coils[0]), np.abs(coils[1]))
+    np.testing.assert_allclose(
+        pixels / scale + offset,
+        expected[::-1, :, ::-1],
+        atol=0.5 / scale,
+        rtol=1e-5,  # Printed metadata has six significant digits.
+    )
 
 
 def _import_mrd2nifti():

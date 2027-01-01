@@ -31,7 +31,7 @@ WORKFLOW_TOOLS = {
 }
 SHARED_INPUTS = {"requirements.txt", "pyproject.toml", "uv.lock", ".codespellrc"}
 INTEGRATION_ROOTS = ("builder/", "workflows/", "tools/", "macros/", ".github/")
-BUILDER_ROOTS = (*INTEGRATION_ROOTS, "cvmfs/")
+BUILDER_ROOTS = (*INTEGRATION_ROOTS, "cvmfs/", "recipes/epirecon/")
 PYTHON_ROOTS = (*INTEGRATION_ROOTS, "dashboard/")
 GO_ROOTS = ("dashboard/", "builder/")
 GO_TRIGGER_FILES = {".github/workflows/test-builder.yml", "workflows/quality_checks.py"}

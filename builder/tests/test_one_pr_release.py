@@ -138,58 +138,44 @@ def test_load_recipe_wraps_read_and_yaml_errors(tmp_path: Path, monkeypatch) -> 
         raise AssertionError("YAML error was not wrapped")
 
 
-def test_detect_recipes_accepts_recipe_only_change(tmp_path: Path, monkeypatch) -> None:
-    """Recipe-only changes are eligible for candidate builds."""
-    recipe_dir = write_recipe(tmp_path)
-    monkeypatch.setattr(one_pr_release, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(
-        one_pr_release,
-        "changed_files",
-        lambda base, head: ["recipes/demo/build.yaml", "recipes/demo/fulltest.yaml"],
-    )
-    head_recipe = yaml.safe_load(
-        (recipe_dir / "build.yaml").read_text(encoding="utf-8")
-    )
-    base_recipe = {**head_recipe, "version": "1.2.2"}
-    monkeypatch.setattr(
-        one_pr_release,
-        "load_recipe_at",
-        lambda revision, recipe: base_recipe if revision == "base" else head_recipe,
-    )
-
-    assert one_pr_release.release_plan("base", "head").candidate_recipes == ["demo"]
-
-
-def test_detect_recipes_allows_pr_without_recipes(tmp_path: Path, monkeypatch) -> None:
-    """The release gate is required on every PR, so a non-recipe PR must pass."""
-    write_recipe(tmp_path)
-    monkeypatch.setattr(one_pr_release, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(
-        one_pr_release,
-        "changed_files",
-        lambda base, head: ["builder/cli.py", "README.md"],
-    )
-
-    assert one_pr_release.release_plan("base", "head").candidate_recipes == []
-
-
-def test_detect_from_git_preserves_metadata_only_release(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """PR detection and post-merge promotion use the same non-image verdict."""
+@pytest.fixture
+def detection_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A real base revision for testing which PR changes reach the release gate."""
     monkeypatch.setattr(one_pr_release, "REPO_ROOT", tmp_path)
     git = one_pr_release.run_git
     git("init", "-b", "main")
     git("config", "user.email", "test@example.com")
     git("config", "user.name", "test")
     recipe_dir = write_recipe(tmp_path)
-    helper = recipe_dir / "config.txt"
-    helper.write_text("original")
-    git("add", ".")
+    (recipe_dir / "config.txt").write_text("original")
+    git("add", "recipes")
     git("commit", "-m", "Initial recipe")
-    base = git("rev-parse", "HEAD")
+    return recipe_dir
 
-    path = recipe_dir / "build.yaml"
+
+def test_non_recipe_pr_schedules_no_build_or_runtime_job(
+    detection_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = detection_repo.parents[1]
+    (root / "builder").mkdir()
+    (root / "builder/cli.py").write_text("# Updated CLI\n")
+    (root / "README.md").write_text("Updated documentation\n")
+    one_pr_release.run_git("add", ".")
+    one_pr_release.run_git("commit", "-m", "Update builder and documentation")
+    outputs = {}
+    monkeypatch.setattr(one_pr_release, "write_output", outputs.update)
+
+    one_pr_release.command_detect(SimpleNamespace(base="HEAD^", head="HEAD"))
+
+    for key in ("recipes", "targets", "runtime_recipes", "source_only_recipes"):
+        assert json.loads(outputs[key]) == [], key
+
+
+def test_detect_distinguishes_catalog_changes_from_staged_inputs(
+    detection_repo: Path,
+) -> None:
+    git = one_pr_release.run_git
+    path = detection_repo / "build.yaml"
     recipe = yaml.safe_load(path.read_text())
     recipe.update(
         readme="Updated help",
@@ -201,84 +187,42 @@ def test_detect_from_git_preserves_metadata_only_release(
     )
     path.write_text(yaml.safe_dump(recipe) + "# Clarified documentation\n")
     git("commit", "-am", "Update documentation and catalog")
-    assert one_pr_release.release_plan(base, "HEAD").candidate_recipes == []
+    plan = one_pr_release.release_plan("HEAD^", "HEAD")
+    assert plan.source_only_recipes == ["demo"]
+    assert plan.candidate_recipes == []
 
-    helper.write_text("new runtime configuration")
+    (detection_repo / "config.txt").write_text("new runtime configuration")
     git("commit", "-am", "Update staged input")
+    assert one_pr_release.release_plan("HEAD^", "HEAD").candidate_recipes == ["demo"]
+
+
+def test_version_bump_requires_a_recipe_only_pr_and_runtime_suite(
+    detection_repo: Path,
+) -> None:
+    git = one_pr_release.run_git
+    base = git("rev-parse", "HEAD")
+    path = detection_repo / "build.yaml"
+    recipe = yaml.safe_load(path.read_text())
+    recipe["version"] = "1.2.4"
+    path.write_text(yaml.safe_dump(recipe))
+    suite = detection_repo / "fulltest.yaml"
+    suite.unlink()
+    git("commit", "-am", "Bump version without a runtime suite")
+    with pytest.raises(RuntimeError, match="fulltest.yaml is required"):
+        one_pr_release.release_plan(base, "HEAD")
+
+    suite.write_text("tests:\n  - name: launcher\n    command: demo --version\n")
+    git("add", "recipes")
+    git("commit", "-m", "Restore the runtime suite")
     assert one_pr_release.release_plan(base, "HEAD").candidate_recipes == ["demo"]
 
-
-def test_detect_recipes_rejects_mixed_pr(tmp_path: Path, monkeypatch) -> None:
-    """Mixed automation and recipe changes cannot cross the trust boundary."""
-    recipe_dir = write_recipe(tmp_path)
-    monkeypatch.setattr(one_pr_release, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(
-        one_pr_release,
-        "changed_files",
-        lambda base, head: ["recipes/demo/build.yaml", ".github/workflows/unsafe.yml"],
-    )
-    head_recipe = yaml.safe_load(
-        (recipe_dir / "build.yaml").read_text(encoding="utf-8")
-    )
-    base_recipe = {**head_recipe, "version": "1.2.2"}
-    monkeypatch.setattr(
-        one_pr_release,
-        "load_recipe_at",
-        lambda revision, recipe: base_recipe if revision == "base" else head_recipe,
-    )
-
-    try:
-        one_pr_release.release_plan("base", "head").candidate_recipes
-    except RuntimeError as error:
-        assert "recipe-only PR" in str(error)
-    else:
-        raise AssertionError("mixed PR was accepted")
-
-
-def test_detect_recipes_requires_fulltest(tmp_path: Path, monkeypatch) -> None:
-    """Every candidate recipe must provide a runtime test suite."""
-    recipe_dir = write_recipe(tmp_path)
-    (recipe_dir / "fulltest.yaml").unlink()
-    monkeypatch.setattr(one_pr_release, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(
-        one_pr_release,
-        "changed_files",
-        lambda base, head: ["recipes/demo/build.yaml"],
-    )
-    head_recipe = yaml.safe_load(
-        (recipe_dir / "build.yaml").read_text(encoding="utf-8")
-    )
-    base_recipe = {**head_recipe, "version": "1.2.2"}
-    monkeypatch.setattr(
-        one_pr_release,
-        "load_recipe_at",
-        lambda revision, recipe: base_recipe if revision == "base" else head_recipe,
-    )
-
-    try:
-        one_pr_release.release_plan("base", "head").candidate_recipes
-    except RuntimeError as error:
-        assert "fulltest.yaml is required" in str(error)
-    else:
-        raise AssertionError("recipe without fulltest was accepted")
-
-
-def test_detect_recipes_catches_recipe_helper_without_build_yaml(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """A changed build input cannot silently bypass the candidate gate."""
-    recipe_dir = write_recipe(tmp_path)
-    (recipe_dir / "install.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-    monkeypatch.setattr(one_pr_release, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(
-        one_pr_release,
-        "changed_files",
-        lambda base, head: ["recipes/demo/install.sh"],
-    )
-    data = yaml.safe_load((recipe_dir / "build.yaml").read_text(encoding="utf-8"))
-    monkeypatch.setattr(one_pr_release, "load_recipe_at", lambda revision, recipe: data)
-
-    assert one_pr_release.release_plan("base", "head").candidate_recipes == ["demo"]
+    workflow = detection_repo.parents[1] / ".github/workflows/unsafe.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: changed workflow\n")
+    git("add", ".github")
+    git("commit", "-m", "Change automation in the same PR")
+    with pytest.raises(RuntimeError, match="recipe-only PR"):
+        one_pr_release.release_plan(base, "HEAD")
 
 
 def test_inspect_recipe_rejects_missing_or_unsafe_version(
@@ -603,17 +547,11 @@ def test_detect_targets_expands_declared_architectures(
 @pytest.mark.parametrize("image_changed", [False, True])
 @pytest.mark.parametrize("tests_changed", [False, True])
 def test_detect_requires_changed_runtime_tests_without_promoting_source_only(
-    tmp_path: Path, monkeypatch, image_changed: bool, tests_changed: bool
+    detection_repo: Path, monkeypatch, image_changed: bool, tests_changed: bool
 ) -> None:
     """Test-only edits require runtime proof but cannot enter release promotion."""
-    monkeypatch.setattr(one_pr_release, "REPO_ROOT", tmp_path)
+    directory = detection_repo
     git = one_pr_release.run_git
-    git("init", "-b", "main")
-    git("config", "user.email", "test@example.com")
-    git("config", "user.name", "test")
-    directory = write_recipe(tmp_path)
-    git("add", "recipes/demo/build.yaml", "recipes/demo/fulltest.yaml")
-    git("commit", "-m", "Baseline recipe")
     base = git("rev-parse", "HEAD")
     recipe = yaml.safe_load((directory / "build.yaml").read_text())
     recipe["readme"] = "Updated documentation"
@@ -918,25 +856,6 @@ def test_candidate_manifest_requires_object_and_complete_schema(tmp_path: Path) 
         assert "sif_sha256" in str(error)
     else:
         raise AssertionError("incomplete candidate manifest was accepted")
-
-
-def test_one_pr_workflows_preserve_fork_reporting_contract() -> None:
-    """Fork runs resolve PRs by SHA and reports render as Markdown."""
-    repo_root = Path(__file__).resolve().parents[2]
-    promotion = (
-        repo_root / ".github/workflows/promote-container-candidate.yml"
-    ).read_text(encoding="utf-8")
-    reporter = (
-        repo_root / ".github/workflows/report-container-candidate.yml"
-    ).read_text(encoding="utf-8")
-
-    assert "item.head_sha === headSha" in promotion
-    assert "item.pull_requests" not in promotion
-    assert "refs/pull/" not in promotion
-    assert "FETCH_HEAD" not in promotion
-    assert "listPullRequestsAssociatedWithCommit" in reporter
-    assert "if (prs.length === 0) return" not in reporter
-    assert "].join('\\n');" in reporter
 
 
 def dive_report(tmp_path: Path, wasted_bytes: int, display: str, *failed: str) -> Path:

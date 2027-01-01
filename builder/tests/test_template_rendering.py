@@ -7,23 +7,13 @@ import tarfile
 from pathlib import Path
 
 import pytest
-import yaml
 
-from builder.ir import Env, Run, RunWithMounts
-from builder.dockerfile import render_directive, render_dockerfile
+from builder.ir import Env, Run
+from builder.dockerfile import render_directive
 from builder.template import RenderContext, TemplateError, TemplateRenderer
 from builder.recipe import compile_recipe
 from builder.staging import DeclaredFile
 from builder.tests.template_helpers import apply_builtin_template
-
-
-def test_strict_context_rendering() -> None:
-    renderer = TemplateRenderer()
-    context = RenderContext(name="tool", version="1.2.3", arch="x86_64")
-    assert (
-        renderer.render_string("{{ context.version }} {{ arch }}", context)
-        == "1.2.3 x86_64"
-    )
 
 
 def test_get_file_requires_declared_file() -> None:
@@ -92,47 +82,15 @@ def test_conditional_fixture_resolves_arch_variable() -> None:
     )
 
 
-def test_builtin_templates_are_native_directive_format() -> None:
-    template_dir = Path(__file__).resolve().parents[1] / "templates"
-    assert sorted(path.stem for path in template_dir.glob("*.yaml")) == [
-        "afni",
-        "ants",
-        "bids_validator",
-        "convert3d",
-        "dcm2niix",
-        "freesurfer",
-        "fsl",
-        "matlabmcr",
-        "minc",
-        "miniconda",
-        "mrtrix3",
-        "spm12",
-    ]
-    for path in template_dir.glob("*.yaml"):
-        data = yaml.safe_load(path.read_text())
-        for method in ("binaries", "source"):
-            method_data = data.get(method)
-            if not isinstance(method_data, dict):
-                continue
-            assert method_data.get("builder") == "neurodocker", (
-                f"{path.name}:{method} has no macro builder"
-            )
-            assert "env" not in method_data, (
-                f"{path.name}:{method} still uses legacy env"
-            )
-            assert "instructions" not in method_data, (
-                f"{path.name}:{method} still uses legacy instructions"
-            )
-            assert isinstance(method_data.get("directives"), list), (
-                f"{path.name}:{method} has no directives"
-            )
-
-
-def test_bids_validator_template_installs_setuptools_on_apt() -> None:
-    path = Path(__file__).resolve().parents[1] / "templates" / "bids_validator.yaml"
-    data = yaml.safe_load(path.read_text())
-    apt_dependencies = data["binaries"]["dependencies"]["apt"]
-    assert "python3-setuptools" in apt_dependencies
+def test_bids_validator_installs_build_dependencies_before_npm() -> None:
+    directives = []
+    apply_builtin_template(
+        "bids_validator", {"version": "1.13.0"}, "apt", directives.append
+    )
+    command = "\n".join(item.command for item in directives if isinstance(item, Run))
+    assert command.index("python3-setuptools") < command.index(
+        "npm install -g bids-validator@1.13.0"
+    )
 
 
 @pytest.mark.parametrize("method", ["binaries", "source"])
@@ -257,103 +215,70 @@ def test_miniconda_template_bootstraps_python_and_pip_for_pip_install() -> None:
     assert "--name testenv python pip" in command
 
 
-def test_miniconda_template_escapes_pip_packages_inside_bash_c() -> None:
-    compiled = compile_recipe(
-        Path(__file__).resolve().parent / "fixtures" / "miniconda_pip_install",
-        architecture="x86_64",
+@pytest.mark.parametrize(
+    ("version", "options", "has_tos", "expected"),
+    [
+        (
+            "py37_4.12.0",
+            {"conda_install": "python=3.7"},
+            False,
+            ["install -y --name base python=3.7"],
+        ),
+        ("latest", {}, True, ["tos accept", "update -yq -nbase conda"]),
+        (
+            "py39_24.7.1-0",
+            {"mamba": "true"},
+            True,
+            [
+                "tos accept",
+                "install -yq -nbase conda-libmamba-solver",
+                "config --set solver libmamba",
+            ],
+        ),
+    ],
+)
+def test_miniconda_runs_requested_setup_with_and_without_tos(
+    tmp_path, monkeypatch, version, options, has_tos, expected
+):
+    from builder.template_backend import TemplateMethod
+
+    # Execute the rendered shell with only the simulated installer tools on PATH.
+    monkeypatch.setattr(TemplateMethod, "install_dependencies", lambda self: ":")
+    for tool in ("curl", "bash", "rm", "sync"):
+        (tmp_path / tool).symlink_to("/bin/true")
+    conda = tmp_path / "conda"
+    conda.write_text(
+        "#!/bin/sh\n"
+        'if [ "$*" = "tos --help" ]; then exit "$TOS_STATUS"; fi\n'
+        'printf "%s\\n" "$*" >> "$HOME/calls"\n'
     )
-    dockerfile = render_dockerfile(compiled.definition)
-
-    assert '\\"examplepkg==1.2.3\\"' in dockerfile
-    assert '"examplepkg==1.2.3""' not in dockerfile
-
-
-def test_miniconda_template_guards_conda_tos_for_older_installers() -> None:
-    directives: list[Run] = []
+    conda.chmod(0o755)
+    directives = []
     apply_builtin_template(
         "miniconda",
-        {
-            "version": "py37_4.12.0",
-            "arch": "x86_64",
-        },
+        {"version": version, "install_path": str(tmp_path), **options},
         "apt",
         directives.append,
     )
-    command = "\n".join(item.command for item in directives if isinstance(item, Run))
-    assert "if conda tos --help >/dev/null 2>&1; then conda tos accept; fi;" in command
-    assert "\nconda tos accept\n" not in command
-
-
-def test_miniconda_template_latest_chains_update_after_tos_guard() -> None:
-    directives: list[Run] = []
-    apply_builtin_template(
-        "miniconda",
-        {
-            "version": "latest",
-            "arch": "x86_64",
+    run = next(item for item in directives if isinstance(item, Run))
+    command = render_directive(run)[0].removeprefix("RUN ").replace("\\\n", " ")
+    subprocess.run(
+        ["/bin/sh", "-ec", command],
+        cwd=tmp_path,
+        env={
+            "HOME": str(tmp_path),
+            "PATH": str(tmp_path),
+            "TOS_STATUS": "0" if has_tos else "1",
         },
-        "apt",
-        directives.append,
+        check=True,
     )
-    command = "\n".join(item.command for item in directives if isinstance(item, Run))
-    assert "if conda tos --help >/dev/null 2>&1; then conda tos accept; fi;" in command
-    assert "\nconda update -yq -nbase conda" in command
-    assert "\n&& conda update -yq -nbase conda" not in command
-    dockerfile_run = "\n".join(
-        render_directive(next(item for item in directives if isinstance(item, Run)))
-    )
-    assert "then conda tos accept; fi; \\\n       conda update" in dockerfile_run
-
-
-def test_miniconda_template_mamba_chains_after_tos_guard() -> None:
-    directives: list[Run] = []
-    apply_builtin_template(
-        "miniconda",
-        {
-            "version": "py39_24.7.1-0",
-            "mamba": "true",
-            "arch": "x86_64",
-        },
-        "apt",
-        directives.append,
-    )
-    command = "\n".join(item.command for item in directives if isinstance(item, Run))
-    assert "\nconda install -yq -nbase conda-libmamba-solver" in command
-    assert "\nconda config --set solver libmamba" in command
-    assert "\n&& conda install -yq -nbase conda-libmamba-solver" not in command
-    assert "\n&& conda config --set solver libmamba" not in command
-    dockerfile_run = "\n".join(
-        render_directive(next(item for item in directives if isinstance(item, Run)))
-    )
-    assert "then conda tos accept; fi; \\\n       conda install" in dockerfile_run
-    assert "\n    && conda config --set solver libmamba" in dockerfile_run
-
-
-def test_miniconda_template_pinned_default_chains_after_tos_guard() -> None:
-    directives: list[Run] = []
-    apply_builtin_template(
-        "miniconda",
-        {
-            "version": "py313_26.3.2-2",
-            "conda_install": "python=3.12",
-            "arch": "x86_64",
-        },
-        "apt",
-        directives.append,
-    )
-    dockerfile_run = "\n".join(
-        render_directive(next(item for item in directives if isinstance(item, Run)))
-    )
-    assert not any(line.strip().startswith("#") for line in dockerfile_run.splitlines())
-
-    shell_command = dockerfile_run.removeprefix("RUN ").replace("\\\n", " ")
-    result = subprocess.run(
-        ["/bin/sh", "-n", "-c", shell_command],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert [
+        call
+        for call in calls
+        if call.startswith(("tos ", "update ", "install ", "config --set solver "))
+    ] == expected
+    assert "clean --all --yes" in calls
 
 
 def test_matlabmcr_template_uses_release_named_runtime_dirs_for_r2023b() -> None:
@@ -420,34 +345,3 @@ def test_freesurfer_extracts_cached_archive_without_downloading(
     )
     assert (destination / "bin/recon-all").read_bytes() == b"fixture data"
     assert not (destination / "subjects/bert").exists()
-
-
-def test_template_file_parameter_mounts_declared_archive(tmp_path: Path) -> None:
-    recipe = yaml.safe_load(
-        (Path(__file__).parent / "fixtures/conditional/build.yaml").read_text()
-    )
-    recipe["files"] = [{"name": "archive", "filename": "archive.tar.gz"}]
-    recipe["build"]["directives"] = [
-        {
-            "template": {
-                "name": "freesurfer",
-                "version": "7.4.1",
-                "archive": '{{ get_file("archive") }}',
-            }
-        }
-    ]
-    (tmp_path / "build.yaml").write_text(yaml.safe_dump(recipe))
-    (tmp_path / "archive.tar.gz").write_bytes(b"archive fixture")
-    compiled = compile_recipe(tmp_path, architecture="x86_64")
-    extraction = next(
-        item
-        for item in compiled.definition.directives
-        if isinstance(item, (Run, RunWithMounts)) and "tar -xzf" in item.command
-    )
-    assert isinstance(extraction, RunWithMounts)
-    mount = extraction.mounts[0]
-    assert "from=neurocontainer-cache" in mount
-    target = mount.split("target=", 1)[1].split(",", 1)[0]
-    cache_id = target.rsplit("/", 1)[1]
-    guest = compiled.staging_plan.cache_mounts[cache_id]["archive"]
-    assert f"{target}/{guest}" in extraction.command

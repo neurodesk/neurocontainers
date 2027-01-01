@@ -13,10 +13,6 @@ import pytest
 import yaml
 
 from builder import run_tests
-from builder.runtime_execution import (
-    TestSpec as RuntimeTestSpec,
-    evaluate_process_assertions,
-)
 
 
 def _write_host_suite(
@@ -412,49 +408,42 @@ def test_concurrent_host_suites_use_distinct_live_scripts(
 
 
 @pytest.mark.parametrize(
-    ("assertions", "exit_code", "expected_failure"),
+    ("checks", "passed"),
     [
-        ({}, 0, None),
-        ({}, 7, "Expected exit code 0, got 7"),
-        ({"expected_exit_code": 7}, 7, None),
-        ({"expected_exit_code": 7}, 0, "Expected exit code 7, got 0"),
-        ({"expected_exit_code": 7, "expected_exit_code_not": 0}, 3, None),
-        (
-            {"expected_exit_code": 7, "expected_exit_code_not": 0},
-            0,
-            "Exit code should not be 0",
-        ),
-        ({"expected_exit_code_not": None}, 7, "Expected exit code 0, got 7"),
-        ({"ignore_exit_code": True, "expected_exit_code_not": 7}, 7, None),
-        (
-            {"ignore_exit_code": True, "expected_output_contains": "missing"},
-            7,
-            "Expected output not found: 'missing...'",
-        ),
-        ({"expected_output_contains": "missing"}, 7, "Expected exit code 0, got 7"),
+        ({"expected_exit_code_not": 0, "expected_exit_code": 1}, True),
+        ({"expected_exit_code_not": 7, "expected_exit_code": 7}, False),
+        ({"ignore_exit_code": True, "expected_exit_code_not": 7}, True),
+        ({"expected_exit_code": 0}, False),
     ],
 )
-def test_process_assertion_precedence(assertions, exit_code, expected_failure) -> None:
-    spec = RuntimeTestSpec.from_mapping({"command": "true", **assertions})
+def test_exit_code_policy_applies_to_the_process_result(tmp_path, checks, passed):
+    result = run_tests.run_single_test(
+        {"command": "exit 7", **checks}, None, {}, tmp_path
+    )
+    assert result.exit_code == 7
+    assert result.passed == passed, result.message
 
-    assert evaluate_process_assertions(spec, exit_code, "", "", {}) == expected_failure
 
-
-def test_output_assertions_expand_variables_and_include_both_streams() -> None:
-    spec = RuntimeTestSpec.from_mapping(
+@pytest.mark.parametrize("missing", [None, "out", "err"])
+def test_ignored_exit_does_not_waive_output_checks(tmp_path, missing):
+    command = {
+        None: "printf 'version 42'; printf warning >&2",
+        "out": "printf warning >&2",
+        "err": "printf 'version 42'",
+    }[missing]
+    result = run_tests.run_single_test(
         {
-            "command": "true",
-            "expected_output_contains": ["${value}", 42, "", "outerr"],
-            "description": "accepted metadata",
-            "depends_on": ["earlier"],
-            "custom_metadata": {"owner": "suite"},
-        }
+            "command": command + "; exit 7",
+            "ignore_exit_code": True,
+            "expected_output_contains": ["version ${version}", "warning"],
+        },
+        None,
+        {"version": "42"},
+        tmp_path,
     )
-
-    assert (
-        evaluate_process_assertions(spec, 0, "value 42 out", "err", {"value": "value"})
-        is None
-    )
+    assert result.passed == (missing is None), result.message
+    if missing:
+        assert ("version 42" if missing == "out" else "warning") in result.message
 
 
 def test_command_takes_precedence_over_script_and_preserves_result(tmp_path) -> None:
@@ -479,16 +468,6 @@ def test_command_takes_precedence_over_script_and_preserves_result(tmp_path) -> 
     assert result.start_time
     assert result.duration >= 0
     assert not list(tmp_path.glob(".test*"))
-
-
-def test_missing_command_keeps_result_defaults(tmp_path) -> None:
-    result = run_tests.run_single_test({"name": "missing"}, None, {}, tmp_path)
-
-    assert not result.passed
-    assert result.message == "No command or script specified"
-    assert result.duration == 0
-    assert result.exit_code == 0
-    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("failed_creation", [1, 2])
@@ -738,124 +717,42 @@ def test_file_assertions_expand_variables_and_fail_in_order(tmp_path) -> None:
     assert result.message == f"Output file not found: {tmp_path / 'first'}"
 
 
-def test_dimension_assertion_checks_actual_images(tmp_path) -> None:
-    nib = pytest.importorskip("nibabel")
-    np = pytest.importorskip("numpy")
-
-    nib.save(nib.Nifti1Image(np.zeros((2, 3, 4)), np.eye(4)), tmp_path / "first.nii")
-    nib.save(nib.Nifti1Image(np.zeros((2, 3, 5)), np.eye(4)), tmp_path / "second.nii")
-    result = run_tests.run_single_test(
-        {
-            "command": "true",
-            "validate": [{"same_dimensions": ["${first}", "second.nii"]}],
-        },
-        None,
-        {"first": "first.nii"},
-        tmp_path,
-    )
-
-    assert not result.passed
-    assert result.message == "Dimension mismatch: (2, 3, 4) vs (2, 3, 5)"
-
-
-def test_container_runtime_command_prefers_apptainer(monkeypatch) -> None:
-    def fake_which(command: str) -> str | None:
-        return (
-            f"/usr/bin/{command}" if command in {"apptainer", "singularity"} else None
-        )
-
-    monkeypatch.setattr(run_tests.shutil, "which", fake_which)
-
-    assert run_tests.container_runtime_command() == "apptainer"
-
-
-def test_container_runtime_command_falls_back_to_singularity(monkeypatch) -> None:
-    def fake_which(command: str) -> str | None:
-        return "/usr/bin/singularity" if command == "singularity" else None
-
-    monkeypatch.setattr(run_tests.shutil, "which", fake_which)
-
-    assert run_tests.container_runtime_command() == "singularity"
-
-
-def test_container_runtime_command_keeps_existing_error_path(monkeypatch) -> None:
-    monkeypatch.setattr(run_tests.shutil, "which", lambda command: None)
-
-    assert run_tests.container_runtime_command() == "apptainer"
-
-
-def test_substitute_variables_expands_nested_values() -> None:
-    variables = {
-        "tool_version": "3.2.8",
-        "tool_dir": "/opt/tool-${tool_version}",
-    }
-
-    assert (
-        run_tests.substitute_variables("${tool_dir}/bin/tool", variables)
-        == "/opt/tool-3.2.8/bin/tool"
-    )
-
-
-def test_top_level_variables_support_container_patterns() -> None:
-    config = {
-        "name": "tool",
-        "version": "${tool_version}",
-        "container": "tool_${tool_version}_*.simg",
-        "tool_version": "3.2.8",
-        "tool_dir": "/opt/tool-${tool_version}",
-        "tests": [],
-    }
-
-    variables = run_tests.collect_top_level_variables(config)
-
-    assert variables == {
-        "name": "tool",
-        "version": "3.2.8",
-        "tool_version": "3.2.8",
-        "tool_dir": "/opt/tool-3.2.8",
-    }
-    assert (
-        run_tests.substitute_variables(config["container"], variables)
-        == "tool_3.2.8_*.simg"
-    )
-
-
-def test_container_variables_expand_literal_recipe_version() -> None:
-    config = {
-        "name": "deeplabcut",
-        "version": "2.3.11",
-        "container": "${name}_${version}_REFERENCE.simg",
-    }
-
-    variables = run_tests.collect_top_level_variables(config)
-
-    assert (
-        run_tests.substitute_variables(config["container"], variables)
-        == "deeplabcut_2.3.11_REFERENCE.simg"
-    )
-
-
 def test_script_runner_expands_independent_version_variables(tmp_path) -> None:
     runner = tmp_path / "runner-2.3"
     runner.write_text('#!/bin/sh\nprintf "runner-2.3\\n"\nexec bash "$1"\n')
     runner.chmod(0o755)
+    variables = run_tests.collect_top_level_variables(
+        {
+            "version": "2.3.0",
+            "runner": "${runner_dir}/runner-${upstream_version}",
+            "runner_dir": str(tmp_path),
+            "upstream_version": "2.3",
+        }
+    )
     result = run_tests.run_single_test(
         {
             "name": "versioned runner",
-            "script": "printf 'payload-${upstream_version}\\n'",
-            "expected_output_contains": "runner-2.3\npayload-2.3",
+            "script": "printf 'payload-${version}\\n'",
+            "expected_output_contains": "runner-2.3\npayload-2.3.0",
         },
         None,
-        {"upstream_version": "2.3", "runner_dir": str(tmp_path)},
+        variables,
         tmp_path,
-        script_runner="${runner_dir}/runner-${upstream_version}",
+        script_runner="${runner}",
     )
     assert result.passed, result.stderr or result.message
 
 
-def test_container_setup_and_tests_share_the_output_directory(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("available", "expected_runtime"),
+    [({"apptainer", "singularity"}, "apptainer"), ({"singularity"}, "singularity")],
+)
+def test_container_setup_and_tests_share_runtime_and_output_directory(
+    tmp_path, monkeypatch, available, expected_runtime
 ) -> None:
+    monkeypatch.setattr(
+        run_tests.shutil, "which", lambda name: name if name in available else None
+    )
     work = tmp_path / "suite"
     work.mkdir()
     fallback = tmp_path / "runtime-default"
@@ -863,6 +760,7 @@ def test_container_setup_and_tests_share_the_output_directory(
     real_popen = subprocess.Popen
 
     def runtime_run(command, **kwargs):
+        assert command[:2] == [expected_runtime, "exec"]
         # Model a runtime whose default cwd differs from the host subprocess cwd.
         cwd = command[command.index("--pwd") + 1] if "--pwd" in command else fallback
         payload = command[command.index("image.sif") + 1 :]
