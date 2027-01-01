@@ -13,7 +13,7 @@ tests:
 - name: VS Code discovers the Python and Jupyter extensions
   command: |
     set -eu
-    installed=$(env -u HOME -u XDG_CONFIG_HOME code --list-extensions --extensions-dir=/opt/vscode-extensions)
+    installed=$(env -u HOME -u XDG_CONFIG_HOME code --list-extensions)
     for extension in ms-python.python ms-python.vscode-pylance ms-toolsai.jupyter \
                      ms-toolsai.jupyter-keymap ms-toolsai.jupyter-renderers; do
       printf '%s\n' "$installed" | grep -Fix "$extension"
