@@ -171,7 +171,7 @@ tests:
           for label, path in outputs.items():
               command.extend(["--" + label, path])
 
-          # Exercise automatic CPU selection and the CLI's own worker cap.
+          # Exercise automatic CPU selection and the CLI's thread limit.
           env = dict(
               os.environ, CUDA_VISIBLE_DEVICES="", nnUNet_compile="false",
               OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", PYTHONFAULTHANDLER="1",
@@ -188,9 +188,7 @@ tests:
               if Path("/dev/shm").is_dir():
                   print("Shared memory", shutil.disk_usage("/dev/shm"), flush=True)
 
-          memory_snapshot()
           try:
-              # The suite timeout terminates the entire process group, including workers.
               subprocess.run(command, env=env, check=True)
           except subprocess.CalledProcessError:
               memory_snapshot()
@@ -212,7 +210,16 @@ tests:
           print("Component voxel counts", counts)
           for key, expected in {"cc": 3752, "et": 30681, "t2h": 134530}.items():
               assert expected / 2 < counts[key] < 2 * expected, counts
+
+          # The bright FLAIR region in this case is off centre. A left-right
+          # flip or x/y swap preserves voxel counts, shape and header geometry.
+          flair = np.asanyarray(nib.load(inputs["t2f"]).dataobj)
+          t2h = np.asarray(nib.load(outputs["t2h"]).dataobj, dtype=bool)
+          signal = flair[t2h].mean()
+          for misplaced in (t2h[::-1], t2h.swapaxes(0, 1)):
+              assert signal > flair[misplaced].mean(), "T2H mask misaligned with FLAIR"
+
           assert {key: digest(path) for key, path in inputs.items()} == hashes
           assert weight_hashes(weights) == before
       PYTHON
-    expected_output_contains: "running on cpu with 2 thread(s) and 2 nnU-Net worker(s)"
+    expected_output_contains: "running on cpu with 2 thread(s) (nnU-Net thread limit 2)"
