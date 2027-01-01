@@ -40,9 +40,12 @@ build:
   directives:
     # Upstream's Pixi environment includes BET but omits dc and the standard
     # images used by standard_space_roi during bias and neck cleanup.
-    - install:
-        - dc
-        - bzip2
+    # The Jammy base adds third-party PPAs for already installed libraries.
+    # Use only Ubuntu's /etc/apt/sources.list for these two packages.
+    - run:
+        - apt-get -o Dir::Etc::sourceparts=- update -qq
+        - apt-get -o Dir::Etc::sourceparts=- install -y --no-install-recommends bzip2 dc
+        - rm -rf /var/lib/apt/lists/*
     - run:
         - >-
           tar -xjf {{ get_file("fsl-standard.tar.bz2") }} -C "$FSLDIR"

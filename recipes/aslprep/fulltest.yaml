@@ -133,7 +133,8 @@ tests:
     command: |
       set -eu
       cd "${output_dir}"
-      fslroi "${t1w}" crop 40 80 40 80 40 80
+      # An off-centre crop exposes a left-right reversal of the ROI origin.
+      fslroi "${t1w}" crop 30 80 40 80 40 80
       fslroi "${bold}" series 10 11
       fslsplit series frame_ -t
       fslmerge -t merged frame_*.nii.gz
@@ -143,9 +144,9 @@ tests:
 
       image = nib.load("${t1w}")
       crop = nib.load("crop.nii.gz")
-      np.testing.assert_array_equal(crop.dataobj, image.dataobj[40:120, 40:120, 40:120])
+      np.testing.assert_array_equal(crop.dataobj, image.dataobj[30:110, 40:120, 40:120])
       translation = np.eye(4)
-      translation[:3, 3] = 40
+      translation[:3, 3] = [30, 40, 40]
       np.testing.assert_allclose(crop.affine, image.affine @ translation, atol=1e-4)
       bold = nib.load("${bold}")
       expected = bold.dataobj[..., 10:21]
