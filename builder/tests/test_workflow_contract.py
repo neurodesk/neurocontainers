@@ -260,6 +260,12 @@ def test_candidate_artifacts_and_promotion_key_off_container_identity() -> None:
 
 def test_candidate_promotion_retries_mandatory_ghcr_pushes() -> None:
     workflow = Path(".github/workflows/promote-container-candidate.yml").read_text()
+    helper_source = (
+        'source "${GITHUB_WORKSPACE}/.github/workflows/scripts/promotion_registry.sh"'
+    )
+    acceptance_steps = workflow.split(
+        "      - name: Stage, sign and verify a registry and S3 round trip", 1
+    )[1].split("      - name: Retain signing acceptance evidence", 1)[0]
     publish_steps = workflow.split(
         "      - name: Publish exact tested Docker archive to unique staging tags", 1
     )[1].split("      - name: Make Quay repositories public", 1)[0]
@@ -272,33 +278,23 @@ def test_candidate_promotion_retries_mandatory_ghcr_pushes() -> None:
     finalize_steps = workflow.split(
         "      - name: Finalize public Docker tags from staged manifests", 1
     )[1].split("      - name: Configure AWS credentials", 1)[0]
+    token_steps = workflow.split(
+        "      - name: Create fresh release token for metadata push", 1
+    )[1].split("      - name: Commit generated release metadata directly to main", 1)[0]
 
-    assert "push_mandatory_image()" in publish_steps
-    assert 'if docker push "${image}"; then' in publish_steps
-    assert "max_attempts=8" in publish_steps
-    assert (
-        "Mandatory image publish failed after ${max_attempts} attempts" in publish_steps
-    )
+    assert helper_source in acceptance_steps
+    assert helper_source in publish_steps
+    assert helper_source in attach_steps
     assert 'push_mandatory_image "${legacy_ghcr}"' in publish_steps
     assert 'push_mandatory_image "${ghcr}"' in publish_steps
     assert 'push_mandatory_image "${quay}"' in publish_steps
     assert '"docker.io/${DOCKERHUB_ORG}/${legacy}:${staging_tag}"' in publish_steps
-    assert "resolve_mandatory_digest()" in attach_steps
     assert (
-        'if digest="$(oras resolve "${reference}")" && [ -n "${digest}" ]; then'
+        'resolve_mandatory_digest "ghcr.io/${GH_REGISTRY}/${container}:${staging_tag}"'
         in attach_steps
     )
     assert "--format annotations --retry-transient" in attach_steps
     assert '--expected-sha256 "${sif_sha256}" --retry-transient' in attach_steps
-    assert "attach_mandatory_sif()" in attach_steps
-    assert (
-        "if oras attach --artifact-type application/vnd.sylabs.sif.layer.v1.sif"
-        in attach_steps
-    )
-    assert "max_attempts=8" in attach_steps
-    assert (
-        "Mandatory SIF attachment failed after ${max_attempts} attempts" in attach_steps
-    )
     assert (
         'attach_mandatory_sif "${ghcr_subject}" "${sif}" "${SIF_ANNOTATION_ARGS[@]}"'
         in attach_steps
@@ -312,10 +308,16 @@ def test_candidate_promotion_retries_mandatory_ghcr_pushes() -> None:
         in sign_steps
     )
     assert "oras resolve" not in sign_steps
+    assert (
+        'python -m tools.sign_promotion verify "${subject}" "${resolved#oras://}"'
+        in acceptance_steps
+    )
     assert "retag_mandatory()" in finalize_steps
     assert 'if oras tag "${source}" "${tag}"; then' in finalize_steps
     assert 'retag_mandatory "${ghcr_ref}" "${version}_${build_date}"' in finalize_steps
     assert '"docker.io/${DOCKERHUB_ORG}/${legacy}"' in finalize_steps
+    assert "client-id: ${{ secrets.NEUROCONTAINERS_RELEASE_APP_ID }}" in token_steps
+    assert "app-id:" not in token_steps
 
 
 def test_candidate_promotion_syncs_openrecon_from_verified_manifests() -> None:

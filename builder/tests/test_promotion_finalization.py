@@ -678,6 +678,11 @@ def test_publish_mandatory_image_retries_with_capped_backoff(
     )
     head_sha = "4" * 40
     work = tmp_path / "work"
+    helper_dest = work / ".github/workflows/scripts/promotion_registry.sh"
+    helper_dest.parent.mkdir(parents=True, exist_ok=True)
+    helper_dest.write_text(
+        Path(".github/workflows/scripts/promotion_registry.sh").read_text()
+    )
     bundle = work / "promotion-bundle" / "qsmxt_arm64"
     bundle.mkdir(parents=True)
     archive = bundle / "qsmxt_arm64_14.0.0.tar"
@@ -726,6 +731,7 @@ def test_publish_mandatory_image_retries_with_capped_backoff(
     env = {
         **os.environ,
         "PATH": f"{commands}:{os.environ['PATH']}",
+        "GITHUB_WORKSPACE": str(work),
         "GH_REGISTRY": "example",
         "DOCKERHUB_ORG": "example",
         "HEAD_SHA": head_sha,
@@ -755,8 +761,8 @@ def test_publish_mandatory_image_retries_with_capped_backoff(
         assert result.returncode != 0
         assert recorded_sleeps == ["15", "30", "45", "60", "60", "60", "60"]
         assert (
-            f"::error::Mandatory image publish failed after 8 attempts for {legacy_image}"
-            in result.stdout
+            f"::error::Mandatory image publish for {legacy_image} failed after 8 attempts"
+            in result.stderr
         )
         assert archive.exists()
 
@@ -770,6 +776,11 @@ def test_attach_mandatory_sif_retries_with_capped_backoff(
     sif_sha256 = "a" * 64
     digest = f"sha256:{'b' * 64}"
     work = tmp_path / "work"
+    helper_dest = work / ".github/workflows/scripts/promotion_registry.sh"
+    helper_dest.parent.mkdir(parents=True, exist_ok=True)
+    helper_dest.write_text(
+        Path(".github/workflows/scripts/promotion_registry.sh").read_text()
+    )
     runner_temp = tmp_path / "runner-temp"
     runner_temp.mkdir()
     bundle = work / "promotion-bundle" / "drishti"
@@ -873,10 +884,10 @@ def test_attach_mandatory_sif_retries_with_capped_backoff(
     env = {
         **os.environ,
         "PATH": f"{commands}:{os.environ['PATH']}",
+        "GITHUB_WORKSPACE": str(work),
         "GH_REGISTRY": "example",
         "HEAD_SHA": head_sha,
         "RUNNER_TEMP": str(runner_temp),
-        "GITHUB_WORKSPACE": str(work),
         "STUB_DIGEST": digest,
         "FAIL_SUBJECT": ghcr_subject,
         "FAIL_LIMIT": str(failures),
@@ -911,7 +922,64 @@ def test_attach_mandatory_sif_retries_with_capped_backoff(
         assert recorded_sleeps == ["15", "30", "45", "60", "60", "60", "60"]
         assert len(recorded_attaches) == 8
         assert (
-            f"::error::Mandatory SIF attachment failed after 8 attempts for {ghcr_subject}"
-            in result.stdout
+            f"::error::Mandatory SIF attachment for {ghcr_subject} failed after 8 attempts"
+            in result.stderr
         )
         assert not resolves.exists()
+
+
+def test_resolve_mandatory_digest_retries_failed_and_empty_outputs(tmp_path):
+    helper = Path(".github/workflows/scripts/promotion_registry.sh").resolve()
+    digest = f"sha256:{'c' * 64}"
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    counter = tmp_path / "count"
+    sleeps = tmp_path / "sleeps.log"
+
+    oras_cmd = commands / "oras"
+    oras_cmd.write_text(
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        "count=0\n"
+        '[ -f "$COUNT_FILE" ] && count="$(cat "$COUNT_FILE")"\n'
+        "count=$((count + 1))\n"
+        'printf "%s" "$count" > "$COUNT_FILE"\n'
+        'if [ "$count" -eq 1 ]; then\n'
+        '  echo "404 Not Found" >&2\n'
+        "  exit 1\n"
+        'elif [ "$count" -eq 2 ]; then\n'
+        "  exit 0\n"
+        'elif [ "$count" -eq 3 ]; then\n'
+        '  printf "not-a-digest\\n"\n'
+        "  exit 0\n"
+        "fi\n"
+        'printf "%s\\n" "$STUB_DIGEST"\n'
+    )
+    oras_cmd.chmod(0o755)
+    sleep_cmd = commands / "sleep"
+    sleep_cmd.write_text('#!/bin/bash\nprintf "%s\\n" "$1" >> "$SLEEPS_LOG"\n')
+    sleep_cmd.chmod(0o755)
+
+    result = subprocess.run(
+        [
+            "bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            f'source "{helper}"; resolve_mandatory_digest "ghcr.io/example/demo:candidate-1"',
+        ],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": f"{commands}:{os.environ['PATH']}",
+            "COUNT_FILE": str(counter),
+            "SLEEPS_LOG": str(sleeps),
+            "STUB_DIGEST": digest,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == digest
+    assert sleeps.read_text().splitlines() == ["15", "30", "45"]
+    assert "::warning::Mandatory digest resolve attempt 1/8 failed" in result.stderr
