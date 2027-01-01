@@ -58,21 +58,14 @@ tests:
     expected_output_contains: "Path to the Bruker study"
 
   - name: brkraw convert help
-    description: Display the scan and reconstruction conversion interface.
     command: brkraw convert --help
     expected_output_contains:
       - "--scan-id"
       - "--reco-id"
       - "--sidecar"
-
-  - name: brkraw convert batch help
-    description: Display the batch conversion option in brkraw convert.
-    command: brkraw convert --help
-    expected_output_contains:
       - "--batch"
       - "Convert every dataset"
       - "--output"
-      - "--sidecar"
 
   # ==========================================================================
   # NIBABEL TOOLS - nib-ls (List/Summary)

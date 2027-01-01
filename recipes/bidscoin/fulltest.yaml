@@ -75,12 +75,9 @@ tests:
   - name: BIDScoin version check
     description: Verify BIDScoin binary runs and reports version
     command: bidscoin --version 2>&1
-    expected_output_contains: "BIDScoin-version"
-
-  - name: BIDScoin version details
-    description: Check BIDS and BIDScoin version information
-    command: bidscoin --version 2>&1
-    expected_output_contains: "${version}"
+    expected_output_contains:
+      - "BIDScoin-version"
+      - "${version}"
 
   - name: BIDScoin list executables
     description: List all BIDScoin commands and utilities
@@ -101,29 +98,13 @@ tests:
   # DCM2NIIX - DICOM TO NIFTI CONVERTER
   # ==========================================================================
   - name: dcm2niix version check
-    description: Verify dcm2niix binary runs and reports version
     command: dcm2niix -h
-    expected_output_contains: "dcm2niiX version"
-
-  - name: dcm2niix help
-    description: Display dcm2niix help information
-    command: dcm2niix -h 2>&1
-    expected_output_contains: "BIDS sidecar"
-
-  - name: dcm2niix compression options
-    description: Verify dcm2niix compression options available
-    command: dcm2niix -h 2>&1
-    expected_output_contains: "gz compress"
-
-  - name: dcm2niix BIDS options
-    description: Check BIDS-specific options in dcm2niix
-    command: dcm2niix -h 2>&1
-    expected_output_contains: "anonymize BIDS"
-
-  - name: dcm2niix filename options
-    description: Verify filename formatting options
-    command: dcm2niix -h 2>&1
-    expected_output_contains: "%p"
+    expected_output_contains:
+      - "dcm2niiX version"
+      - "BIDS sidecar"
+      - "gz compress"
+      - "anonymize BIDS"
+      - "%p"
 
   # ==========================================================================
   # SPEC2NII - MRS SPECTROSCOPY CONVERTER
@@ -134,29 +115,13 @@ tests:
     expected_output_contains: "0."
 
   - name: spec2nii help
-    description: Display spec2nii main help
     command: spec2nii --help 2>&1
-    expected_output_contains: "NIfTI format"
-
-  - name: spec2nii subcommands
-    description: List spec2nii conversion subcommands
-    command: spec2nii --help 2>&1
-    expected_output_contains: "twix"
-
-  - name: spec2nii Siemens support
-    description: Verify Siemens format support
-    command: spec2nii --help 2>&1
-    expected_output_contains: "dicom"
-
-  - name: spec2nii Philips support
-    description: Verify Philips format support
-    command: spec2nii --help 2>&1
-    expected_output_contains: "philips"
-
-  - name: spec2nii GE support
-    description: Verify GE format support
-    command: spec2nii --help 2>&1
-    expected_output_contains: "ge"
+    expected_output_contains:
+      - "NIfTI format"
+      - "twix"
+      - "dicom"
+      - "philips"
+      - "ge"
 
   - name: spec2nii auto subcommand help
     description: Display auto identification help
@@ -185,19 +150,17 @@ tests:
     expected_exit_code: 0
     description: Validate the test BIDS dataset (ds000001)
     command: python "${output_dir}/validate-bids.py" "${bids_dataset}"
-    expected_output_contains: "Files"
-
-  - name: bids-validator with JSON output
-    expected_exit_code: 0
-    description: Test JSON output format
-    command: python "${output_dir}/validate-bids.py" "${bids_dataset}"
-    expected_output_contains: "validation status"
+    expected_output_contains:
+      - "Files"
+      - "validation status"
 
   - name: bids-validator ignore warnings
     expected_exit_code: 0
     description: Test ignoring non-critical warnings
     command: python "${output_dir}/validate-bids.py" "${bids_dataset}" --ignoreWarnings
-    expected_output_contains: "validation status"
+    expected_output_contains:
+      - "validation status"
+      - "Summary"
 
   - name: bids-validator verbose mode
     expected_exit_code: 0
@@ -209,52 +172,24 @@ tests:
   # BIDSMAPPER - BIDSMAP GENERATION
   # ==========================================================================
   - name: bidsmapper help
-    description: Display bidsmapper help
     command: bidsmapper --help 2>&1
-    expected_output_contains: "sourcefolder"
-
-  - name: bidsmapper template options
-    description: Verify template bidsmap options
-    command: bidsmapper --help 2>&1
-    expected_output_contains: "template"
-
-  - name: bidsmapper plugin options
-    description: Verify plugin options available
-    command: bidsmapper --help 2>&1
-    expected_output_contains: "plugins"
-
-  - name: bidsmapper automated mode
-    description: Verify automated mode option available
-    command: bidsmapper --help 2>&1
-    expected_output_contains: "automated"
-
-  - name: bidsmapper subject prefix
-    description: Verify subject prefix option
-    command: bidsmapper --help 2>&1
-    expected_output_contains: "subprefix"
+    expected_output_contains:
+      - "sourcefolder"
+      - "template"
+      - "plugins"
+      - "automated"
+      - "subprefix"
 
   # ==========================================================================
   # BIDSCOINER - BIDS CONVERSION
   # ==========================================================================
   - name: bidscoiner help
-    description: Display bidscoiner help
     command: bidscoiner --help 2>&1
-    expected_output_contains: "sourcefolder"
-
-  - name: bidscoiner participant selection
-    description: Verify participant selection option
-    command: bidscoiner --help 2>&1
-    expected_output_contains: "participant"
-
-  - name: bidscoiner force option
-    description: Verify force conversion option
-    command: bidscoiner --help 2>&1
-    expected_output_contains: "force"
-
-  - name: bidscoiner cluster support
-    description: Verify HPC cluster support
-    command: bidscoiner --help 2>&1
-    expected_output_contains: "cluster"
+    expected_output_contains:
+      - "sourcefolder"
+      - "participant"
+      - "force"
+      - "cluster"
 
   # ==========================================================================
   # BIDSPARTICIPANTS - PARTICIPANTS.TSV MANAGEMENT
@@ -262,196 +197,97 @@ tests:
   - name: bidsparticipants help
     description: Display bidsparticipants help
     command: bidsparticipants --help 2>&1
-    expected_output_contains: "participants.tsv"
-
-  - name: bidsparticipants dryrun option
-    description: Verify dryrun option available
-    command: bidsparticipants --help 2>&1
-    expected_output_contains: "dryrun"
+    expected_output_contains:
+      - "participants.tsv"
+      - "dryrun"
 
   # ==========================================================================
   # DICOMSORT - DICOM ORGANIZATION
   # ==========================================================================
   - name: dicomsort help
-    description: Display dicomsort help
     command: dicomsort --help 2>&1
-    expected_output_contains: "DICOM files"
-
-  - name: dicomsort folder scheme
-    description: Verify folder naming scheme option
-    command: dicomsort --help 2>&1
-    expected_output_contains: "folderscheme"
-
-  - name: dicomsort file naming
-    description: Verify file naming scheme option
-    command: dicomsort --help 2>&1
-    expected_output_contains: "namescheme"
-
-  - name: dicomsort dryrun mode
-    description: Verify dryrun mode available
-    command: dicomsort --help 2>&1
-    expected_output_contains: "dryrun"
-
-  - name: dicomsort pattern matching
-    description: Verify pattern matching option
-    command: dicomsort --help 2>&1
-    expected_output_contains: "pattern"
+    expected_output_contains:
+      - "DICOM files"
+      - "folderscheme"
+      - "namescheme"
+      - "dryrun"
+      - "pattern"
 
   # ==========================================================================
   # RAWMAPPER - DICOM ATTRIBUTE MAPPING
   # ==========================================================================
   - name: rawmapper help
-    description: Display rawmapper help
     command: rawmapper --help 2>&1
-    expected_output_contains: "DICOM attribute"
-
-  - name: rawmapper field selection
-    description: Verify field selection option
-    command: rawmapper --help 2>&1
-    expected_output_contains: "fieldname"
-
-  - name: rawmapper rename option
-    description: Verify rename directories option
-    command: rawmapper --help 2>&1
-    expected_output_contains: "rename"
-
-  - name: rawmapper wildcard support
-    description: Verify wildcard pattern support
-    command: rawmapper --help 2>&1
-    expected_output_contains: "wildcard"
+    expected_output_contains:
+      - "DICOM attribute"
+      - "fieldname"
+      - "rename"
+      - "wildcard"
 
   # ==========================================================================
   # DEFACE - ANATOMICAL DEFACING
   # ==========================================================================
   - name: deface help
-    description: Display deface help
     command: deface --help 2>&1
-    expected_output_contains: "pydeface"
-
-  - name: deface pattern selection
-    description: Verify image pattern selection
-    command: deface --help 2>&1
-    expected_output_contains: "pattern"
-
-  - name: deface output options
-    description: Verify output destination options
-    command: deface --help 2>&1
-    expected_output_contains: "output"
-
-  - name: deface cluster support
-    description: Verify HPC cluster support for defacing
-    command: deface --help 2>&1
-    expected_output_contains: "cluster"
-
-  - name: deface force option
-    description: Verify force reprocessing option
-    command: deface --help 2>&1
-    expected_output_contains: "force"
+    expected_output_contains:
+      - "pydeface"
+      - "pattern"
+      - "output"
+      - "cluster"
+      - "force"
 
   # ==========================================================================
   # MEDEFACE - MULTI-ECHO DEFACING
   # ==========================================================================
   - name: medeface help
-    description: Display medeface help
     command: medeface --help 2>&1
-    expected_output_contains: "multi-echo"
-
-  - name: medeface mask pattern
-    description: Verify mask pattern option
-    command: medeface --help 2>&1
-    expected_output_contains: "maskpattern"
-
-  - name: medeface participant selection
-    description: Verify participant selection option
-    command: medeface --help 2>&1
-    expected_output_contains: "participant"
+    expected_output_contains:
+      - "multi-echo"
+      - "maskpattern"
+      - "participant"
 
   # ==========================================================================
   # SKULLSTRIP - BRAIN EXTRACTION
   # ==========================================================================
   - name: skullstrip help
-    description: Display skullstrip help
     command: skullstrip --help 2>&1
-    expected_output_contains: "synthstrip"
-
-  - name: skullstrip pattern selection
-    description: Verify image pattern selection
-    command: skullstrip --help 2>&1
-    expected_output_contains: "pattern"
-
-  - name: skullstrip output options
-    description: Verify output destination options
-    command: skullstrip --help 2>&1
-    expected_output_contains: "output"
-
-  - name: skullstrip args passing
-    description: Verify additional arguments option
-    command: skullstrip --help 2>&1
-    expected_output_contains: "args"
+    expected_output_contains:
+      - "synthstrip"
+      - "pattern"
+      - "output"
+      - "args"
 
   # ==========================================================================
   # ECHOCOMBINE - MULTI-ECHO COMBINATION
   # ==========================================================================
   - name: echocombine help
-    description: Display echocombine help
     command: echocombine --help 2>&1
-    expected_output_contains: "multi-echo"
-
-  - name: echocombine algorithm options
-    description: Verify combination algorithm options
-    command: echocombine --help 2>&1
-    expected_output_contains: "PAID"
-
-  - name: echocombine weights option
-    description: Verify custom weights option
-    command: echocombine --help 2>&1
-    expected_output_contains: "weights"
-
-  - name: echocombine TE algorithm
-    description: Verify TE-weighted combination
-    command: echocombine --help 2>&1
-    expected_output_contains: "TE"
+    expected_output_contains:
+      - "multi-echo"
+      - "PAID"
+      - "weights"
+      - "TE"
 
   # ==========================================================================
   # SLICEREPORT - QC REPORT GENERATION
   # ==========================================================================
   - name: slicereport help
-    description: Display slicereport help
     command: slicereport --help 2>&1
-    expected_output_contains: "slicer"
-
-  - name: slicereport operations
-    description: Verify fslmaths operations support
-    command: slicereport --help 2>&1
-    expected_output_contains: "operations"
-
-  - name: slicereport outline options
-    description: Verify outline image options
-    command: slicereport --help 2>&1
-    expected_output_contains: "outline"
-
-  - name: slicereport QC scores
-    description: Verify QC scoring support
-    command: slicereport --help 2>&1
-    expected_output_contains: "qcscores"
+    expected_output_contains:
+      - "slicer"
+      - "operations"
+      - "outline"
+      - "qcscores"
 
   # ==========================================================================
   # PHYSIO2TSV - PHYSIOLOGICAL DATA CONVERSION
   # ==========================================================================
   - name: physio2tsv help
-    description: Display physio2tsv help
     command: physio2tsv --help 2>&1
-    expected_output_contains: "physiological"
-
-  - name: physio2tsv SIEMENS support
-    description: Verify SIEMENS physiological log support
-    command: physio2tsv --help 2>&1
-    expected_output_contains: "SIEMENS"
-
-  - name: physio2tsv file formats
-    description: Verify supported file formats
-    command: physio2tsv --help 2>&1
-    expected_output_contains: "DICOM"
+    expected_output_contains:
+      - "physiological"
+      - "SIEMENS"
+      - "DICOM"
 
   # ==========================================================================
   # PLOTPHYSIO - PHYSIOLOGICAL DATA PLOTTING
@@ -459,35 +295,20 @@ tests:
   - name: plotphysio help
     description: Display plotphysio help
     command: plotphysio --help 2>&1
-    expected_output_contains: "physiological"
-
-  - name: plotphysio samples option
-    description: Verify sample selection option
-    command: plotphysio --help 2>&1
-    expected_output_contains: "showsamples"
+    expected_output_contains:
+      - "physiological"
+      - "showsamples"
 
   # ==========================================================================
   # FIXMETA - METADATA CORRECTION
   # ==========================================================================
   - name: fixmeta help
-    description: Display fixmeta help
     command: fixmeta --help 2>&1
-    expected_output_contains: "metadata"
-
-  - name: fixmeta pattern selection
-    description: Verify pattern selection for sidecars
-    command: fixmeta --help 2>&1
-    expected_output_contains: "pattern"
-
-  - name: fixmeta IntendedFor support
-    description: Verify IntendedFor metadata support
-    command: fixmeta --help 2>&1
-    expected_output_contains: "IntendedFor"
-
-  - name: fixmeta B0FieldIdentifier support
-    description: Verify B0 field mapping support
-    command: fixmeta --help 2>&1
-    expected_output_contains: "B0FieldIdentifier"
+    expected_output_contains:
+      - "metadata"
+      - "pattern"
+      - "IntendedFor"
+      - "B0FieldIdentifier"
 
   # ==========================================================================
   # BIDSCOIN TEST SUITE
@@ -507,12 +328,6 @@ tests:
   # ==========================================================================
   # INTEGRATION TESTS - BIDS VALIDATION
   # ==========================================================================
-  - name: Validate ds000001 complete
-    expected_exit_code: 0
-    description: Run full BIDS validation on test dataset
-    command: python "${output_dir}/validate-bids.py" "${bids_dataset}" --ignoreWarnings
-    expected_output_contains: "Summary"
-
   - name: Validate ds000001 strict MRI
     expected_exit_code: 0
     description: Validate with MRI-specific checks
@@ -633,7 +448,6 @@ tests:
     description: Verify BIDS schema tools available
     command: python -c "import bidsschematools; print('OK')" 2>&1
     expected_output_contains: "OK"
-
 
   - name: Map and coin synthetic MR DICOM to BIDS
     description: Run actual automated bidsmapper and bidscoiner with an explicit template; verify every voxel, RAS affine, BIDS timing, anonymization, participant and scans records, mapping provenance, unchanged DICOM sources and zero-error BIDS validation
