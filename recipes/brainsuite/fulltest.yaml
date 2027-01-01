@@ -345,23 +345,48 @@ tests:
           assert low < high, "Blank slice"
       PY
 
-  - name: Renderdfs respects viewpoint and image dimensions
+  - name: Renderdfs changes viewpoint and preserves framing at half resolution
     depends_on: BrainSuite Statistics reads inner and pial surfaces for both hemispheres
     timeout: 180
     command: |
+      # BrainSuite 23a clears the frame before applying --bg, so the first
+      # frame uses the default background. Sample it from each PNG.
       for view in left right sup ant; do
-        renderdfs -s inner.dfs -o "$view.png" "--$view" --bg 255 255 255 -x 512 -y 384
+        renderdfs -s inner.dfs -o "$view.png" "--$view" -x 512 -y 384
       done
+      renderdfs -s inner.dfs -o left-small.png --left -x 256 -y 192
       python - <<'PY'
+      import numpy as np
       from PIL import Image
 
-      views = set()
+      def projection(view, size):
+          with Image.open(view + ".png") as image:
+              assert image.size == size, (view, image.size)
+              pixels = np.asarray(image.convert("RGB"))
+          background = pixels[0, 0]
+          surface = np.any(pixels != background, axis=2)
+          assert surface.mean() > 0.01, (view, "missing surface", surface.sum(), background.tolist())
+          clipped = surface[[0, -1], :].any() or surface[:, [0, -1]].any()
+          assert not clipped, (view, "clipped", background.tolist())
+          return pixels, surface
+
+      def check_outline(expected, actual, label):
+          # Allow for rasterization differences around the contour.
+          overlap = (expected & actual).sum() / (expected | actual).sum()
+          assert overlap > 0.90, (label, "outline overlap", overlap)
+
+      views = {}
       for view in ("left", "right", "sup", "ant"):
-          image = Image.open(view + ".png").convert("RGB")
-          assert image.size == (512, 384), (view, image.size)
-          assert image.getpixel((0, 0)) == (255, 255, 255), view
-          low, high = image.convert("L").getextrema()
-          assert low < high, "Blank rendering: " + view
-          views.add(image.tobytes())
-      assert len(views) == 4, "Camera direction was ignored"
+          pixels, surface = projection(view, (512, 384))
+          for other, (previous, _) in views.items():
+              changed = np.any(pixels != previous, axis=2) & surface
+              assert changed.sum() > 0.01 * surface.sum(), (view, other, "repeated view")
+          views[view] = pixels, surface
+
+      # Opposite orthographic cameras see different faces of the same mesh
+      # but their silhouettes should be horizontal reflections.
+      left, right = views["left"][1], views["right"][1]
+      check_outline(left, right[:, ::-1], "opposite sagittal views")
+      _, small = projection("left-small", (256, 192))
+      check_outline(left, small.repeat(2, axis=0).repeat(2, axis=1), "half resolution")
       PY
