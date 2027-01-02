@@ -848,7 +848,8 @@ tests:
     command: |
       set -e
       printf 'not a BIDS directory\n' > ${output_dir}/invalid_bids_root
-      giga_connectome ${output_dir}/invalid_bids_root ${output_dir}/invalid_bids_output participant --participant-label 01
+      # Rich wraps its log at 80 columns and can split the long path in CI.
+      COLUMNS=1000 giga_connectome ${output_dir}/invalid_bids_root ${output_dir}/invalid_bids_output participant --participant-label 01
     expected_exit_code: 1
     expected_output_contains:
       - "IndexError: list index out of range"
