@@ -251,10 +251,20 @@ tests:
     validate:
       - output_exists: ${output_dir}/t1w_imath.nii.gz
 
-  - name: ANTs CreateImage
-    description: Test CreateImage for making empty image (crashes with null string bug)
-    command: CreateImage 3 test_output/empty_image.nii.gz 64x64x64 1 2>&1
-    expected_exit_code: 134
+  - name: ANTs creates a zero-valued volume on the reference grid
+    command: |
+      set -e
+      CreateImage 3 "${t1w}" "${output_dir}/blank_ants.nii.gz" 0
+      python - <<'PY'
+      import nibabel as nib
+      import numpy as np
+
+      ref = nib.load("${t1w}")
+      image = nib.load("${output_dir}/blank_ants.nii.gz")
+      assert image.shape == ref.shape
+      np.testing.assert_allclose(image.affine, ref.affine, atol=1e-4)
+      assert not np.any(image.get_fdata())
+      PY
 
   - name: ANTs ConvertImage
     description: Test ConvertImage for data type conversion
@@ -573,10 +583,19 @@ tests:
     validate:
       - output_exists: ${output_dir}/bold_concat.nii.gz
 
-  - name: Convert3D 4D operations
-    description: Extract single volume from 4D using c3d (c3d cannot write 4D slices - ITK region mismatch)
-    command: bash -lc '/opt/convert3d-nightly/bin/c3d ${bold} -slice w 0 -o test_output/bold_c3d_vol0.nii.gz 2>&1'
-    expected_exit_code: 255
+  - name: Extract the first BOLD frame with Convert3D
+    command: |
+      set -e
+      /opt/convert3d-nightly/bin/c3d "${bold}" -o "${output_dir}/bold_c3d_vol0.nii.gz"
+      python - <<'PY'
+      import nibabel as nib
+      import numpy as np
+
+      series = nib.load("${bold}")
+      frame = nib.load("${output_dir}/bold_c3d_vol0.nii.gz")
+      np.testing.assert_allclose(frame.get_fdata(), series.dataobj[..., 0], rtol=1e-5)
+      np.testing.assert_allclose(frame.header.get_zooms(), series.header.get_zooms()[:3])
+      PY
 
   # ==========================================================================
   # SPATIAL TRANSFORMATIONS

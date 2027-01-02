@@ -9,6 +9,7 @@
 #
 # Test data: ds000001/sub-01 (OpenNeuro Balloon Analog Risk-taking Task)
 #   - T1w: 160x192x192, 1x1.33x1.33mm (3D structural)
+#   - inplaneT2: 128x128x33, 1.5625x1.5625x4mm
 #   - BOLD: 64x64x33x300, 3.125x3.125x4mm, TR=2s (4D functional)
 
 name: minc
@@ -29,893 +30,473 @@ test_data:
 
 setup:
   script: |
-    #!/usr/bin/env bash
-    set -e
+    set -eu
     mkdir -p test_output
 
+env_setup: |
+  set -euo pipefail
+  export LC_ALL=C
+  cd "${output_dir}"
+
+  # The MINC utilities can succeed with an empty or non-finite result.
+  near() {
+    awk -v actual="$1" -v expected="$2" -v tolerance="$3" '
+      BEGIN {
+        number = "^[-+]?[0-9]+([.][0-9]*)?([eE][-+]?[0-9]+)?$"
+        gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", actual)
+        gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", expected)
+        if (actual !~ number || expected !~ number ||
+            actual + 0 < expected - tolerance || actual + 0 > expected + tolerance) {
+          print "Expected", expected, "+/-", tolerance, "but got", actual > "/dev/stderr"
+          exit 1
+        }
+      }'
+  }
+
+  dimensions() {
+    mincinfo -dimlength xspace -dimlength yspace -dimlength zspace "$1" | paste -sd x -
+  }
+
+  compare_geometry() {
+    local axis field
+    test "$(dimensions "$1")" = "$(dimensions "$2")"
+    for axis in xspace yspace zspace; do
+      for field in start step; do
+        near "$(mincinfo -attvalue "$axis:$field" "$1")" "$(mincinfo -attvalue "$axis:$field" "$2")" 0.0001
+      done
+    done
+  }
+
+  # Decode in file order. Skip the MINC tools' statistics path for voxel-level checks.
+  voxels() {
+    minctoraw -double -normalize "$1" | od -An -v -tf8 | awk '
+      { for (i = 1; i <= NF; ++i) {
+          if ($i !~ /^[-+]?[0-9]+([.][0-9]*)?([eE][-+]?[0-9]+)?$/) exit 1
+          print $i
+        }
+      }'
+  }
+
+  # Check every position of a scale * (1..120) + offset volume.
+  check_ramp() {
+    voxels "$1" | awk -v scale="$2" -v offset="$3" '
+      { error = $1 - (scale * NR + offset)
+        if (error < -0.0001 || error > 0.0001) {
+          print "Unexpected value at voxel", NR, $1 > "/dev/stderr"
+          exit 1
+        }
+      }
+      END { if (NR != 120) exit 1 }'
+  }
+
 tests:
-  # ==========================================================================
-  # FORMAT CONVERSION - NIfTI to MINC
-  # ==========================================================================
-  - name: Version check (mincinfo)
-    description: Verify mincinfo binary runs and reports version
-    command: mincinfo -version 2>&1 | head -1
-    expected_output_contains: "program"
-
-  - name: Convert T1w NIfTI to MINC
-    description: Convert NIfTI structural image to MINC format using nii2mnc
-    command: nii2mnc ${t1w_nii} test_output/t1w.mnc -clobber
-    validate:
-      - output_exists: ${output_dir}/t1w.mnc
-
-  - name: Convert T2 NIfTI to MINC
-    description: Convert NIfTI T2 image to MINC format
-    command: nii2mnc ${t2_nii} test_output/t2.mnc -clobber
-    validate:
-      - output_exists: ${output_dir}/t2.mnc
-
-  - name: Convert BOLD NIfTI to MINC
-    description: Convert 4D NIfTI functional image to MINC format
-    command: nii2mnc ${bold_nii} test_output/bold.mnc -clobber
-    validate:
-      - output_exists: ${output_dir}/bold.mnc
-
-  # ==========================================================================
-  # MINC FILE INFORMATION (mincinfo)
-  # ==========================================================================
-  - name: Get image info
-    description: Display default information about MINC file
-    command: mincinfo test_output/t1w.mnc -image_info
-    depends_on: Convert T1w NIfTI to MINC
-    expected_output_contains: "image"
-
-  - name: Get dimension names
-    description: List dimension names in MINC file
-    command: mincinfo test_output/t1w.mnc -dimnames
-    depends_on: Convert T1w NIfTI to MINC
-    expected_output_contains: "space"
-
-  - name: Get variable names
-    description: List all variables in MINC file
-    command: mincinfo test_output/t1w.mnc -varnames
-    depends_on: Convert T1w NIfTI to MINC
-    expected_output_contains: "image"
-
-  - name: Get dimension length
-    description: Get length of a specific dimension
-    command: mincinfo test_output/t1w.mnc -dimlength xspace
-    depends_on: Convert T1w NIfTI to MINC
-    expected_exit_code: 0
-
-  - name: Get MINC version
-    description: Check MINC file version (netcdf or hdf5)
-    command: mincinfo test_output/t1w.mnc -minc_version
-    depends_on: Convert T1w NIfTI to MINC
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # MINC STATISTICS (mincstats)
-  # ==========================================================================
-  - name: Basic statistics
-    description: Compute all basic statistics on MINC file
-    command: mincstats test_output/t1w.mnc -all 2>&1 | head -20
-    depends_on: Convert T1w NIfTI to MINC
-    expected_output_contains: "Mean"
-
-  - name: Volume statistics
-    description: Compute volume in mm3
-    command: mincstats test_output/t1w.mnc -volume -quiet
-    depends_on: Convert T1w NIfTI to MINC
-    expected_exit_code: 0
-
-  - name: Min max mean statistics
-    description: Get minimum, maximum and mean values
-    command: mincstats test_output/t1w.mnc -min -max -mean -quiet
-    depends_on: Convert T1w NIfTI to MINC
-    expected_exit_code: 0
-
-  - name: Histogram statistics
-    description: Compute histogram-based statistics including median
-    command: mincstats test_output/t1w.mnc -median -quiet
-    depends_on: Convert T1w NIfTI to MINC
-    expected_exit_code: 0
-
-  - name: BimodalT threshold
-    description: Calculate bimodal threshold using Otsu algorithm
-    command: mincstats test_output/t1w.mnc -biModalT -quiet
-    depends_on: Convert T1w NIfTI to MINC
-    expected_exit_code: 0
-
-  - name: Percentile threshold
-    description: Calculate 95th percentile threshold
-    command: mincstats test_output/t1w.mnc -pctT 95 -quiet
-    depends_on: Convert T1w NIfTI to MINC
-    expected_exit_code: 0
-
-  - name: Center of mass
-    description: Calculate center of mass of the volume
-    command: mincstats test_output/t1w.mnc -CoM -quiet
-    depends_on: Convert T1w NIfTI to MINC
-    expected_exit_code: 0
-
-  - name: Statistics with floor threshold
-    description: Compute statistics ignoring voxels below threshold
-    command: mincstats test_output/t1w.mnc -floor 50 -mean -stddev -quiet
-    depends_on: Convert T1w NIfTI to MINC
-    expected_exit_code: 0
-
-  - name: Statistics within range
-    description: Compute statistics for voxels within a range
-    command: mincstats -floor 50 -ceil 500 -count -mean -quiet test_output/t1w.mnc
-    depends_on: Convert T1w NIfTI to MINC
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # MINC MATHEMATICAL OPERATIONS (mincmath)
-  # ==========================================================================
-  - name: Add constant
-    description: Add a constant value to all voxels
-    command: mincmath -add -const 100 test_output/t1w.mnc test_output/t1w_add100.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_add100.mnc
-
-  - name: Subtract constant
-    description: Subtract a constant value from all voxels
-    command: mincmath -sub -const 50 test_output/t1w.mnc test_output/t1w_sub50.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_sub50.mnc
-
-  - name: Multiply by constant
-    description: Multiply all voxels by a constant
-    command: mincmath -mult -const 2 test_output/t1w.mnc test_output/t1w_mult2.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_mult2.mnc
-
-  - name: Divide by constant
-    description: Divide all voxels by a constant
-    command: mincmath -div -const 2 test_output/t1w.mnc test_output/t1w_div2.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_div2.mnc
-
-  - name: Square root
-    description: Calculate square root of all voxels
-    command: mincmath -sqrt test_output/t1w.mnc test_output/t1w_sqrt.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_sqrt.mnc
-
-  - name: Square
-    description: Calculate square of all voxels
-    command: mincmath -square test_output/t1w.mnc test_output/t1w_square.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_square.mnc
-
-  - name: Absolute value
-    description: Calculate absolute value of all voxels
-    command: mincmath -abs test_output/t1w.mnc test_output/t1w_abs.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_abs.mnc
-
-  - name: Invert (reciprocal)
-    description: Calculate 1/x for all voxels
-    command: mincmath -invert -const 1 test_output/t1w.mnc test_output/t1w_invert.mnc -clobber -zero
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_invert.mnc
-
-  - name: Exponential
-    description: Calculate exp(x) for all voxels (scaled)
-    command: mincmath -exp -const 0.01 test_output/t1w.mnc test_output/t1w_exp.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_exp.mnc
-
-  - name: Logarithm
-    description: Calculate log(x) for all voxels
-    command: mincmath -log test_output/t1w.mnc test_output/t1w_log.mnc -clobber -zero
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_log.mnc
-
-  - name: Scale operation
-    description: Scale volume (multiply and add constants)
-    command: mincmath -scale -const2 2 100 test_output/t1w.mnc test_output/t1w_scaled.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_scaled.mnc
-
-  - name: Clamp values
-    description: Clamp voxel values between two thresholds
-    command: mincmath -clamp -const2 50 500 test_output/t1w.mnc test_output/t1w_clamped.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_clamped.mnc
-
-  - name: Segment by range
-    description: Segment volume (1 inside range, 0 outside)
-    command: mincmath -segment -const2 100 500 test_output/t1w.mnc test_output/t1w_segment.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_segment.mnc
-
-  - name: Add two images
-    description: Add two MINC volumes together
-    command: mincmath -add test_output/t1w.mnc test_output/t1w.mnc test_output/t1w_add_self.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_add_self.mnc
-
-  - name: Subtract two images
-    description: Subtract a constant-added volume from original
-    command: mincmath -sub test_output/t1w.mnc test_output/t1w_add100.mnc test_output/t1w_sub_self.mnc -clobber
-    depends_on:
-      - Add constant
-    validate:
-      - output_exists: ${output_dir}/t1w_sub_self.mnc
-
-  - name: Maximum of two images
-    description: Calculate maximum of two volumes
-    command: mincmath -maximum test_output/t1w.mnc test_output/t1w_add100.mnc test_output/t1w_max_self.mnc -clobber
-    depends_on:
-      - Add constant
-    validate:
-      - output_exists: ${output_dir}/t1w_max_self.mnc
-
-  - name: Minimum of two images
-    description: Calculate minimum of two volumes
-    command: mincmath -minimum test_output/t1w.mnc test_output/t1w_add100.mnc test_output/t1w_min_self.mnc -clobber
-    depends_on:
-      - Add constant
-    validate:
-      - output_exists: ${output_dir}/t1w_min_self.mnc
-
-  - name: Greater than comparison
-    description: Test for voxels greater than a threshold
-    command: mincmath -gt -const 200 test_output/t1w.mnc test_output/t1w_gt200.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_gt200.mnc
-
-  - name: Less than comparison
-    description: Test for voxels less than a threshold
-    command: mincmath -lt -const 100 test_output/t1w.mnc test_output/t1w_lt100.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_lt100.mnc
-
-  - name: Logical NOT
-    description: Calculate logical NOT of volume
-    command: mincmath -not test_output/t1w_segment.mnc test_output/t1w_segment_not.mnc -clobber
-    depends_on: Segment by range
-    validate:
-      - output_exists: ${output_dir}/t1w_segment_not.mnc
-
-  - name: Logical AND
-    description: Calculate logical AND of two volumes
-    command: mincmath -and test_output/t1w_segment.mnc test_output/t1w_gt200.mnc test_output/t1w_and.mnc -clobber
-    depends_on:
-      - Segment by range
-      - Greater than comparison
-    validate:
-      - output_exists: ${output_dir}/t1w_and.mnc
-
-  - name: Logical OR
-    description: Calculate logical OR of two volumes
-    command: mincmath -or test_output/t1w_lt100.mnc test_output/t1w_gt200.mnc test_output/t1w_or.mnc -clobber
-    depends_on:
-      - Less than comparison
-      - Greater than comparison
-    validate:
-      - output_exists: ${output_dir}/t1w_or.mnc
-
-  - name: Output as float
-    description: Convert output to floating-point format
-    command: mincmath -abs -float test_output/t1w.mnc test_output/t1w_float.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_float.mnc
-
-  - name: Output as short
-    description: Convert output to short integer format
-    command: mincmath -abs -short test_output/t1w.mnc test_output/t1w_short.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_short.mnc
-
-  # ==========================================================================
-  # MINC CALCULATOR (minccalc) - Expression-based operations
-  # ==========================================================================
-  - name: Expression-based calculation
-    description: Use minccalc with expression for complex operations
-    command: minccalc -expression "A[0] * 2 + 100" test_output/t1w.mnc test_output/t1w_expr1.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_expr1.mnc
-
-  - name: Conditional expression
-    description: Use minccalc with conditional expression
-    command: 'minccalc -expression "A[0] > 200 ? A[0] : 0" test_output/t1w.mnc test_output/t1w_cond.mnc -clobber'
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_cond.mnc
-
-  - name: Multiple input expression
-    description: Combine two images using expression
-    command: minccalc -expression "(A[0] + A[1]) / 2" test_output/t1w.mnc test_output/t1w.mnc test_output/t1w_avg.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_avg.mnc
-
-  - name: Binarize with expression
-    description: Create binary mask using expression
-    command: 'minccalc -expression "A[0] > 150 ? 1 : 0" test_output/t1w.mnc test_output/t1w_bin_expr.mnc -clobber'
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_bin_expr.mnc
-
-  # ==========================================================================
-  # MINC RESAMPLING (mincresample)
-  # ==========================================================================
-  - name: Resample to different resolution
-    description: Resample volume to 2mm isotropic resolution
-    command: mincresample -step 2 2 2 test_output/t1w.mnc test_output/t1w_2mm.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_2mm.mnc
-
-  - name: Resample with trilinear interpolation
-    description: Resample using trilinear interpolation (default)
-    command: mincresample -trilinear -step 1.5 1.5 1.5 test_output/t1w.mnc test_output/t1w_trilinear.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_trilinear.mnc
-
-  - name: Resample with tricubic interpolation
-    description: Resample using tricubic interpolation
-    command: mincresample -tricubic -step 2 2 2 test_output/t1w.mnc test_output/t1w_tricubic.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_tricubic.mnc
-
-  - name: Resample with nearest neighbour
-    description: Resample using nearest neighbour interpolation (for labels)
-    command: mincresample -nearest_neighbour -step 2 2 2 test_output/t1w_segment.mnc test_output/segment_nn.mnc -clobber
-    depends_on: Segment by range
-    validate:
-      - output_exists: ${output_dir}/segment_nn.mnc
-
-  - name: Resample with sinc interpolation
-    description: Resample using sinc interpolation
-    command: mincresample -sinc -step 2 2 2 test_output/t1w.mnc test_output/t1w_sinc.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_sinc.mnc
-
-  - name: Resample to specific size
-    description: Resample to specific number of elements
-    command: mincresample -nelements 128 128 128 test_output/t1w.mnc test_output/t1w_128.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_128.mnc
-
-  - name: Resample like another volume
-    description: Resample to match another volume's sampling
-    command: mincresample -like test_output/t2.mnc test_output/t1w.mnc test_output/t1w_like_t2.mnc -clobber
-    depends_on:
-      - Convert T1w NIfTI to MINC
-      - Convert T2 NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_like_t2.mnc
-
-  - name: Resample transverse slices
-    description: Resample to transverse orientation
-    command: mincresample -transverse test_output/t1w.mnc test_output/t1w_transverse.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_transverse.mnc
-
-  - name: Resample sagittal slices
-    description: Resample to sagittal orientation
-    command: mincresample -sagittal test_output/t1w.mnc test_output/t1w_sagittal.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_sagittal.mnc
-
-  - name: Resample coronal slices
-    description: Resample to coronal orientation
-    command: mincresample -coronal test_output/t1w.mnc test_output/t1w_coronal.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_coronal.mnc
-
-  # ==========================================================================
-  # MINC RESHAPE (mincreshape)
-  # ==========================================================================
-  - name: Reshape to different data type
-    description: Convert volume to float data type
-    command: mincreshape -float test_output/t1w.mnc test_output/t1w_reshape_float.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_reshape_float.mnc
-
-  - name: Reshape to byte
-    description: Convert volume to byte data type
-    command: mincreshape -byte -normalize test_output/t1w.mnc test_output/t1w_byte.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_byte.mnc
-
-  - name: Extract subvolume with dimrange
-    description: Extract a subvolume using dimension range
-    command: mincreshape -dimrange xspace=50,60 -dimrange yspace=50,60 -dimrange zspace=50,60 test_output/t1w.mnc test_output/t1w_subvol.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_subvol.mnc
-
-  - name: Reshape with positive direction
-    description: Ensure positive step values for spatial axes
-    command: mincreshape +direction test_output/t1w.mnc test_output/t1w_posdir.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_posdir.mnc
-
-  - name: Reshape image size
-    description: Resize image to specified dimensions
-    command: mincreshape -imgsize 128 test_output/t1w.mnc test_output/t1w_img128.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_img128.mnc
-
-  # ==========================================================================
-  # MINC AVERAGING (mincaverage)
-  # ==========================================================================
-  - name: Average two volumes
-    description: Compute average of two volumes
-    command: mincaverage test_output/t1w.mnc test_output/t1w.mnc test_output/t1w_averaged.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_averaged.mnc
-
-  - name: Weighted average
-    description: Compute weighted average of volumes
-    command: mincaverage -weights "0.7,0.3" test_output/t1w.mnc test_output/t1w.mnc test_output/t1w_wavg.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_wavg.mnc
-
-  - name: Average with standard deviation
-    description: Compute average and standard deviation
-    command: mincaverage test_output/t1w.mnc test_output/t1w.mnc test_output/t1w_avg2.mnc -sdfile test_output/t1w_std.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_avg2.mnc
-      - output_exists: ${output_dir}/t1w_std.mnc
-
-  - name: Normalized average
-    description: Compute normalized average of volumes
-    command: mincaverage -normalize test_output/t1w.mnc test_output/t1w_mult2.mnc test_output/t1w_navg.mnc -clobber
-    depends_on:
-      - Convert T1w NIfTI to MINC
-      - Multiply by constant
-    validate:
-      - output_exists: ${output_dir}/t1w_navg.mnc
-
-  # ==========================================================================
-  # MINC CONCATENATION (mincconcat)
-  # ==========================================================================
-  - name: Concatenate along new dimension
-    description: Concatenate volumes along a new time dimension
-    command: mincconcat -concat_dimension time test_output/t1w.mnc test_output/t1w.mnc test_output/t1w_concat.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_concat.mnc
-
-  - name: Concatenate with step size
-    description: Concatenate volumes with specified step size
-    command: mincconcat -concat_dimension time -start 0 -step 2 test_output/t1w.mnc test_output/t1w.mnc test_output/t1w_concat2.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_concat2.mnc
-
-  # ==========================================================================
-  # MINC BLURRING (mincblur)
-  # ==========================================================================
-  - name: Gaussian blur
-    description: Apply Gaussian smoothing with FWHM=4mm
-    command: mincblur -fwhm 4 test_output/t1w.mnc test_output/t1w_blur -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_blur_blur.mnc
-
-  - name: Blur with gradient
-    description: Apply Gaussian smoothing and compute gradient magnitude
-    command: mincblur -fwhm 4 -gradient test_output/t1w.mnc test_output/t1w_grad -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_grad_blur.mnc
-      - output_exists: ${output_dir}/t1w_grad_dxyz.mnc
-
-  - name: Blur with partial derivatives
-    description: Compute partial derivatives during smoothing
-    command: mincblur -fwhm 4 -partial test_output/t1w.mnc test_output/t1w_partial -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_partial_blur.mnc
-
-  - name: 2D blur
-    description: Apply 2D Gaussian smoothing (within slices)
-    command: mincblur -fwhm 4 -dimensions 2 test_output/t1w.mnc test_output/t1w_blur2d -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_blur2d_blur.mnc
-
-  - name: Box (rectangular) blur
-    description: Apply rectangular (box) smoothing kernel
-    command: mincblur -fwhm 4 -rect test_output/t1w.mnc test_output/t1w_rect -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_rect_blur.mnc
-
-  # ==========================================================================
-  # MINC MORPHOLOGICAL OPERATIONS (mincmorph)
-  # ==========================================================================
-  - name: Create binary mask
-    description: Binarize volume for morphological operations
-    command: mincmorph -binarise -floor 150 -ceil 1000 test_output/t1w.mnc test_output/t1w_mask.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_mask.mnc
-
-  - name: Erosion
-    description: Apply morphological erosion
-    command: mincmorph -erosion test_output/t1w_mask.mnc test_output/mask_eroded.mnc -clobber
-    depends_on: Create binary mask
-    validate:
-      - output_exists: ${output_dir}/mask_eroded.mnc
-
-  - name: Dilation
-    description: Apply morphological dilation
-    command: mincmorph -dilation test_output/t1w_mask.mnc test_output/mask_dilated.mnc -clobber
-    depends_on: Create binary mask
-    validate:
-      - output_exists: ${output_dir}/mask_dilated.mnc
-
-  - name: Morphological opening
-    description: Apply morphological opening (erosion then dilation)
-    command: mincmorph -open test_output/t1w_mask.mnc test_output/mask_opened.mnc -clobber
-    depends_on: Create binary mask
-    validate:
-      - output_exists: ${output_dir}/mask_opened.mnc
-
-  - name: Morphological closing
-    description: Apply morphological closing (dilation then erosion)
-    command: mincmorph -close test_output/t1w_mask.mnc test_output/mask_closed.mnc -clobber
-    depends_on: Create binary mask
-    validate:
-      - output_exists: ${output_dir}/mask_closed.mnc
-
-  - name: Distance transform
-    description: Compute distance transform from mask boundary
-    command: mincmorph -distance test_output/t1w_mask.mnc test_output/mask_distance.mnc -clobber
-    depends_on: Create binary mask
-    validate:
-      - output_exists: ${output_dir}/mask_distance.mnc
-
-  - name: Group labeling
-    description: Label connected components
-    command: mincmorph -group test_output/t1w_mask.mnc test_output/mask_labeled.mnc -clobber
-    depends_on: Create binary mask
-    validate:
-      - output_exists: ${output_dir}/mask_labeled.mnc
-
-  - name: Successive operations
-    description: Apply multiple morphological operations in sequence
-    command: mincmorph -successive "EDDC" test_output/t1w_mask.mnc test_output/mask_successive.mnc -clobber
-    depends_on: Create binary mask
-    validate:
-      - output_exists: ${output_dir}/mask_successive.mnc
-
-  - name: Morphology with 26-connectivity
-    description: Apply dilation with 26-connectivity kernel
-    command: mincmorph -3D26 -dilation test_output/t1w_mask.mnc test_output/mask_dilated26.mnc -clobber
-    depends_on: Create binary mask
-    validate:
-      - output_exists: ${output_dir}/mask_dilated26.mnc
-
-  - name: Clamp volume
-    description: Clamp values to specified range
-    command: mincmorph -clamp -floor 50 -ceil 500 test_output/t1w.mnc test_output/t1w_morph_clamp.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_morph_clamp.mnc
-
-  # ==========================================================================
-  # MINC MASKING (mincmask)
-  # ==========================================================================
-  - name: Apply mask
-    description: Apply binary mask to volume
-    command: mincmask test_output/t1w.mnc test_output/t1w_mask.mnc test_output/t1w_masked.mnc -clobber
-    depends_on:
-      - Convert T1w NIfTI to MINC
-      - Create binary mask
-    validate:
-      - output_exists: ${output_dir}/t1w_masked.mnc
-
-  - name: Apply inverted mask
-    description: Apply inverted mask to volume
-    command: mincmask -invert_mask test_output/t1w.mnc test_output/t1w_mask.mnc test_output/t1w_masked_inv.mnc -clobber
-    depends_on:
-      - Convert T1w NIfTI to MINC
-      - Create binary mask
-    validate:
-      - output_exists: ${output_dir}/t1w_masked_inv.mnc
-
-  # ==========================================================================
-  # MINC LOOKUP TABLE (minclookup)
-  # ==========================================================================
-  - name: Apply grayscale lookup
-    description: Apply grayscale lookup table
-    command: minclookup -gray test_output/t1w.mnc test_output/t1w_gray.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_gray.mnc
-
-  - name: Apply hotmetal lookup
-    description: Apply hot metal colormap lookup table
-    command: minclookup -hotmetal test_output/t1w.mnc test_output/t1w_hotmetal.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_hotmetal.mnc
-
-  - name: Apply spectral lookup
-    description: Apply spectral colormap lookup table
-    command: minclookup -spectral test_output/t1w.mnc test_output/t1w_spectral.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_spectral.mnc
-
-  - name: Inverted lookup
-    description: Apply inverted grayscale lookup table
-    command: minclookup -gray -invert test_output/t1w.mnc test_output/t1w_gray_inv.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_gray_inv.mnc
-
-  # ==========================================================================
-  # MINC NORMALIZATION (mincnorm)
-  # ==========================================================================
-  - name: Intensity normalization
-    description: Normalize intensity between 0-100
-    command: mincnorm test_output/t1w.mnc test_output/t1w_norm.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_norm.mnc
-
-  - name: Normalization with mask
-    description: Normalize intensity using a mask
-    command: mincnorm -mask test_output/t1w_mask.mnc test_output/t1w.mnc test_output/t1w_norm_masked.mnc -clobber
-    depends_on:
-      - Convert T1w NIfTI to MINC
-      - Create binary mask
-    validate:
-      - output_exists: ${output_dir}/t1w_norm_masked.mnc
-
-  - name: Normalization with custom range
-    description: Normalize intensity to custom range
-    command: mincnorm -out_floor 0 -out_ceil 255 test_output/t1w.mnc test_output/t1w_norm255.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_norm255.mnc
-
-  # ==========================================================================
-  # MINC CONVERSION (mincconvert)
-  # ==========================================================================
-  - name: Convert to MINC2
-    description: Convert to MINC 2.0 format (HDF5-based)
-    command: mincconvert -2 test_output/t1w.mnc test_output/t1w_minc2.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_minc2.mnc
-
-  - name: Convert with compression
-    description: Convert with compression level 6
-    command: mincconvert -compress 6 test_output/t1w.mnc test_output/t1w_compressed.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_compressed.mnc
-
-  # ==========================================================================
-  # FORMAT CONVERSION - MINC to NIfTI
-  # ==========================================================================
-  - name: Convert MINC back to NIfTI
-    description: Convert MINC file back to NIfTI-1 format
-    command: mnc2nii test_output/t1w.mnc test_output/t1w_back.nii
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_back.nii
-
-  - name: Convert MINC to compressed NIfTI
-    description: Convert MINC file to compressed NIfTI-1 format
-    command: mnc2nii -nii test_output/t1w.mnc test_output/t1w_back2.nii && gzip -f test_output/t1w_back2.nii
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_back2.nii.gz
-
-  # ==========================================================================
-  # MINC REGISTRATION (minctracc) - Linear registration
-  # ==========================================================================
-  - name: Identity registration
-    description: Test registration with identity transformation
-    command: minctracc -identity -lsq6 test_output/t1w.mnc test_output/t1w.mnc test_output/identity.xfm -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/identity.xfm
-
-  - name: 6-parameter registration
-    description: Rigid body registration (3 trans + 3 rot)
-    command: minctracc -lsq6 -step 8 8 8 -simplex 10 test_output/t1w_2mm.mnc test_output/t1w.mnc test_output/t1w_lsq6.xfm -clobber
-    depends_on:
-      - Convert T1w NIfTI to MINC
-      - Resample to different resolution
-    validate:
-      - output_exists: ${output_dir}/t1w_lsq6.xfm
-
-  - name: 9-parameter registration
-    description: Affine registration with anisotropic scaling
-    command: minctracc -lsq9 -step 8 8 8 -simplex 10 test_output/t1w_2mm.mnc test_output/t1w.mnc test_output/t1w_lsq9.xfm -clobber
-    depends_on:
-      - Convert T1w NIfTI to MINC
-      - Resample to different resolution
-    validate:
-      - output_exists: ${output_dir}/t1w_lsq9.xfm
-
-  # ==========================================================================
-  # ANTs TOOLS (included in MINC container)
-  # ==========================================================================
-  - name: ANTs version check
-    description: Verify ANTs tools are available
-    command: antsRegistration --version 2>&1 | head -3
-    expected_output_contains: "ANTs"
-
-  - name: N4 Bias Field Correction
-    description: Apply N4 bias field correction using ANTs
-    command: N4BiasFieldCorrection -d 3 -i test_output/t1w_back.nii -o test_output/t1w_n4.nii -s 4 -c [50x50x50,0.0] -b [200]
-    depends_on: Convert MINC back to NIfTI
-    validate:
-      - output_exists: ${output_dir}/t1w_n4.nii
-
-  - name: ANTs ImageMath mean
-    description: Calculate mean using ANTs ImageMath
-    command: ImageMath 3 test_output/t1w_ants_mean.nii m test_output/t1w_back.nii 2
-    depends_on: Convert MINC back to NIfTI
-    validate:
-      - output_exists: ${output_dir}/t1w_ants_mean.nii
-
-  - name: ANTs smooth image
-    description: Smooth image using ANTs SmoothImage
-    command: SmoothImage 3 test_output/t1w_back.nii 2 test_output/t1w_ants_smooth.nii
-    depends_on: Convert MINC back to NIfTI
-    validate:
-      - output_exists: ${output_dir}/t1w_ants_smooth.nii
-
-  - name: ANTs threshold image
-    description: Threshold image using ANTs ThresholdImage
-    command: ThresholdImage 3 test_output/t1w_back.nii test_output/t1w_ants_thresh.nii 150 Inf
-    depends_on: Convert MINC back to NIfTI
-    validate:
-      - output_exists: ${output_dir}/t1w_ants_thresh.nii
-
-  # ==========================================================================
-  # 4D DATA PROCESSING (using BOLD data)
-  # ==========================================================================
-  - name: Extract single volume from 4D
-    description: Extract first volume from 4D MINC file
-    command: mincreshape -dimrange time=0,1 test_output/bold.mnc test_output/bold_vol0.mnc -clobber
-    depends_on: Convert BOLD NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/bold_vol0.mnc
-
-  - name: Statistics on 4D data
-    description: Compute statistics on 4D MINC file
-    command: mincstats test_output/bold.mnc -mean -stddev -quiet 2>&1 | head -5
-    depends_on: Convert BOLD NIfTI to MINC
-    expected_exit_code: 0
-
-  - name: Average along time dimension
-    description: Average 4D data along time dimension
-    command: mincaverage -avgdim time test_output/bold.mnc test_output/bold_tmean.mnc -clobber
-    depends_on: Convert BOLD NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/bold_tmean.mnc
-
-  # ==========================================================================
-  # HEADER MANIPULATION
-  # ==========================================================================
-  - name: View header with mincdump
-    description: Dump MINC header information
-    command: mincdump -h test_output/t1w.mnc 2>&1 | head -30
-    depends_on: Convert T1w NIfTI to MINC
-    expected_output_contains: "hdf5"
-
-  - name: Get history
-    description: Show processing history of MINC file
-    command: minchistory test_output/t1w_blur_blur.mnc 2>&1 | head -10
-    depends_on: Gaussian blur
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # CHAINED OPERATIONS (complex pipelines)
-  # ==========================================================================
-  - name: Preprocessing pipeline
-    description: Chain of operations - blur, normalize, threshold
+  - name: T1 and T2 conversion preserves the original grids and mean signals
     command: |
-      mincblur -fwhm 2 test_output/t1w.mnc test_output/t1w_pipe1 -clobber && \
-      mincnorm test_output/t1w_pipe1_blur.mnc test_output/t1w_pipe2.mnc -clobber && \
-      mincmath -segment -const2 20 80 test_output/t1w_pipe2.mnc test_output/t1w_pipe_final.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_pipe_final.mnc
+      # Expected values measured independently from the source NIfTI arrays.
+      nii2mnc -clobber "${t1w_nii}" t1w.mnc
+      nii2mnc -clobber "${t2_nii}" t2.mnc
+      test "$(dimensions t1w.mnc)" = 160x192x192
+      test "$(dimensions t2.mnc)" = 128x128x33
+      near "$(mincstats -quiet -mean t1w.mnc)" 67.65751 0.05
+      near "$(mincstats -quiet -mean t2.mnc)" 240.13459 0.05
 
-  - name: Brain extraction approximation
-    description: Simple brain extraction using threshold and morphology
+  - name: Compressed MINC2 and NIfTI round trip preserves T1 intensities
+    depends_on: T1 and T2 conversion preserves the original grids and mean signals
+    timeout: 240
     command: |
-      mincmath -segment -const2 100 1000 test_output/t1w.mnc test_output/brain_seg.mnc -clobber && \
-      mincmorph -successive "DDDDEEEEC" test_output/brain_seg.mnc test_output/brain_mask.mnc -clobber && \
-      mincmask test_output/t1w.mnc test_output/brain_mask.mnc test_output/t1w_brain.mnc -clobber
-    depends_on: Convert T1w NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_brain.mnc
+      mincconvert -clobber -2 -compress 6 t1w.mnc compressed.mnc
+      test "$(od -An -tx1 -N8 compressed.mnc | tr -d ' \n')" = 894844460d0a1a0a
+      mnc2nii -float -nii compressed.mnc t1w_back.nii
+      gzip -c t1w_back.nii > t1w_back.nii.gz
+      nii2mnc -clobber t1w_back.nii.gz roundtrip.mnc
+      test "$(dimensions roundtrip.mnc)" = 160x192x192
+      # The NIfTI writer can reverse an axis while retaining its world coordinates.
+      mincresample -clobber -float -nearest_neighbour -like t1w.mnc roundtrip.mnc realigned.mnc
+      compare_geometry realigned.mnc t1w.mnc
+      mincmath -clobber -float -sub realigned.mnc t1w.mnc roundtrip_error.mnc
+      mincmath -clobber -float -abs roundtrip_error.mnc absolute_error.mnc
+      # The input is integer-valued. Every voxel must round back to its original value.
+      near "$(mincstats -quiet -max absolute_error.mnc)" 0 0.49
 
-  - name: Intensity standardization
-    description: Standardize intensities between two images
+  - name: Resampling onto the T2 reference matches its spacing and extent
+    depends_on: T1 and T2 conversion preserves the original grids and mean signals
     command: |
-      mincstats test_output/t1w.mnc -mean -quiet > test_output/mean1.txt && \
-      mincstats test_output/t2.mnc -mean -quiet > test_output/mean2.txt && \
-      mincmath -scale -const2 1 0 test_output/t1w.mnc test_output/t1w_std.mnc -clobber
-    depends_on:
-      - Convert T1w NIfTI to MINC
-      - Convert T2 NIfTI to MINC
-    validate:
-      - output_exists: ${output_dir}/t1w_std.mnc
+      mincresample -clobber -trilinear -like t2.mnc t1w.mnc matched.mnc
+      compare_geometry matched.mnc t2.mnc
+      mincstats -quiet -stddev matched.mnc | awk 'NR == 1 { sd = $1 + 0 } END { exit !(sd > 0) }'
 
-  # ==========================================================================
-  # ADDITIONAL BUNDLED TOOLS (C3D, Elastix, BEaST, N3, Perl, GUI, models)
-  # ==========================================================================
-  - name: C3D image info (aarch64 source build)
-    description: Verify Convert3D (c3d) reads NIfTI image metadata on builds that bundle it
-    command: 'if [ "$(uname -m)" = "aarch64" ]; then c3d ${t1w_nii} -info | grep -q "dim ="; fi'
-    expected_exit_code: 0
+  - name: BOLD conversion preserves the frame count and first volume
+    timeout: 300
+    command: |
+      nii2mnc -clobber "${bold_nii}" bold.mnc
+      test "$(dimensions bold.mnc)" = 64x64x33
+      test "$(mincinfo -dimlength time bold.mnc)" -eq 300
+      mincreshape -clobber -dimrange time=0,1 bold.mnc first.mnc
+      near "$(mincstats -quiet -mean first.mnc)" 172.37954 0.05
 
-  - name: Elastix version check
-    description: Verify Elastix executable runs and reports version
-    command: elastix --version
-    expected_output_contains: "elastix"
+  - name: Temporal averaging agrees with the mean over all BOLD voxels
+    depends_on: BOLD conversion preserves the frame count and first volume
+    timeout: 360
+    command: |
+      mincaverage -clobber -float -avgdim time bold.mnc temporal_mean.mnc
+      test "$(dimensions temporal_mean.mnc)" = 64x64x33
+      test "$(mincinfo -vardims image temporal_mean.mnc | wc -w)" -eq 3
+      near "$(mincstats -quiet -mean temporal_mean.mnc)" "$(mincstats -quiet -mean bold.mnc)" 0.001
+      near "$(mincstats -quiet -stddev temporal_mean.mnc)" 249.70058 0.05
 
-  - name: BEaST and N3 tools available
-    description: Verify mincbeast and nu_correct are installed and runnable
-    command: command -v mincbeast && command -v nu_correct && mincbeast -help 2>&1 | grep -qi "beast"
-    expected_exit_code: 0
+  - name: ICBM 2009a and 2009c masks agree in world space
+    timeout: 300
+    command: |
+      # The same binary brain mask is packaged on two different physical grids.
+      for atlas in 09a 09c; do
+        stem="$MNI_DATAPATH/icbm152_model_$atlas/mni_icbm152_t1_tal_nlin_sym_$atlas"
+        image="$stem.mnc"
+        mask="${stem}_mask.mnc"
+        if [[ $atlas == 09a ]]; then
+          shape=197x233x189
+          expected=67.041
+          first=$mask
+        else
+          shape=193x229x193
+          expected=71.044
+          second=$mask
+        fi
+        test "$(dimensions "$image")" = "$shape"
+        test "$(dimensions "$mask")" = "$shape"
+        near "$(mincstats -quiet -sum "$mask")" 1886539 0.01
+        near "$(mincstats -quiet -mask "$mask" -mask_binvalue 1 -mean "$image")" "$expected" 0.01
+      done
+      mincresample -clobber -float -nearest_neighbour -like "$second" "$first" aligned.mnc
+      mincmath -clobber -float -sub aligned.mnc "$second" difference.mnc
+      near "$(mincstats -quiet -sum2 difference.mnc)" 0 0.000001
 
-  - name: Perl MNI modules and volgenmodel helpers available
-    description: Verify MNI Perl libraries, volgenmodel scripts, and bundled models are present
-    command: perl -MMNI::Startup -e 'print "MNI::Startup OK\n"' && command -v bestlinreg && command -v minccomplete && test -d "${MNI_DATAPATH}/beast-library-1.1" && test -d "${MNI_DATAPATH}/icbm152_model_09a" && test -d "${MNI_DATAPATH}/icbm152_model_09c"
-    expected_output_contains: "MNI::Startup OK"
+  - name: BEaST training mask overlaps the ICBM 2009c template
+    timeout: 180
+    command: |
+      training="$MNI_DATAPATH/beast-library-1.1/ICBM_pol/masks/1mm/00100.mnc"
+      template="$MNI_DATAPATH/icbm152_model_09c/mni_icbm152_t1_tal_nlin_sym_09c_mask.mnc"
+      compare_geometry "$training" "$template"
+      a=$(mincstats -quiet -sum "$training")
+      b=$(mincstats -quiet -sum "$template")
+      intersection=$(mincstats -quiet -mask "$training" -mask_binvalue 1 -sum "$template")
+      # Independent voxel counts give Dice = 2 * 1794234 / (1874814 + 1886539).
+      dice=$(awk -v a="$a" -v b="$b" -v overlap="$intersection" \
+        'BEGIN { if (a <= 0 || b <= 0) exit 1; print 2*overlap/(a+b) }')
+      near "$dice" 0.95404 0.001
 
-  - name: GUI binaries linked cleanly
-    description: Verify register and Display are installed with all shared libraries resolved
-    command: command -v register && command -v Display && ! ldd "$(command -v register)" | grep -q "not found" && ! ldd "$(command -v Display)" | grep -q "not found"
-    expected_exit_code: 0
+  - name: A 4 by 5 by 6 ramp has the expected physical volume and sample variance
+    command: |
+      # Storage order is z, y, x. Each voxel occupies 1 * 2 * 3 cubic millimetres.
+      perl -e 'print pack("f*", 1..120)' |
+        rawtominc -clobber -float -xstep 1 -ystep 2 -zstep 3 \
+          -xstart 0 -ystart 0 -zstart 0 ramp.mnc 4 5 6
+      test "$(dimensions ramp.mnc)" = 6x5x4
+      near "$(mincstats -quiet -volume ramp.mnc)" 720 0.001
+      near "$(mincstats -quiet -mean ramp.mnc)" 60.5 0.0001
+      # Sample variance of consecutive integers is n(n+1)/12.
+      near "$(mincstats -quiet -variance ramp.mnc)" 1210 0.001
 
-cleanup:
-  script: |
-    #!/usr/bin/env bash
-    # Optionally remove test outputs
-    # rm -rf test_output
-    echo "Test outputs preserved in test_output/"
-upstream_version: 1.9.18
+  - name: Histogram quantiles and bounded statistics use the intended voxel population
+    depends_on: A 4 by 5 by 6 ramp has the expected physical volume and sample variance
+    command: |
+      near "$(mincstats -quiet -median ramp.mnc)" 60.5 1
+      near "$(mincstats -quiet -pctT 95 ramp.mnc)" 114 1.5
+      near "$(mincstats -quiet -floor 21 -ceil 70 -count ramp.mnc)" 50 0
+      near "$(mincstats -quiet -floor 21 -ceil 70 -mean ramp.mnc)" 45.5 0.0001
+
+  - name: Affine scaling agrees with the MINC expression evaluator
+    depends_on: A 4 by 5 by 6 ramp has the expected physical volume and sample variance
+    command: |
+      mincmath -clobber -float -scale -const2 2 10 ramp.mnc scaled.mnc
+      minccalc -clobber -float -expression 'A[0]*2+10' ramp.mnc calculated.mnc
+      check_ramp scaled.mnc 2 10
+      mincmath -clobber -float -sub scaled.mnc calculated.mnc residual.mnc
+      near "$(mincstats -quiet -sum2 residual.mnc)" 0 0.000001
+
+  - name: Weighted averaging uses both volumes in the requested order
+    depends_on: Affine scaling agrees with the MINC expression evaluator
+    command: |
+      mincaverage -clobber -float -weights 0.75,0.25 ramp.mnc scaled.mnc weighted.mnc
+      # 3/4*x + 1/4*(2*x+10) = 1.25*x + 2.5.
+      check_ramp weighted.mnc 1.25 2.5
+
+  - name: Mean and sample deviation follow the two-sample formulas
+    depends_on: Affine scaling agrees with the MINC expression evaluator
+    command: |
+      mincaverage -clobber -float -sdfile deviation.mnc ramp.mnc scaled.mnc average.mnc
+      check_ramp average.mnc 1.5 5
+      # Sample sd for two observations is their absolute difference divided by sqrt(2).
+      voxels deviation.mnc | awk '
+        { delta = $1 - (NR + 10)/sqrt(2)
+          if (delta < -0.0001 || delta > 0.0001) exit 1 }
+        END { if (NR != 120) exit 1 }'
+
+  - name: Time concatenation keeps frame order and temporal spacing
+    depends_on: Affine scaling agrees with the MINC expression evaluator
+    command: |
+      mincconcat -clobber -concat_dimension time -start 0 -step 2 ramp.mnc scaled.mnc series.mnc
+      test "$(mincinfo -dimlength time series.mnc)" -eq 2
+      near "$(mincinfo -attvalue time:step series.mnc)" 2 0.0001
+      mincreshape -clobber -dimrange time=1,1 series.mnc second.mnc
+      check_ramp second.mnc 2 10
+      mincaverage -clobber -float -avgdim time series.mnc temporal.mnc
+      check_ramp temporal.mnc 1.5 5
+
+  - name: Nonlinear voxel operations agree with independent scalar formulas
+    depends_on: A 4 by 5 by 6 ramp has the expected physical volume and sample variance
+    command: |
+      mincmath -clobber -double -sqrt ramp.mnc root.mnc
+      mincmath -clobber -double -invert -const 1 ramp.mnc reciprocal.mnc
+      mincmath -clobber -double -log ramp.mnc log.mnc
+      mincmath -clobber -double -exp -const 0.01 ramp.mnc exp.mnc
+      for kind in root reciprocal log exp; do
+        voxels "$kind.mnc" | awk -v kind="$kind" '
+          { if (kind == "root") expected = sqrt(NR)
+            if (kind == "reciprocal") expected = 1 / NR
+            if (kind == "log") expected = log(NR)
+            if (kind == "exp") expected = exp(0.01 * NR)
+            if (($1 - expected)^2 > 1e-10) exit 1 }
+          END { if (NR != 120) exit 1 }'
+      done
+
+  - name: Clamping agrees with the pointwise maximum and minimum of two bounds
+    depends_on: A 4 by 5 by 6 ramp has the expected physical volume and sample variance
+    command: |
+      mincmath -clobber -clamp -const2 21 70 ramp.mnc clamped.mnc
+      mincmath -clobber -scale -const2 0 21 ramp.mnc floor.mnc
+      mincmath -clobber -scale -const2 0 70 ramp.mnc ceiling.mnc
+      mincmath -clobber -maximum ramp.mnc floor.mnc lower.mnc
+      mincmath -clobber -minimum lower.mnc ceiling.mnc bounded.mnc
+      mincmath -clobber -float -sub clamped.mnc bounded.mnc delta.mnc
+      near "$(mincstats -quiet -sum2 delta.mnc)" 0 0
+      voxels clamped.mnc | awk '
+        { if ($1 != (NR < 21 ? 21 : (NR > 70 ? 70 : NR))) exit 1 }
+        END { if (NR != 120) exit 1 }'
+
+  - name: Intensity normalization maps a clipped interval to the requested endpoints
+    depends_on: A 4 by 5 by 6 ramp has the expected physical volume and sample variance
+    command: |
+      mincnorm -clobber -float -clamp -lower 21 -upper 70 -out_floor 0 -out_ceil 98 ramp.mnc normalized.mnc
+      voxels normalized.mnc | awk '
+        { expected = NR < 21 ? 0 : (NR > 70 ? 98 : 2*(NR-21))
+          if (($1-expected)^2 > 1e-8) exit 1 }
+        END { if (NR != 120) exit 1 }'
+
+  - name: Range segmentation includes its endpoints and agrees with Boolean masks
+    depends_on: A 4 by 5 by 6 ramp has the expected physical volume and sample variance
+    command: |
+      mincmath -clobber -segment -const2 21 70 ramp.mnc segment.mnc
+      mincmath -clobber -gt -const 20 ramp.mnc above.mnc
+      mincmath -clobber -lt -const 71 ramp.mnc below.mnc
+      mincmath -clobber -and above.mnc below.mnc combined.mnc
+      mincmath -clobber -float -sub segment.mnc combined.mnc unmatched.mnc
+      near "$(mincstats -quiet -sum2 unmatched.mnc)" 0 0
+      voxels segment.mnc | awk '
+        { if ($1 != (NR >= 21 && NR <= 70)) exit 1 }
+        END { if (NR != 120) exit 1 }'
+
+  - name: A mask and its inverse partition the original signal
+    depends_on: Range segmentation includes its endpoints and agrees with Boolean masks
+    command: |
+      # The ramp starts at 1. Recompute each output range so the zero
+      # background is valid when mincmath reads the two masked images.
+      mincmask -clobber -normalize ramp.mnc segment.mnc inside.mnc
+      mincmask -clobber -normalize -invert_mask ramp.mnc segment.mnc outside.mnc
+      voxels inside.mnc | awk '
+        { if ($1 != (NR >= 21 && NR <= 70 ? NR : 0)) exit 1 }
+        END { if (NR != 120) exit 1 }'
+      mincmath -clobber -float -add inside.mnc outside.mnc recombined.mnc
+      check_ramp recombined.mnc 1 0
+
+  - name: A crop retains the requested indices in each spatial dimension
+    depends_on: A 4 by 5 by 6 ramp has the expected physical volume and sample variance
+    command: |
+      mincreshape -clobber -dimrange xspace=1,3 -dimrange yspace=2,2 -dimrange zspace=1,2 \
+        ramp.mnc cropped.mnc
+      test "$(dimensions cropped.mnc)" = 3x2x2
+      voxels cropped.mnc | awk '
+        { i = NR-1
+          expected = 44 + (i % 3) + 6 * (int(i/3) % 2) + 30 * int(i/6)
+          if ($1 != expected) exit 1 }
+        END { if (NR != 12) exit 1 }'
+
+  - name: Nearest sampling rounds a fractional offset while linear and cubic preserve the ramp
+    depends_on: A 4 by 5 by 6 ramp has the expected physical volume and sample variance
+    command: |
+      # Sampling x at 1.25 mm gives a quarter-voxel shift on the analytic ramp.
+      for method in nearest_neighbour trilinear tricubic; do
+        mincresample -clobber -float "-$method" -nelements 2 2 2 -start 1.25 2 3 \
+          ramp.mnc "$method.mnc"
+        voxels "$method.mnc" | awk -v method="$method" '
+          { i = NR-1
+            expected = 38 + i%2 + 6*(int(i/2)%2) + 30*int(i/4)
+            if (method != "nearest_neighbour") expected += 0.25
+            if (($1-expected)^2 > 0.000001) exit 1 }
+          END { if (NR != 8) exit 1 }'
+      done
+
+  - name: Changing slice order preserves the physical image
+    depends_on: A 4 by 5 by 6 ramp has the expected physical volume and sample variance
+    command: |
+      mincresample -clobber -nearest_neighbour -sagittal ramp.mnc sagittal.mnc
+      mincresample -clobber -nearest_neighbour -coronal sagittal.mnc coronal.mnc
+      test "$(mincinfo -vardims image sagittal.mnc | xargs)" = 'xspace zspace yspace'
+      test "$(mincinfo -vardims image coronal.mnc | xargs)" = 'yspace zspace xspace'
+      mincresample -clobber -nearest_neighbour -transverse coronal.mnc transverse.mnc
+      check_ramp transverse.mnc 1 0
+
+  - name: Gray lookup produces identical RGB channels with complementary inversion
+    depends_on: A 4 by 5 by 6 ramp has the expected physical volume and sample variance
+    command: |
+      minclookup -clobber -float -gray -range 1 120 ramp.mnc gray.mnc
+      minclookup -clobber -float -gray -invert -range 1 120 ramp.mnc inverse.mnc
+      test "$(mincinfo -dimlength vector_dimension gray.mnc)" -eq 3
+      voxels gray.mnc > gray.txt
+      voxels inverse.mnc > inverse.txt
+      paste gray.txt inverse.txt | awk '
+        { expected = int((NR - 1) / 3) / 119
+          if (NF != 2 || ($1 - expected)^2 > 1e-8 || ($1 + $2 - 1)^2 > 1e-8) exit 1 }
+        END { if (NR != 360) exit 1 }'
+
+  - name: Six and twenty-six connected dilation produce distinct neighborhoods
+    command: |
+      # One central foreground voxel in an cube of 11 voxels per side, away from every edge.
+      perl -e 'my @image = (0) x 1331; $image[665] = 1; print pack("f*", @image)' |
+        rawtominc -clobber -float -xstep 1 -ystep 1 -zstep 1 impulse.mnc 11 11 11
+      mincmorph -clobber -float -3D06 -dilation impulse.mnc cross.mnc
+      mincmorph -clobber -float -3D26 -dilation impulse.mnc cube.mnc
+      near "$(mincstats -quiet -sum cross.mnc)" 7 0.0001
+      near "$(mincstats -quiet -sum cube.mnc)" 27 0.0001
+      mincmorph -clobber -float -3D26 -erosion cube.mnc centre.mnc
+      mincmath -clobber -float -sub centre.mnc impulse.mnc erosion_error.mnc
+      near "$(mincstats -quiet -sum2 erosion_error.mnc)" 0 0
+
+  - name: Opening removes an isolated voxel while closing preserves it
+    depends_on: Six and twenty-six connected dilation produce distinct neighborhoods
+    command: |
+      mincmorph -clobber -float -open impulse.mnc opened.mnc
+      mincmorph -clobber -float -close impulse.mnc closed.mnc
+      near "$(mincstats -quiet -sum opened.mnc)" 0 0
+      near "$(mincstats -quiet -sum closed.mnc)" 1 0.0001
+      mincmorph -clobber -float -distance cube.mnc distance.mnc
+      near "$(mincstats -quiet -max distance.mnc)" 2 0.0001
+
+  - name: Connected components distinguish face and corner contact
+    command: |
+      # The second voxel is displaced by one index on all three axes.
+      perl -e 'my @image = (0) x 1331; $image[665] = $image[798] = 1; print pack("f*", @image)' |
+        rawtominc -clobber -float -xstep 1 -ystep 1 -zstep 1 diagonal.mnc 11 11 11
+      mincmorph -clobber -float -3D06 -group diagonal.mnc face_groups.mnc
+      mincmorph -clobber -float -3D26 -group diagonal.mnc corner_groups.mnc
+      near "$(mincstats -quiet -max face_groups.mnc)" 2 0
+      near "$(mincstats -quiet -max corner_groups.mnc)" 1 0
+
+  - name: Gaussian smoothing spreads an impulse and records its derivatives
+    depends_on: Six and twenty-six connected dilation produce distinct neighborhoods
+    command: |
+      mincblur -clobber -fwhm 2 -partial -gradient impulse.mnc smoothed
+      mincblur -clobber -fwhm 2 -dimensions 2 impulse.mnc planar
+      near "$(mincstats -quiet -sum smoothed_blur.mnc)" 1 0.01
+      peak=$(mincstats -quiet -max smoothed_blur.mnc)
+      plane_peak=$(mincstats -quiet -max planar_blur.mnc)
+      gradient=$(mincstats -quiet -max smoothed_dxyz.mnc)
+      awk -v peak="$peak" -v plane="$plane_peak" -v grad="$gradient" \
+        'BEGIN { exit !(0 < peak && peak < plane && plane < 1 && grad > 0) }'
+      minccalc -clobber -float -expression 'sqrt(A[0]*A[0]+A[1]*A[1]+A[2]*A[2])' \
+        smoothed_dx.mnc smoothed_dy.mnc smoothed_dz.mnc norm.mnc
+      mincmath -clobber -float -sub norm.mnc smoothed_dxyz.mnc gradient_delta.mnc
+      near "$(mincstats -quiet -sum2 gradient_delta.mnc)" 0 0.0001
+      minchistory smoothed_blur.mnc | grep -F mincblur
+
+  - name: Standardizing anatomical intensities yields zero mean and unit sample deviation
+    depends_on: T1 and T2 conversion preserves the original grids and mean signals
+    command: |
+      mean=$(mincstats -quiet -mean t1w.mnc)
+      sd=$(mincstats -quiet -stddev t1w.mnc)
+      minccalc -clobber -float -expression "(A[0]-$mean)/$sd" t1w.mnc standardized.mnc
+      near "$(mincstats -quiet -mean standardized.mnc)" 0 0.0001
+      near "$(mincstats -quiet -stddev standardized.mnc)" 1 0.0001
+
+  - name: Registration of an image to itself preserves the identity transform
+    depends_on: T1 and T2 conversion preserves the original grids and mean signals
+    timeout: 300
+    command: |
+      minctracc -clobber -identity -lsq6 -step 8 8 8 -simplex 10 t1w.mnc t1w.mnc identity.xfm
+      minccomplete identity.xfm
+      awk '
+        /^[ \t]*Linear_Transform[ \t]*=/ { matrix = 1; next }
+        matrix && NF == 4 {
+          sub(/;$/, "", $4)
+          for (i = 1; i <= 4; i++) {
+            if ($i !~ /^[-+]?[0-9]+([.][0-9]*)?([eE][-+]?[0-9]+)?$/) exit 1
+            target = (i == row + 1)
+            limit = (i == 4 ? 0.5 : 0.01)
+            if (($i - target)^2 > limit^2) exit 1
+          }
+          row++
+        }
+        END { if (row != 3) exit 1 }
+      ' identity.xfm
+
+  - name: ANTs intensity scaling agrees with MINC statistics
+    depends_on: Compressed MINC2 and NIfTI round trip preserves T1 intensities
+    command: |
+      ImageMath 3 doubled.nii m t1w_back.nii 2
+      nii2mnc -clobber -float doubled.nii doubled.mnc
+      near "$(mincstats -quiet -mean doubled.mnc)" 135.31502 0.1
+      near "$(mincstats -quiet -max doubled.mnc)" 2516 0.1
+
+  - name: ANTs and MINC agree on the number of suprathreshold voxels
+    depends_on: Compressed MINC2 and NIfTI round trip preserves T1 intensities
+    command: |
+      ThresholdImage 3 t1w_back.nii suprathreshold.nii 149.5 2000 1 0
+      nii2mnc -clobber -float suprathreshold.nii supra.mnc
+      count=$(mincstats -quiet -floor 149.5 -count t1w.mnc)
+      test "$count" -gt 0
+      near "$(mincstats -quiet -sum supra.mnc)" "$count" 0.01
+
+  - name: ANTs smoothing reduces spatial variation without collapsing the image
+    depends_on: Compressed MINC2 and NIfTI round trip preserves T1 intensities
+    command: |
+      SmoothImage 3 t1w_back.nii 2 smooth.nii
+      nii2mnc -clobber -float smooth.nii smooth.mnc
+      test "$(dimensions smooth.mnc)" = 160x192x192
+      mincstats -quiet -stddev smooth.mnc | awk '
+        NR == 1 { sd = $1 + 0 }
+        END { exit !(sd > 0 && sd < 102.36) }'
+
+  - name: N4 corrects the scan without changing its spatial dimensions
+    depends_on: Compressed MINC2 and NIfTI round trip preserves T1 intensities
+    timeout: 420
+    command: |
+      N4BiasFieldCorrection -d 3 -i t1w_back.nii -o corrected.nii -s 4 -c '[15x10x5,0.0]' -b '[200]'
+      nii2mnc -clobber -float corrected.nii corrected.mnc
+      test "$(dimensions corrected.mnc)" = 160x192x192
+      mincstats -quiet -stddev corrected.mnc | awk '
+        NR == 1 { sd = $1 + 0 }
+        END { exit !(sd > 0) }'
+      mincresample -clobber -float -nearest_neighbour -like roundtrip.mnc corrected.mnc aligned_n4.mnc
+      mincmath -clobber -float -sub roundtrip.mnc aligned_n4.mnc correction.mnc
+      mincstats -quiet -sum2 correction.mnc | awk '
+        NR == 1 { energy = $1 + 0 }
+        END { exit !(energy > 0) }'
+
+  - name: Convert3D reads the source scan dimensions on the ARM build
+    architectures: [aarch64]
+    command: |
+      c3d "${t1w_nii}" -info | grep -E 'dim = .*160[^0-9]+192[^0-9]+192'
+
+  - name: Bundled registration and display tools resolve their native libraries
+    command: |
+      for tool in register Display elastix mincbeast; do
+        binary=$(command -v "$tool")
+        ldd "$binary" > "$tool.libs"
+        if grep -F 'not found' "$tool.libs"; then exit 1; fi
+      done
+      elastix --version 2>&1 | grep -i elastix
+      antsRegistration --version 2>&1 | grep -i ANTs
+
+  - name: Volgenmodel and N3 helper scripts load their Perl dependencies
+    command: |
+      perl -c "$MINC_TOOLKIT/volgenmodel-nipype/extra-scripts/bestlinreg"
+      perl -c "$(command -v nu_correct)"

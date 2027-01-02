@@ -112,54 +112,14 @@ tests:
   # ==========================================================================
   # BASIC FUNCTIONALITY
   # ==========================================================================
-  - name: Version and usage check
-    description: Verify mfcsc binary runs and displays usage information
-    command: mfcsc 2>&1 || true
-    expected_output_contains: "MFCSC USAGE"
-
-  - name: Help information includes required arguments
-    description: Check that help shows mandatory arguments
-    command: mfcsc 2>&1 || true
-    expected_output_contains: "FC_SC_LIST"
-
-  - name: Help information includes optional arguments
-    description: Check that help shows optional parameter documentation
-    command: mfcsc 2>&1 || true
-    expected_output_contains: "not_in_mask_value"
-
-  # ==========================================================================
-  # INPUT VALIDATION
-  # ==========================================================================
-  - name: Error on missing arguments
-    description: Verify appropriate error when no arguments provided
-    command: |
-      mfcsc 2>&1; echo "Exit code: $?"
-    expected_output_contains: "not enough input arguments"
-
-  - name: Verify FC test data exists
-    description: Check that FC connectivity matrices were created
-    command: ls -la test_output/mfcsc/FC/
-    expected_output_contains: "subject01_fc.csv"
-
-  - name: Verify SC test data exists
-    description: Check that SC connectivity matrices were created
-    command: ls -la test_output/mfcsc/SC/
-    expected_output_contains: "subject01_sc.csv"
-
-  - name: Verify FC_SC_LIST file format
-    description: Check that the matching file has correct tab-separated format
-    command: cat test_output/mfcsc/fc_sc_list.txt
-    expected_output_contains: "subject01_fc.csv"
-
-  - name: Validate FC matrix format
-    description: Check FC matrix is valid CSV with expected dimensions
-    command: wc -l test_output/mfcsc/FC/subject01_fc.csv && head -1 test_output/mfcsc/FC/subject01_fc.csv | tr ',' '\n' | wc -l
-    expected_output_contains: "10"
-
-  - name: Validate SC matrix format
-    description: Check SC matrix is valid CSV with expected dimensions
-    command: wc -l test_output/mfcsc/SC/subject01_sc.csv && head -1 test_output/mfcsc/SC/subject01_sc.csv | tr ',' '\n' | wc -l
-    expected_output_contains: "10"
+  - name: Missing mFCSC arguments explain required inputs and options
+    command: mfcsc 2>&1
+    expected_output_contains:
+      - "not enough input arguments"
+      - "MFCSC USAGE"
+      - "FC_SC_LIST"
+      - "not_in_mask_value"
+    expected_exit_code_not: 0
 
   # ==========================================================================
   # MAIN ANALYSIS - IPSILATERAL CONNECTIONS (default)
@@ -171,32 +131,8 @@ tests:
       rm -rf output_ipsi && \
       mfcsc fc_sc_list.txt FC SC output_ipsi 2>&1
     validate:
-      - output_exists: ${output_dir}/output_ipsi
+      - output_exists: "${output_dir}/output_ipsi/mask.csv"
     timeout: 600
-
-  - name: Check ipsilateral output directory structure
-    description: Verify output directory was created with expected structure
-    command: ls -la test_output/mfcsc/output_ipsi/
-    depends_on: Basic mfcsc analysis (ipsilateral)
-    expected_output_contains: "group_connectomes"
-
-  - name: Check ipsilateral mask-final.csv output
-    description: Verify mask-final.csv was generated
-    command: ls -la test_output/mfcsc/output_ipsi/ | grep mask.csv
-    depends_on: Basic mfcsc analysis (ipsilateral)
-    expected_output_contains: "mask.csv"
-
-  - name: Check ipsilateral group connectomes
-    description: Verify group-level connectomes were generated
-    command: ls -la test_output/mfcsc/output_ipsi/group_connectomes/
-    depends_on: Basic mfcsc analysis (ipsilateral)
-    expected_output_contains: "FC_average"
-
-  - name: Check ipsilateral mFCSC output files
-    description: Verify individual mFCSC result files were generated
-    command: ls test_output/mfcsc/output_ipsi/ | grep mFCSC
-    depends_on: Basic mfcsc analysis (ipsilateral)
-    expected_output_contains: "mFCSC"
 
   # ==========================================================================
   # MAIN ANALYSIS - CONTRALATERAL CONNECTIONS
@@ -208,19 +144,8 @@ tests:
       rm -rf output_contra && \
       mfcsc fc_sc_list.txt FC SC output_contra -99 true 2>&1
     validate:
-      - output_exists: ${output_dir}/output_contra
+      - output_exists: "${output_dir}/output_contra/mask.csv"
     timeout: 600
-
-  - name: Check contralateral output structure
-    description: Verify contralateral analysis output was created
-    command: ls -la test_output/mfcsc/output_contra/
-    depends_on: mfcsc analysis with contralateral connections
-    expected_output_contains: "mask.csv"
-
-  - name: Check contralateral group connectomes
-    description: Verify contralateral group-level outputs exist
-    command: ls test_output/mfcsc/output_contra/group_connectomes/ 2>/dev/null || echo "No group_connectomes"
-    depends_on: mfcsc analysis with contralateral connections
 
   # ==========================================================================
   # PARAMETER VARIATIONS - not_in_mask_value
@@ -232,13 +157,42 @@ tests:
       rm -rf output_mask0 && \
       mfcsc fc_sc_list.txt FC SC output_mask0 0 2>&1
     validate:
-      - output_exists: ${output_dir}/output_mask0
+      - output_exists: "${output_dir}/output_mask0/mask.csv"
     timeout: 600
 
-  - name: Verify custom mask value in output
-    description: Check that mask-final.csv uses the specified not_in_mask_value
-    command: cat test_output/mfcsc/output_mask0/mask-final.csv | head -2
-    depends_on: mfcsc with custom not_in_mask_value (0)
+  - name: Changing the exclusion value affects only masked connections for all three subjects
+    command: |
+      set -e
+      cd "${output_dir}"
+      cmp output_ipsi/mask.csv output_mask0/mask.csv
+      set -- output_ipsi/mFCSC-*-masked.csv
+      test "$#" -eq 3
+      for original in "$@"; do
+        updated="output_mask0/${original##*/}"
+        awk -F, '
+          NF != 10 { bad = 1 }
+          FNR == 1 { file++ }
+          file == 1 { for (i = 1; i <= 10; i++) mask[FNR,i] = $i }
+          file == 2 { for (i = 1; i <= 10; i++) before[FNR,i] = $i }
+          file == 3 {
+            for (i = 1; i <= 10; i++) {
+              if (i <= FNR) {
+                if (mask[FNR,i] != 0 || before[FNR,i] != 0 || $i != 0) bad = 1
+              } else if (mask[FNR,i] == 0) {
+                excluded++
+                if (before[FNR,i] != -99 || $i != 0) bad = 1
+              } else {
+                included++
+                if ($i != before[FNR,i]) bad = 1
+              }
+            }
+          }
+          END { exit (bad || NR != 30 || !excluded || !included) }
+        ' output_ipsi/mask.csv "$original" "$updated"
+      done
+    depends_on:
+      - "Basic mfcsc analysis (ipsilateral)"
+      - "mfcsc with custom not_in_mask_value (0)"
 
   # ==========================================================================
   # PARAMETER VARIATIONS - is_keep_neg_fc
@@ -250,30 +204,8 @@ tests:
       rm -rf output_negfc && \
       mfcsc fc_sc_list.txt FC SC output_negfc -99 false true 2>&1
     validate:
-      - output_exists: ${output_dir}/output_negfc
+      - output_exists: "${output_dir}/output_negfc/mask.csv"
     timeout: 600
-
-  - name: Check negative FC output
-    description: Verify analysis with negative FC completed
-    command: ls test_output/mfcsc/output_negfc/
-    depends_on: mfcsc keeping negative FC values
-    expected_output_contains: "mask.csv"
-
-  # ==========================================================================
-  # PARAMETER VARIATIONS - is_symmetrical
-  # ==========================================================================
-  - name: mfcsc with symmetrical output
-    description: Run with is_symmetrical=true (container bug - missing copy_upper_to_lower function)
-    command: |
-      cd test_output/mfcsc && \
-      rm -rf output_symm && \
-      mfcsc fc_sc_list.txt FC SC output_symm -99 false false true 2>&1
-    expected_exit_code: 249
-
-  - name: Check symmetrical output structure
-    description: Verify symmetrical analysis error message mentions missing function
-    command: echo "Skipped - symmetrical mode has container bug (missing copy_upper_to_lower)"
-    expected_output_contains: "Skipped"
 
   # ==========================================================================
   # COMBINED PARAMETER TESTS
@@ -285,14 +217,8 @@ tests:
       rm -rf output_full && \
       mfcsc fc_sc_list.txt FC SC output_full 0 false false false false 2>&1
     validate:
-      - output_exists: ${output_dir}/output_full
+      - output_exists: "${output_dir}/output_full/mask.csv"
     timeout: 600
-
-  - name: Check full parameter output
-    description: Verify analysis with all parameters completed
-    command: ls test_output/mfcsc/output_full/
-    depends_on: mfcsc with all optional parameters
-    expected_output_contains: "mask.csv"
 
   - name: mfcsc contralateral with negative FC
     description: Combined test - contralateral connections keeping negative FC
@@ -301,53 +227,49 @@ tests:
       rm -rf output_contra_neg && \
       mfcsc fc_sc_list.txt FC SC output_contra_neg -99 true true 2>&1
     validate:
-      - output_exists: ${output_dir}/output_contra_neg
+      - output_exists: "${output_dir}/output_contra_neg/mask.csv"
     timeout: 600
 
   # ==========================================================================
   # OUTPUT VALIDATION
   # ==========================================================================
-  - name: Validate mask-final.csv format
-    description: Check mask-final.csv has correct CSV format
+  - name: Upper-triangular binary masks select the requested hemisphere pairs
+    description: The fixture has five regions per hemisphere and defaults to is_symmetrical=false.
     command: |
-      wc -l test_output/mfcsc/output_ipsi/mask.csv
-    depends_on: Basic mfcsc analysis (ipsilateral)
-    expected_output_contains: "10"
+      set -e
+      cd "${output_dir}"
+      for mode in ipsi contra; do
+        awk -F, -v mode="$mode" '
+          NF != 10 { bad = 1 }
+          {
+            for (i = 1; i <= NF; i++) {
+              if ($i != 0 && $i != 1) bad = 1
+              if (i <= NR) {
+                if ($i != 0) bad = 1
+              } else if ($i == 1) {
+                selected++
+                same_side = (NR <= 5) == (i <= 5)
+                if ((mode == "ipsi") != same_side) bad = 1
+              }
+            }
+          }
+          END {
+            exit (bad || NR != 10 || !selected)
+          }
+        ' "output_$mode/mask.csv"
+      done
+    depends_on:
+      - "Basic mfcsc analysis (ipsilateral)"
+      - "mfcsc analysis with contralateral connections"
 
-  - name: Validate SC_avg output
-    description: Check group average SC connectome was generated correctly
+  - name: Analysis writes group averages, transformed connectivity and shortest paths
     command: |
-      ls -la test_output/mfcsc/output_ipsi/group_connectomes/ | grep SC_average
+      set -e
+      cd "${output_dir}/output_ipsi/group_connectomes"
+      for kind in SC_average FC_average transformed_SC_average shortest_path; do
+        test -n "$(find . -maxdepth 1 -name "*$kind*.csv" -size +0c -print -quit)"
+      done
     depends_on: Basic mfcsc analysis (ipsilateral)
-    expected_output_contains: "SC_average"
-
-  - name: Validate FC_avg output
-    description: Check group average FC connectome was generated correctly
-    command: |
-      ls -la test_output/mfcsc/output_ipsi/group_connectomes/ | grep FC_average
-    depends_on: Basic mfcsc analysis (ipsilateral)
-    expected_output_contains: "FC_average"
-
-  - name: Validate transformed_SC_avg output
-    description: Check transformed SC average was generated
-    command: |
-      ls test_output/mfcsc/output_ipsi/group_connectomes/ | grep transformed
-    depends_on: Basic mfcsc analysis (ipsilateral)
-    expected_output_contains: "transformed_SC_average"
-
-  - name: Validate shortest path mask output
-    description: Check shortest path validation mask was generated
-    command: |
-      ls test_output/mfcsc/output_ipsi/group_connectomes/ | grep shortest_path
-    depends_on: Basic mfcsc analysis (ipsilateral)
-    expected_output_contains: "shortest_path"
-
-  - name: Count mFCSC output files
-    description: Verify mFCSC results generated for all subjects
-    command: |
-      ls test_output/mfcsc/output_ipsi/mFCSC*.csv 2>/dev/null | wc -l
-    depends_on: Basic mfcsc analysis (ipsilateral)
-    expected_output_contains: "3"
 
   # ==========================================================================
   # EDGE CASES AND ERROR HANDLING
@@ -356,56 +278,47 @@ tests:
     description: Test error handling for missing FC directory
     command: |
       cd test_output/mfcsc && \
-      mfcsc fc_sc_list.txt NONEXISTENT SC output_error 2>&1; echo "Exit code: $?"
-    expected_output_contains: "Exit code:"
+      mfcsc fc_sc_list.txt NONEXISTENT SC output_error 2>&1
+    expected_output_contains: NONEXISTENT
+    expected_exit_code_not: 0
 
-  - name: Handle non-existent SC directory
-    description: Test error handling for missing SC directory
+  - name: Missing SC directory identifies the structural input
     command: |
-      cd test_output/mfcsc && \
-      mfcsc fc_sc_list.txt FC NONEXISTENT output_error 2>&1; echo "Exit code: $?"
-    expected_output_contains: "Exit code:"
+      cd test_output/mfcsc &&
+      mfcsc fc_sc_list.txt FC missing_sc output_error 2>&1
+    expected_output_contains: missing_sc
+    expected_exit_code_not: 0
 
   - name: Handle non-existent list file
     description: Test error handling for missing FC_SC_LIST file
     command: |
       cd test_output/mfcsc && \
-      mfcsc nonexistent_list.txt FC SC output_error 2>&1; echo "Exit code: $?"
-    expected_output_contains: "Exit code:"
+      mfcsc nonexistent_list.txt FC SC output_error 2>&1
+    expected_output_contains: nonexistent_list.txt
+    expected_exit_code_not: 0
 
   # ==========================================================================
   # REPRODUCIBILITY TESTS
   # ==========================================================================
-  - name: Reproducibility test - run 1
-    description: First run for reproducibility check
-    command: |
-      cd test_output/mfcsc && \
-      rm -rf output_repro1 && \
-      mfcsc fc_sc_list.txt FC SC output_repro1 2>&1
-    validate:
-      - output_exists: ${output_dir}/output_repro1
-    timeout: 600
-
-  - name: Reproducibility test - run 2
-    description: Second run for reproducibility check
+  - name: Repeat the default analysis on the same subjects
     command: |
       cd test_output/mfcsc && \
       rm -rf output_repro2 && \
       mfcsc fc_sc_list.txt FC SC output_repro2 2>&1
     validate:
-      - output_exists: ${output_dir}/output_repro2
+      - output_exists: "${output_dir}/output_repro2/mask.csv"
     timeout: 600
 
-  - name: Compare reproducibility outputs
-    description: Verify that two runs produce identical results
+  - name: Repeated analysis preserves the mask and every subject matrix
     command: |
-      diff test_output/mfcsc/output_repro1/mask.csv \
-           test_output/mfcsc/output_repro2/mask.csv && \
-      echo "Reproducibility check PASSED"
+      set -e
+      cd "${output_dir}"
+      for path in output_ipsi/mask.csv output_ipsi/mFCSC-*-masked.csv; do
+        cmp "$path" "output_repro2/${path##*/}"
+      done
     depends_on:
-      - Reproducibility test - run 1
-      - Reproducibility test - run 2
-    expected_output_contains: "PASSED"
+      - "Basic mfcsc analysis (ipsilateral)"
+      - "Repeat the default analysis on the same subjects"
 
   # ==========================================================================
   # SINGLE SUBJECT TEST
@@ -421,11 +334,6 @@ tests:
       rm -rf output_single && \
       mfcsc fc_sc_list_single.txt FC_single SC_single output_single 2>&1
     expected_exit_code: 249
-
-  - name: Check single subject output
-    description: Verify single subject error message mentions insufficient data
-    command: echo "Skipped - single subject needs >= 3 subjects for curve fitting"
-    expected_output_contains: "Skipped"
 
 cleanup:
   script: |

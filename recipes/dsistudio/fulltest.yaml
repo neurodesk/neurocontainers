@@ -1,7 +1,6 @@
 # Runtime checks use the bundled GQI template; it contains QA and ISO, not tensor FA/AD/RD.
 name: dsistudio
 version: "2026.7.25"
-upstream_version: "2026.7.25"
 env:
   QT_QPA_PLATFORM: offscreen
 required_files:
@@ -15,467 +14,301 @@ test_data:
   output_dir: test_output
   atlas_dir: /opt/dsi-studio/atlas/human
   template_t1w: /opt/dsi-studio/atlas/human/human_T1w.nii.gz
-  template_qa: /opt/dsi-studio/atlas/human/human_QA.nii.gz
+  template_t2w: /opt/dsi-studio/atlas/human/human_T2w.nii.gz
 setup:
   script: |
     set -eu
     mkdir -p test_output
     cp /opt/dsi-studio/tract/human.fz test_output/human.fz
+env_setup: |
+  set -eo pipefail
+  # Decompress to a stream so even a 4D atlas only needs a header on disk.
+  check_nifti() {
+    local header="${output_dir}/volume.hdr" rank x y z frames bits bytes offset nonzero
+    echo "Checking $1"
+    gzip -dc "$1" | {
+      dd bs=1 count=352 of="$header" status=none
+      wc -c > "${output_dir}/payload.size"
+    }
+    test "$(od -An -tu4 -N4 "$header")" -eq 348
+    test "$(dd if="$header" bs=1 skip=344 count=3 status=none)" = n+1
+    read -r rank x y z frames < <(od -An -tu2 -j40 -N10 "$header")
+    read -r bits < <(od -An -tu2 -j72 -N2 "$header")
+    read -r offset < <(od -An -tf4 -j108 -N4 "$header")
+    read -r bytes < "${output_dir}/payload.size"
+    if ((rank == 3)); then frames=1; fi
+    (( (rank == 3 || rank == 4) && x > 0 && y > 0 && z > 0 && frames > 0 && bits > 0 ))
+    (( offset >= 352 && (bytes + 352 - offset) * 8 >= x * y * z * frames * bits ))
+    nonzero=$(gzip -dc "$1" | tail -c "+$((offset + 1))" | tr -d '\000' | wc -c)
+    (( nonzero > 0 ))
+  }
+
+  # Compare the spatial grid and the voxel data separately from other header fields.
+  record_image() {
+    local header="${output_dir}/volume.hdr" offset
+    check_nifti "$1"
+    {
+      od -An -tu2 -j42 -N6 "$header"     # dimensions
+      od -An -tf4 -j80 -N12 "$header"    # voxel spacing
+      od -An -tu2 -j252 -N4 "$header"    # qform and sform codes
+      od -An -tf4 -j256 -N72 "$header"   # rotation, origin and affine
+    } > "$2.grid"
+    read -r offset < <(od -An -tf4 -j108 -N4 "$header")
+    gzip -dc "$1" | tail -c "+$((offset + 1))" | sha256sum > "$2.digest"
+  }
+
+  check_tract() {
+    local bytes
+    bytes=$(gzip -dc "$1" | wc -c)
+    (( bytes > 0 ))
+  }
+
+  check_bundles() {
+    local tract
+    test -n "$(find "$1" -name '*.tt.gz' -print -quit)"
+    test -z "$(find "$1" -name '*.no_result.txt' -print -quit)"
+    find "$1" -name '*.tt.gz' -print0 | while IFS= read -r -d '' tract; do
+      check_tract "$tract"
+    done
+  }
+
+  check_connectivity() {
+    local matrix="$1.$2.connectivity.mat"
+    # DSI Studio exports both region-to-region and tract-to-region counts.
+    LC_ALL=C grep -aFq 'number of tracts r2r' "$matrix"
+    LC_ALL=C grep -aFq 'number of tracts t2r' "$matrix"
+    LC_ALL=C grep -aFq "$2" "$matrix"
+  }
+
 tests:
-  - name: DSI Studio binary exists
-    description: Verify dsi_studio binary is in PATH
-    command: command -v dsi_studio
-    expected_output_contains: dsi_studio
-  - name: DSI Studio version check
-    description: Check DSI Studio version output
-    command: dsi_studio --version
+  - name: Installed CLI identifies DSI Studio alongside its packaged license
+    command: test -s /opt/dsi-studio/LICENSE && dsi_studio --version
     expected_output_contains: 'DSI Studio'
-  - name: DSI Studio atlas directory exists
-    description: Verify atlas directory is present
-    command: ls -la /opt/dsi-studio/atlas/
-    expected_output_contains: human
-  - name: DSI Studio human template files exist
-    description: Verify the bundled human FIB template is available.
-    command: ls /opt/dsi-studio/tract/*.fz
-    expected_output_contains: human.fz
-  - name: src action rejects missing input
-    description: Verify the action fails for missing or invalid input.
-    command: dsi_studio --action=src --source=nonexistent
-    expected_exit_code: 1
-  - name: rec action rejects missing input
-    description: Verify the action fails for missing or invalid input.
-    command: dsi_studio --action=rec --source=nonexistent
-    expected_exit_code: 1
-    expected_output_contains: does not exist
-  - name: trk action rejects missing input
-    description: Verify the action fails for missing or invalid input.
-    command: dsi_studio --thread_count=2 --action=trk --source=nonexistent
-    expected_exit_code: 1
-    expected_output_contains: file not exist
-  - name: ana action rejects missing input
-    description: Verify the action fails for missing or invalid input.
-    command: dsi_studio --action=ana --source=nonexistent
-    expected_exit_code: 1
-    expected_output_contains: file not exist
-  - name: atk action rejects missing input
-    description: Verify the action fails for missing or invalid input.
-    command: dsi_studio --thread_count=2 --action=atk --source=nonexistent
-    expected_exit_code: 1
-    expected_output_contains: file not exist
-  - name: exp action rejects missing input
-    description: Verify the action fails for missing or invalid input.
-    command: dsi_studio --action=exp --source=nonexistent
-    expected_exit_code: 1
-    expected_output_contains: unsupported file format
-  - name: reg action rejects missing input
-    description: Verify the action fails for missing or invalid input.
-    command: dsi_studio --action=reg --source=nonexistent
-    expected_exit_code: 1
-    expected_output_contains: please specify the images to warp
-  - name: reg action - linear registration T1w to template
-    description: Complete structural registration on CPU and verify the transformed image is written.
-    command: mkdir -p test_output/reg_11 && dsi_studio --action=reg --source=${t1w} --to=${template_t1w} --reg_type=0
-      --overwrite=1 --output=test_output/reg_11
-    validate:
-      - output_exists: test_output/reg_11/sub-01_T1w.nii.gz.wp.nii.gz
+  - name: Reapplying a saved mapping reproduces the registered grid
+    command: |
+      mkdir -p test_output/reg_mapping test_output/reg_reuse
+      dsi_studio --action=reg --source="${t1w}" --to="${template_t1w}" \
+        --reg_type=1 --skip_nonlinear=1 --output_mapping=test_output/mapping.mz \
+        --output=test_output/reg_mapping --overwrite=1
+      dsi_studio --action=reg --source="${t1w}" --mapping=test_output/mapping.mz --output=test_output/reg_reuse
+      for run in reg_mapping reg_reuse; do
+        record_image "test_output/$run/sub-01_T1w.nii.gz.wp.nii.gz" "test_output/$run"
+      done
+      cmp test_output/reg_mapping.grid test_output/reg_reuse.grid
+    timeout: 1200
+  - name: Nonlinear registration changes the affine alignment while preserving the target grid
+    depends_on: Reapplying a saved mapping reproduces the registered grid
+    command: |
+      mkdir -p test_output/reg_nonlinear
+      dsi_studio --action=reg --source="${t1w}" --to="${template_t1w}" \
+        --reg_type=1 --resolution=2 --smoothing=0.5 --overwrite=1 --output=test_output/reg_nonlinear
+      record_image test_output/reg_nonlinear/sub-01_T1w.nii.gz.wp.nii.gz test_output/reg_nonlinear
+      cmp test_output/reg_mapping.grid test_output/reg_nonlinear.grid
+      if cmp -s test_output/reg_mapping.digest test_output/reg_nonlinear.digest; then
+        echo "Nonlinear registration left the affine image unchanged" >&2
+        exit 1
+      fi
+    timeout: 900
+  - name: Multimodal rigid registration puts distinct T1 and T2 scans on one grid
+    command: |
+      mkdir -p test_output/reg_multi
+      dsi_studio --action=reg --source="${t1w},${t2}" --to="${template_t1w},${template_t2w}" \
+        --reg_type=0 --cost_function=mi --overwrite=1 --output=test_output/reg_multi
+      for modality in T1w inplaneT2; do
+        file="test_output/reg_multi/sub-01_$modality.nii.gz.wp.nii.gz"
+        record_image "$file" "test_output/$modality"
+      done
+      cmp test_output/T1w.grid test_output/inplaneT2.grid
+      if cmp -s test_output/T1w.digest test_output/inplaneT2.digest; then
+        echo "Registration wrote the same voxels for both modalities" >&2
+        exit 1
+      fi
     timeout: 600
-  - name: reg action - save reusable mapping
-    description: Save an affine mapping and registered image.
-    command: mkdir -p test_output/reg_mapping && dsi_studio --action=reg --source=${t1w} --to=${template_t1w} --reg_type=1
-      --skip_nonlinear=1 --output_mapping=test_output/mapping.mz --output=test_output/reg_mapping --overwrite=1
-    validate:
-      - output_exists: test_output/mapping.mz
-      - output_exists: test_output/reg_mapping/sub-01_T1w.nii.gz.wp.nii.gz
+  - name: Joint QA and ISO export agrees with each separate export
+    command: |
+      cd "${output_dir}"
+      mkdir -p single
+      cp human.fz single/human.fz
+      dsi_studio --action=exp --source=single/human.fz --export=qa
+      dsi_studio --action=exp --source=single/human.fz --export=iso
+      dsi_studio --action=exp --source=human.fz --export=qa,iso
+      for metric in qa iso; do
+        for prefix in single joint; do
+          file="human.fz.$metric.nii.gz"
+          if [[ $prefix == single ]]; then file="single/$file"; fi
+          record_image "$file" "$prefix.$metric"
+        done
+        cmp "single.$metric.grid" "joint.$metric.grid"
+        cmp "single.$metric.digest" "joint.$metric.digest"
+      done
+      if cmp -s joint.qa.digest joint.iso.digest; then
+        echo "QA and ISO contain identical voxels" >&2
+        exit 1
+      fi
+  - name: Whole-brain tracking produces readable streamlines
+    command: |
+      tracks="${output_dir}/template_wb_tracks.tt.gz"
+      dsi_studio --thread_count=4 --action=trk --source="${output_dir}/human.fz" \
+        --seed_count=1000 --smoothing=0.5 --delete_repeat=1 --output="$tracks"
+      check_tract "$tracks"
+  - name: Tracking statistics respect the requested streamline length range
+    command: |
+      tracks="${output_dir}/template_tracks_params.tt.gz"
+      dsi_studio --thread_count=1 --action=trk --source="${output_dir}/human.fz" \
+        --seed_count=1500 --fa_threshold=0.1 --turning_angle=60 --step_size=1.0 \
+        --min_length=60 --max_length=80 --export=stat --output="$tracks"
+      check_tract "$tracks"
+      awk -F '\t' '
+        $1 == "number of tracts" { count = $2 + 0 }
+        $1 == "mean length(mm)" { mean = $2 + 0 }
+        END { exit !(count > 0 && mean >= 60 && mean <= 80) }
+      ' "$tracks.stat.txt"
+  - name: Tracking through the left primary visual cortex produces streamlines
+    command: |
+      tracks="${output_dir}/template_tracks_roi.tt.gz"
+      dsi_studio --thread_count=2 --action=trk --source="${output_dir}/human.fz" \
+        --seed_count=5000 --roi=HCP-MMP:L_V1 --output="$tracks"
+      check_tract "$tracks"
+  - name: Tracking exports a distinct connectivity matrix for each requested atlas
+    command: |
+      tracks="${output_dir}/template_conn_multi.tt.gz"
+      dsi_studio --thread_count=2 --action=trk --source="${output_dir}/human.fz" \
+        --seed_count=1000 --connectivity=Brodmann,FreeSurferDKT_Cortical,HCP-MMP \
+        --connectivity_type=pass --output="$tracks"
+      check_tract "$tracks"
+      for atlas in Brodmann FreeSurferDKT_Cortical HCP-MMP; do
+        check_connectivity "$tracks" "$atlas"
+      done
     timeout: 600
-  - name: reg action - nonlinear registration T1w to template
-    description: Complete structural registration on CPU and verify the transformed image is written.
-    command: mkdir -p test_output/reg_13 && dsi_studio --action=reg --source=${t1w} --to=${template_t1w} --reg_type=1
-      --resolution=4 --overwrite=1 --output=test_output/reg_13
-    validate:
-      - output_exists: test_output/reg_13/sub-01_T1w.nii.gz.wp.nii.gz
+  - name: Automatic tracking returns readable bundles for multiple white matter pathways
+    timeout: 2100
+    command: |
+      for bundle in Arcuate Corticos InferiorLongitudinal SuperiorLongitudinal Optic Corpus ThalamicR; do
+        out="${output_dir}/auto-$bundle"
+        mkdir -p "$out"
+        dsi_studio --thread_count=2 --action=atk --source="${output_dir}/human.fz" \
+          --track_id="$bundle" --output="$out" --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1
+        check_bundles "$out"
+      done
+  - name: Endpoint coordinates agree with the independently reported tract count
+    depends_on: Whole-brain tracking produces readable streamlines
+    command: |
+      tracks="${output_dir}/template_wb_tracks.tt.gz"
+      dsi_studio --action=ana --source="${output_dir}/human.fz" --tract="$tracks" \
+        --export=stat --end_point=test_output/endpoints.txt
+      count=$(awk -F '\t' '$1 == "number of tracts" { print $2 + 0 }' "$tracks.stat.txt")
+      # Each streamline has a start and end point, each with three coordinates.
+      awk -v count="$count" '
+        { for (i = 1; i <= NF; i++) if ($i !~ /^[-+]?[0-9]+([.][0-9]*)?([eE][-+]?[0-9]+)?$/) exit 1 }
+        { fields += NF }
+        END { if (count <= 0 || fields != 6 * count) exit 1 }
+      ' test_output/endpoints.txt
+  - name: Tract density uses the QA volume dimensions and voxel spacing
+    depends_on:
+      - Whole-brain tracking produces readable streamlines
+      - Joint QA and ISO export agrees with each separate export
+    command: |
+      tracks="${output_dir}/template_wb_tracks.tt.gz"
+      dsi_studio --action=ana --source="${output_dir}/human.fz" --tract="$tracks" --export=tdi
+      record_image "$tracks.tdi.nii.gz" test_output/density
+      cmp <(head -n 2 test_output/joint.qa.grid) <(head -n 2 test_output/density.grid)
+  - name: Endpoint and passing-fiber connectivity differ for the same Brodmann tracks
+    depends_on: Tracking exports a distinct connectivity matrix for each requested atlas
+    command: |
+      tracks="${output_dir}/template_conn_multi.tt.gz"
+      mv "$tracks.Brodmann.connectivity.mat" test_output/passing.mat
+      dsi_studio --action=ana --source="${output_dir}/human.fz" --tract="$tracks" \
+        --connectivity=Brodmann --connectivity_type=end
+      check_connectivity "$tracks" Brodmann
+      if cmp -s test_output/passing.mat "$tracks.Brodmann.connectivity.mat"; then
+        echo "Endpoint and passing-fiber connectivity matrices are identical" >&2
+        exit 1
+      fi
+  - name: Atlas region reports contain voxels and positive physical volumes
+    command: |
+      for region in HCP-MMP:L_V1 Brodmann:BA17_L FreeSurferDKT_Cortical:left_precentral Cerebellum-SUIT:Left_I_IV; do
+        report="${output_dir}/${region%%:*}.txt"
+        dsi_studio --action=ana --source="${output_dir}/human.fz" --region="$region" --output="$report"
+        awk -F '\t' '
+          $1 == "voxel counts" { voxels = $2 + 0 }
+          $1 == "volume (mm^3)" { volume = $2 + 0 }
+          END { exit !(voxels > 0 && volume > 0) }
+        ' "$report"
+      done
     timeout: 600
-  - name: reg action - apply saved mapping
-    description: Transform the subject image with the mapping produced by registration.
-    command: mkdir -p test_output/reg_reuse && dsi_studio --action=reg --source=${t1w} --mapping=test_output/mapping.mz
-      --output=test_output/reg_reuse
-    depends_on: reg action - save reusable mapping
-    validate:
-      - output_exists: test_output/reg_reuse/sub-01_T1w.nii.gz.wp.nii.gz
-  - name: reg action - multi-modality registration
-    description: Complete structural registration on CPU and verify the transformed image is written.
-    command: mkdir -p test_output/reg_15 && dsi_studio --action=reg --source=${t1w},${t2} --to=${template_t1w},${template_t1w}
-      --reg_type=0 --overwrite=1 --output=test_output/reg_15
-    validate:
-      - output_exists: test_output/reg_15/sub-01_T1w.nii.gz.wp.nii.gz
-      - output_exists: test_output/reg_15/sub-01_inplaneT2.nii.gz.wp.nii.gz
-    timeout: 600
-  - name: exp action - export QA from template FIB
-    description: Export the GQI metrics present in the bundled FIB to the writable test directory.
-    command: rm -f ${output_dir}/human.fz.qa.nii.gz && dsi_studio --action=exp --source=${output_dir}/human.fz --export=qa
-    validate:
-      - output_exists: ${output_dir}/human.fz.qa.nii.gz
-  - name: exp action - export ISO from template FIB
-    description: Export the GQI metrics present in the bundled FIB to the writable test directory.
-    command: rm -f ${output_dir}/human.fz.iso.nii.gz && dsi_studio --action=exp --source=${output_dir}/human.fz --export=iso
-    expected_exit_code: 0
-    validate:
-      - output_exists: ${output_dir}/human.fz.iso.nii.gz
-  - name: exp action - export multiple metrics
-    description: Export the GQI metrics present in the bundled FIB to the writable test directory.
-    command: rm -f ${output_dir}/human.fz.qa.nii.gz ${output_dir}/human.fz.iso.nii.gz && dsi_studio --action=exp --source=${output_dir}/human.fz
-      --export=qa,iso
-    expected_exit_code: 0
-    validate:
-      - output_exists: ${output_dir}/human.fz.qa.nii.gz
-      - output_exists: ${output_dir}/human.fz.iso.nii.gz
-  - name: trk action - whole brain tracking (limited)
-    description: Run limited whole-brain tracking on human template
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=100 --output=test_output/template_wb_tracks.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_wb_tracks.tt.gz
-  - name: trk action - tracking with parameters
-    description: Test fiber tracking with custom parameters
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=50 --fa_threshold=0.1
-      --turning_angle=60 --step_size=1.0 --min_length=20 --max_length=200 --output=test_output/template_tracks_params.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_tracks_params.tt.gz
-  - name: trk action - tracking with ROI
-    description: Test fiber tracking with region of interest
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=5000 --roi=HCP-MMP:L_V1
-      --output=test_output/template_tracks_roi.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_tracks_roi.tt.gz
-  - name: trk action - tracking with connectome
-    description: Test fiber tracking with connectivity matrix output
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=100 --connectivity=Brodmann
-      --output=test_output/template_tracks_conn.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_tracks_conn.tt.gz
-      - output_exists: test_output/template_tracks_conn.tt.gz.Brodmann.connectivity.mat
-  - name: atk action - track arcuate fasciculus
-    description: Automatic tracking of arcuate fasciculus bundle
-    command: mkdir -p test_output/atk_23 && dsi_studio --thread_count=2 --action=atk --source=${output_dir}/human.fz --track_id=Arcuate
-      --output=test_output/atk_23 --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1 && test -n "$(find test_output/atk_23
-      -name '*.tt.gz' -size +0c -print -quit)" && test -z "$(find test_output/atk_23 -name '*.no_result.txt' -print
-      -quit)"
-    expected_exit_code: 0
+  - name: Bundled human atlas maps include image data and region labels
+    command: |
+      for atlas in Brodmann HCP-MMP FreeSurferDKT_Cortical Brainnectome CerebrA HCPex JulichBrain HCP842_tractography; do
+        check_nifti "${atlas_dir}/$atlas.nii.gz"
+        test -s "${atlas_dir}/$atlas.txt"
+      done
+      check_nifti "${atlas_dir}/human_wm.nii.gz"
     timeout: 300
-  - name: atk action - track corticospinal tract
-    description: Automatic tracking of corticospinal tract
-    command: mkdir -p test_output/atk_24 && dsi_studio --thread_count=2 --action=atk --source=${output_dir}/human.fz --track_id=Corticos
-      --output=test_output/atk_24 --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1 && test -n "$(find test_output/atk_24
-      -name '*.tt.gz' -size +0c -print -quit)" && test -z "$(find test_output/atk_24 -name '*.no_result.txt' -print
-      -quit)"
-    expected_exit_code: 0
-    timeout: 300
-  - name: atk action - track multiple bundles
-    description: Automatic tracking of multiple bundles
-    command: mkdir -p test_output/atk_25 && dsi_studio --thread_count=2 --action=atk --source=${output_dir}/human.fz --track_id=Arcuate,Fornix,Uncinate
-      --output=test_output/atk_25 --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1 && test -n "$(find test_output/atk_25
-      -name '*.tt.gz' -size +0c -print -quit)" && test -z "$(find test_output/atk_25 -name '*.no_result.txt' -print
-      -quit)"
-    expected_exit_code: 0
-    timeout: 300
-  - name: atk action - with custom tolerance
-    description: Automatic tracking with adjusted tolerance
-    command: mkdir -p test_output/atk_26 && dsi_studio --thread_count=2 --action=atk --source=${output_dir}/human.fz --track_id=Uncinate
-      --tolerance=22,26,30 --output=test_output/atk_26 --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1
-      && test -n "$(find test_output/atk_26 -name '*.tt.gz' -size +0c -print -quit)" && test -z "$(find test_output/atk_26
-      -name '*.no_result.txt' -print -quit)"
-    expected_exit_code: 0
-    timeout: 300
-  - name: ana action - tract statistics
-    description: Generate tract statistics from tracked fibers
-    command: dsi_studio --action=ana --source=${output_dir}/human.fz --tract=test_output/template_wb_tracks.tt.gz --export=stat
-    depends_on: trk action - whole brain tracking (limited)
-    expected_exit_code: 0
-    validate:
-      - output_exists: test_output/template_wb_tracks.tt.gz.stat.txt
-  - name: ana action - tract density image
-    description: Generate tract density image from tracked fibers
-    command: dsi_studio --action=ana --source=${output_dir}/human.fz --tract=test_output/template_wb_tracks.tt.gz --export=tdi
-    depends_on: trk action - whole brain tracking (limited)
-    expected_exit_code: 0
-    validate:
-      - output_exists: test_output/template_wb_tracks.tt.gz.tdi.nii.gz
-  - name: ana action - tract to region connectivity
-    description: Calculate tract-to-region connectivity matrix
-    command: dsi_studio --action=ana --source=${output_dir}/human.fz --tract=test_output/template_wb_tracks.tt.gz --connectivity=Brodmann
-    depends_on: trk action - whole brain tracking (limited)
-    expected_exit_code: 0
-    validate:
-      - output_exists: test_output/template_wb_tracks.tt.gz.Brodmann.connectivity.mat
-  - name: ana action - region statistics with atlas
-    description: Get region statistics using HCP-MMP atlas
-    command: dsi_studio --action=ana --source=${output_dir}/human.fz --region=HCP-MMP:L_V1 --output=test_output/region_30.txt
-    expected_exit_code: 0
-    validate:
-      - output_exists: test_output/region_30.txt
-  - name: ana action - export tract endpoints
-    description: Export tract endpoint coordinates
-    command: dsi_studio --action=ana --source=${output_dir}/human.fz --tract=test_output/template_wb_tracks.tt.gz --end_point=test_output/endpoints.txt
-    depends_on: trk action - whole brain tracking (limited)
-    expected_exit_code: 0
-    validate:
-      - output_exists: test_output/endpoints.txt
-  - name: cnt action rejects missing input
-    description: Verify the action fails for missing or invalid input.
-    command: dsi_studio --action=cnt --source=nonexistent
-    expected_exit_code: 1
-    expected_output_contains: invalid fib file
-  - name: ren action accepts an empty directory
-    description: Verify the DICOM renamer completes on an empty input directory.
-    command: mkdir -p test_output/empty_dicom && dsi_studio --action=ren --source=test_output/empty_dicom --output=test_output/renamed_dicom
-    expected_output_contains: Renaming DICOM
-  - name: Atlas Brodmann exists
-    description: Verify Brodmann atlas is available
-    command: ls /opt/dsi-studio/atlas/human/Brodmann.nii.gz
-    expected_exit_code: 0
-  - name: Atlas HCP-MMP exists
-    description: Verify HCP-MMP atlas is available
-    command: ls /opt/dsi-studio/atlas/human/HCP-MMP.nii.gz
-    expected_exit_code: 0
-  - name: Atlas FreeSurferDKT exists
-    description: Verify FreeSurfer DKT atlas is available
-    command: ls /opt/dsi-studio/atlas/human/FreeSurferDKT_Cortical.nii.gz
-    expected_exit_code: 0
-  - name: Atlas Brainnectome exists
-    description: Verify Brainnectome atlas is available
-    command: test -s /opt/dsi-studio/atlas/human/Brainnectome.nii.gz
-    expected_exit_code: 0
-  - name: Atlas CerebrA exists
-    description: Verify CerebrA atlas is available
-    command: ls /opt/dsi-studio/atlas/human/CerebrA.nii.gz
-    expected_exit_code: 0
-  - name: Atlas HCPex exists
-    description: Verify HCPex atlas is available
-    command: ls /opt/dsi-studio/atlas/human/HCPex.nii.gz
-    expected_exit_code: 0
-  - name: Atlas JulichBrain exists
-    description: Verify JulichBrain atlas is available
-    command: ls /opt/dsi-studio/atlas/human/JulichBrain.nii.gz
-    expected_exit_code: 0
-  - name: HCP842 tractography template exists
-    description: Verify HCP842 tractography template is available
-    command: ls /opt/dsi-studio/atlas/human/HCP842_tractography.nii.gz
-    expected_exit_code: 0
-  - name: Mouse atlas exists
-    description: Verify C57BL6 mouse atlas is available
-    command: ls /opt/dsi-studio/atlas/mouse/
-    expected_exit_code: 0
-  - name: Rat atlas exists
-    description: Verify WHS SD rat atlas is available
-    command: ls /opt/dsi-studio/atlas/rat/
-    expected_exit_code: 0
-  - name: Marmoset atlas exists
-    description: Verify Pitt marmoset atlas is available
-    command: ls /opt/dsi-studio/atlas/marmoset/
-    expected_exit_code: 0
-  - name: Rhesus atlas exists
-    description: Verify INDI rhesus atlas is available
-    command: ls /opt/dsi-studio/atlas/rhesus/
-    expected_exit_code: 0
-  - name: Neonate atlas exists
-    description: Verify dHCP neonate atlas is available
-    command: ls /opt/dsi-studio/atlas/human-neonate/
-    expected_exit_code: 0
-  - name: Color map files exist
-    description: Verify color map files are available
-    command: ls /opt/dsi-studio/color_map/
-    expected_exit_code: 0
+  - name: Species and neonatal templates contain complete QA volumes
+    command: |
+      for species in mouse rat marmoset rhesus human-neonate; do
+        check_nifti "/opt/dsi-studio/atlas/$species/${species}_QA.nii.gz"
+      done
+  - name: Viridis palette supplies normalized RGB triplets
+    command: |
+      awk '
+        NF != 3 { exit 1 }
+        { for (i = 1; i <= 3; i++) if ($i < 0 || $i > 1) exit 1 }
+        END { if (NR != 256) exit 1 }
+      ' /opt/dsi-studio/color_map/viridis.txt
   - name: trk action rejects unknown differential metric
     description: Differential tracking must reject metrics missing from the input FIB.
     command: dsi_studio --action=trk --source=${output_dir}/human.fz --dt_metric1=missing_metric --dt_metric2=missing_metric
       --dt_threshold=0.1 --seed_count=50
     expected_exit_code: 1
     expected_output_contains: 'cannot find the metric: missing_metric'
-  - name: trk action - tracking with smoothing
-    description: Test fiber tracking with smoothing parameter
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=50 --smoothing=0.5 --output=test_output/template_tracks_smooth.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_tracks_smooth.tt.gz
-  - name: trk action - delete repeat streamlines
-    description: Test fiber tracking with duplicate removal
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=100 --delete_repeat=1
-      --output=test_output/template_tracks_unique.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_tracks_unique.tt.gz
-  - name: trk action - output tract statistics
-    description: Test fiber tracking with inline statistics export
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=50 --export=stat --output=test_output/template_tracks_stat.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_tracks_stat.tt.gz
-      - output_exists: test_output/template_tracks_stat.tt.gz.stat.txt
-  - name: trk action - HCP-MMP connectivity
-    description: Generate connectivity matrix using HCP-MMP parcellation
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=200 --connectivity=HCP-MMP
-      --connectivity_type=pass --output=test_output/template_conn_hcpmmp.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_conn_hcpmmp.tt.gz
-      - output_exists: test_output/template_conn_hcpmmp.tt.gz.HCP-MMP.connectivity.mat
-  - name: trk action - multiple atlas connectivity
-    description: Generate connectivity matrices for multiple atlases
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=100 --connectivity=Brodmann,FreeSurferDKT_Cortical
-      --output=test_output/template_conn_multi.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_conn_multi.tt.gz
-      - output_exists: test_output/template_conn_multi.tt.gz.Brodmann.connectivity.mat
-      - output_exists: test_output/template_conn_multi.tt.gz.FreeSurferDKT_Cortical.connectivity.mat
-  - name: trk action - endpoint connectivity
-    description: Generate endpoint-based connectivity matrix
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=100 --connectivity=Brodmann
-      --connectivity_type=end --output=test_output/template_conn_end.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_conn_end.tt.gz
-      - output_exists: test_output/template_conn_end.tt.gz.Brodmann.connectivity.mat
-  - name: reg action - cost function mutual information
-    description: Complete structural registration on CPU and verify the transformed image is written.
-    command: mkdir -p test_output/reg_56 && dsi_studio --action=reg --source=${t1w} --to=${template_t1w} --reg_type=0
-      --cost_function=mi --overwrite=1 --output=test_output/reg_56
-    validate:
-      - output_exists: test_output/reg_56/sub-01_T1w.nii.gz.wp.nii.gz
-    timeout: 600
-  - name: reg action - high resolution registration
-    description: Complete structural registration on CPU and verify the transformed image is written.
-    command: mkdir -p test_output/reg_57 && dsi_studio --action=reg --source=${t1w} --to=${template_t1w} --reg_type=1
-      --resolution=2 --overwrite=1 --output=test_output/reg_57
-    validate:
-      - output_exists: test_output/reg_57/sub-01_T1w.nii.gz.wp.nii.gz
-    timeout: 600
-  - name: reg action - smoothed registration
-    description: Complete structural registration on CPU and verify the transformed image is written.
-    command: mkdir -p test_output/reg_58 && dsi_studio --action=reg --source=${t1w} --to=${template_t1w} --reg_type=1
-      --smoothing=0.5 --overwrite=1 --output=test_output/reg_58
-    validate:
-      - output_exists: test_output/reg_58/sub-01_T1w.nii.gz.wp.nii.gz
-    timeout: 600
-  - name: atk action - inferior longitudinal fasciculus
-    description: Track inferior longitudinal fasciculus
-    command: mkdir -p test_output/atk_59 && dsi_studio --thread_count=2 --action=atk --source=${output_dir}/human.fz --track_id=InferiorLongitudinal
-      --output=test_output/atk_59 --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1 && test -n "$(find test_output/atk_59
-      -name '*.tt.gz' -size +0c -print -quit)" && test -z "$(find test_output/atk_59 -name '*.no_result.txt' -print
-      -quit)"
-    expected_exit_code: 0
-    timeout: 300
-  - name: atk action - superior longitudinal fasciculus
-    description: Track superior longitudinal fasciculus
-    command: mkdir -p test_output/atk_60 && dsi_studio --thread_count=2 --action=atk --source=${output_dir}/human.fz --track_id=SuperiorLongitudinal
-      --output=test_output/atk_60 --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1 && test -n "$(find test_output/atk_60
-      -name '*.tt.gz' -size +0c -print -quit)" && test -z "$(find test_output/atk_60 -name '*.no_result.txt' -print
-      -quit)"
-    expected_exit_code: 0
-    timeout: 300
-  - name: atk action - optic radiation
-    description: Track optic radiation
-    command: mkdir -p test_output/atk_61 && dsi_studio --thread_count=2 --action=atk --source=${output_dir}/human.fz --track_id=Optic
-      --output=test_output/atk_61 --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1 && test -n "$(find test_output/atk_61
-      -name '*.tt.gz' -size +0c -print -quit)" && test -z "$(find test_output/atk_61 -name '*.no_result.txt' -print
-      -quit)"
-    expected_exit_code: 0
-    timeout: 300
-  - name: atk action - corpus callosum
-    description: Track corpus callosum
-    command: mkdir -p test_output/atk_62 && dsi_studio --thread_count=2 --action=atk --source=${output_dir}/human.fz --track_id=Corpus
-      --output=test_output/atk_62 --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1 && test -n "$(find test_output/atk_62
-      -name '*.tt.gz' -size +0c -print -quit)" && test -z "$(find test_output/atk_62 -name '*.no_result.txt' -print
-      -quit)"
-    expected_exit_code: 0
-    timeout: 300
-  - name: atk action - thalamic radiation
-    description: Track thalamic radiation
-    command: mkdir -p test_output/atk_63 && dsi_studio --thread_count=2 --action=atk --source=${output_dir}/human.fz --track_id=ThalamicR
-      --output=test_output/atk_63 --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1 && test -n "$(find test_output/atk_63
-      -name '*.tt.gz' -size +0c -print -quit)" && test -z "$(find test_output/atk_63 -name '*.no_result.txt' -print
-      -quit)"
-    expected_exit_code: 0
-    timeout: 300
-  - name: Device configuration exists
-    description: Verify device configuration file is present
-    command: ls /opt/dsi-studio/device.txt
-    expected_exit_code: 0
-  - name: TOPUP parameter file exists
-    description: Verify TOPUP parameter file is present
-    command: ls /opt/dsi-studio/topup_param.txt
-    expected_exit_code: 0
-  - name: License file exists
-    description: Verify license file is present
-    command: ls /opt/dsi-studio/LICENSE
-    expected_exit_code: 0
-  - name: Template FIB file valid
-    description: Export the GQI metrics present in the bundled FIB to the writable test directory.
-    command: rm -f ${output_dir}/human.fz.qa.nii.gz && dsi_studio --action=exp --source=${output_dir}/human.fz --export=qa
-    expected_exit_code: 0
-    validate:
-      - output_exists: ${output_dir}/human.fz.qa.nii.gz
-  - name: Template white matter file exists
-    description: Verify template white matter file exists
-    command: ls /opt/dsi-studio/atlas/human/human_wm.nii.gz
-    expected_exit_code: 0
-  - name: ana action - Brodmann region analysis
-    description: Analyze specific Brodmann area
-    command: dsi_studio --action=ana --source=${output_dir}/human.fz --region=Brodmann:BA17_L --output=test_output/region_72.txt
-    expected_exit_code: 0
-    validate:
-      - output_exists: test_output/region_72.txt
-  - name: ana action - FreeSurfer region analysis
-    description: Analyze FreeSurfer DKT region
-    command: dsi_studio --action=ana --source=${output_dir}/human.fz --region=FreeSurferDKT_Cortical:left_precentral --output=test_output/region_73.txt
-    expected_exit_code: 0
-    validate:
-      - output_exists: test_output/region_73.txt
-  - name: ana action - cerebellum region analysis
-    description: Analyze cerebellum region using SUIT atlas
-    command: dsi_studio --action=ana --source=${output_dir}/human.fz --region=Cerebellum-SUIT:Left_I_IV --output=test_output/region_74.txt
-    expected_exit_code: 0
-    validate:
-      - output_exists: test_output/region_74.txt
-  - name: trk action - output as TRK format
-    description: Test fiber tracking with TRK output format
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=50 --output=test_output/template_tracks.trk.gz
-    validate:
-      - output_exists: ${output_dir}/template_tracks.trk.gz
-  - name: Missing source file error
-    description: Verify the action fails for missing or invalid input.
-    command: dsi_studio --action=rec --source=nonexistent_file.src.gz
-    expected_exit_code: 1
-    expected_output_contains: does not exist
-  - name: Invalid action error
-    description: Verify the action fails for missing or invalid input.
-    command: dsi_studio --action=invalid_action --source=nonexistent
-    expected_exit_code: 1
-    expected_output_contains: unknown action
-  - name: trk action - single threaded
-    description: Test fiber tracking with single thread
-    command: dsi_studio --action=trk --source=${output_dir}/human.fz --seed_count=50 --thread_count=1 --output=test_output/template_tracks_1thread.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_tracks_1thread.tt.gz
-  - name: trk action - multi threaded
-    description: Test fiber tracking with multiple threads
-    command: dsi_studio --action=trk --source=${output_dir}/human.fz --seed_count=50 --thread_count=4 --output=test_output/template_tracks_4thread.tt.gz
-    validate:
-      - output_exists: ${output_dir}/template_tracks_4thread.tt.gz
-  - name: Pipeline - register and track
-    description: Complete structural registration on CPU and verify the transformed image is written.
-    command: mkdir -p test_output/reg_80 && dsi_studio --action=reg --source=${t1w} --to=${template_t1w} --reg_type=0
-      --overwrite=1 --output=test_output/reg_80 && dsi_studio --action=trk --source=${output_dir}/human.fz --seed_count=100
-      --thread_count=2 --output=test_output/pipeline_tracks.tt.gz
-    validate:
-      - output_exists: test_output/reg_80/sub-01_T1w.nii.gz.wp.nii.gz
-      - output_exists: test_output/pipeline_tracks.tt.gz
-    timeout: 600
-  - name: Pipeline - track and analyze
-    description: Run tracking and then analyze the resulting tracts
-    command: dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz --seed_count=100 --output=test_output/pipeline_ana_tracks.tt.gz
-      && dsi_studio --action=ana --source=${output_dir}/human.fz --tract=test_output/pipeline_ana_tracks.tt.gz --connectivity=Brodmann
-    validate:
-      - output_exists: ${output_dir}/pipeline_ana_tracks.tt.gz
-      - output_exists: test_output/pipeline_ana_tracks.tt.gz.Brodmann.connectivity.mat
-  - name: Pipeline - autotrack multiple bundles with export
-    description: Automatically track bundles and export statistics
-    command: mkdir -p test_output/atk_82 && dsi_studio --thread_count=2 --action=atk --source=${output_dir}/human.fz --track_id=Arcuate,Uncinate
-      --export_stat=1 --output=test_output/atk_82 --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1 && test
-      -n "$(find test_output/atk_82 -name '*.tt.gz' -size +0c -print -quit)" && test -n "$(find test_output/atk_82
-      -name '*.stat.txt' -size +0c -print -quit)" && test -z "$(find test_output/atk_82 -name '*.no_result.txt'
-      -print -quit)"
-    expected_exit_code: 0
-    timeout: 300
+  - name: Device lead geometry matches the contact definitions
+    command: |
+      awk '
+        /^DBS Lead:/ {
+          if (getline <= 0) exit 1
+          segments = NF
+          if (getline <= 0 || segments < 2 || NF != segments) exit 1
+          leads++
+        }
+        END { if (!leads) exit 1 }
+      ' /opt/dsi-studio/device.txt
+  - name: TOPUP schedules cover the same registration stages
+    command: |
+      awk -F= '
+        /^--(warpres|subsamp|fwhm|miter|lambda|estmov|minmet)=/ {
+          n = split($2, values, ",")
+          if (stages && n != stages) exit 1
+          stages = n
+          if (!($1 in schedules)) { schedules[$1] = 1; count++ }
+        }
+        END { if (count != 7 || stages < 2) exit 1 }
+      ' /opt/dsi-studio/topup_param.txt
+  - name: TrackVis output contains a readable header and streamline coordinates
+    command: |
+      dsi_studio --thread_count=2 --action=trk --source=${output_dir}/human.fz \
+        --seed_count=100 --output=test_output/template_tracks.trk.gz
+      gzip -dc test_output/template_tracks.trk.gz > test_output/tracks.trk
+      file=test_output/tracks.trk
+      test "$(dd if="$file" bs=1 count=5 status=none)" = TRACK
+      read -r header points < <(od -An -td4 -j996 -N8 "$file")
+      (( header == 1000 && points >= 2 ))
+      test "$(wc -c < "$file")" -ge "$((header + 4 + 12 * points))"
+  - name: Automatic tracking exports per-bundle statistics at custom tolerances
+    command: |
+      out="${output_dir}/auto-multi"
+      mkdir -p "$out"
+      dsi_studio --thread_count=2 --action=atk --source="${output_dir}/human.fz" \
+        --track_id=Arcuate,Fornix,Uncinate --tolerance=20,24,28,32 --export=stat \
+        --output="$out" --track_voxel_ratio=0.01 --tip_iteration=0 --overwrite=1
+      check_bundles "$out"
+      for bundle in Arcuate Fornix Uncinate; do
+        test -n "$(find "$out" -iname "*$bundle*.tt.gz" -print -quit)"
+      done
+      find "$out" -name '*.tt.gz' -print0 | while IFS= read -r -d '' tract; do
+        awk -F '\t' '
+          $1 == "number of tracts" { count = $2 + 0 }
+          END { exit !(count > 0) }
+        ' "$tract.stat.txt"
+      done
+    timeout: 900

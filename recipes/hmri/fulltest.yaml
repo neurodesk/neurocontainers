@@ -53,12 +53,9 @@ tests:
   - name: SPM12 version information
     description: Check SPM12 version and MATLAB runtime version
     command: bash -lc '${spm_script} ${mcr} --version'
-    expected_output_contains: "SPM12, version 7771"
-
-  - name: MATLAB runtime version
-    description: Verify MATLAB Runtime R2023b is installed
-    command: bash -lc '${spm_script} ${mcr} --version'
-    expected_output_contains: "MATLAB, version 23.2"
+    expected_output_contains:
+      - "SPM12, version 7771"
+      - "MATLAB, version 23.2"
 
   - name: SPM directory location
     description: Check SPM installation directory
@@ -469,8 +466,6 @@ tests:
     description: Check MATLAB Compiler Runtime directory exists
     command: "bash -lc 'ls -la /opt/mcr/R2023b/'"
     expected_output_contains: "runtime"
-
-
 
   - name: Container README
     description: Check container README exists

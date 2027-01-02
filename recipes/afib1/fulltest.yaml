@@ -14,12 +14,9 @@ tests:
   - name: bet2 help available
     description: Verify the rebuilt BET2 binary starts and prints its usage banner
     command: bet2 -h 2>&1
-    expected_output_contains: "BET (Brain Extraction Tool) v2.1"
-
-  - name: bet2 usage includes mask option
-    description: Verify the command help exposes a representative runtime option
-    command: bet2 -h 2>&1
-    expected_output_contains: "-m,--mask"
+    expected_output_contains:
+      - "BET (Brain Extraction Tool) v2.1"
+      - "-m,--mask"
 
   - name: afib1 openrecon script present
     description: Verify the shipped OpenRecon server script is deployed in the image

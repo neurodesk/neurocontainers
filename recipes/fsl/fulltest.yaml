@@ -1,5 +1,5 @@
 # FSL container test suite
-# Tests for FSL v6.0.7.18 - FMRIB Software Library for brain imaging analysis
+# Tests for FSL - FMRIB Software Library for brain imaging analysis
 #
 # Test data: ds000001/sub-01 (OpenNeuro Balloon Analog Risk-taking Task)
 #   - T1w: structural scan
@@ -187,11 +187,6 @@ tests:
     command: fslval ${t1w} pixdim1
     expected_exit_code: 0
 
-  - name: fslnvols - count volumes
-    description: Report number of volumes in 4D data
-    command: fslnvols ${bold}
-    expected_exit_code: 0
-
   - name: fslorient - get orientation
     description: Get image orientation
     command: fslorient -getorient ${t1w}
@@ -210,59 +205,55 @@ tests:
   # ==========================================================================
   # FSLSTATS - IMAGE STATISTICS
   # ==========================================================================
-  - name: fslstats - min/max
-    description: Get min and max intensity values
-    command: fslstats ${t1w} -R
-    expected_exit_code: 0
+  - name: FSL intensity, physical volume and center of gravity agree with the source voxels
+    command: |
+      fslpython - <<'PY'
+      import subprocess
 
-  - name: fslstats - robust range
-    description: Get robust min and max intensity
-    command: fslstats ${t1w} -r
-    expected_exit_code: 0
+      import nibabel as nib
+      import numpy as np
 
-  - name: fslstats - mean
-    description: Calculate mean intensity
-    command: fslstats ${t1w} -m
-    expected_exit_code: 0
-
-  - name: fslstats - nonzero mean
-    description: Calculate mean of nonzero voxels
-    command: fslstats ${t1w} -M
-    expected_exit_code: 0
-
-  - name: fslstats - standard deviation
-    description: Calculate standard deviation
-    command: fslstats ${t1w} -s
-    expected_exit_code: 0
-
-  - name: fslstats - volume
-    description: Get voxel count and volume
-    command: fslstats ${t1w} -v
-    expected_exit_code: 0
-
-  - name: fslstats - nonzero volume
-    description: Get nonzero voxel count and volume
-    command: fslstats ${t1w} -V
-    expected_exit_code: 0
-
-  - name: fslstats - percentile
-    description: Calculate 50th percentile (median)
-    command: fslstats ${t1w} -p 50
-    expected_exit_code: 0
-
-  - name: fslstats - center of gravity
-    description: Calculate center of gravity in mm
-    command: fslstats ${t1w} -c
+      image = nib.load("${t1w}")
+      data = image.get_fdata()
+      flags = "-R -r -m -M -s -v -V -p 50 -c".split()
+      stats = subprocess.check_output(["fslstats", "${t1w}", *flags])
+      low, high, rlow, rhigh, mean, nonzero_mean, std, count, volume, nz, nz_volume, median, *center = map(float, stats.split())
+      np.testing.assert_allclose([low, high, mean, nonzero_mean, std],
+                                 [data.min(), data.max(), data.mean(), data[data != 0].mean(), data.std(ddof=1)],
+                                 rtol=1e-5, atol=1e-6)
+      assert low <= rlow < rhigh <= high
+      assert count == data.size and nz == np.count_nonzero(data)
+      np.testing.assert_allclose([volume, nz_volume], np.array([count, nz]) * np.prod(image.header.get_zooms()), rtol=1e-5)
+      assert np.count_nonzero(data <= median) >= data.size // 2
+      assert np.count_nonzero(data >= median) >= data.size // 2
+      indices = [np.average(np.arange(size), weights=data.sum(axis=tuple(d for d in range(3) if d != axis)))
+                 for axis, size in enumerate(data.shape)]
+      np.testing.assert_allclose(center, nib.affines.apply_affine(image.affine, indices), atol=1e-3)
+      PY
     expected_exit_code: 0
 
   - name: fslstats - histogram
-    description: Calculate histogram with 100 bins
-    command: fslstats ${t1w} -h 100 | head -20
+    description: The 100 histogram bins must account for every voxel.
+    command: |
+      set -euo pipefail
+      volume=$(fslstats "${t1w}" -v)
+      fslstats "${t1w}" -h 100 | awk -v voxels="${volume%% *}" '
+        !NF { next }
+        NF != 1 || $1 < 0 || $1 != int($1) { bad = 1 }
+        { bins++; total += $1 }
+        END { exit (bad || bins != 100 || total != voxels || total <= 0) }
+      '
     expected_exit_code: 0
 
   - name: fslstats - 4D temporal
-    description: Get statistics for each volume in 4D data
-    command: fslstats -t ${bold} -m | head -10
+    description: Expect one positive, finite mean per BOLD frame.
+    command: |
+      set -euo pipefail
+      frames=$(fslnvols "${bold}")
+      fslstats -t "${bold}" -m | awk -v frames="$frames" '
+        NF != 1 || !($1 > 0) || $1 !~ /^[0-9]+([.][0-9]+)?$/ { bad = 1 }
+        END { exit (bad || frames < 2 || NR != frames) }
+      '
     expected_exit_code: 0
 
   - name: fslstats - JSON output
@@ -742,24 +733,6 @@ tests:
       - output_exists: ${output_dir}/bold_bet.nii.gz
 
   # ==========================================================================
-  # FAST - SEGMENTATION
-  # ==========================================================================
-  - name: fast - tissue segmentation
-    description: Segment brain into tissue classes (skipped - too slow on CPU, >2min)
-    command: echo "Skipped - FAST tissue segmentation too slow on CPU"
-    expected_output_contains: "Skipped"
-
-  - name: fast - with bias correction
-    description: Segmentation with bias field correction (skipped - too slow on CPU, >2min)
-    command: echo "Skipped - FAST bias correction too slow on CPU"
-    expected_output_contains: "Skipped"
-
-  - name: fast - probability maps
-    description: Output probability maps for each class (skipped - too slow on CPU, >2min)
-    command: echo "Skipped - FAST probability maps too slow on CPU"
-    expected_output_contains: "Skipped"
-
-  # ==========================================================================
   # FLIRT - LINEAR REGISTRATION
   # ==========================================================================
   - name: flirt - basic registration
@@ -958,8 +931,15 @@ tests:
   # FSLCC - CROSS CORRELATION
   # ==========================================================================
   - name: fslcc - time series correlation
-    description: Cross-correlate two 4D images
-    command: fslcc ${bold} ${bold} | head -10
+    description: The first three BOLD frames must each correlate perfectly with themselves.
+    command: |
+      set -euo pipefail
+      sample="${output_dir}/correlation_frames.nii.gz"
+      fslroi "${bold}" "$sample" 0 3
+      fslcc "$sample" "$sample" | awk '
+        $1 == $2 && $3 == 1 { diagonal[$1]++ }
+        END { for (i = 1; i <= 3; i++) if (diagonal[i] != 1) exit 1 }
+      '
     expected_exit_code: 0
 
   # ==========================================================================

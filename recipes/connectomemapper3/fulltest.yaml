@@ -36,18 +36,21 @@ tests:
 
   - name: Connectome Mapper CLI help starts
     description: Verify the BIDS App entrypoint exposes command-line help.
-    command: connectomemapper3 --help 2>&1 | head -40
+    command: connectomemapper3 --help
     expected_exit_code: 0
+    expected_output_contains: "usage:"
 
   - name: Docker helper help starts
     description: Verify the Docker wrapper entrypoint is installed.
-    command: connectomemapper3_docker --help 2>&1 | head -40
+    command: connectomemapper3_docker --help
     expected_exit_code: 0
+    expected_output_contains: "usage:"
 
   - name: Singularity helper help starts
     description: Verify the Singularity wrapper entrypoint is installed.
-    command: connectomemapper3_singularity --help 2>&1 | head -40
+    command: connectomemapper3_singularity --help
     expected_exit_code: 0
+    expected_output_contains: "usage:"
 
   - name: Python connectomemapper package imports
     description: Verify the installed Connectome Mapper Python modules import.
@@ -153,8 +156,10 @@ tests:
     expected_output_contains: 3dSkullStrip
 
   - name: AFNI reads synthetic image
-    description: Verify AFNI can inspect the synthetic NIfTI file.
-    command: 3dinfo ${output_dir}/synthetic_t1.nii.gz 2>&1 | head -20
+    description: AFNI must see the 16 by 16 by 16 fixture as one 3D volume.
+    command: |
+      set -euo pipefail
+      3dinfo -n4 "${output_dir}/synthetic_t1.nii.gz" | awk '$1 == 16 && $2 == 16 && $3 == 16 && $4 == 1 { ok = 1 } END { exit !ok }'
     expected_exit_code: 0
 
   - name: FreeSurfer commands are available
@@ -166,8 +171,10 @@ tests:
     expected_output_contains: recon-all
 
   - name: mri_info reads synthetic image
-    description: Verify FreeSurfer can inspect the synthetic NIfTI file.
-    command: mri_info ${output_dir}/synthetic_t1.nii.gz 2>&1 | head -20
+    description: FreeSurfer must see the 16 by 16 by 16 fixture as one 3D volume.
+    command: |
+      set -euo pipefail
+      mri_info --dim "${output_dir}/synthetic_t1.nii.gz" | awk '$1 == 16 && $2 == 16 && $3 == 16 && $4 == 1 { ok = 1 } END { exit !ok }'
     expected_exit_code: 0
 
   - name: DataLad stack imports

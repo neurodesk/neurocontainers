@@ -332,11 +332,6 @@ tests:
     validate:
       - output_exists: ${output_dir}/3dcolumns.nii.gz
 
-  - name: LN_COLUMNAR_DIST
-    description: Calculate columnar distance from landmarks (very slow with large data, >600s)
-    command: echo "Skipped - LN_COLUMNAR_DIST takes >600s with this test data"
-    expected_output_contains: "Skipped"
-
   # ==========================================================================
   # LAYER SMOOTHING
   # ==========================================================================
