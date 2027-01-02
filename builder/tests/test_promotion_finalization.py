@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from fake_github_graphql import fake_github
+from tools import github_verified_commit
 from tools import one_pr_release as release
 
 
@@ -324,6 +326,9 @@ def workflow_env(staged, tmp_path):
         f"    command = [sys.executable, {str(Path(release.__file__).resolve())!r}, "
         f"'--repo-root', {str(staged.root)!r}, *sys.argv[2:]]\n"
         "    raise SystemExit(subprocess.call(command))\n"
+        "if sys.argv[1] == 'tools/github_verified_commit.py':\n"
+        f"    script = {str(Path(github_verified_commit.__file__).resolve())!r}\n"
+        "    raise SystemExit(subprocess.call([sys.executable, script, *sys.argv[2:]]))\n"
         "if (sys.argv[1:4] != ['-m', 'tools.v2_registry', 'finalize'] and\n"
         "    sys.argv[1:3] != ['-m', 'tools.copy_swift_object'] and\n"
         "    sys.argv[1] != 'tools/sync_openrecon.py'):\n"
@@ -336,6 +341,9 @@ def workflow_env(staged, tmp_path):
         command = commands / tool
         command.write_text('#!/bin/bash\nprintf "%s\\n" "$0 $*" >> "$EFFECTS"\n')
         command.chmod(0o755)
+    sleep = commands / "sleep"
+    sleep.write_text("#!/bin/bash\nexit 0\n")
+    sleep.chmod(0o755)
     effects = tmp_path / "effects.log"
     env = {
         **os.environ,
@@ -593,10 +601,15 @@ def test_promotion_selection_gates_openrecon_and_never_exports_names(
     assert "neurodesktop-lite" not in output_file.read_text()
 
 
-@pytest.mark.parametrize("same_recipe", [False, True])
-def test_metadata_push_rebases_and_rechecks_a_concurrent_merge(
-    staged, workflow_env, tmp_path, same_recipe
-):
+COMMIT_STEP = "Commit generated release metadata directly to main"
+RELEASE_FILES = [
+    f"releases/{name}/1.2.3.json" for name in ("qsmxt", "synthseg", "vesselboost")
+]
+
+
+@pytest.fixture
+def publication(staged, workflow_env, tmp_path):
+    """A selected promotion with a remote main and GitHub's commit mutation."""
     remote = tmp_path / "remote.git"
     subprocess.run(
         ["git", "init", "--bare", "-b", "main", str(remote)],
@@ -614,59 +627,117 @@ def test_metadata_push_rebases_and_rechecks_a_concurrent_merge(
         ["git", "clone", str(remote), str(writer)], check=True, capture_output=True
     )
 
-    def git(*args):
-        return subprocess.run(
-            ["git", *args], cwd=writer, check=True, capture_output=True, text=True
-        ).stdout.strip()
+    def merge(relative, content="concurrent update\n"):
+        def git(*args):
+            subprocess.run(["git", *args], cwd=writer, check=True, capture_output=True)
 
-    git("config", "user.name", "other")
-    git("config", "user.email", "other@example.com")
-    path = (
-        writer / "recipes" / "synthseg" / "adapter.py"
-        if same_recipe
-        else writer / "unrelated.txt"
-    )
-    path.write_text("concurrent update\n")
-    git("add", ".")
-    git("commit", "-m", "Concurrent merge")
-    git("push", "origin", "main")
-    result = run_step(
-        staged, workflow_env, "Commit generated release metadata directly to main"
-    )
-    remote_releases = subprocess.run(
-        [
-            "git",
-            "--git-dir",
-            str(remote),
-            "ls-tree",
-            "-r",
-            "--name-only",
-            "main",
-            "--",
-            "releases",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    if same_recipe:
-        assert result.returncode != 0
-        assert (
-            "Merged recipe differs from published candidate: synthseg" in result.stderr
+        git("pull", "--ff-only")
+        path = writer / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        git("add", ".")
+        git(
+            "-c",
+            "user.name=other",
+            "-c",
+            "user.email=o@example.com",
+            "commit",
+            "-m",
+            "Concurrent merge",
         )
-        assert remote_releases == ""
-    else:
-        assert result.returncode == 0, result.stderr
-        assert sorted(remote_releases.splitlines()) == [
-            f"releases/{name}/1.2.3.json"
-            for name in ("qsmxt", "synthseg", "vesselboost")
-        ]
-        published = staged.git("rev-parse", "origin/main")
-        repeated = run_step(
-            staged, workflow_env, "Commit generated release metadata directly to main"
+        git("push", "origin", "main")
+
+    with fake_github(remote) as github:
+        workflow_env.update(
+            GITHUB_GRAPHQL_URL=github.url,
+            GITHUB_REPOSITORY="example/neurocontainers",
+            no_proxy="127.0.0.1",
         )
-        assert repeated.returncode == 0, repeated.stderr
-        assert staged.git("rev-parse", "origin/main") == published
+
+        def releases():
+            listing = github.git("ls-tree", "-r", "--name-only", "main", "releases")
+            return sorted(listing.splitlines())
+
+        yield SimpleNamespace(
+            github=github,
+            merge=merge,
+            releases=releases,
+            run=lambda: run_step(staged, workflow_env, COMMIT_STEP),
+        )
+
+
+def test_metadata_commit_builds_on_a_concurrent_merge(publication):
+    publication.merge("unrelated.txt")
+    concurrent = publication.github.head()
+
+    result = publication.run()
+
+    assert result.returncode == 0, result.stderr
+    assert publication.releases() == RELEASE_FILES
+    assert publication.github.git("rev-parse", "main^").strip() == concurrent
+    published = publication.github.head()
+    repeated = publication.run()
+    assert repeated.returncode == 0, repeated.stderr
+    assert publication.github.head() == published
+    assert len(publication.github.requests) == 1
+
+
+def test_metadata_commit_rechecks_a_concurrent_recipe_change(publication):
+    publication.merge("recipes/synthseg/adapter.py")
+
+    result = publication.run()
+
+    assert result.returncode != 0
+    assert "Merged recipe differs from published candidate: synthseg" in result.stderr
+    assert publication.releases() == []
+    assert publication.github.requests == []
+
+
+def test_main_moving_during_the_commit_is_retried(publication):
+    publication.github.before.append(lambda: publication.merge("unrelated.txt"))
+
+    result = publication.run()
+
+    assert result.returncode == 0, result.stderr
+    assert publication.releases() == RELEASE_FILES
+    first, second = publication.github.requests
+    assert first["expectedHeadOid"] != second["expectedHeadOid"]
+    assert (
+        publication.github.git("rev-parse", "main^").strip()
+        == (second["expectedHeadOid"])
+    )
+
+
+def test_lost_response_does_not_commit_twice(publication):
+    publication.github.replies.append((502, None))
+
+    result = publication.run()
+
+    assert result.returncode == 0, result.stderr
+    assert publication.releases() == RELEASE_FILES
+    assert len(publication.github.requests) == 1
+
+
+def test_metadata_commit_gives_up_after_three_attempts(publication):
+    publication.github.replies.extend([(502, "bad gateway")] * 3)
+
+    result = publication.run()
+
+    assert result.returncode == 1
+    assert "failed after three attempts" in result.stdout
+    assert publication.releases() == []
+    assert len(publication.github.requests) == 3
+
+
+def test_metadata_commit_does_not_replace_a_concurrent_release_edit(publication):
+    publication.merge(RELEASE_FILES[0], '{"apps": {}, "note": "edited"}\n')
+    edited = publication.github.head()
+
+    result = publication.run()
+
+    assert result.returncode != 0
+    assert publication.github.head() == edited
+    assert publication.github.requests == []
 
 
 @pytest.mark.parametrize("failures,expect_success", [(3, True), (8, False)])

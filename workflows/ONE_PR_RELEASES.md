@@ -56,10 +56,12 @@ artifacts after merge. They no longer create a second release-metadata PR.
    release metadata before publishing the tested files.
    The variant a candidate claims is re-resolved against the merged recipe, so a
    candidate cannot promote itself into an identity the recipe never declared.
-6. The promoter commits the generated JSON to `releases/` on `main`. That push
-   triggers the existing apps/webapps update workflows.
+6. The promoter commits the generated JSON to `releases/` on `main` through
+   GitHub's `createCommitOnBranch` API, as the release App. GitHub signs that
+   commit, so it shows as Verified without a signing key in the workflow. The
+   commit triggers the existing apps/webapps update workflows.
 7. For each default x86_64 candidate with an `OpenReconLabel.json`, the promoter
-   opens or reuses an OpenRecon metadata PR after the release metadata push. If
+   opens or reuses an OpenRecon metadata PR after the release metadata commit. If
    the version, label, and README are unchanged, it dispatches the OpenRecon
    build directly so same-version container rebuilds still propagate.
    An OpenRecon `params.sh` that pins a dated image tag is repointed at the build
@@ -93,15 +95,18 @@ run log lists excluded containers, and the lifecycle comment lists finalized
 containers. A filename such as `test_adapter.py` is still a recipe-local build
 input. The planner does not infer source-only status from a filename.
 
-After rebasing the generated metadata commit onto `main`, `verify-metadata`
-strictly revalidates the selected set. A new same-recipe merge at this point
-aborts the push. Git's fast-forward requirement rejects an intervening main
-update; the retry rebases and revalidates again. Do not remove this check or
-silently shrink an already-created metadata commit. Public tags and object
-copies happen before this push and cannot be rolled back atomically with Git.
-Other finalizers share the lock, but an outside source merge can still cause a
-late failure. Hold overlapping source merges until promotion finishes when
-possible.
+Each metadata commit attempt fast-forwards the checkout to current `main`, runs
+`verify-metadata` to strictly revalidate the selected set, and only then copies
+the release JSON into place. A new same-recipe merge at this point aborts the
+commit. `tools/github_verified_commit.py` sends the checkout's HEAD as
+`expectedHeadOid`, so GitHub rejects the commit if `main` moves again; the next
+attempt revalidates. It also refuses to replace a release file that `main`
+changed after the selection. A retry after a lost response finds the files
+already published and creates no second commit. Do not remove these checks.
+Public tags and object copies happen before this commit and cannot be rolled
+back atomically with Git. Other finalizers share the lock, but an outside source
+merge can still cause a late failure. Hold overlapping source merges until
+promotion finishes when possible.
 
 To recover a failed **push** promotion whose publish jobs all succeeded, dispatch
 the promoter on `main` with the original PR number and failed run ID:

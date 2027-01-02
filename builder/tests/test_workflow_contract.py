@@ -539,7 +539,7 @@ oras() {
     )
 
 
-def test_finalization_rechecks_merge_and_authenticates_metadata_push(
+def test_finalization_rechecks_merge_before_the_verified_commit(
     tmp_path, shell, promotion
 ):
     job = promotion["finalize"]
@@ -547,27 +547,26 @@ def test_finalization_rechecks_merge_and_authenticates_metadata_push(
     token = step(job, "metadata-token")
     assert token["with"]["client-id"] == "${{ secrets.NEUROCONTAINERS_RELEASE_APP_ID }}"
     assert "app-id" not in token["with"]
-    push = step(job, "Commit generated release metadata directly to main")
+    commit = step(job, "Commit generated release metadata directly to main")
     assert (
         job["steps"].index(
             step(job, "Finalize public SIF object names with server-side copies")
         )
         < job["steps"].index(token)
-        < job["steps"].index(push)
+        < job["steps"].index(commit)
     )
-    assert push["env"]["RELEASE_TOKEN"] == "${{ steps.metadata-token.outputs.token }}"
+    assert commit["env"]["RELEASE_TOKEN"] == "${{ steps.metadata-token.outputs.token }}"
     metadata = tmp_path / "promotion-metadata/verified-manifest-demo.json"
     metadata.parent.mkdir()
     metadata.write_text('[{"container":"demo"}]')
-    for item in (step(job, "select"), push):
+    for item in (step(job, "select"), commit):
         assert item["env"]["MERGE_SHA"] == "${{ needs.resolve.outputs.merge_sha }}"
         result = shell(
             item,
             r"""
 python() { echo "$*" >> calls; }
 git() {
-    if [[ $1 == diff ]]; then return 1; fi
-    if [[ $1 == -c && $2 == *"AUTHORIZATION: basic "* ]]; then echo "$3" >> calls; fi
+    if [[ $1 == fetch || $1 == merge ]]; then echo "$1" >> calls; fi
 }
 """,
             ARTIFACTS="[{}]",
@@ -579,9 +578,21 @@ git() {
         assert result.returncode == 0, result.stderr
     calls = (tmp_path / "calls").read_text().splitlines()
     assert "select-current-metadata" in calls[0] and "--merge-sha merged" in calls[0]
-    assert calls[-3] == "pull"
-    assert "verify-metadata" in calls[-2] and "--merge-sha merged" in calls[-2]
-    assert calls[-1] == "push"
+    fetch, merge, verify, materialize, publish = calls[-5:]
+    assert (fetch, merge) == ("fetch", "merge")
+    assert "verify-metadata" in verify and "--merge-sha merged" in verify
+    assert "materialize" in materialize
+    assert publish.startswith("tools/github_verified_commit.py --branch main ")
+
+
+def test_promotion_writes_main_only_through_verified_commits(promotion):
+    scripts = [
+        item.get("run", "")
+        for job in promotion.values()
+        for item in job.get("steps", [])
+    ]
+    assert not [run for run in scripts if re.search(r"\bgit\b.*\b(commit|push)\b", run)]
+    assert sum("tools/github_verified_commit.py" in run for run in scripts) == 1
 
 
 def test_manual_and_promoted_openrecon_sync_use_the_same_concrete_release(

@@ -1152,23 +1152,15 @@ jobs:
           PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
           RELEASE_TOKEN: ${{ steps.metadata-token.outputs.token }}
         run: |
-          python tools/one_pr_release.py materialize \
-            --bundle promotion-metadata/release-previews \
-            --manifests verified-manifests.json
-          git config user.name "neurocontainers-release[bot]"
-          git config user.email "neurocontainers-release[bot]@users.noreply.github.com"
-          git add releases/
-          if git diff --cached --quiet; then
-            exit 0
-          fi
-          git commit -m "Publish tested container release metadata [skipci]"
-          basic_auth="$(printf 'x-access-token:%s' "${RELEASE_TOKEN}" | base64 | tr -d '\n')"
-          git_auth_header="AUTHORIZATION: basic ${basic_auth}"
-          unset basic_auth
+          # GitHub signs commits made with createCommitOnBranch, so this step
+          # never commits or pushes with Git. Each attempt revalidates against
+          # current main, and GitHub rejects the commit if main moves again.
+          selected_sha="$(git rev-parse HEAD)"
           for attempt in 1 2 3; do
-            if ! git -c http.https://github.com/.extraheader="${git_auth_header}" \
-                pull --rebase origin main; then
-              git rebase --abort || true
+            git reset --quiet --hard
+            git clean --quiet --force -d -- releases/
+            if ! git fetch --quiet origin main ||
+                ! git merge --quiet --ff-only FETCH_HEAD; then
               sleep $((attempt * 5))
               continue
             fi
@@ -1177,13 +1169,21 @@ jobs:
               --manifests verified-manifests.json \
               --head-sha "${HEAD_SHA}" --merge-sha "${MERGE_SHA}" \
               --pr-number "${PR_NUMBER}"
-            if git -c http.https://github.com/.extraheader="${git_auth_header}" \
-                push origin HEAD:main; then
-              exit 0
+            python tools/one_pr_release.py materialize \
+              --bundle promotion-metadata/release-previews \
+              --manifests verified-manifests.json
+            status=0
+            python tools/github_verified_commit.py \
+              --branch main --base "${selected_sha}" \
+              --message "Publish tested container release metadata [skipci]" ||
+              status=$?
+            # 75: GitHub did not confirm the commit, so revalidate and retry.
+            if [ "${status}" -ne 75 ]; then
+              exit "${status}"
             fi
             sleep $((attempt * 5))
           done
-          echo "::error::Release metadata push failed after three attempts; artifacts are already published."
+          echo "::error::Release metadata commit failed after three attempts; artifacts are already published."
           exit 1
   sync_openrecon:
     needs: [resolve, finalize]
