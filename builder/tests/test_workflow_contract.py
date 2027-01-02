@@ -881,11 +881,27 @@ def test_release_tests_select_native_runners_and_keep_artifacts_separate() -> No
     )
     steps = {step["name"]: step for step in job["steps"]}
     dependencies = steps["Install dependencies"]["run"]
+    assert steps["Checkout trusted base"]["with"]["ref"] == (
+        "${{ github.event.pull_request.base.sha }}"
+    )
+    assert steps["Checkout trusted base"]["with"]["path"] == "trusted"
+    assert "pip install -r ../trusted/requirements.txt" in dependencies
     assert "sudo apt-get install -y git-annex" in dependencies
     assert "datalad-installer" not in dependencies
     assert (
-        steps["Install Apptainer"]["uses"] == "./source/.github/actions/setup-apptainer"
+        steps["Install Apptainer"]["uses"]
+        == "./trusted/.github/actions/setup-apptainer"
     )
+    dive_step = steps["Analyze image layer waste with Dive"]
+    assert dive_step["env"]["PYTHONPATH"] == "${{ github.workspace }}/trusted"
+    assert dive_step["env"]["PYTHONSAFEPATH"] == "1"
+    assert (
+        "${GITHUB_WORKSPACE}/trusted/.github/.dive-ci.yml:/tmp/.dive-ci.yml:ro"
+        in dive_step["run"]
+    )
+    test_step = steps["Run container tests"]
+    assert test_step["env"]["PYTHONPATH"] == "${{ github.workspace }}/trusted"
+    assert test_step["env"]["PYTHONSAFEPATH"] == "1"
     assert steps["Upload test results"]["with"]["name"] == (
         "test-results-${{ matrix.release.name }}-${{ matrix.release.version }}"
     )

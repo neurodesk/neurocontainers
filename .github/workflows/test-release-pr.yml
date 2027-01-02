@@ -88,7 +88,15 @@ jobs:
         release: ${{ fromJson(needs.detect-changes.outputs.modified-releases) }}
 
     steps:
-      - name: Checkout repository
+      - name: Checkout trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          path: trusted
+          persist-credentials: false
+
+      - name: Checkout candidate repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
@@ -123,7 +131,7 @@ jobs:
           (
             flock 9
             python -m pip install --upgrade pip
-            pip install -r requirements.txt
+            pip install -r ../trusted/requirements.txt
             uv pip install --system datalad
             if ! command -v git-annex >/dev/null 2>&1; then
               # Ubuntu supplies native packages for both AMD64 and ARM64.
@@ -170,10 +178,10 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # `path: source` checkout, so the local action needs that prefix.
+      # Load the local setup action from the trusted base revision.
       - name: Install Apptainer
         if: steps.apptainer-check.outputs.present != 'true'
-        uses: ./source/.github/actions/setup-apptainer
+        uses: ./trusted/.github/actions/setup-apptainer
         with:
           apptainer-version: 1.4.3
 
@@ -244,6 +252,8 @@ jobs:
         id: dive
         working-directory: source
         env:
+          PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
           RECIPE: ${{ matrix.release.name }}
           VERSION: ${{ matrix.release.version }}
           RELEASE_FILE: ${{ matrix.release.file }}
@@ -296,7 +306,7 @@ jobs:
               docker_socket="${DOCKER_HOST:-unix:///var/run/docker.sock}"
               docker run --rm \
                 -v "${docker_socket#unix://}:/var/run/docker.sock" \
-                -v "${PWD}/.github/.dive-ci.yml:/tmp/.dive-ci.yml:ro" \
+                -v "${GITHUB_WORKSPACE}/trusted/.github/.dive-ci.yml:/tmp/.dive-ci.yml:ro" \
                 "${DIVE_IMAGE}" \
                 --ci \
                 --ci-config /tmp/.dive-ci.yml \
@@ -352,6 +362,8 @@ jobs:
         id: test
         working-directory: source
         env:
+          PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
           RECIPE: ${{ matrix.release.name }}
           VERSION: ${{ matrix.release.version }}
           RELEASE_FILE: ${{ matrix.release.file }}
