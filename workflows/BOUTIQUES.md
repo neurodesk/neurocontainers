@@ -95,6 +95,30 @@ instead of `--image`. The directory must contain validated `qsmxt.json` and
 phantom and records `mode: native`; it supplies no evidence about SIF extraction
 or container bindings. A new SIF release still needs the image-mode check.
 
+### Inside the container
+
+The QSMxT image has no `bosh` and no repository checkout, so its release tests
+cannot use either mode above. `--in-container` runs the same phantom there with
+only Python, NumPy, NiBabel and SciPy:
+
+```bash
+python3 verify_qsmxt_boutiques.py --in-container --version 14.0.0 \
+  --output /data/qsmxt-descriptor-check
+```
+
+It reads the packaged `/boutique` descriptors (pass a directory after
+`--in-container` to use others) and the phantom generator installed at
+`/opt/qsmxt/verify_v10_runtime.py` (`--fixture-module` overrides it). It
+validates the descriptors, builds each command line from the descriptor and a
+generated invocation, runs `qsmxt` without a shell, and checks the output as the
+other modes do. The invocations, logs and `evidence.json` (`mode: in-container`)
+are kept in the output directory.
+
+The official Boutiques schema check runs only if `boutiques` is installed;
+otherwise `evidence.json` records `descriptor_validation: structural`. Command
+generation covers the positional text and file inputs of the QSMxT descriptors
+and rejects anything else. This mode does not exercise `bosh` or SIF bindings.
+
 ### Verified release
 
 On 2026-10-24, the image-mode verifier passed against the published
