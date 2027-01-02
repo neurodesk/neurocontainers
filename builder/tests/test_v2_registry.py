@@ -1,7 +1,12 @@
 import hashlib
 import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
 
 import pytest
+import yaml
 
 from builder.image_fingerprint import (
     HttpResponse,
@@ -437,3 +442,212 @@ def test_finalize_retries_new_dated_tag_and_stale_alias_readback_without_retaggi
         ("example.test/tools/demo@sha256:" + "b" * 64, "latest"),
     ]
     assert sleeps == [15, 15, 15]
+
+
+def test_audit_releases_concurrent_workers_preserve_deterministic_order(
+    tmp_path, monkeypatch
+):
+    for tool, version, date in (
+        ("alpha", "1.0.0", "20261001"),
+        ("beta", "2.0.0", "20261002"),
+        ("gamma", "3.0.0", "20261003"),
+    ):
+        (tmp_path / tool).mkdir()
+        (tmp_path / tool / f"{version}.json").write_text(
+            json.dumps({"apps": {f"{tool} {version}": {"version": date}}})
+        )
+
+    def resolve(image):
+        return v2_registry.SifReference(
+            image, "sha256:" + "1" * 64, "sha256:" + "2" * 64, "sha256:" + "3" * 64
+        )
+
+    monkeypatch.setattr(v2_registry, "resolve_sif", resolve)
+    registries = ["quay.io/neurodesk", "ghcr.io/neurodesk"]
+    serial_rows, serial_failed = v2_registry.audit_releases(
+        tmp_path, registries, workers=1
+    )
+    parallel_rows, parallel_failed = v2_registry.audit_releases(
+        tmp_path, registries, workers=4
+    )
+    assert not serial_failed
+    assert not parallel_failed
+    assert parallel_rows == serial_rows
+    with pytest.raises(ValueError, match="workers"):
+        v2_registry.audit_releases(tmp_path, registries, workers=0)
+
+
+def test_summarize_and_render_audit_markdown_report():
+    registries = ["quay.io/neurodesk", "ghcr.io/neurodesk"]
+    rows = [
+        {
+            "release": "releases/oktool/1.0.0.json",
+            "tag": "1.0.0_20261003",
+            "registries": {
+                "quay.io/neurodesk": {"layer_digest": "sha256:" + "a" * 64},
+                "ghcr.io/neurodesk": {"layer_digest": "sha256:" + "a" * 64},
+            },
+        },
+        {
+            "release": "releases/legacytool/1.0.0.json",
+            "tag": "1.0.0_20240101",
+            "registries": {
+                "quay.io/neurodesk": {"error": "Manifest ...: HTTP 401"},
+                "ghcr.io/neurodesk": {"error": "No SIF referrer for ..."},
+            },
+        },
+        {
+            "release": "releases/drifttool/2.0.0.json",
+            "tag": "2.0.0_20261004",
+            "error": "Mirrors publish different SIF bytes",
+            "registries": {
+                "quay.io/neurodesk": {"layer_digest": "sha256:" + "a" * 64},
+                "ghcr.io/neurodesk": {"layer_digest": "sha256:" + "b" * 64},
+            },
+        },
+        {
+            "release": "releases/emptytool/1.0.0.json",
+            "error": "No published applications",
+        },
+    ]
+
+    summary = v2_registry.summarize_audit(rows, registries)
+    assert summary["total_entries"] == 4
+    assert summary["release_directories"] == 4
+    assert summary["fully_covered"] == 1
+    assert summary["with_gaps"] == 3
+    assert len(summary["mirror_mismatches"]) == 1
+    assert summary["empty_releases"] == ["releases/emptytool/1.0.0.json"]
+    assert summary["registries"]["quay.io/neurodesk"]["ok"] == 2
+    assert summary["registries"]["quay.io/neurodesk"]["gaps"] == 1
+    assert summary["registries"]["quay.io/neurodesk"]["error_counts"] == {"HTTP 401": 1}
+    assert summary["registries"]["ghcr.io/neurodesk"]["error_counts"] == {
+        "No SIF referrer": 1
+    }
+
+    markdown = v2_registry.render_audit_markdown(rows, registries, max_gap_repos=2)
+    assert "# v2 Registry Coverage Audit" in markdown
+    assert "## Mirror SIF mismatches" in markdown
+    assert "`releases/drifttool/2.0.0.json`" in markdown
+    assert "## Repositories with gaps (3)" in markdown
+    assert "Showing first 2 of 3 repositories with gaps" in markdown
+
+
+def test_audit_cli_writes_json_and_markdown_outputs(tmp_path, monkeypatch, capsys):
+    releases = tmp_path / "releases"
+    (releases / "demo").mkdir(parents=True)
+    (releases / "demo/1.0.0.json").write_text(
+        json.dumps({"apps": {"demo 1.0.0": {"version": "20261003"}}})
+    )
+
+    def resolve(image):
+        if image.partition("/")[0] == "ghcr.io":
+            raise RegistryError("Manifest demo:1.0.0_20261003: HTTP 401")
+        return v2_registry.SifReference(
+            image, "sha256:" + "1" * 64, "sha256:" + "2" * 64, "sha256:" + "3" * 64
+        )
+
+    monkeypatch.setattr(v2_registry, "resolve_sif", resolve)
+    json_out = tmp_path / "out/v2-coverage.json"
+    md_out = tmp_path / "out/v2-coverage.md"
+    exit_code = v2_registry.main(
+        [
+            "audit",
+            "--releases",
+            str(releases),
+            "--workers",
+            "2",
+            "--json-output",
+            str(json_out),
+            "--markdown-output",
+            str(md_out),
+        ]
+    )
+    assert exit_code == 1
+    assert capsys.readouterr().out == ""
+    data = json.loads(json_out.read_text(encoding="utf-8"))
+    assert len(data) == 1
+    assert data[0]["tag"] == "1.0.0_20261003"
+    assert "# v2 Registry Coverage Audit" in md_out.read_text(encoding="utf-8")
+
+
+def test_v2_registry_audit_workflow_contract_and_non_noisy_gap_handling(tmp_path):
+    workflow_path = Path(".github/workflows/v2-registry-audit.yml")
+    definition = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    triggers = definition.get("on", definition.get(True))
+    assert "schedule" in triggers
+    assert "workflow_dispatch" in triggers
+    assert definition["permissions"] == {"contents": "read"}
+    assert definition["concurrency"] == {
+        "group": "v2-registry-audit",
+        "cancel-in-progress": False,
+    }
+
+    job = definition["jobs"]["audit"]
+    assert job["runs-on"] == "ubuntu-latest"
+    assert 1 <= job["timeout-minutes"] <= 120
+    checkout = next(
+        step
+        for step in job["steps"]
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert checkout["with"]["persist-credentials"] is False
+    upload = next(
+        step
+        for step in job["steps"]
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+    assert upload["if"] == "always()"
+    assert upload["with"]["retention-days"] == 14
+
+    audit_step = next(
+        step for step in job["steps"] if step.get("name") == "Audit v2 release coverage"
+    )
+    if not shutil.which("/bin/bash"):
+        pytest.skip("Bash is required to exercise workflow shell steps")
+
+    def run_audit_step(stub: str, workdir: Path) -> subprocess.CompletedProcess[str]:
+        workdir.mkdir(parents=True, exist_ok=True)
+        tools = workdir / "bin"
+        tools.mkdir()
+        for name in ("cat", "mkdir"):
+            if executable := shutil.which(name):
+                (tools / name).symlink_to(executable)
+        (tools / "python").symlink_to(sys.executable)
+        return subprocess.run(
+            ["/bin/bash", "-eo", "pipefail", "-c", stub + "\n" + audit_step["run"]],
+            cwd=workdir,
+            env={
+                "HOME": str(workdir),
+                "PATH": str(tools),
+                "GITHUB_STEP_SUMMARY": str(workdir / "summary.md"),
+            },
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+
+    # Expected gaps: non-zero exit with valid reports -> warning + exit 0
+    gaps_dir = tmp_path / "gaps"
+    gaps = run_audit_step(
+        r"""
+python() {
+    mkdir -p v2-audit-report
+    echo '[{"release":"releases/demo/1.0.json"}]' > v2-audit-report/v2-coverage.json
+    echo '# v2 Registry Coverage Audit' > v2-audit-report/v2-coverage.md
+    return 1
+}
+""",
+        gaps_dir,
+    )
+    assert gaps.returncode == 0, gaps.stderr
+    assert "::warning::" in gaps.stdout
+    assert "# v2 Registry Coverage Audit" in (gaps_dir / "summary.md").read_text(
+        encoding="utf-8"
+    )
+
+    # Crash before producing reports -> fails CI
+    crash_dir = tmp_path / "crash"
+    crash = run_audit_step("python() { return 2; }", crash_dir)
+    assert crash.returncode == 1
+    assert "::error::" in crash.stdout

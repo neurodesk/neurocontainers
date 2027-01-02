@@ -82,6 +82,7 @@ def test_repository_guard_cannot_be_bypassed_by_an_outer_or(
         "cleanup-stale-containers",
         "prune-candidate-artifacts",
         "update-webapps-json",
+        "v2-registry-audit",
     ],
 )
 def test_neurodesk_automation_requires_the_upstream_repository(workflow: str) -> None:
