@@ -1,7 +1,7 @@
 {
   "apps": {
     "petu_arm64 0.0.7": {
-      "version": "20261024",
+      "version": "20270101",
       "exec": "",
       "apptainer_args": []
     }
