@@ -12,6 +12,10 @@ test_data:
   fake_qsmxt: test_output/fake-qsmxt
 
 setup:
+  # The image does not ship the Boutiques verifier, so copy it from the checkout
+  # that holds the work directory. A missing copy fails only the test using it.
+  host_script: |
+    cp "$(git rev-parse --show-toplevel)/workflows/verify_qsmxt_boutiques.py" "${output_dir}/" || true
   script: |
     #!/usr/bin/env bash
     set -euo pipefail
@@ -67,6 +71,13 @@ tests:
   - name: Packaged Boutiques descriptors
     description: Verify the version/help and BIDS processing descriptors are shipped in the runtime image.
     command: test -r /boutique/qsmxt.json && test -r /boutique/qsmxt-run.json
+  - name: Boutiques BIDS processing
+    description: Run both packaged descriptors on a synthetic three-echo BIDS phantom and check the susceptibility map.
+    architectures: [x86_64]
+    timeout: 600
+    command: >-
+      python3 "${output_dir}/verify_qsmxt_boutiques.py" --in-container
+      --version '${upstream_version}' --output "${output_dir}/boutiques-check"
   - name: QSMxT command line tools
     description: Verify the packaged QSMxT and bundled dcm2niix entrypoints start
     script: |
