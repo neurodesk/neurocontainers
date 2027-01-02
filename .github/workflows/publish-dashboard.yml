@@ -25,6 +25,7 @@ jobs:
   build:
     if: github.repository == 'neurodesk/neurocontainers'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -60,6 +61,7 @@ jobs:
     if: github.repository == 'neurodesk/neurocontainers'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

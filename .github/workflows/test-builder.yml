@@ -19,6 +19,7 @@ concurrency:
 jobs:
   detect-changes:
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     outputs:
       python: ${{ steps.select.outputs.python }}
       builder: ${{ steps.select.outputs.builder }}
@@ -46,6 +47,7 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.python == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -73,6 +75,7 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.builder == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -102,6 +105,7 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.go == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -185,6 +189,7 @@ jobs:
     needs: [detect-changes, python-quality, test-builder, test-go, buildkit, recipes]
     if: always()
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

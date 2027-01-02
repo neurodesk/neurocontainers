@@ -54,6 +54,7 @@ jobs:
   container-security-scan:
     name: Container Security Scan
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     permissions:
       contents: read

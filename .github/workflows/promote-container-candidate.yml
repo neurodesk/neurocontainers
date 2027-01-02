@@ -58,6 +58,7 @@ jobs:
   resolve:
     if: github.repository == 'neurodesk/neurocontainers' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       should_promote: ${{ steps.pr.outputs.should_promote }}
       sign_artifacts: ${{ steps.signing.outputs.sign_artifacts }}
@@ -1234,6 +1235,7 @@ jobs:
       needs.resolve.outputs.should_promote == 'true' &&
       needs.resolve.outputs.pr_number != ''
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     permissions:
       pull-requests: write
     steps:

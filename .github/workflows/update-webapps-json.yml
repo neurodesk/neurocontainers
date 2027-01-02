@@ -14,10 +14,15 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+concurrency:
+  group: update-webapps-json-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   update-webapps-json:
     if: github.repository == 'neurodesk/neurocontainers'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Request a consolidated app and webapp update
         env:

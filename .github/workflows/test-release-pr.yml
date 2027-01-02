@@ -16,10 +16,15 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+concurrency:
+  group: test-release-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   detect-changes:
     if: github.repository == 'neurodesk/neurocontainers'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -498,6 +503,7 @@ jobs:
     needs: [detect-changes, test-containers]
     if: ${{ github.repository == 'neurodesk/neurocontainers' && (always() && needs.detect-changes.outputs.has-changes == 'true') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: write
