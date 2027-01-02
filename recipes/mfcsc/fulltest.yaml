@@ -176,13 +176,18 @@ tests:
           file == 2 { for (i = 1; i <= 10; i++) before[FNR,i] = $i }
           file == 3 {
             for (i = 1; i <= 10; i++) {
-              if (mask[FNR,i] == 0) {
+              if (i <= FNR) {
+                if (mask[FNR,i] != 0 || before[FNR,i] != 0 || $i != 0) bad = 1
+              } else if (mask[FNR,i] == 0) {
                 excluded++
                 if (before[FNR,i] != -99 || $i != 0) bad = 1
-              } else if ($i != before[FNR,i]) bad = 1
+              } else {
+                included++
+                if ($i != before[FNR,i]) bad = 1
+              }
             }
           }
-          END { exit (bad || NR != 30 || !excluded) }
+          END { exit (bad || NR != 30 || !excluded || !included) }
         ' output_ipsi/mask.csv "$original" "$updated"
       done
     depends_on:
@@ -228,8 +233,8 @@ tests:
   # ==========================================================================
   # OUTPUT VALIDATION
   # ==========================================================================
-  - name: Symmetric binary masks select the requested hemisphere pairs
-    description: The fixture has five regions per hemisphere.
+  - name: Upper-triangular binary masks select the requested hemisphere pairs
+    description: The fixture has five regions per hemisphere and defaults to is_symmetrical=false.
     command: |
       set -e
       cd "${output_dir}"
@@ -238,9 +243,10 @@ tests:
           NF != 10 { bad = 1 }
           {
             for (i = 1; i <= NF; i++) {
-              mask[NR,i] = $i
               if ($i != 0 && $i != 1) bad = 1
-              if ($i == 1) {
+              if (i <= NR) {
+                if ($i != 0) bad = 1
+              } else if ($i == 1) {
                 selected++
                 same_side = (NR <= 5) == (i <= 5)
                 if ((mode == "ipsi") != same_side) bad = 1
@@ -248,9 +254,6 @@ tests:
             }
           }
           END {
-            for (i = 1; i <= 10; i++)
-              for (j = 1; j <= 10; j++)
-                if (mask[i,j] != mask[j,i]) bad = 1
             exit (bad || NR != 10 || !selected)
           }
         ' "output_$mode/mask.csv"

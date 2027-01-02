@@ -31,7 +31,7 @@ tests:
     set -e
 
     printf '%s\n' "${output}"
-    if [ "${status}" -ge 124 ] || [ -z "$output" ]; then
+    if [ -z "$output" ] || { [ "${status}" -ge 124 ] && [ "${status}" -le 192 ]; }; then
         echo "NODDI launcher failed or timed out (status $status)"
         exit 1
     fi
@@ -39,6 +39,8 @@ tests:
         echo "NODDI MATLAB Runtime launcher failed before reaching application code"
         exit 1
     fi
+    printf '%s\n' "${output}" | grep -F "Not enough input arguments."
+    printf '%s\n' "${output}" | grep -F "Error in ss_noddi"
   timeout: 200
 upstream_version: '1.0'
 matlab_version: 2020b
