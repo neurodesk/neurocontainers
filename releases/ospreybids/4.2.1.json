@@ -1,8 +1,9 @@
 {
   "apps": {
     "ospreybids 4.2.1": {
-      "version": "20250808",
-      "exec": ""
+      "version": "20270102",
+      "exec": "",
+      "apptainer_args": []
     }
   },
   "categories": [
