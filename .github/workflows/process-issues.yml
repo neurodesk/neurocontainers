@@ -119,44 +119,30 @@ jobs:
           BRANCH_NAME="contribution-${ISSUE_NUMBER}-${RECIPE_NAME}"
           echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
 
-      - name: Create new branch
+      - name: Commit recipe change to new branch
         if: steps.parse-yaml.outputs.has_changes == 'true'
         env:
           BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
-        run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          git checkout -b "${BRANCH_NAME}"
-
-      - name: Commit changes
-        if: steps.parse-yaml.outputs.has_changes == 'true'
-        env:
           RECIPE_ACTION: ${{ steps.parse-yaml.outputs.action }}
           RECIPE_NAME: ${{ steps.parse-yaml.outputs.name }}
+          FILE_PATH: ${{ steps.parse-yaml.outputs.file_path }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_LOGIN: ${{ github.event.issue.user.login }}
           ISSUE_USER_ID: ${{ github.event.issue.user.id }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git add -- "recipes/${RECIPE_NAME}/build.yaml"
           ACTION_LABEL="Update"
           if [ "${RECIPE_ACTION}" = "add" ]; then
             ACTION_LABEL="Add"
           fi
-          printf '%s recipe for %s from issue #%s\n' "${ACTION_LABEL}" "${RECIPE_NAME}" "${ISSUE_NUMBER}" > commitmsg.txt
-          AUTHOR="${ISSUE_LOGIN} <${ISSUE_USER_ID}+${ISSUE_LOGIN}@users.noreply.github.com>"
-          git commit --author="$AUTHOR" -F commitmsg.txt
-          rm -f commitmsg.txt
-
-      - name: Push branch
-        if: steps.parse-yaml.outputs.has_changes == 'true'
-        env:
-          BRANCH_NAME: ${{ steps.create-branch.outputs.branch_name }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git_auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 | tr -d '\n')"
-          git -c http.https://github.com/.extraheader="${git_auth_header}" push origin "${BRANCH_NAME}"
+          python tools/github_verified_commit.py \
+            --branch "${BRANCH_NAME}" \
+            --create-branch \
+            --token-env GITHUB_TOKEN \
+            --path "${FILE_PATH}" \
+            --message "${ACTION_LABEL} recipe for ${RECIPE_NAME} from issue #${ISSUE_NUMBER}" \
+            --body "Co-authored-by: ${ISSUE_LOGIN} <${ISSUE_USER_ID}+${ISSUE_LOGIN}@users.noreply.github.com>"
 
       - name: Create pull request
         id: create-pr

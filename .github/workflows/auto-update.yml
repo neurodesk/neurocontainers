@@ -53,10 +53,6 @@ jobs:
             update-http-${{ runner.os }}-
       - name: Install deps
         run: pip install -e .
-      - name: Configure git
-        run: |
-          git config --local user.name "github-actions[bot]"
-          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - name: Run updater
         env:
           GITHUB_TOKEN: ${{ secrets.NEURODESK_GITHUB_TOKEN_ISSUE_AUTOMATION || secrets.GITHUB_TOKEN }}

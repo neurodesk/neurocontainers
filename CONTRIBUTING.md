@@ -89,7 +89,8 @@ unsigned commits on a pull request branch can block merging it, even with squash
 merge. Do not use **Rebase and merge**: GitHub does not sign the commits it
 rebases.
 
-Automation does not hold signing keys. A workflow that writes to `main` must use
+Automation does not hold signing keys. Workflows that commit to `main` or open
+pull-request branches in this repository must use
 `tools/github_verified_commit.py`, which creates a commit that GitHub signs.
 
 ## Code Style and Quality

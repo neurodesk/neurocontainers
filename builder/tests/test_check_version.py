@@ -128,11 +128,18 @@ def test_submit_bump_commits_recipe_and_fulltest_together(
         lambda *args, **kwargs: {"number": 1},
     )
 
+    published = []
+
     def fake_git(*args, **kwargs):
         git_calls.append(args)
         return SimpleNamespace(returncode=0)
 
+    def fake_publish(branch, title, changed_paths):
+        published.append((branch, title, list(changed_paths)))
+        return "https://example/commit"
+
     monkeypatch.setattr(check_version, "git", fake_git)
+    monkeypatch.setattr(check_version, "publish_verified_branch_commit", fake_publish)
 
     result = check_version.submit_bump(
         str(build_yaml),
@@ -148,12 +155,119 @@ def test_submit_bump_commits_recipe_and_fulltest_together(
     assert result == "opened"
     assert yaml.safe_load(build_yaml.read_text())["version"] == "1.2.4"
     assert yaml.safe_load(fulltest_yaml.read_text())["version"] == "1.2.4"
-    assert (
-        "add",
-        "--",
-        str(build_yaml),
-        str(fulltest_yaml),
-    ) in git_calls
+    assert published == [
+        (
+            "auto-update/demo-1.2.4",
+            "Bump demo from 1.2.3 to 1.2.4",
+            [str(build_yaml), str(fulltest_yaml)],
+        )
+    ]
+    assert not any(call and call[0] in {"commit", "push"} for call in git_calls)
+
+
+def test_submit_bump_publishes_verified_commit_and_excludes_generated_files(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import subprocess
+    from fake_github_graphql import fake_github
+
+    repo = tmp_path / "repo"
+    recipe_dir = repo / "recipes" / "demo"
+    recipe_dir.mkdir(parents=True)
+    subprocess.run(
+        ["git", "init", "-b", "main", str(repo)], check=True, capture_output=True
+    )
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "test"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "user.email", "t@example.com"], check=True
+    )
+    build_yaml = recipe_dir / "build.yaml"
+    fulltest_yaml = recipe_dir / "fulltest.yaml"
+    build_yaml.write_text("name: demo\nversion: 1.2.3\nbuild: {}\n", encoding="utf-8")
+    fulltest_yaml.write_text(
+        "name: demo\nversion: 1.2.3\ntests: []\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "Initial"],
+        check=True,
+        capture_output=True,
+    )
+    remote = tmp_path / "remote.git"
+    subprocess.run(
+        ["git", "clone", "--bare", str(repo), str(remote)],
+        check=True,
+        capture_output=True,
+    )
+    base_sha = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    real_run = subprocess.run
+
+    def fake_subprocess_run(cmd, *args, **kwargs):
+        if len(cmd) >= 4 and cmd[1:4] == ["-m", "builder", "generate"]:
+            (recipe_dir / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if len(cmd) >= 2 and cmd[1] == "builder/validation.py":
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        return real_run(cmd, *args, **kwargs)
+
+    opened = []
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(check_version, "REPO", "neurodesk/neurocontainers")
+    monkeypatch.setattr(check_version, "TOKEN", "auto-update-token")
+    monkeypatch.setattr(check_version.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(check_version, "pull_request_state", lambda branch: None)
+    monkeypatch.setattr(check_version, "remote_branch_exists", lambda branch: False)
+    monkeypatch.setattr(check_version, "find_stale_update_issues", lambda path: [])
+    monkeypatch.setattr(
+        check_version,
+        "open_pull_request",
+        lambda branch, base, title, body, labels=None: (
+            opened.append((branch, base, title)) or {"number": 42}
+        ),
+    )
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+
+    with fake_github(remote) as github:
+        monkeypatch.setenv("GITHUB_GRAPHQL_URL", github.url)
+        monkeypatch.setenv("GITHUB_API_URL", github.rest_url)
+        result = check_version.submit_bump(
+            "recipes/demo/build.yaml",
+            "demo",
+            "1.2.3",
+            "1.2.4",
+            "example/demo",
+            "v1.2.4",
+            "main",
+            False,
+        )
+        assert result == "opened"
+        assert opened == [
+            ("auto-update/demo-1.2.4", "main", "Bump demo from 1.2.3 to 1.2.4")
+        ]
+        assert github.branch_exists("auto-update/demo-1.2.4")
+        assert github.git("rev-parse", "auto-update/demo-1.2.4^").strip() == base_sha
+        (req,) = github.requests
+        assert sorted(item["path"] for item in req["fileChanges"]["additions"]) == [
+            "recipes/demo/build.yaml",
+            "recipes/demo/fulltest.yaml",
+        ]
+        assert not (recipe_dir / "Dockerfile").exists()
+        assert yaml.safe_load(build_yaml.read_text())["version"] == "1.2.3"
+        assert (
+            subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            == base_sha
+        )
 
 
 RECIPE_WITH_TWO_PINS = """name: demo
