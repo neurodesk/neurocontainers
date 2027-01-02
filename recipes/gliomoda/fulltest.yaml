@@ -51,9 +51,15 @@ tests:
       The CLI is added by this recipe rather than upstream, so nothing else
       would catch it going missing or failing to import its dependencies.
     command: gliomoda --help
-    expected_output_contains:
-      - "usage: gliomoda"
-      - "--device"
+    expected_output_contains: "usage: gliomoda"
+
+  - name: the CLI selects a device instead of assuming CUDA
+    description: >-
+      Upstream defaults to device="cuda" and never falls back, so on a CPU-only
+      node inference died inside nnU-Net after the model had loaded. CI has no
+      GPU, so auto must resolve to cpu here.
+    command: gliomoda --help
+    expected_output_contains: "--device"
 
   - name: version reports package and bundled weights
     description: >-
