@@ -6,13 +6,10 @@ pwem_version: 3.11.1
 tests:
   - name: Scipion release
     command: scipion3 version
-    expected_output_contains: Scipion v${upstream_version}
-  - name: pyworkflow release
-    command: scipion3 version
-    expected_output_contains: pyworkflow - ${pyworkflow_version}
-  - name: pwem release
-    command: scipion3 version
-    expected_output_contains: pwem - ${pwem_version}
+    expected_output_contains:
+      - "Scipion v${upstream_version}"
+      - "pyworkflow - ${pyworkflow_version}"
+      - "pwem - ${pwem_version}"
   - name: projects fall back to a writable directory without a home
     command: env -u SCIPION_USER_DATA HOME=/nonexistent TMPDIR=/tmp scipion3 printenv 2>/dev/null | grep '^SCIPION_USER_DATA='
     expected_output_contains: SCIPION_USER_DATA="/tmp/ScipionUserData-

@@ -565,10 +565,14 @@ tests:
     expected_output_contains: "Matrix"
 
   - name: C3D affine tool determinant
-    description: Test c3d_affine_tool -det to compute determinant
-    command: c3d_affine_tool test_output/greedy_affine.mat -det
+    description: The affine registration must preserve orientation.
+    command: |
+      set -euo pipefail
+      c3d_affine_tool test_output/greedy_affine.mat -det | awk '
+        $1 == "Det:" && $2 + 0 > 0 { positive = 1 }
+        END { exit !positive }
+      '
     depends_on: Greedy affine registration
-    expected_output_contains: ""
 
   - name: C3D affine tool invert
     description: Test c3d_affine_tool -inv to invert matrix
@@ -577,12 +581,21 @@ tests:
     validate:
       - output_exists: ${output_dir}/greedy_affine_inv.mat
 
-  - name: C3D affine tool multiply
-    description: Test c3d_affine_tool -mult to multiply matrices
-    command: c3d_affine_tool test_output/greedy_affine.mat test_output/greedy_affine_inv.mat -mult -o test_output/greedy_identity.mat
+  - name: An affine times its inverse is the identity
+    command: |
+      set -e
+      c3d_affine_tool test_output/greedy_affine.mat test_output/greedy_affine_inv.mat -mult -o test_output/greedy_identity.mat
+      awk '
+        NF != 4 { bad = 1 }
+        {
+          for (i = 1; i <= 4; i++) {
+            diff = $i - (NR == i)
+            if (diff < -0.0001 || diff > 0.0001) bad = 1
+          }
+        }
+        END { exit (bad || NR != 4) }
+      ' test_output/greedy_identity.mat
     depends_on: C3D affine tool invert
-    validate:
-      - output_exists: ${output_dir}/greedy_identity.mat
 
   - name: C3D affine tool sqrt
     description: Test c3d_affine_tool -sqrt to compute matrix square root
