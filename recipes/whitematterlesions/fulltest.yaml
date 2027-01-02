@@ -20,22 +20,27 @@ setup:
     echo "179472456b8591364c0a1d4912d95c69e2b5743c87a9397aa9409fb58436f70c  ${flair}" | sha256sum -c -
 
 tests:
-  - name: FLAMeS release and CUDA GPU runtime installed
-    description: Verify the standalone release matches the container version, finds all six models, sets NVIDIA_DISABLE_REQUIRE, and resolves ONNX Runtime CUDA 11.8 libraries.
+  - name: CPU and GPU runners verify the same six models and resolve the CUDA provider
     command: |
-      test "${NVIDIA_DISABLE_REQUIRE}" = "true"
-      head -n 1 /opt/flames/README.txt
-      flames self-check 2>/dev/null
-      flames-gpu self-check 2>/dev/null
-      LDD_OUT="$(ldd /opt/flames-gpu/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime_providers_cuda.so)"
-      ! printf '%s\n' "${LDD_OUT}" | grep -q "not found"
-      echo "cuda provider libraries resolved"
-    expected_output_contains:
-      - "FLAMeS white matter lesions ${version} for linux-x64"
-      - '"count":6'
-      - '"cudaProviderInstalled":true'
-      - '"cudaBackendSupported":true'
-      - "cuda provider libraries resolved"
+      python3 - <<'PY'
+      import json
+      import os
+      from pathlib import Path
+      import subprocess
+
+      assert os.environ['NVIDIA_DISABLE_REQUIRE'] == 'true'
+      release = Path('/opt/flames/README.txt').read_text().splitlines()[0]
+      assert 'FLAMeS white matter lesions ${version} for linux-x64' in release, release
+      cpu, gpu = [json.loads(subprocess.check_output([cli, 'self-check']))
+                  for cli in ('flames', 'flames-gpu')]
+      assert cpu['executionProvider'] == 'cpu', cpu
+      assert gpu['cudaProviderInstalled'] and gpu['cudaBackendSupported'], gpu
+      assert cpu['models']['count'] == gpu['models']['count'] == 6
+      assert cpu['models']['installedSha256'] == gpu['models']['installedSha256']
+      provider = Path('/opt/flames-gpu/node_modules/onnxruntime-node/bin/napi-v3/linux/x64')
+      libs = subprocess.check_output(['ldd', provider / 'libonnxruntime_providers_cuda.so'], text=True)
+      assert 'not found' not in libs, libs
+      PY
 
   - name: OpenRecon assets and adapter import
     description: Verify the scanner label and MRD reconstruction module are installed.
@@ -63,8 +68,9 @@ tests:
   - name: FLAMeS reproduces the web app result
     description: Segment the example FLAIR and compare with the browser result recorded by the web app's end-to-end test.
     command: |
+      set -eu
       rm -rf "${output_dir}/cli"
-      flames "${flair}" "${output_dir}/cli" 2>/dev/null > "${output_dir}/cli.json"
+      flames "${flair}" "${output_dir}/cli" > "${output_dir}/cli.json"
       python3 -c "
       import json
       import nibabel as nib
@@ -74,6 +80,7 @@ tests:
       probability = nib.load('${output_dir}/cli/MSLesSeg_P57_T1_FLAIR_lesion_probability.nii')
       source = nib.load('${flair}')
       assert mask.shape == source.shape and np.allclose(mask.affine, source.affine)
+      assert probability.shape == source.shape and np.allclose(probability.affine, source.affine)
       p = np.asarray(probability.dataobj)
       assert np.isfinite(p).all() and p.min() >= 0 and p.max() <= 1
       assert np.array_equal(np.asarray(mask.dataobj) > 0, p > 0.5)
@@ -86,10 +93,12 @@ tests:
     expected_output_contains: "FLAMeS matches the web app"
 
   - name: GPU runner pipeline matches upstream FLAMeS
+    depends_on: FLAMeS reproduces the web app result
     description: Exercise flames-gpu against the pinned FLAIR (on CPU when no GPU is attached) to catch upstream pipeline or ONNX Runtime regressions.
     command: |
+      set -eu
       rm -rf "${output_dir}/gpu_runner"
-      flames-gpu "${flair}" "${output_dir}/gpu_runner" --device cpu 2>/dev/null > "${output_dir}/gpu_runner.json"
+      flames-gpu "${flair}" "${output_dir}/gpu_runner" --device cpu > "${output_dir}/gpu_runner.json"
       python3 -c "
       import json
       import nibabel as nib
@@ -107,6 +116,7 @@ tests:
   - name: Scanner path matches a direct FLAMeS run
     description: Slice the oblique FLAIR into MRD images, run the adapter with real FLAMeS, compare its mask series with the direct command and verify the metrics report describes the returned mask.
     command: |
+      set -eu
       export WHITEMATTERLESIONS_TEST_FLAIR="$(realpath '${flair}')"
       cd /opt/code/python-ismrmrd-server && python3 -m unittest -v test_whitematterlesions_openrecon.WhiteMatterLesionsOpenReconTests.test_scanner_path_matches_a_direct_flames_run 2>&1
     expected_output_contains:
@@ -116,6 +126,7 @@ tests:
   - name: High-resolution skull-stripped 3D FLAIR fits within 2 GB V8 heap
     description: Verify a 544x544x288 (85.2M voxel) skull-stripped input completes without V8 JavaScript heap OOM under a 2048 MB heap cap.
     command: |
+      set -eu
       rm -rf "${output_dir}/highres_skullstripped" "${output_dir}/highres_skullstripped.nii" "${output_dir}/highres_skullstripped.json"
       python3 -c "
       import nibabel as nib
@@ -126,13 +137,25 @@ tests:
       img = nib.Nifti1Image(vol, np.diag([0.5, 0.5, 0.5, 1.0]))
       nib.save(img, '${output_dir}/highres_skullstripped.nii')
       "
-      NODE_OPTIONS=--max-old-space-size=2048 flames "${output_dir}/highres_skullstripped.nii" "${output_dir}/highres_skullstripped" --folds 1 --offline --skull-stripped 2>/dev/null > "${output_dir}/highres_skullstripped.json"
+      NODE_OPTIONS=--max-old-space-size=2048 flames "${output_dir}/highres_skullstripped.nii" "${output_dir}/highres_skullstripped" --folds 1 --offline --skull-stripped > "${output_dir}/highres_skullstripped.json"
       rm -f "${output_dir}/highres_skullstripped.nii"
       python3 -c "
       import json
       report = json.load(open('${output_dir}/highres_skullstripped.json'))
       assert report['provenance']['inputResampled']['from'] == [544, 544, 288], report['provenance']
-      assert report['count'] >= 0
+      import nibabel as nib
+      import numpy as np
+      stem = '${output_dir}/highres_skullstripped/highres_skullstripped'
+      grid = nib.load(stem + '_flair_resampled.nii')
+      mask = nib.load(stem + '_lesions.nii')
+      probability = nib.load(stem + '_lesion_probability.nii')
+      assert list(grid.shape) == report['provenance']['inputResampled']['to']
+      assert grid.shape == mask.shape == probability.shape
+      assert all(a < b for a, b in zip(grid.shape, (544, 544, 288)))
+      for image in (mask, probability):
+          np.testing.assert_allclose(image.affine, grid.affine, atol=1e-5)
+      np.testing.assert_allclose(np.array(grid.shape) * grid.header.get_zooms(),
+                                 [272., 272., 144.], atol=2.5)
       print('highres skull-stripped ok:', report['provenance']['inputResampled'])
       "
     expected_output_contains: "highres skull-stripped ok:"

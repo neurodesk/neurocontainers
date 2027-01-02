@@ -51,7 +51,7 @@ build:
         - cp -a "{{ context.dwidenoise2_source_dir }}/share/dwidenoise2/." "{{ context.mrtrix3_source_dir }}/share/mrtrix3/"
         - cd "{{ context.mrtrix3_source_dir }}"
         - cmake -Bbuild -GNinja -DMRTRIX_BUILD_GUI=OFF -DMRTRIX_ENABLE_GPU=OFF -DCMAKE_COMPILE_WARNING_AS_ERROR=ON --preset=release
-        - cmake --build build --target dwidenoise2 dwi2noise mrcalc mrcat mrconvert copy-share-data
+        - cmake --build build --parallel 4 --target dwidenoise2 dwi2noise mrcalc mrcat mrconvert copy-share-data
         - mkdir -p "{{ context.install_path }}"
         - cp -a build/. "{{ context.install_path }}/"
         - chmod -R a+rX "{{ context.install_path }}"
