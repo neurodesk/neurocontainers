@@ -1,5 +1,5 @@
 name: dce-mri
-version: "0.2.20261225"
+version: "0.2.20261230"
 
 copyright:
   - license: MIT
@@ -14,9 +14,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  dce_mri_version: "0.2.20261225"
-  dce_mri_descriptor_sha256: "e7b4bd249ca411cc7ac961af4df8f8ced6751b95b5f5dab581a71b0839c928ea"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  dce_mri_version: "0.2.20261230"
+  dce_mri_descriptor_sha256: "df14ef060f2f3b042a90ced633a8a6ac2e99bb5ef94c4d595467c257a4331ba5"
 
 auto_update:
   container_version: dce-mri
@@ -124,8 +124,8 @@ categories:
 
 files:
   - name: dce_mri_archive
-    url: https://github.com/neurodesk/webapps/releases/download/dce-mri-v{{ context.dce_mri_version }}/dce-mri-{{ context.dce_mri_version }}-linux-x64.tar.gz
-    sha256: 2601a9081b60cf62b8ea6b536aaa39503086dd05163908ac1efae897a09ce133
+    url: "https://github.com/neurodesk/webapps/releases/download/dce-mri-v0.2.20261230/dce-mri-0.2.20261230-linux-x64.tar.gz"
+    sha256: "0520a332ca1c638ef1e9ab53b1343aa3833c3e9c169f423d451d4276a09c8e51"
   - name: dcemri.py
     filename: dcemri.py
   - name: openrecon_profile.json
