@@ -1,33 +1,83 @@
 # Pull and verify v2 container artifacts
 
-The v2 image tag identifies a Docker image. Its SIF is an OCI referrer, so
-Apptainer's `oras://` transport needs the SIF manifest digest. From this
-repository, resolve that digest before pulling:
+The v2 image tag (`quay.io/neurodesk/<tool>:<version>_<calver>`, `<version>`, or
+`latest`) identifies a multi-layer Docker/OCI image. Its Singularity/Apptainer
+SIF is attached as an OCI referrer (`application/vnd.sylabs.sif.layer.v1.sif`),
+not stored as the tagged image's single layer, so running
+`apptainer pull oras://quay.io/neurodesk/<tool>:<version>_<calver>` directly
+fails because Apptainer's `oras://` transport requires a single-layer SIF
+manifest.
+
+From this repository, resolve the verified SIF referrer digest first and pass
+the resulting `oras://...@sha256:...` URI to `apptainer pull`:
 
 ```bash
 python3 -m pip install requests
+
+# Pinned release tag (<version>_<calver>)
 artifact=$(python3 -m tools.v2_registry resolve quay.io/neurodesk/niftyreg:2.1.2_20261003)
+apptainer pull niftyreg.simg "$artifact"
+
+# Floating version or latest tag
+artifact=$(python3 -m tools.v2_registry resolve quay.io/neurodesk/niftyreg:2.1.2)
 apptainer pull niftyreg.simg "$artifact"
 ```
 
-The resolver checks access, the manifest digest, the SIF subject and the single
-SIF layer. Quay is read anonymously. GHCR is read with credentials from
-`docker login ghcr.io`, `GHCR_TOKEN` or `GITHUB_TOKEN`, because many GHCR
-packages are private and GitHub has no API to make them public. It rejects conflicting SIF attachments. To require the
-checksum of a tested SIF, pass `--expected-sha256 HEX_DIGEST` to `resolve`.
+### Verification options and authentication
+
+- `--expected-sha256 HEX_DIGEST`: require the resolved SIF layer digest to match
+  a known tested SHA-256 before printing the `oras://` URI.
+- `--retry-transient`: retry transient registry availability/propagation errors
+  (HTTP 404/408/429/5xx or delayed referrer indexing); integrity errors still
+  fail immediately.
+- **Registry authentication:** Quay (`quay.io/neurodesk/...`) is queried
+  anonymously. GHCR (`ghcr.io/neurodesk/...`) uses credentials from
+  `docker login ghcr.io`, `GHCR_TOKEN`, or `GITHUB_TOKEN` when present (and
+  falls back to anonymous reads otherwise), because many historical GHCR
+  packages are private and GitHub has no API to make them public.
+
+The resolver checks registry access, the manifest digest, the SIF referrer
+subject, and the single SIF layer, and rejects conflicting SIF attachments.
 Apptainer verifies the downloaded registry blob against its descriptor digest.
 
 ## Inspect migration coverage
 
 ```bash
+# Stream full JSON report to stdout (exits 1 if any gap is found)
 python3 -m tools.v2_registry audit > v2-coverage.json
+
+# Write both JSON and Markdown summary reports concurrently
+python3 -m tools.v2_registry audit \
+  --releases releases \
+  --workers 8 \
+  --json-output v2-audit-report/v2-coverage.json \
+  --markdown-output v2-audit-report/v2-coverage.md
 ```
 
-This read-only command checks every release metadata file against Quay and GHCR.
-It reports inaccessible tags, absent SIFs and disagreement between mirrored SIF
-digests, with a nonzero exit status for any gap. HTTP 401 does not distinguish a
-private repository from a missing repository. Correct those gaps through the
-normal tested publication path. The command never changes visibility or tags.
+This read-only command checks every release metadata file under `releases/`
+against Quay and GHCR (`--registry` may be repeated to override the defaults).
+It reports inaccessible tags, absent SIF referrers, and disagreement between
+mirrored SIF digests, exiting nonzero when any gap is detected. `HTTP 401` does
+not distinguish a private repository from a missing repository. Correct gaps
+through the normal tested publication path. The command never modifies
+visibility or tags.
+
+### Scheduled read-only audit workflow
+
+`.github/workflows/v2-registry-audit.yml` runs this audit weekly (and on manual
+`workflow_dispatch`) on a GitHub-hosted `ubuntu-latest` runner with read-only
+`contents: read` permissions:
+
+- Audits all `releases/*/*.json` entries against Quay and GHCR without modifying
+  any registry state.
+- Writes the Markdown summary to the workflow job summary and uploads both
+  `v2-coverage.json` and `v2-coverage.md` as an artifact retained for 14 days.
+- Succeeds with a warning annotation when expected legacy-only or private
+  registry gaps are present, while failing if the audit itself crashes before
+  producing a report.
+
+Issue `#2408` remains open for historical backfill, registry visibility fixes,
+and legacy tag sunset decisions.
 
 ## Finalize floating tags
 

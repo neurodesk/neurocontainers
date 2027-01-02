@@ -1,0 +1,58 @@
+name: v2 registry coverage audit
+
+on:
+  schedule:
+    - cron: '19 6 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+concurrency:
+  group: v2-registry-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Audit v2 registry coverage
+    if: github.repository == 'neurodesk/neurocontainers'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Install audit dependency
+        run: python -m pip install requests
+      - name: Audit v2 release coverage
+        run: |
+          set -euo pipefail
+          mkdir -p v2-audit-report
+          status=0
+          python -m tools.v2_registry audit \
+            --releases releases \
+            --workers 8 \
+            --json-output v2-audit-report/v2-coverage.json \
+            --markdown-output v2-audit-report/v2-coverage.md || status=$?
+          if [ ! -s v2-audit-report/v2-coverage.json ] || [ ! -s v2-audit-report/v2-coverage.md ]; then
+            echo "::error::v2 registry audit failed before producing a report (exit $status)"
+            exit 1
+          fi
+          cat v2-audit-report/v2-coverage.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::v2 registry audit found coverage gaps (see job summary and artifact)"
+          fi
+      - name: Upload v2 registry audit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: v2-registry-audit-${{ github.run_id }}
+          path: v2-audit-report/
+          if-no-files-found: warn
+          retention-days: 14
