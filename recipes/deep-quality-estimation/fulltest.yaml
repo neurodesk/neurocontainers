@@ -1,114 +1,112 @@
 name: deep-quality-estimation
 version: 0.0.3
+upstream_version: "0.0.3"
+torch_version: "2.6.0"
+monai_version: "1.5.2"
 
 tests:
-  - name: package imports
-    description: Guards the whole dependency resolve, which is the fragile part of this recipe.
-    command: python -c "import deep_quality_estimation; print('import ok')"
-    expected_output_contains: "import ok"
+  - name: The deployed interpreter loads the CPU or CUDA build for this architecture
+    command: |
+      env HOME=/nonexistent dqe-python - <<'PY'
+      from importlib.metadata import version
+      import platform
 
-  - name: reports the packaged version
-    description: Guards against the venv resolving a different release than the recipe pins.
-    command: python -c "import importlib.metadata as md; print(md.version('deep-quality-estimation'))"
-    expected_output_contains: "${version}"
+      import deep_quality_estimation
+      import monai
+      import torch
 
-  - name: runs outside HOME
-    description: $HOME does not exist at container runtime; caches must point somewhere writable.
-    command: env HOME=/nonexistent python -c "import deep_quality_estimation; print('no-home ok')"
-    expected_output_contains: "no-home ok"
+      assert version("deep-quality-estimation") == "${upstream_version}"
+      assert monai.__version__ == "${monai_version}"
+      assert torch.__version__.split("+")[0] == "${torch_version}"
+      expected_cuda = {"aarch64": None, "x86_64": "12.4"}[platform.machine()]
+      assert torch.version.cuda == expected_cuda, torch.version.cuda
+      PY
 
-  - name: torch imports and computes on CPU
-    description: A CUDA-built torch must still work where no GPU is present.
-    command: python -c "import torch; print('torch', torch.__version__, (torch.ones(2)+1).sum().item())"
-    expected_output_contains: "4.0"
-
-  - name: bundled weights are present
-    description: >-
-      Upstream ships dqe_weights.pth inside the wheel, which is why this
-      container needs no download; this fails if a future release moves them out.
-    command: python -c "import pathlib, deep_quality_estimation as m; w=pathlib.Path(m.__file__).parent/'weights/dqe_weights.pth'; print('weights-mb', round(w.stat().st_size/1e6)) if w.is_file() else print('MISSING')"
-    expected_output_contains: "weights-mb"
-
-  - name: deep-quality-estimation CLI is on PATH and renders help
-    description: >-
-      The CLI is added by this recipe rather than upstream, so nothing else
-      would catch it going missing or failing to import its dependencies.
-    command: deep-quality-estimation --help
-    expected_output_contains: "usage: deep-quality-estimation"
-
-  - name: help carries the atlas-space requirement and label table
-    description: >-
-      Upstream marks the atlas-space requirement IMPORTANT and the
-      overestimation bias CAUTION. Neither reached the container, and §3.4 of
-      the container test showed a misaligned segmentation is scored silently --
-      so a user supplying native-space images gets a plausible number and no
-      warning anywhere.
+  - name: CLI documents the input grid, label mapping and scoring limitation
     command: env NO_COLOR=1 COLUMNS=200 deep-quality-estimation --help
-    expected_output_contains: "atlas space"
+    expected_output_contains:
+      - "usage: deep-quality-estimation"
+      - "atlas space"
+      - "GD-enhancing tumour"
+      - "overestimate segmentation quality"
 
-  - name: help documents the overestimation bias
-    command: env NO_COLOR=1 COLUMNS=200 deep-quality-estimation --help
-    expected_output_contains: "overestimate segmentation quality"
-
-  - name: inputs are validated before the model is loaded
-    description: >-
-      Each of these previously failed either opaquely or not at all. A 4D input
-      raised "RuntimeError: applying transform <SpatialPadd object at 0x...>",
-      naming neither the file nor the problem, when the fix is a one-line
-      squeeze; an all-zero segmentation raised "cannot convert float NaN to
-      integer"; a shape mismatch surfaced as a ConcatItemsd failure.
+  - name: Invalid volumes and output paths fail with actionable diagnostics
     timeout: 300
     command: |
-      cd "$(mktemp -d)"
-      python -c "
-      import nibabel as nib, numpy as np
-      aff = np.eye(4)
-      img = np.random.rand(32,32,24).astype('float32')
-      seg = np.zeros((32,32,24),'float32'); seg[12:18,12:18,8:12] = 1
-      for n in ('t1c','t1','t2','fla'): nib.save(nib.Nifti1Image(img,aff), n+'.nii.gz')
-      nib.save(nib.Nifti1Image(seg,aff), 'seg.nii.gz')
-      nib.save(nib.Nifti1Image(np.zeros((32,32,24),'float32'),aff), 'empty.nii.gz')
-      nib.save(nib.Nifti1Image(seg[...,None],aff), 'seg4d.nii.gz')
-      nib.save(nib.Nifti1Image(np.random.rand(40,40,24).astype('float32'),aff), 'big.nii.gz')
-      "
-      base="-t1 t1.nii.gz -t2 t2.nii.gz -fla fla.nii.gz"
-      deep-quality-estimation -t1c missing.nii.gz $base -s seg.nii.gz 2>&1 | grep -q 'input file not found' && echo "missing-file-ok"
-      deep-quality-estimation -t1c t1c.nii.gz $base -s empty.nii.gz 2>&1 | grep -q 'no labelled voxels' && echo "empty-seg-ok"
-      deep-quality-estimation -t1c t1c.nii.gz $base -s seg4d.nii.gz 2>&1 | grep -q 'expected a 3D volume' && echo "4d-ok"
-      deep-quality-estimation -t1c big.nii.gz $base -s seg.nii.gz 2>&1 | grep -q 'same grid' && echo "shape-mismatch-ok"
-      deep-quality-estimation -t1c t1c.nii.gz $base -s seg.nii.gz -o /nonexistent-dir/out.json 2>&1 | grep -q 'output directory does not exist' && echo "bad-output-ok"
-      echo "validation-done"
-    expected_output_contains: "validation-done"
+      dqe-python - <<'PY'
+      from pathlib import Path
+      import subprocess
+      import tempfile
 
-  - name: rates a segmentation with no --device flag
-    description: >-
-      The README claimed DQE defaults to cuda and that --device cpu is required
-      without a GPU. _set_device already auto-detects, so no flag is needed.
-      This also covers the critical path end to end and the new -o/--json.
-      --verbose must surface the library's "Using device" line: upstream
-      disables its logger at import time, so an enable placed before the
-      import is silently undone and the flag becomes a no-op.
+      import nibabel as nib
+      import numpy as np
+
+      with tempfile.TemporaryDirectory() as directory:
+          root = Path(directory)
+          image = np.ones((32, 32, 24), dtype=np.float32)
+          mask = np.zeros_like(image)
+          mask[12:18, 12:18, 8:12] = 1
+          for name, data in {
+              "image": image,
+              "seg": mask,
+              "empty": np.zeros_like(mask),
+              "4d": mask[..., None],
+              "different": image[:16],
+          }.items():
+              nib.save(nib.Nifti1Image(data, np.eye(4)), root / (name + ".nii.gz"))
+
+          for t1c, seg, output, diagnostic in [
+              ("missing", "seg", "out.json", "input file not found"),
+              ("image", "empty", "out.json", "no labelled voxels"),
+              ("image", "4d", "out.json", "expected a 3D volume"),
+              ("different", "seg", "out.json", "same grid"),
+              ("image", "seg", "missing/out.json", "output directory does not exist"),
+          ]:
+              result = subprocess.run(
+                  ["deep-quality-estimation", "-t1c", t1c + ".nii.gz",
+                   "-t1", "image.nii.gz", "-t2", "image.nii.gz", "-fla", "image.nii.gz",
+                   "-s", seg + ".nii.gz", "--json", "-o", output],
+                  cwd=root, capture_output=True, text=True,
+              )
+              assert result.returncode == 1 and diagnostic in result.stderr, result
+              assert not (root / output).exists(), result
+      PY
+
+  - name: CPU inference reports all three views and their arithmetic mean
+    description: Run the bundled weights without a home directory or an explicit device and compare both JSON outputs.
     timeout: 900
     command: |
-      cd "$(mktemp -d)"
-      python -c "
-      import nibabel as nib, numpy as np
-      aff = np.eye(4)
-      img = np.random.rand(64,64,32).astype('float32')
-      seg = np.zeros((64,64,32),'float32'); seg[26:38,26:38,12:20] = 1; seg[30:34,30:34,14:18] = 3
-      for n in ('t1c','t1','t2','fla'): nib.save(nib.Nifti1Image(img,aff), n+'.nii.gz')
-      nib.save(nib.Nifti1Image(seg,aff), 'seg.nii.gz')
-      "
-      deep-quality-estimation -t1c t1c.nii.gz -t1 t1.nii.gz -t2 t2.nii.gz \
-          -fla fla.nii.gz -s seg.nii.gz --json -o score.json --verbose 2>verbose.log
-      grep -q 'Using device' verbose.log && echo "verbose-ok"
-      python -c "
-      import json, math
-      d = json.load(open('score.json'))
-      assert isinstance(d['mean_score'], float), d
-      assert len(d['view_scores']) == 3, d
-      assert math.isfinite(d['mean_score']), d
-      assert all(math.isfinite(score) for score in d['view_scores'].values()), d
-      print('rated-ok', round(d['mean_score'], 2))
-      "
-    expected_output_contains: "rated-ok"
+      env HOME=/nonexistent dqe-python - <<'PY'
+      import json
+      import math
+      from pathlib import Path
+      import subprocess
+      import tempfile
+
+      import nibabel as nib
+      import numpy as np
+
+      with tempfile.TemporaryDirectory() as directory:
+          root = Path(directory)
+          rng = np.random.default_rng(17)
+          mask = np.zeros((64, 64, 32), dtype=np.float32)
+          mask[26:38, 26:38, 12:20] = 1
+          mask[30:34, 30:34, 14:18] = 3
+          nib.save(nib.Nifti1Image(mask, np.eye(4)), root / "seg.nii.gz")
+          args = ["deep-quality-estimation", "--cuda-devices", "", "--json",
+                  "-s", "seg.nii.gz", "-o", "score.json", "--verbose"]
+          for modality in ("t1c", "t1", "t2", "fla"):
+              path = modality + ".nii.gz"
+              data = rng.random(mask.shape, dtype=np.float32)
+              nib.save(nib.Nifti1Image(data, np.eye(4)), root / path)
+              args.extend(["-" + modality, path])
+          result = subprocess.run(args, cwd=root, capture_output=True, text=True)
+          assert result.returncode == 0, result.stderr
+          assert "Using device: cpu" in result.stderr, result.stderr
+          scores = json.loads((root / "score.json").read_text())
+          assert scores == json.loads(result.stdout)
+          views = scores["view_scores"]
+          assert set(views) == {"AXIAL", "CORONAL", "SAGITTAL"}, views
+          assert all(math.isfinite(value) for value in views.values()), views
+          assert math.isclose(scores["mean_score"], math.fsum(views.values()) / 3, abs_tol=1e-7), scores
+      PY

@@ -55,11 +55,6 @@ tests:
     command: deepRetinotopy --help 2>&1 | head -20
     expected_output_contains: "DeepRetinotopy"
 
-  - name: deepRetinotopy executable location
-    description: Verify deepRetinotopy is properly installed
-    command: which deepRetinotopy
-    expected_output_contains: "deepRetinotopy"
-
   - name: signMaps usage
     description: Verify signMaps command displays usage information
     command: signMaps -h 2>&1
@@ -79,50 +74,46 @@ tests:
     command: python -c "import torch; print('PyTorch version:', torch.__version__)"
     expected_output_contains: "PyTorch version: 2.5.1"
 
-  - name: PyTorch CUDA detection
-    description: Check PyTorch CUDA availability (may be False without GPU)
-    command: python -c "import torch; print('CUDA available:', torch.cuda.is_available())"
-    expected_exit_code: 0
-
   - name: PyTorch Geometric availability
     description: Verify PyTorch Geometric is installed
     command: python -c "import torch_geometric; print('PyG version:', torch_geometric.__version__)" 2>&1 | tail -1
     expected_output_contains: "PyG version: 2.6.1"
 
-  - name: NumPy availability
-    description: Verify NumPy is installed
-    command: python -c "import numpy; print('NumPy version:', numpy.__version__)"
-    expected_exit_code: 0
-
-  - name: Nibabel availability
-    description: Verify nibabel (NIfTI I/O) is installed
-    command: python -c "import nibabel; print('nibabel version:', nibabel.__version__)"
-    expected_exit_code: 0
-
-  - name: SciPy availability
-    description: Verify SciPy is installed
-    command: python -c "import scipy; print('SciPy version:', scipy.__version__)"
-    expected_exit_code: 0
-
   # ===========================================================================
   # DEEPRETINOTOPY MODEL TESTS
   # ===========================================================================
-  - name: Visual field coordinate models exist
-    description: Verify visual field coordinate (polar angle + eccentricity) prediction models are installed
-    command: bash -lc 'ls -la /opt/deepRetinotopy_TheToolbox/models/deepRetinotopy_visualCoord_*.pt'
-    expected_output_contains: deepRetinotopy_visualCoord_LH_model.pt
-  - name: pRF size models exist
-    description: Verify pRF size prediction models are installed
-    command: bash -lc 'ls -la /opt/deepRetinotopy_TheToolbox/models/deepRetinotopy_pRFsize_*.pt'
-    expected_output_contains: deepRetinotopy_pRFsize_LH_model.pt
-  - name: Model file count
-    description: Verify all 4 model files are present (LH/RH for 2 maps)
-    command: bash -lc 'ls /opt/deepRetinotopy_TheToolbox/models/*.pt | wc -l'
-    expected_output_contains: '4'
-  - name: Load PyTorch model
-    description: Test loading a deepRetinotopy model file
-    command: bash -lc 'python -c "import torch; m=torch.load('"'"'/opt/deepRetinotopy_TheToolbox/models/deepRetinotopy_visualCoord_LH_model.pt'"'"', map_location='"'"'cpu'"'"', weights_only=False); print('"'"'Model loaded successfully'"'"')"'
-    expected_output_contains: Model loaded successfully
+  - name: Both hemispheres and map types preserve vertex order during inference
+    description: Run the four packaged models on a triangle and check that renumbering vertices only reorders predictions.
+    command: |
+      set -e
+      cd /opt/deepRetinotopy_TheToolbox
+      python - <<'PY'
+      import torch
+      from torch_geometric.data import Data
+      from utils.model import deepRetinotopy
+
+      # Renumbering the vertices of the same triangle should only reorder predictions.
+      torch.set_num_threads(1)
+      features = torch.tensor([[0.1], [0.5], [0.9]])
+      edges = torch.tensor([[0, 1, 2, 1, 2, 0], [1, 2, 0, 0, 1, 2]])
+      attributes = torch.linspace(0.1, 0.9, 18).reshape(6, 3)
+      order = torch.tensor([2, 0, 1])
+      graph = Data(x=features, edge_index=edges, edge_attr=attributes)
+      renumbered = Data(x=features[order], edge_index=order.argsort()[edges], edge_attr=attributes)
+      with torch.inference_mode():
+          for kind, outputs in [("visualCoord", 2), ("pRFsize", 1)]:
+              model = deepRetinotopy(num_features=1, num_outputs=outputs,
+                                     output_activation=None if outputs == 2 else "elu").eval()
+              for side in ("LH", "RH"):
+                  path = f"models/deepRetinotopy_{kind}_{side}_model.pt"
+                  model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+                  prediction = model(graph)
+                  assert prediction.shape == ((3, 2) if outputs == 2 else (3,)), path
+                  assert torch.isfinite(prediction).all(), path
+                  torch.testing.assert_close(model(renumbered), prediction[order])
+              del model
+      PY
+    timeout: 180
 
   # ===========================================================================
   # DEEPRETINOTOPY UTILITY SCRIPTS
@@ -555,31 +546,6 @@ tests:
   # ===========================================================================
   # PYTHON DATA PROCESSING TESTS
   # ===========================================================================
-  - name: Nibabel read T1w
-    description: Read T1w using nibabel
-    command: python -c "import nibabel as nib; img=nib.load('${t1w}'); print('Shape:', img.shape); print('Affine shape:', img.affine.shape)"
-    expected_output_contains: "Shape:"
-
-  - name: Nibabel read BOLD
-    description: Read BOLD using nibabel
-    command: python -c "import nibabel as nib; img=nib.load(\"${bold}\"); print('Shape:', img.shape); print('TR:', img.header.get_zooms()[-1] if len(img.shape)==4 else 'N/A')"
-    expected_output_contains: "Shape:"
-
-  - name: NumPy image statistics
-    description: Calculate image statistics using NumPy
-    command: |
-      python -c "
-      import nibabel as nib
-      import numpy as np
-      img = nib.load('${t1w}')
-      data = img.get_fdata()
-      print('Mean:', np.mean(data))
-      print('Std:', np.std(data))
-      print('Min:', np.min(data))
-      print('Max:', np.max(data))
-      "
-    expected_output_contains: "Mean:"
-
   - name: SciPy image filtering
     description: Apply Gaussian filter using SciPy
     command: |
@@ -597,22 +563,6 @@ tests:
     expected_output_contains: "Saved smoothed image"
     validate:
       - output_exists: ${output_dir}/t1w_scipy_smooth.nii.gz
-
-  - name: PyTorch tensor operations
-    description: Convert image to PyTorch tensor
-    command: |
-      python -c "
-      import nibabel as nib
-      import torch
-      import numpy as np
-      img = nib.load('${t1w}')
-      data = img.get_fdata()
-      tensor = torch.from_numpy(data.astype(np.float32))
-      print('Tensor shape:', tensor.shape)
-      print('Tensor dtype:', tensor.dtype)
-      print('Tensor device:', tensor.device)
-      "
-    expected_output_contains: "Tensor shape:"
 
   # ===========================================================================
   # DEEPRETINOTOPY SPECIFIC PYTHON TESTS
@@ -652,17 +602,6 @@ tests:
       print('\''FieldSign class imported successfully'\'')
       " 2>&1 | tail -2'
     expected_output_contains: "FieldSign"
-
-  - name: Check model architecture
-    description: Verify model architecture is loadable
-    command: |
-      bash -lc 'cd /opt/deepRetinotopy_TheToolbox && python -c "
-      import torch
-      from utils.model import Model
-      # Just verify the Model class exists and has expected methods
-      print('\''Model class has forward method:'\'', hasattr(Model, '\''forward'\'') or hasattr(Model, '\''__call__'\''))
-      " 2>&1 | tail -2'
-    expected_exit_code: 0
 
   # ===========================================================================
   # FREESURFER LABEL AND ANNOTATION TOOLS
@@ -875,16 +814,6 @@ tests:
   # ===========================================================================
   # ERROR HANDLING TESTS
   # ===========================================================================
-  - name: mri_info handles missing file
-    description: Verify graceful error handling for missing files
-    command: mri_info /nonexistent/file.nii.gz 2>&1 || true
-    expected_output_contains: "error"
-
-  - name: wb_command handles invalid arguments
-    description: Verify workbench shows usage when insufficient args
-    command: wb_command -volume-math 2>&1 || true
-    expected_output_contains: "volume-math"
-
   - name: deepRetinotopy missing arguments
     description: Verify deepRetinotopy shows help with missing args
     command: deepRetinotopy 2>&1 | head -5

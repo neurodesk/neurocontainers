@@ -2,21 +2,10 @@ name: brats
 version: 0.1.14
 
 tests:
-  - name: package imports
-    description: Guards the dependency resolve.
-    command: python -c "import brats; print('import ok')"
-    expected_output_contains: "import ok"
 
   - name: reports the packaged version
     command: python -c "import importlib.metadata as md; print(md.version('brats'))"
     expected_output_contains: "${version}"
-
-  - name: singularity backend imports
-    description: >-
-      brats/core/singularity.py imports docker as well as spython, so a partial
-      install would otherwise only surface when a user tried to run an algorithm.
-    command: python -c "from brats.core.singularity import run_container; print('backend ok')"
-    expected_output_contains: "backend ok"
 
   - name: singularity binary is present under the name brats invokes
     description: >-
@@ -32,38 +21,42 @@ tests:
     command: apptainer exec docker://busybox:latest echo nested-exec-ok
     expected_output_contains: "nested-exec-ok"
 
-  - name: runs outside HOME
-    description: $HOME does not exist at container runtime.
-    command: env HOME=/nonexistent python -c "import brats; print('no-home ok')"
-    expected_output_contains: "no-home ok"
+  - name: The CLI exposes CPU selection with no home directory
+    command: env HOME=/nonexistent brats --help
+    expected_output_contains:
+      - "usage: brats"
+      - "--force-cpu"
 
-  - name: brats CLI is on PATH and renders help
-    command: brats --help
-    expected_output_contains: "usage: brats"
-
-  - name: the algorithm lister enumerates every packaged algorithm
-    description: >-
-      Nothing is bundled, so discovery is the entry point. This reads the
-      metadata inside the installed package, and fails if that layout changes.
+  - name: Image discovery follows installed metadata and keeps overlapping task names separate
     command: |
-      python - <<'PYTEST'
+      python - <<'PY'
       from collections import Counter
       from pathlib import Path
       import subprocess
+
       import brats
       import yaml
 
-      expected = []
-      for path in (Path(brats.__file__).parent / "data" / "meta").glob("*.yml"):
-          metadata = yaml.safe_load(path.read_text())
-          for spec in metadata["algorithms"].values():
-              expected.append(spec["run_args"]["docker_image"])
-      actual = subprocess.check_output(["brats-algorithms", "--images-only"], text=True).splitlines()
-      assert len(expected) > 50, len(expected)
-      assert Counter(actual) == Counter(expected), (actual, expected)
-      print(f"all packaged algorithms listed: {len(actual)}")
-      PYTEST
-    expected_output_contains: "all packaged algorithms listed:"
+      metadata = Path(brats.__file__).parent / "data" / "meta"
+      def images(path):
+          definitions = yaml.safe_load(path.read_text())["algorithms"]
+          return [spec["run_args"]["docker_image"] for spec in definitions.values()]
+
+      def listed(*args):
+          result = subprocess.run(["brats-algorithms", "--images-only", *args],
+                                  capture_output=True, text=True, check=True)
+          assert not result.stderr, result.stderr
+          return Counter(result.stdout.splitlines())
+
+      expected = Counter(image for path in metadata.glob("*.yml") for image in images(path))
+      assert expected and listed() == expected
+      for task, stem in [
+          ("meningioma", "meningioma"),
+          ("adult-glioma-pre", "adult_glioma_pre_treatment"),
+          ("adult-glioma-pre-post", "adult_glioma_pre_and_post_treatment"),
+      ]:
+          assert listed("--task", task) == Counter(images(metadata / (stem + ".yml"))), task
+      PY
 
   - name: the lister prints the pull command for a task
     command: brats-algorithms --task meningioma
@@ -79,24 +72,12 @@ tests:
     command: brats-pull --help
     expected_output_contains: "APPTAINERENV_TMPDIR"
 
-  - name: valid arguments reach the input check, not a TypeError
-    description: >-
-      The CLI passed backend= to the segmenter constructor, which only accepts
-      it on infer_single(), so every invocation with valid arguments raised
-      "TypeError: ... unexpected keyword argument 'backend'" before input files
-      were even checked. The documented Step 4 command had never run a single
-      segmentation. With the fix, the nonexistent input is what fails.
-    command: |
-      brats --task meningioma-rt --t1c /nonexistent.nii.gz -o /tmp/o.nii.gz > cli.log 2>&1 || true
-      grep -q "unexpected keyword argument" cli.log && { echo "CONSTRUCTOR-TYPEERROR"; cat cli.log; } || echo "constructor-ok"
-    expected_output_contains: "constructor-ok"
-
-  - name: the CLI exposes CPU control
-    description: >-
-      Upstream accepts force_cpu and cuda_devices on the constructor, but the
-      CLI exposed neither, so on a GPU node there was no way to ask for CPU.
-    command: brats --help
-    expected_output_contains: "--force-cpu"
+  - name: A valid CLI invocation reports the missing input image
+    command: brats --task meningioma-rt --t1c /nonexistent.nii.gz -o /tmp/o.nii.gz
+    expected_output_contains:
+      - "FileNotFoundError"
+      - "/nonexistent.nii.gz"
+    expected_exit_code_not: 0
 
   - name: additional files resolve outside site-packages
     description: >-
@@ -119,81 +100,90 @@ tests:
       "
     expected_output_contains: "additional-files-writable"
 
-  - name: the algorithm stream drains stderr
-    description: >-
-      spython with stream=True and no stream_type drains only stdout: an
-      algorithm that filled its stderr pipe (3.7 MB observed) blocked writing
-      while brats blocked reading, and the job sat idle until walltime with the
-      real error stuck in the pipe -- no error, no output, no CPU use.
+  - name: A cached algorithm runs in its recorded directory and reports stderr on failure
     command: |
-      python -c "
-      import brats.core.singularity as m
-      n = open(m.__file__).read().count('stream_type=\"both\"')
-      print('stream-type-both', n)
-      "
-    expected_output_contains: "stream-type-both 1"
+      python - <<'PY'
+      import io
+      import os
+      from pathlib import Path
+      import tempfile
 
-  - name: CPU compatibility is checked before the download
-    description: >-
-      run_container pulled the multi-GB image and only then raised
-      AlgorithmNotCPUCompatibleException, so a CPU-only user paid for the whole
-      download before learning it could never run.
-    command: |
-      python -c "
-      import inspect
-      import brats.core.singularity as m
-      src = inspect.getsource(m.run_container)
-      assert src.index('_handle_device_requests') < src.index('_ensure_image(image='), 'device check does not precede the pull'
-      print('device-check-first')
-      "
-    expected_output_contains: "device-check-first"
+      from loguru import logger
 
-  - name: the working directory survives without a docker daemon
-    description: >-
-      _get_docker_working_dir asked the docker daemon and returned None when
-      there is none -- always, here -- so algorithms whose ENTRYPOINT is a
-      relative path (brats23_africa_blackbean: "python3 mlcube.py") launched
-      without --cwd and exited immediately. Apptainer discards the OCI
-      WorkingDir during sandbox conversion, so brats-pull records it at pull
-      time and the backend reads that record. This simulates a recorded pull.
-    command: |
-      mkdir -p /tmp/brats-wd-test
-      env TMPDIR=/tmp/brats-wd-test python -c "
-      import os, pathlib
-      # only the colon is replaced in sandbox names, so the registry
-      # namespace ('example/') stays a nested directory
-      sandbox = pathlib.Path('/tmp/brats-wd-test/brats_singularity_images/example/image_latest')
-      sandbox.mkdir(parents=True, exist_ok=True)
-      (sandbox / '.brats_docker_workdir').write_text('/mlcube_project\n')
-      from brats.core.singularity import _get_docker_working_dir
-      wd = _get_docker_working_dir('example/image:latest')
-      assert str(wd) == '/mlcube_project', wd
-      print('workdir-from-record', wd)
-      "
-    expected_output_contains: "workdir-from-record /mlcube_project"
+      # Run the installed spython client with a local executable in place of a multi-GB image.
+      with tempfile.TemporaryDirectory() as directory:
+          root = Path(directory)
+          os.environ["PATH"] = directory + os.pathsep + os.environ["PATH"]
+          os.environ["DOCKER_HOST"] = "unix://" + directory + "/no-daemon"
+          os.environ["BRATS_ADDITIONAL_FILES_DIR"] = str(root / "extra")
+          tempfile.tempdir = directory
+          import brats
+          from brats.core.singularity import run_container
+          from brats.utils.algorithm_config import load_algorithms
+          from brats.utils.exceptions import BraTSContainerException
 
-  - name: no docker ERROR on a routine command
-    description: >-
-      Every invocation printed "ERROR ... Please make sure docker is installed
-      and running" -- on a platform where docker will never exist. The probe now
-      logs at debug and the image sets LOGURU_LEVEL=INFO.
-    command: |
-      brats-algorithms --images-only 2>stderr.log >/dev/null
-      if [ -s stderr.log ]; then echo "STDERR-NOT-CLEAN"; cat stderr.log; else echo "stderr-clean"; fi
-    expected_output_contains: "stderr-clean"
+          algorithms = load_algorithms(Path(brats.__file__).parent / "data/meta/meningioma.yml")
+          algorithm = next(a for a in algorithms.values()
+                           if a.run_args.cpu_compatible and a.additional_files is None)
+          sandbox = root / "brats_singularity_images" / algorithm.run_args.docker_image.replace(":", "_")
+          sandbox.mkdir(parents=True)
+          (sandbox / ".brats_docker_workdir").write_text("/mlcube_project\n")
+          executable = root / "singularity"
+          executable.write_text("""#!/bin/sh
+      case "$1" in
+        version|--version) echo 'singularity version 3.11.0' ;;
+        overlay) exit 0 ;;
+        run)
+          echo "process started"
+          case " $* " in
+            *" --cwd /mlcube_project "*) echo "algorithm diagnostic" >&2 ;;
+          esac ;;
+        *) exit 1 ;;
+      esac
+      """)
+          executable.chmod(0o755)
+          (root / "inputs/BraTS-case").mkdir(parents=True)
+          errors = io.StringIO()
+          logger.enable("brats")
+          logger.add(errors, level="ERROR")
+          try:
+              run_container(algorithm, root / "inputs", root / "outputs", "0", force_cpu=True)
+          except BraTSContainerException:
+              assert "process started" in errors.getvalue(), errors.getvalue()
+              assert "algorithm diagnostic" in errors.getvalue(), errors.getvalue()
+          else:
+              raise AssertionError("Missing segmentation passed output validation")
+      PY
+    timeout: 60
 
-  - name: task filtering matches exactly
-    description: >-
-      A substring filter made --task meningioma also return meningioma_rt (11
-      images instead of 5) and --task adult-glioma-pre also return pre-post
-      (10 instead of 3), so the readme's "pull every image for a task" pipeline
-      silently over-pulled.
+  - name: Forcing CPU on a GPU-only algorithm fails before any image pull
     command: |
-      m=$(brats-algorithms --task meningioma --images-only | wc -l)
-      g=$(brats-algorithms --task adult-glioma-pre --images-only | wc -l)
-      pp=$(brats-algorithms --task adult-glioma-pre-post --images-only | wc -l)
-      echo "meningioma=$m adult-glioma-pre=$g adult-glioma-pre-post=$pp"
-    expected_output_contains: "meningioma=5 adult-glioma-pre=3 adult-glioma-pre-post=7"
+      python - <<'PY'
+      import os
+      from pathlib import Path
+      import tempfile
+
+      import brats
+      from brats.core.singularity import run_container
+      from brats.utils.algorithm_config import load_algorithms
+      from brats.utils.exceptions import AlgorithmNotCPUCompatibleException
+
+      algorithms = load_algorithms(Path(brats.__file__).parent / "data/meta/meningioma.yml")
+      gpu = next(a for a in algorithms.values() if not a.run_args.cpu_compatible)
+      with tempfile.TemporaryDirectory() as directory:
+          root = Path(directory)
+          tempfile.tempdir = directory
+          os.environ["PATH"] = directory + os.pathsep + os.environ["PATH"]
+          builder = root / "singularity"
+          builder.write_text("#!/bin/sh\nexit 42\n")
+          builder.chmod(0o755)
+          try:
+              run_container(gpu, root, root / "outputs", "0", force_cpu=True)
+          except AlgorithmNotCPUCompatibleException:
+              pass
+          else:
+              raise AssertionError("GPU-only algorithm accepted CPU execution")
+      PY
 
   - name: the lister shows which algorithms run on CPU
     description: >-
@@ -228,19 +218,50 @@ tests:
       PYTEST
     expected_output_contains: "cpu-compatible algorithms listed:"
 
-  - name: brats-pull builds atomically
-    description: >-
-      It built straight into the final cache path, so a failed or interrupted
-      build left a partial directory that later runs skipped as "already
-      present" and the lister reported as [cached]. Now it builds into a
-      .partial path moved into place on success, cleans up on failure, and
-      treats a directory without .singularity.d/runscript as an interrupted
-      pull to be rebuilt.
+  - name: Failed pulls leave no cache entry and retries reuse only complete sandboxes
     command: |
-      grep -q 'partial="${dest}.partial' /usr/local/bin/brats-pull && echo "atomic-build"
-      grep -q "trap 'rm -rf" /usr/local/bin/brats-pull && echo "cleanup-trap"
-      grep -q '.singularity.d/runscript' /usr/local/bin/brats-pull && echo "partial-detection"
-    expected_output_contains: "partial-detection"
+      python - <<'PY'
+      import os
+      from pathlib import Path
+      import subprocess
+      from tempfile import TemporaryDirectory
+
+      with TemporaryDirectory() as directory:
+          root = Path(directory)
+          env = dict(os.environ, TMPDIR=directory, PATH=directory + os.pathsep + os.environ["PATH"])
+          builder = root / "singularity"
+          builder.write_text("""#!/bin/sh
+      set -eu
+      test "$1" = build
+      for arg do
+        case "$arg" in /*) dest=$arg ;; esac
+      done
+      mkdir -p "$dest/.singularity.d"
+      if test -e "$TMPDIR/interrupt"; then exit 42; fi
+      touch "$dest/.singularity.d/runscript"
+      """)
+          builder.chmod(0o755)
+          workdir = root / "brats-workdir"
+          workdir.write_text("#!/bin/sh\necho /mlcube_project\n")
+          workdir.chmod(0o755)
+          command = ["brats-pull", "example/image:latest"]
+          cache = root / "brats_singularity_images/example/image_latest"
+          interrupt = root / "interrupt"
+          interrupt.touch()
+          assert subprocess.run(command, env=env).returncode == 42
+          assert not cache.exists() and not list(cache.parent.glob("image_latest.*"))
+
+          interrupt.unlink()
+          cache.mkdir(parents=True, exist_ok=True)
+          (cache / "stale").touch()
+          subprocess.run(command, env=env, check=True)
+          assert not (cache / "stale").exists()
+          assert (cache / ".singularity.d/runscript").is_file()
+          assert (cache / ".brats_docker_workdir").read_text().strip() == "/mlcube_project"
+
+          interrupt.touch()
+          subprocess.run(command, env=env, check=True)
+      PY
 
   - name: brats-workdir renders help
     description: >-

@@ -12,12 +12,39 @@ architectures:
   - x86_64
 
 variables:
-  venv: /opt/deep-quality-estimation-0.0.3
-  arm_torch_version: 2.5.1
+  upstream_version: "0.0.3"
+  venv: /opt/deep-quality-estimation-{{ context.upstream_version }}
+  torch_version: "2.6.0"
+  monai_version: "1.5.2"
 
 auto_update:
-  method: pypi
-  package: deep-quality-estimation
+  method: sources
+  container_version: dqe
+  local:
+    - macros/brainles
+  sources:
+    - id: dqe
+      method: pypi
+      package: deep-quality-estimation
+      target:
+        variable: upstream_version
+        fulltest_variable: upstream_version
+    - id: torch
+      method: pypi
+      package: torch
+      dependency: true
+      version_regex: '(?P<version>2\.6\.\d+)'
+      target:
+        variable: torch_version
+        fulltest_variable: torch_version
+    - id: monai
+      method: pypi
+      package: monai
+      dependency: true
+      version_regex: '(?P<version>1\.5\.\d+)'
+      target:
+        variable: monai_version
+        fulltest_variable: monai_version
 
 build:
   kind: neurodocker
@@ -46,13 +73,15 @@ build:
     - include: macros/brainles/bootstrap.yaml
 
     - run:
-        # The official PyPI ARM64 wheel is CPU-capable; preserve CUDA on x86.
-        # CUDA wheels: these are GPU inference tools and the default index
-        # already resolves to CUDA builds, so pin the index explicitly rather
-        # than letting the resolver choose a different one on a rebuild.
+        # Resolve all three together. Installing DQE separately let MONAI replace
+        # the ARM CPU wheel with a CUDA build missing torch.jit.interface.
+        # PyPI's Torch 2.6 wheels use CUDA 12.4 on x86_64 and CPU on aarch64.
         - >-
-          if [ "$(dpkg --print-architecture)" = "arm64" ]; then . "${VENV}/bin/activate" && python -m pip install --no-cache-dir "torch=={{ context.arm_torch_version }}" --index-url https://pypi.org/simple; else . "${VENV}/bin/activate" && python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cu124 torch; fi
-        - . "${VENV}/bin/activate" && python -m pip install --no-cache-dir "deep_quality_estimation=={{ context.version }}"
+          . "${VENV}/bin/activate" && python -m pip install --no-cache-dir
+          "deep_quality_estimation=={{ context.upstream_version }}"
+          "torch=={{ context.torch_version }}"
+          "monai=={{ context.monai_version }}"
+        - . "${VENV}/bin/activate" && python -m pip check
         # Import at build time so a broken resolve fails here rather than on
         # first use; read the version from distribution metadata because these
         # packages do not all define __version__.

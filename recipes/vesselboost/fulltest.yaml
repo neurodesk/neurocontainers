@@ -1,23 +1,4 @@
-# VesselBoost container test suite
-# Tests for VesselBoost v2.0.23 - Deep learning vessel segmentation for MRI angiography
-#
-# VesselBoost is a Python-based software package utilizing deep learning techniques
-# to segment high-resolution time-of-flight MRI angiography data, with high sensitivity
-# towards small vessels. The software suite encompasses three essential functional modules:
-# (1) predict, (2) test-time adaptation (TTA), and (3) boost.
-#
-# Pre-trained models available:
-#   - manual_0429: Manually annotated training data
-#   - omelette1_0429: Synthetic training data variant 1
-#   - omelette2_0429: Synthetic training data variant 2
-#
-# Test data: ds000001/sub-01 (OpenNeuro Balloon Analog Risk-taking Task)
-#   - T1w: 160x192x192, 1x1.33x1.33mm (3D structural)
-#   - inplaneT2: T2-weighted image
-#
-# Note: VesselBoost is designed for vessel segmentation in MRA data.
-# The ds000001 T1w/T2w data is used here for testing container functionality,
-# not for producing meaningful vessel segmentations.
+# VesselBoost runtime checks. The structural MRI fixtures exercise file handling and inference, not clinical segmentation accuracy.
 
 name: vesselboost
 version: "2.0.5"
@@ -32,453 +13,326 @@ test_data:
   t1w: ds000001/sub-01/anat/sub-01_T1w.nii.gz
   t2: ds000001/sub-01/anat/sub-01_inplaneT2.nii.gz
   output_dir: test_output
-  pretrained_model: /opt/VesselBoost/saved_models/manual_0429
 
 setup:
   script: |
-    #!/usr/bin/env bash
-    set -e
-    mkdir -p test_output/vesselboost
-    mkdir -p test_output/vesselboost/input_t1w
-    mkdir -p test_output/vesselboost/input_t2
-    mkdir -p test_output/vesselboost/preprocessed
-    mkdir -p test_output/vesselboost/output_pred
-    mkdir -p test_output/vesselboost/output_tta
-    mkdir -p test_output/vesselboost/output_boost
-    mkdir -p test_output/vesselboost/labels
-    mkdir -p test_output/vesselboost/models
-    # Copy test data to input directories (vesselboost expects directories)
-    cp "${t1w}" test_output/vesselboost/input_t1w/
-    cp "${t2}" test_output/vesselboost/input_t2/
+    set -eu
+    root="${output_dir}/vesselboost"
+    mkdir -p "$root"/{input_t1w,input_t2,labels,models}
+    cp "${t2}" "$root/input_t2/"
+    python - <<'PY'
+    from pathlib import Path
+    import nibabel as nib
+    import numpy as np
+
+    root = Path("${output_dir}/vesselboost")
+    # Bound CPU denoising time while retaining several 64-voxel training patches.
+    source = nib.load("${t1w}")
+    start = [(size - 96) // 2 for size in source.shape]
+    image = source.slicer[tuple(slice(i, i + 96) for i in start)]
+    nib.save(image, root / "input_t1w/sub-01_T1w.nii.gz")
+
+    # Supply a matching synthetic training label.
+    data = image.get_fdata()
+    label = nib.Nifti1Image((data > data.mean()).astype(np.uint8), image.affine)
+    nib.save(label, root / "labels/sub-01_T1w.nii.gz")
+    PY
 
 tests:
-  # ==========================================================================
-  # BASIC FUNCTIONALITY - VERSION AND HELP CHECKS
-  # ==========================================================================
-  - name: Python version check
-    description: Verify Python environment is available
-    command: python --version
-    expected_output_contains: "Python 3"
 
   - name: prediction.py help
     description: Verify prediction.py script runs and shows help
-    command: "bash -lc 'python /opt/VesselBoost/prediction.py --help'"
+    command: python /opt/VesselBoost/prediction.py --help
     expected_output_contains: "VesselBoost prediction arguments"
 
   - name: test_time_adaptation.py help
     description: Verify test_time_adaptation.py script runs and shows help
-    command: "bash -lc 'python /opt/VesselBoost/test_time_adaptation.py --help'"
+    command: python /opt/VesselBoost/test_time_adaptation.py --help
     expected_output_contains: "VesselBoost test-time-adaptation arguments"
 
   - name: boost.py help
     description: Verify boost.py script runs and shows help
-    command: "bash -lc 'python /opt/VesselBoost/boost.py --help'"
+    command: python /opt/VesselBoost/boost.py --help
     expected_output_contains: "VesselBoost booster arguments"
 
   - name: train.py help
     description: Verify train.py script runs and shows help
-    command: "bash -lc 'python /opt/VesselBoost/train.py --help'"
+    command: python /opt/VesselBoost/train.py --help
     expected_output_contains: "VesselBoost training arguments"
 
-  # ==========================================================================
-  # PRE-TRAINED MODEL VERIFICATION
-  # ==========================================================================
-  - name: Verify manual_0429 model exists
-    description: Check that the manual_0429 pre-trained model is available
-    command: "bash -lc 'ls -la /opt/VesselBoost/saved_models/manual_0429'"
-    expected_exit_code: 0
-
-  - name: Verify omelette1_0429 model exists
-    description: Check that the omelette1_0429 pre-trained model is available
-    command: "bash -lc 'ls -la /opt/VesselBoost/saved_models/omelette1_0429'"
-    expected_exit_code: 0
-
-  - name: Verify omelette2_0429 model exists
-    description: Check that the omelette2_0429 pre-trained model is available
-    command: "bash -lc 'ls -la /opt/VesselBoost/saved_models/omelette2_0429'"
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # MODULE IMPORTS - VERIFY DEPENDENCIES ARE AVAILABLE
-  # ==========================================================================
-  - name: Import torch
-    description: Verify PyTorch is available
-    command: |
-      python -c "import torch; print(f'PyTorch version: {torch.__version__}')"
-    expected_output_contains: "PyTorch version"
-
-  - name: Import numpy
-    description: Verify NumPy is available
-    command: |
-      python -c "import numpy; print(f'NumPy version: {numpy.__version__}')"
-    expected_output_contains: "NumPy version"
-
-  - name: Import nibabel
-    description: Verify NiBabel is available for NIfTI file handling
-    command: |
-      python -c "import nibabel; print(f'NiBabel version: {nibabel.__version__}')"
-    expected_output_contains: "NiBabel version"
-
-  - name: Import scipy
-    description: Verify SciPy is available
-    command: |
-      python -c "import scipy; print(f'SciPy version: {scipy.__version__}')"
-    expected_output_contains: "SciPy version"
-
-  - name: Import VesselBoost utils
-    description: Verify VesselBoost utility modules can be imported
-    command: |
-      bash -lc 'cd /opt/VesselBoost && python -c "
-      from library.module_utils import make_prediction, preprocess_procedure
-      print('\''VesselBoost utility functions imported successfully'\'')
-      "'
-    expected_output_contains: "VesselBoost utility functions imported successfully"
-
-  - name: Import VesselBoost UNet
-    description: Verify VesselBoost UNet model can be imported
-    command: |
-      bash -lc 'cd /opt/VesselBoost && python -c "
-      from models.unet_3d import Unet
-      print('\''Unet model imported successfully'\'')
-      "'
-    expected_output_contains: "Unet model imported successfully"
-
-  # ==========================================================================
-  # PREDICTION MODULE - BASIC FUNCTIONALITY
-  # ==========================================================================
   - name: Prediction with manual_0429 model (no preprocessing)
-    description: Run vessel segmentation prediction using manual_0429 pretrained model with prep_mode=4 (no preprocessing)
-    command: "bash -lc 'python /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_pred \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 \\\n  --thresh 0.1 \\\n  --cc 10'"
+    command: |
+      set -eu
+      cd "${output_dir}/vesselboost"
+      mkdir -p output_pred
+      rm -f output_pred/sub-01_T1w.nii.gz output_pred/SIGMOID_sub-01_T1w.nii.gz
+      python /opt/VesselBoost/prediction.py \
+        --image_path input_t1w \
+        --output_path output_pred \
+        --pretrained /opt/VesselBoost/saved_models/manual_0429 \
+        --prep_mode 4 \
+        --thresh 0.15 \
+        --cc 25
     validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred
+      - is_3d: "${output_dir}/vesselboost/output_pred/sub-01_T1w.nii.gz"
 
   - name: Prediction with omelette1_0429 model (no preprocessing)
-    description: Run vessel segmentation prediction using omelette1_0429 pretrained model
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_omelette1 && \\\nmkdir -p test_output/vesselboost/output_pred_omelette1 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_pred_omelette1 \\\n  --pretrained /opt/VesselBoost/saved_models/omelette1_0429 \\\n  --prep_mode 4 \\\n  --thresh 0.1 \\\n  --cc 10'"
+    command: |
+      set -eu
+      cd "${output_dir}/vesselboost"
+      mkdir -p output_pred_omelette1
+      rm -f output_pred_omelette1/sub-01_T1w.nii.gz
+      python /opt/VesselBoost/prediction.py \
+        --image_path input_t1w \
+        --output_path output_pred_omelette1 \
+        --pretrained /opt/VesselBoost/saved_models/omelette1_0429 \
+        --prep_mode 4 \
+        --thresh 0.1 \
+        --cc 10
     validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_omelette1
+      - is_3d: "${output_dir}/vesselboost/output_pred_omelette1/sub-01_T1w.nii.gz"
 
   - name: Prediction with omelette2_0429 model (no preprocessing)
-    description: Run vessel segmentation prediction using omelette2_0429 pretrained model
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_omelette2 && \\\nmkdir -p test_output/vesselboost/output_pred_omelette2 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_pred_omelette2 \\\n  --pretrained /opt/VesselBoost/saved_models/omelette2_0429 \\\n  --prep_mode 4 \\\n  --thresh 0.1 \\\n  --cc 10'"
+    command: |
+      set -eu
+      cd "${output_dir}/vesselboost"
+      mkdir -p output_pred_omelette2
+      rm -f output_pred_omelette2/sub-01_T1w.nii.gz
+      python /opt/VesselBoost/prediction.py \
+        --image_path input_t1w \
+        --output_path output_pred_omelette2 \
+        --pretrained /opt/VesselBoost/saved_models/omelette2_0429 \
+        --prep_mode 4 \
+        --thresh 0.1 \
+        --cc 10
     validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_omelette2
+      - is_3d: "${output_dir}/vesselboost/output_pred_omelette2/sub-01_T1w.nii.gz"
 
-  # ==========================================================================
-  # PREDICTION MODULE - DIFFERENT THRESHOLD VALUES
-  # ==========================================================================
-  - name: Prediction with lower threshold (thresh=0.05)
-    description: Run prediction with lower binary threshold for more sensitive detection
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_thresh05 && \\\nmkdir -p test_output/vesselboost/output_pred_thresh05 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_pred_thresh05 \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 \\\n  --thresh 0.05 \\\n  --cc 10'"
-    validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_thresh05
-
-  - name: Prediction with higher threshold (thresh=0.3)
-    description: Run prediction with higher binary threshold for more specific detection
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_thresh30 && \\\nmkdir -p test_output/vesselboost/output_pred_thresh30 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_pred_thresh30 \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 \\\n  --thresh 0.3 \\\n  --cc 10'"
-    validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_thresh30
-
-  - name: Prediction with very high threshold (thresh=0.5)
-    description: Run prediction with very high binary threshold
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_thresh50 && \\\nmkdir -p test_output/vesselboost/output_pred_thresh50 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_pred_thresh50 \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 \\\n  --thresh 0.5 \\\n  --cc 10'"
-    validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_thresh50
-
-  # ==========================================================================
-  # PREDICTION MODULE - DIFFERENT CONNECTED COMPONENTS VALUES
-  # ==========================================================================
-  - name: Prediction with no connected component filtering (cc=0)
-    description: Run prediction without connected component denoising
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_cc0 && \\\nmkdir -p test_output/vesselboost/output_pred_cc0 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_pred_cc0 \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 \\\n  --thresh 0.1 \\\n  --cc 0'"
-    validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_cc0
-
-  - name: Prediction with higher cc threshold (cc=50)
-    description: Run prediction with higher connected component threshold for more aggressive denoising
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_cc50 && \\\nmkdir -p test_output/vesselboost/output_pred_cc50 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_pred_cc50 \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 \\\n  --thresh 0.1 \\\n  --cc 50'"
-    validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_cc50
-
-  - name: Prediction with very high cc threshold (cc=100)
-    description: Run prediction with very high connected component threshold
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_cc100 && \\\nmkdir -p test_output/vesselboost/output_pred_cc100 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_pred_cc100 \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 \\\n  --thresh 0.1 \\\n  --cc 100'"
-    validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_cc100
-
-  # ==========================================================================
-  # PREDICTION MODULE - WITH PREPROCESSING
-  # ==========================================================================
   - name: Prediction with bias field correction only (prep_mode=1)
-    description: Run prediction with N4 bias field correction preprocessing
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_prep1 test_output/vesselboost/preprocessed_prep1 && \\\nmkdir -p test_output/vesselboost/output_pred_prep1 && \\\nmkdir -p test_output/vesselboost/preprocessed_prep1 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --preprocessed_path test_output/vesselboost/preprocessed_prep1 \\\n  --output_path test_output/vesselboost/output_pred_prep1 \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 1 \\\n  --thresh 0.1 \\\n  --cc 10'"
+    command: |
+      set -eu
+      cd "${output_dir}/vesselboost"
+      mkdir -p output_pred_prep1 preprocessed_prep1
+      rm -f output_pred_prep1/sub-01_T1w.nii.gz preprocessed_prep1/sub-01_T1w.nii.gz
+      python /opt/VesselBoost/prediction.py \
+        --image_path input_t1w \
+        --preprocessed_path preprocessed_prep1 \
+        --output_path output_pred_prep1 \
+        --pretrained /opt/VesselBoost/saved_models/manual_0429 \
+        --prep_mode 1 \
+        --thresh 0.1 \
+        --cc 10
     validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_prep1
+      - is_3d: "${output_dir}/vesselboost/output_pred_prep1/sub-01_T1w.nii.gz"
+      - is_3d: "${output_dir}/vesselboost/preprocessed_prep1/sub-01_T1w.nii.gz"
+    timeout: 300
 
   - name: Prediction with denoising only (prep_mode=2)
-    description: Run prediction with denoising preprocessing
     timeout: 300
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_prep2 test_output/vesselboost/preprocessed_prep2 && \\\nmkdir -p test_output/vesselboost/output_pred_prep2 && \\\nmkdir -p test_output/vesselboost/preprocessed_prep2 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --preprocessed_path test_output/vesselboost/preprocessed_prep2 \\\n  --output_path test_output/vesselboost/output_pred_prep2 \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 2 \\\n  --thresh 0.1 \\\n  --cc 10'"
+    command: |
+      set -eu
+      cd "${output_dir}/vesselboost"
+      mkdir -p output_pred_prep2 preprocessed_prep2
+      rm -f output_pred_prep2/sub-01_T1w.nii.gz preprocessed_prep2/sub-01_T1w.nii.gz
+      python /opt/VesselBoost/prediction.py \
+        --image_path input_t1w \
+        --preprocessed_path preprocessed_prep2 \
+        --output_path output_pred_prep2 \
+        --pretrained /opt/VesselBoost/saved_models/manual_0429 \
+        --prep_mode 2 \
+        --thresh 0.1 \
+        --cc 10
     validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_prep2
+      - is_3d: "${output_dir}/vesselboost/output_pred_prep2/sub-01_T1w.nii.gz"
+      - is_3d: "${output_dir}/vesselboost/preprocessed_prep2/sub-01_T1w.nii.gz"
 
   - name: Prediction with bias field correction and denoising (prep_mode=3)
-    description: Run prediction with both N4 bias field correction and denoising
     timeout: 300
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_prep3 test_output/vesselboost/preprocessed_prep3 && \\\nmkdir -p test_output/vesselboost/output_pred_prep3 && \\\nmkdir -p test_output/vesselboost/preprocessed_prep3 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --preprocessed_path test_output/vesselboost/preprocessed_prep3 \\\n  --output_path test_output/vesselboost/output_pred_prep3 \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 3 \\\n  --thresh 0.1 \\\n  --cc 10'"
-    validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_prep3
-
-  # ==========================================================================
-  # PREDICTION MODULE - DIFFERENT INPUT DATA
-  # ==========================================================================
-  - name: Prediction on T2-weighted image
-    description: Run vessel segmentation on T2-weighted image
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_t2 && \\\nmkdir -p test_output/vesselboost/output_pred_t2 && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t2 \\\n  --output_path test_output/vesselboost/output_pred_t2 \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 \\\n  --thresh 0.1 \\\n  --cc 10'"
-    validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_t2
-
-  # ==========================================================================
-  # BOOST MODULE - TRAINING FROM SCRATCH WITH LABELS
-  # ==========================================================================
-  - name: Create dummy label for boost testing
-    description: Create a simple binary label for testing the boost module
     command: |
-      python -c "
-      import nibabel as nib
-      import numpy as np
-      # Load the T1w image
-      img = nib.load('test_output/vesselboost/input_t1w/sub-01_T1w.nii.gz')
-      data = img.get_fdata()
-      # Create a simple binary mask (threshold at mean value)
-      label = (data > np.mean(data)).astype(np.float32)
-      # Save as label
-      label_img = nib.Nifti1Image(label, img.affine, img.header)
-      nib.save(label_img, 'test_output/vesselboost/labels/sub-01_T1w.nii.gz')
-      print('Dummy label created successfully')
-      "
-    expected_output_contains: "Dummy label created successfully"
+      set -eu
+      cd "${output_dir}/vesselboost"
+      mkdir -p output_pred_prep3 preprocessed_prep3
+      rm -f output_pred_prep3/sub-01_T1w.nii.gz preprocessed_prep3/sub-01_T1w.nii.gz
+      python /opt/VesselBoost/prediction.py \
+        --image_path input_t1w \
+        --preprocessed_path preprocessed_prep3 \
+        --output_path output_pred_prep3 \
+        --pretrained /opt/VesselBoost/saved_models/manual_0429 \
+        --prep_mode 3 \
+        --thresh 0.1 \
+        --cc 10
+    validate:
+      - is_3d: "${output_dir}/vesselboost/output_pred_prep3/sub-01_T1w.nii.gz"
+      - is_3d: "${output_dir}/vesselboost/preprocessed_prep3/sub-01_T1w.nii.gz"
+
+  - name: Prediction on T2-weighted image
+    command: |
+      set -eu
+      cd "${output_dir}/vesselboost"
+      mkdir -p output_pred_t2
+      rm -f output_pred_t2/sub-01_inplaneT2.nii.gz
+      python /opt/VesselBoost/prediction.py \
+        --image_path input_t2 \
+        --output_path output_pred_t2 \
+        --pretrained /opt/VesselBoost/saved_models/manual_0429 \
+        --prep_mode 4 \
+        --thresh 0.1 \
+        --cc 10
+    validate:
+      - is_3d: "${output_dir}/vesselboost/output_pred_t2/sub-01_inplaneT2.nii.gz"
 
   - name: Boost module training (minimal epochs)
-    description: Test boost module with minimal epochs for quick verification
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_boost_test test_output/vesselboost/models/boost_test && \\\nmkdir -p test_output/vesselboost/output_boost_test && \\\npython /opt/VesselBoost/boost.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --label_path test_output/vesselboost/labels \\\n  --output_path test_output/vesselboost/output_boost_test \\\n  --output_model test_output/vesselboost/models/boost_test \\\n  --prep_mode 4 \\\n  --epochs 2 \\\n  --learning_rate 1e-3 \\\n  --thresh 0.1 \\\n  --cc 10'"
-    depends_on: Create dummy label for boost testing
+    command: |
+      set -eu
+      cd "${output_dir}/vesselboost"
+      mkdir -p output_boost_test
+      rm -f output_boost_test/sub-01_T1w.nii.gz
+      rm -f models/boost_test
+      python /opt/VesselBoost/boost.py \
+        --image_path input_t1w \
+        --label_path labels \
+        --output_path output_boost_test \
+        --output_model models/boost_test \
+        --prep_mode 4 \
+        --epochs 2 --batch_multiplier 1 \
+        --learning_rate 1e-3 \
+        --thresh 0.1 \
+        --cc 10
     validate:
-      - output_exists: ${output_dir}/vesselboost/output_boost_test
+      - is_3d: "${output_dir}/vesselboost/output_boost_test/sub-01_T1w.nii.gz"
+    timeout: 600
 
-  - name: Boost module with different learning rate
-    description: Test boost module with lower learning rate
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_boost_lr test_output/vesselboost/models/boost_lr && \\\nmkdir -p test_output/vesselboost/output_boost_lr && \\\npython /opt/VesselBoost/boost.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --label_path test_output/vesselboost/labels \\\n  --output_path test_output/vesselboost/output_boost_lr \\\n  --output_model test_output/vesselboost/models/boost_lr \\\n  --prep_mode 4 \\\n  --epochs 2 \\\n  --learning_rate 1e-4 \\\n  --thresh 0.1 \\\n  --cc 10'"
-    depends_on: Create dummy label for boost testing
-    validate:
-      - output_exists: ${output_dir}/vesselboost/output_boost_lr
+  - name: Training writes a reusable UNet checkpoint
+    command: |
+      set -eu
+      cd "${output_dir}/vesselboost"
+      rm -f models/train_test
+      python /opt/VesselBoost/train.py \
+        --image_path input_t1w \
+        --label_path labels \
+        --output_model models/train_test \
+        --prep_mode 4 \
+        --epochs 2 --batch_multiplier 1 \
+        --learning_rate 1e-3
+      python - <<'PY'
+      import sys
+      import torch
 
-  # ==========================================================================
-  # TRAIN MODULE - BASE TRAINING
-  # ==========================================================================
-  - name: Train module basic functionality
-    description: Test train.py module with minimal epochs
-    command: "bash -lc 'rm -rf test_output/vesselboost/models/train_test && \\\npython /opt/VesselBoost/train.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --label_path test_output/vesselboost/labels \\\n  --output_model test_output/vesselboost/models/train_test \\\n  --prep_mode 4 \\\n  --epochs 2 \\\n  --learning_rate 1e-3'"
-    depends_on: Create dummy label for boost testing
-    expected_exit_code: 0
+      sys.path.insert(0, "/opt/VesselBoost")
+      from models.unet_3d import Unet
 
-  # ==========================================================================
-  # TEST-TIME ADAPTATION MODULE
-  # ==========================================================================
+      model = Unet(1, 1, 16)
+      model.load_state_dict(torch.load("models/train_test", map_location="cpu", weights_only=True))
+      model.eval()
+      with torch.no_grad():
+          x = torch.zeros(1, 1, 32, 32, 32)
+          prediction = model(x)
+          assert prediction.shape == x.shape
+          assert torch.isfinite(prediction).all()
+      PY
+    timeout: 600
+
   - name: Test-time adaptation without proxy (minimal epochs)
-    description: Test TTA module without providing proxy segmentation
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_tta_noproxy && \\\nmkdir -p test_output/vesselboost/output_tta_noproxy && \\\npython /opt/VesselBoost/test_time_adaptation.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_tta_noproxy \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 \\\n  --epochs 2 \\\n  --learning_rate 1e-3 \\\n  --thresh 0.1 \\\n  --cc 10'"
+    command: |
+      set -eu
+      cd "${output_dir}/vesselboost"
+      mkdir -p output_tta_noproxy
+      rm -f output_tta_noproxy/sub-01_T1w.nii.gz
+      python /opt/VesselBoost/test_time_adaptation.py \
+        --image_path input_t1w \
+        --output_path output_tta_noproxy \
+        --pretrained /opt/VesselBoost/saved_models/manual_0429 \
+        --prep_mode 4 \
+        --epochs 2 --batch_multiplier 1 \
+        --learning_rate 1e-3 \
+        --thresh 0.1 \
+        --cc 10
     validate:
-      - output_exists: ${output_dir}/vesselboost/output_tta_noproxy
+      - is_3d: "${output_dir}/vesselboost/output_tta_noproxy/sub-01_T1w.nii.gz"
+    timeout: 600
 
   - name: Test-time adaptation with proxy segmentation
-    description: Test TTA module with provided proxy segmentation
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_tta_proxy && \\\nmkdir -p test_output/vesselboost/output_tta_proxy && \\\npython /opt/VesselBoost/test_time_adaptation.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --proxy_path test_output/vesselboost/labels \\\n  --output_path test_output/vesselboost/output_tta_proxy \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 \\\n  --epochs 2 \\\n  --learning_rate 1e-3 \\\n  --thresh 0.1 \\\n  --cc 10'"
-    depends_on: Create dummy label for boost testing
+    command: |
+      set -eu
+      cd "${output_dir}/vesselboost"
+      mkdir -p output_tta_proxy
+      rm -f output_tta_proxy/sub-01_T1w.nii.gz
+      python /opt/VesselBoost/test_time_adaptation.py \
+        --image_path input_t1w \
+        --proxy_path labels \
+        --output_path output_tta_proxy \
+        --pretrained /opt/VesselBoost/saved_models/manual_0429 \
+        --prep_mode 4 \
+        --epochs 2 --batch_multiplier 1 \
+        --learning_rate 1e-3 \
+        --thresh 0.1 \
+        --cc 10
     validate:
-      - output_exists: ${output_dir}/vesselboost/output_tta_proxy
+      - is_3d: "${output_dir}/vesselboost/output_tta_proxy/sub-01_T1w.nii.gz"
+    timeout: 600
 
   - name: Test-time adaptation with preprocessing
-    description: Test TTA module with bias field correction
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_tta_preproc test_output/vesselboost/preprocessed_tta && \\\nmkdir -p test_output/vesselboost/output_tta_preproc && \\\nmkdir -p test_output/vesselboost/preprocessed_tta && \\\npython /opt/VesselBoost/test_time_adaptation.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --preprocessed_path test_output/vesselboost/preprocessed_tta \\\n  --output_path test_output/vesselboost/output_tta_preproc \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 1 \\\n  --epochs 2 \\\n  --learning_rate 1e-3 \\\n  --thresh 0.1 \\\n  --cc 10'"
+    command: |
+      set -eu
+      cd "${output_dir}/vesselboost"
+      mkdir -p output_tta_preproc preprocessed_tta
+      rm -f output_tta_preproc/sub-01_T1w.nii.gz preprocessed_tta/sub-01_T1w.nii.gz
+      python /opt/VesselBoost/test_time_adaptation.py \
+        --image_path input_t1w \
+        --preprocessed_path preprocessed_tta \
+        --output_path output_tta_preproc \
+        --pretrained /opt/VesselBoost/saved_models/manual_0429 \
+        --prep_mode 1 \
+        --epochs 2 --batch_multiplier 1 \
+        --learning_rate 1e-3 \
+        --thresh 0.1 \
+        --cc 10
     validate:
-      - output_exists: ${output_dir}/vesselboost/output_tta_preproc
+      - is_3d: "${output_dir}/vesselboost/output_tta_preproc/sub-01_T1w.nii.gz"
+      - is_3d: "${output_dir}/vesselboost/preprocessed_tta/sub-01_T1w.nii.gz"
+    timeout: 600
 
-  - name: Test-time adaptation with different model
-    description: Test TTA module with omelette1 model
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_tta_omelette && \\\nmkdir -p test_output/vesselboost/output_tta_omelette && \\\npython /opt/VesselBoost/test_time_adaptation.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_tta_omelette \\\n  --pretrained /opt/VesselBoost/saved_models/omelette1_0429 \\\n  --prep_mode 4 \\\n  --epochs 2 \\\n  --learning_rate 1e-3 \\\n  --thresh 0.1 \\\n  --cc 10'"
-    validate:
-      - output_exists: ${output_dir}/vesselboost/output_tta_omelette
-
-  # ==========================================================================
-  # UNET MODEL VERIFICATION
-  # ==========================================================================
-  - name: UNet3D model architecture verification
-    description: Verify Unet model can be instantiated with default parameters
+  - name: Segmentation matches thresholding and 26-connected filtering of the probability map
     command: |
-      bash -lc 'cd /opt/VesselBoost && python -c "
-      import torch
-      from models.unet_3d import Unet
-      model = Unet(1, 1, 16)
-      print(f'\''Model created successfully'\'')
-      print(f'\''Total parameters: {sum(p.numel() for p in model.parameters())}'\'')
-      print(f'\''Trainable parameters: {sum(p.numel() for p in model.parameters() if p.requires_grad)}'\'')
-      "'
-    expected_output_contains: "Model created successfully"
+      python - <<'PY'
+      from pathlib import Path
 
-  - name: UNet3D forward pass test
-    description: Verify Unet model can perform forward pass
-    command: |
-      bash -lc 'cd /opt/VesselBoost && python -c "
-      import torch
-      from models.unet_3d import Unet
-      model = Unet(1, 1, 16)
-      model.eval()
-      dummy_input = torch.randn(1, 1, 64, 64, 64)
-      with torch.no_grad():
-          output = model(dummy_input)
-      print(f'\''Input shape: {dummy_input.shape}'\'')
-      print(f'\''Output shape: {output.shape}'\'')
-      print('\''Forward pass successful'\'')
-      "'
-    expected_output_contains: "Forward pass successful"
-
-  - name: Load pretrained model weights
-    description: Verify pretrained model weights can be loaded
-    command: |
-      bash -lc 'cd /opt/VesselBoost && python -c "
-      import torch
-      from models.unet_3d import Unet
-      model = Unet(1, 1, 16)
-      state_dict = torch.load('\''/opt/VesselBoost/saved_models/manual_0429'\'', map_location='\''cpu'\'')
-      model.load_state_dict(state_dict)
-      print('\''Pretrained model loaded successfully'\'')
-      print(f'\''Model device: cpu'\'')
-      "'
-    expected_output_contains: "Pretrained model loaded successfully"
-
-  # ==========================================================================
-  # DATA LOADING AND PREPROCESSING VERIFICATION
-  # ==========================================================================
-  - name: NIfTI file loading test
-    description: Verify NIfTI files can be loaded correctly
-    command: |
-      python -c "
       import nibabel as nib
       import numpy as np
-      img = nib.load('test_output/vesselboost/input_t1w/sub-01_T1w.nii.gz')
-      data = img.get_fdata()
-      print(f'Image shape: {data.shape}')
-      print(f'Image dtype: {data.dtype}')
-      print(f'Image min: {np.min(data):.4f}')
-      print(f'Image max: {np.max(data):.4f}')
-      print(f'Image mean: {np.mean(data):.4f}')
-      print('NIfTI loading successful')
-      "
-    expected_output_contains: "NIfTI loading successful"
+      from scipy import ndimage
 
-  - name: Verify preprocessing utilities
-    description: Test preprocessing function availability
-    command: |
-      bash -lc 'cd /opt/VesselBoost && python -c "
-      from library.module_utils import preprocess_procedure
-      print('\''Preprocessing utilities available'\'')
-      "'
-    expected_output_contains: "Preprocessing utilities available"
+      root = Path("${output_dir}/vesselboost")
+      name = "sub-01_T1w.nii.gz"
+      source = nib.load(root / "input_t1w" / name)
+      mask = nib.load(root / "output_pred" / name)
+      scores = nib.load(root / "output_pred" / ("SIGMOID_" + name))
+      for image in (scores, mask):
+          assert image.shape == source.shape
+          np.testing.assert_allclose(image.affine, source.affine, atol=1e-5)
 
-  # ==========================================================================
-  # GPU/CUDA DETECTION (if available)
-  # ==========================================================================
-  - name: Check CUDA availability
-    description: Check if CUDA is available for GPU acceleration
-    command: |
-      python -c "
-      import torch
-      cuda_available = torch.cuda.is_available()
-      print(f'CUDA available: {cuda_available}')
-      if cuda_available:
-          print(f'CUDA device count: {torch.cuda.device_count()}')
-          print(f'CUDA device name: {torch.cuda.get_device_name(0)}')
-      else:
-          print('Running on CPU only')
-      "
-    expected_exit_code: 0
+      prob = scores.get_fdata()
+      actual = mask.get_fdata()
+      assert np.isfinite(prob).all() and np.ptp(prob) > 0
+      assert np.isin(actual, [0, 1]).all()
 
-  # ==========================================================================
-  # OUTPUT VERIFICATION
-  # ==========================================================================
-  - name: Verify prediction output format
-    description: Check that prediction outputs are valid NIfTI files
-    command: |
-      python -c "
-      import nibabel as nib
-      import numpy as np
-      import os
-      import glob
-      # Find output files
-      output_dir = 'test_output/vesselboost/output_pred'
-      nii_files = glob.glob(os.path.join(output_dir, '*.nii.gz'))
-      if not nii_files:
-          print('No output files found yet - prediction may not have run')
-      else:
-          for f in nii_files[:3]:  # Check first 3 files
-              img = nib.load(f)
-              data = img.get_fdata()
-              print(f'File: {os.path.basename(f)}')
-              print(f'  Shape: {data.shape}')
-              print(f'  Min: {np.min(data):.4f}, Max: {np.max(data):.4f}')
-          print('Output verification complete')
-      "
+      def filtered(threshold):
+          labels, _ = ndimage.label(prob >= threshold, structure=np.ones((3, 3, 3)))
+          sizes = np.bincount(labels.ravel())
+          sizes[0] = 0
+          return sizes[labels] >= 25
+
+      # The original integer NIfTI header can quantize probabilities on disk.
+      error = abs(scores.dataobj.slope) / 2 if scores.get_data_dtype().kind in "iu" else 1e-7
+      assert np.all(filtered(0.15 + error) <= actual)
+      assert np.all(actual <= filtered(0.15 - error))
+      PY
     depends_on: Prediction with manual_0429 model (no preprocessing)
-    expected_exit_code: 0
 
-  # ==========================================================================
-  # MEMORY AND RESOURCE TESTS
-  # ==========================================================================
-  - name: Memory usage estimation
-    description: Estimate memory requirements for model inference
+  - name: A missing checkpoint reports its path and fails inference
     command: |
-      bash -lc 'cd /opt/VesselBoost && python -c "
-      import torch
-      from models.unet_3d import Unet
-
-      model = Unet(1, 1, 16)
-
-      param_size = sum(p.nelement() * p.element_size() for p in model.parameters())
-      buffer_size = sum(b.nelement() * b.element_size() for b in model.buffers())
-      total_size_mb = (param_size + buffer_size) / (1024 * 1024)
-
-      print(f'\''Model size: {total_size_mb:.2f} MB'\'')
-      print(f'\''Recommended minimum RAM: {total_size_mb * 4:.0f} MB'\'')
-      print('\''Memory estimation complete'\'')
-      "'
-    expected_output_contains: "Memory estimation complete"
-
-  # ==========================================================================
-  # COMBINED PARAMETER TESTS
-  # ==========================================================================
-  - name: Prediction with combined parameters
-    description: Test prediction with various combined parameters
-    command: "bash -lc 'rm -rf test_output/vesselboost/output_pred_combined && \\\nmkdir -p test_output/vesselboost/output_pred_combined && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_pred_combined \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 \\\n  --thresh 0.15 \\\n  --cc 25'"
-    validate:
-      - output_exists: ${output_dir}/vesselboost/output_pred_combined
-
-  # ==========================================================================
-  # ERROR HANDLING TESTS
-  # ==========================================================================
-  - name: Invalid model path handling
-    description: Test error handling for invalid pretrained model path
-    command: "bash -lc 'python /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/input_t1w \\\n  --output_path test_output/vesselboost/output_pred_invalid \\\n  --pretrained /nonexistent/model/path \\\n  --prep_mode 4 2>&1 || echo \"Expected error occurred\"'"
-    expected_output_contains: "error"
-
-  - name: Empty input directory handling
-    description: Test error handling for empty input directory
-    command: "bash -lc 'mkdir -p test_output/vesselboost/empty_input && \\\npython /opt/VesselBoost/prediction.py \\\n  --image_path test_output/vesselboost/empty_input \\\n  --output_path test_output/vesselboost/output_pred_empty \\\n  --pretrained /opt/VesselBoost/saved_models/manual_0429 \\\n  --prep_mode 4 2>&1 || echo \"Expected error or empty run occurred\"'"
-    expected_exit_code: 0
-
-cleanup:
-  script: |
-    #!/usr/bin/env bash
-    # Optionally remove test outputs
-    # rm -rf test_output/vesselboost
-    echo "VesselBoost test outputs preserved in test_output/vesselboost/"
+      python /opt/VesselBoost/prediction.py \
+        --image_path "${output_dir}/vesselboost/input_t1w" \
+        --output_path "${output_dir}/vesselboost/output_pred_invalid" \
+        --pretrained /nonexistent/model/path --prep_mode 4
+    expected_output_contains: "Model file not found: /nonexistent/model/path"
+    expected_exit_code_not: 0

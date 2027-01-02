@@ -311,16 +311,6 @@ tests:
   # ==========================================================================
   # REPRODUCIBILITY TESTS
   # ==========================================================================
-  - name: Model file checksum
-    description: Verify GPR model file integrity
-    command: "bash -lc 'md5sum /opt/brainageR/GPR_model_gm_wm_csf.RData | cut -d'\"'\"' '\"'\"' -f1'"
-    expected_exit_code: 0
-
-  - name: PCA center checksum
-    description: Verify PCA center file integrity
-    command: "bash -lc 'md5sum /opt/brainageR/pca_center.rds | cut -d'\"'\"' '\"'\"' -f1'"
-    expected_exit_code: 0
-
   - name: Training labels check
     description: Verify training labels file exists and has content
     command: "bash -lc 'wc -l /opt/brainageR/brains.train_labels.csv'"

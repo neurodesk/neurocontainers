@@ -22,304 +22,209 @@ env_setup: |
     fi
     ! grep -q "not found" <<< "$output"
   }
+  assert_tools() {
+    local tool path
+    for tool; do
+      path="$(command -v "$tool")" && test -x "$path" && assert_linked "$path" || {
+        echo "Missing or unlinked executable: $tool" >&2
+        return 1
+      }
+    done
+  }
 tests:
-  - name: braid_one_sample_inference resolves on PATH
-    command: command -v braid_one_sample_inference
-    expected_exit_code: 0
-  - name: braid_one_sample_inference is executable
-    command: test -x "$(command -v braid_one_sample_inference)"
-    expected_exit_code: 0
-  - name: braid_one_sample_inference has no missing shared libraries
-    command: assert_linked "$(command -v braid_one_sample_inference)"
-    expected_exit_code: 0
-  - name: braid_io_dir_wrapper resolves on PATH
-    command: command -v braid_io_dir_wrapper
-    expected_exit_code: 0
-  - name: braid_io_dir_wrapper is executable
-    command: test -x "$(command -v braid_io_dir_wrapper)"
-    expected_exit_code: 0
-  - name: braid_io_dir_wrapper has no missing shared libraries
-    command: assert_linked "$(command -v braid_io_dir_wrapper)"
-    expected_exit_code: 0
-  - name: bet resolves on PATH
-    command: command -v bet
-    expected_exit_code: 0
-  - name: bet is executable
-    command: test -x "$(command -v bet)"
-    expected_exit_code: 0
-  - name: bet has no missing shared libraries
-    command: assert_linked "$(command -v bet)"
-    expected_exit_code: 0
-  - name: flirt resolves on PATH
-    command: command -v flirt
-    expected_exit_code: 0
-  - name: flirt is executable
-    command: test -x "$(command -v flirt)"
-    expected_exit_code: 0
-  - name: flirt has no missing shared libraries
-    command: assert_linked "$(command -v flirt)"
-    expected_exit_code: 0
-  - name: fnirt resolves on PATH
-    command: command -v fnirt
-    expected_exit_code: 0
-  - name: fnirt is executable
-    command: test -x "$(command -v fnirt)"
-    expected_exit_code: 0
-  - name: fnirt has no missing shared libraries
-    command: assert_linked "$(command -v fnirt)"
-    expected_exit_code: 0
-  - name: applywarp resolves on PATH
-    command: command -v applywarp
-    expected_exit_code: 0
-  - name: applywarp is executable
-    command: test -x "$(command -v applywarp)"
-    expected_exit_code: 0
-  - name: applywarp has no missing shared libraries
-    command: assert_linked "$(command -v applywarp)"
-    expected_exit_code: 0
-  - name: fslmaths resolves on PATH
-    command: command -v fslmaths
-    expected_exit_code: 0
-  - name: fslmaths is executable
-    command: test -x "$(command -v fslmaths)"
-    expected_exit_code: 0
-  - name: fslmaths has no missing shared libraries
-    command: assert_linked "$(command -v fslmaths)"
-    expected_exit_code: 0
-  - name: fslstats resolves on PATH
-    command: command -v fslstats
-    expected_exit_code: 0
-  - name: fslstats is executable
-    command: test -x "$(command -v fslstats)"
-    expected_exit_code: 0
-  - name: fslstats has no missing shared libraries
-    command: assert_linked "$(command -v fslstats)"
-    expected_exit_code: 0
-  - name: fslroi resolves on PATH
-    command: command -v fslroi
-    expected_exit_code: 0
-  - name: fslroi is executable
-    command: test -x "$(command -v fslroi)"
-    expected_exit_code: 0
-  - name: fslroi has no missing shared libraries
-    command: assert_linked "$(command -v fslroi)"
-    expected_exit_code: 0
-  - name: fslmerge resolves on PATH
-    command: command -v fslmerge
-    expected_exit_code: 0
-  - name: fslmerge is executable
-    command: test -x "$(command -v fslmerge)"
-    expected_exit_code: 0
-  - name: fslmerge has no missing shared libraries
-    command: assert_linked "$(command -v fslmerge)"
-    expected_exit_code: 0
-  - name: dtifit resolves on PATH
-    command: command -v dtifit
-    expected_exit_code: 0
-  - name: dtifit is executable
-    command: test -x "$(command -v dtifit)"
-    expected_exit_code: 0
-  - name: dtifit has no missing shared libraries
-    command: assert_linked "$(command -v dtifit)"
-    expected_exit_code: 0
-  - name: eddy_openmp resolves on PATH
-    command: command -v eddy_openmp
-    expected_exit_code: 0
-  - name: eddy_openmp is executable
-    command: test -x "$(command -v eddy_openmp)"
-    expected_exit_code: 0
-  - name: eddy_openmp has no missing shared libraries
-    command: assert_linked "$(command -v eddy_openmp)"
-    expected_exit_code: 0
-  - name: mrconvert resolves on PATH
-    command: command -v mrconvert
-    expected_exit_code: 0
-  - name: mrconvert is executable
-    command: test -x "$(command -v mrconvert)"
-    expected_exit_code: 0
-  - name: mrconvert has no missing shared libraries
-    command: assert_linked "$(command -v mrconvert)"
-    expected_exit_code: 0
-  - name: dwi2tensor resolves on PATH
-    command: command -v dwi2tensor
-    expected_exit_code: 0
-  - name: dwi2tensor is executable
-    command: test -x "$(command -v dwi2tensor)"
-    expected_exit_code: 0
-  - name: dwi2tensor has no missing shared libraries
-    command: assert_linked "$(command -v dwi2tensor)"
-    expected_exit_code: 0
-  - name: tensor2metric resolves on PATH
-    command: command -v tensor2metric
-    expected_exit_code: 0
-  - name: tensor2metric is executable
-    command: test -x "$(command -v tensor2metric)"
-    expected_exit_code: 0
-  - name: tensor2metric has no missing shared libraries
-    command: assert_linked "$(command -v tensor2metric)"
-    expected_exit_code: 0
-  - name: mrtransform resolves on PATH
-    command: command -v mrtransform
-    expected_exit_code: 0
-  - name: mrtransform is executable
-    command: test -x "$(command -v mrtransform)"
-    expected_exit_code: 0
-  - name: mrtransform has no missing shared libraries
-    command: assert_linked "$(command -v mrtransform)"
-    expected_exit_code: 0
-  - name: dwiextract resolves on PATH
-    command: command -v dwiextract
-    expected_exit_code: 0
-  - name: dwiextract is executable
-    command: test -x "$(command -v dwiextract)"
-    expected_exit_code: 0
-  - name: dwiextract has no missing shared libraries
-    command: assert_linked "$(command -v dwiextract)"
-    expected_exit_code: 0
-  - name: mrcalc resolves on PATH
-    command: command -v mrcalc
-    expected_exit_code: 0
-  - name: mrcalc is executable
-    command: test -x "$(command -v mrcalc)"
-    expected_exit_code: 0
-  - name: mrcalc has no missing shared libraries
-    command: assert_linked "$(command -v mrcalc)"
-    expected_exit_code: 0
-  - name: mrinfo resolves on PATH
-    command: command -v mrinfo
-    expected_exit_code: 0
-  - name: mrinfo is executable
-    command: test -x "$(command -v mrinfo)"
-    expected_exit_code: 0
-  - name: mrinfo has no missing shared libraries
-    command: assert_linked "$(command -v mrinfo)"
-    expected_exit_code: 0
-  - name: mrgrid resolves on PATH
-    command: command -v mrgrid
-    expected_exit_code: 0
-  - name: mrgrid is executable
-    command: test -x "$(command -v mrgrid)"
-    expected_exit_code: 0
-  - name: mrgrid has no missing shared libraries
-    command: assert_linked "$(command -v mrgrid)"
-    expected_exit_code: 0
-  - name: antsRegistration resolves on PATH
-    command: command -v antsRegistration
-    expected_exit_code: 0
-  - name: antsRegistration is executable
-    command: test -x "$(command -v antsRegistration)"
-    expected_exit_code: 0
-  - name: antsRegistration has no missing shared libraries
-    command: assert_linked "$(command -v antsRegistration)"
-    expected_exit_code: 0
-  - name: antsApplyTransforms resolves on PATH
-    command: command -v antsApplyTransforms
-    expected_exit_code: 0
-  - name: antsApplyTransforms is executable
-    command: test -x "$(command -v antsApplyTransforms)"
-    expected_exit_code: 0
-  - name: antsApplyTransforms has no missing shared libraries
-    command: assert_linked "$(command -v antsApplyTransforms)"
-    expected_exit_code: 0
-  - name: N4BiasFieldCorrection resolves on PATH
-    command: command -v N4BiasFieldCorrection
-    expected_exit_code: 0
-  - name: N4BiasFieldCorrection is executable
-    command: test -x "$(command -v N4BiasFieldCorrection)"
-    expected_exit_code: 0
-  - name: N4BiasFieldCorrection has no missing shared libraries
-    command: assert_linked "$(command -v N4BiasFieldCorrection)"
-    expected_exit_code: 0
-  - name: ImageMath resolves on PATH
-    command: command -v ImageMath
-    expected_exit_code: 0
-  - name: ImageMath is executable
-    command: test -x "$(command -v ImageMath)"
-    expected_exit_code: 0
-  - name: ImageMath has no missing shared libraries
-    command: assert_linked "$(command -v ImageMath)"
-    expected_exit_code: 0
-  - name: c3d resolves on PATH
-    command: command -v c3d
-    expected_exit_code: 0
-  - name: c3d is executable
-    command: test -x "$(command -v c3d)"
-    expected_exit_code: 0
-  - name: c3d has no missing shared libraries
-    command: assert_linked "$(command -v c3d)"
-    expected_exit_code: 0
-  - name: c3d_affine_tool resolves on PATH
-    command: command -v c3d_affine_tool
-    expected_exit_code: 0
-  - name: c3d_affine_tool is executable
-    command: test -x "$(command -v c3d_affine_tool)"
-    expected_exit_code: 0
-  - name: c3d_affine_tool has no missing shared libraries
-    command: assert_linked "$(command -v c3d_affine_tool)"
-    expected_exit_code: 0
-  - name: Python imports braid
-    command: python3 -c 'import braid'
-    expected_exit_code: 0
-  - name: Python imports monai
-    command: python3 -c 'import monai'
-    expected_exit_code: 0
-  - name: Python imports nibabel
-    command: python3 -c 'import nibabel'
-    expected_exit_code: 0
-  - name: Python imports torch
-    command: python3 -c 'import torch'
-    expected_exit_code: 0
-  - name: Python imports torchvision
-    command: python3 -c 'import torchvision'
-    expected_exit_code: 0
-  - name: Python imports torchaudio
-    command: python3 -c 'import torchaudio'
-    expected_exit_code: 0
-  - name: Python imports pandas
-    command: python3 -c 'import pandas'
-    expected_exit_code: 0
-  - name: Python imports numpy
-    command: python3 -c 'import numpy'
-    expected_exit_code: 0
-  - name: Python imports yaml
-    command: python3 -c 'import yaml'
-    expected_exit_code: 0
-  - name: Python imports matplotlib
-    command: python3 -c 'import matplotlib'
-    expected_exit_code: 0
-  - name: Python imports seaborn
-    command: python3 -c 'import seaborn'
-    expected_exit_code: 0
-  - name: Python imports statsmodels
-    command: python3 -c 'import statsmodels'
-    expected_exit_code: 0
-  - name: BRAID model directory exists
-    command: test -d /opt/braid-v1.0
-    expected_exit_code: 0
-  - name: BRAID model checkout contains files
-    command: find /opt/braid-v1.0 -type f | grep -q .
-    expected_exit_code: 0
-  - name: BRAID model checkout contains weight data
-    command: find /opt/braid-v1.0 -type f \( -name '*.pth' -o -name '*.pt' -o -name '*.ckpt' \) | grep -q .
-    expected_exit_code: 0
-  - name: BRAID package metadata is installed
-    command: python3 -c 'import importlib.metadata as m; assert m.distribution("braid").entry_points'
-    expected_exit_code: 0
-  - name: FSL installation directory exists
-    command: test -d /opt/fsl-6.0.4
-    expected_exit_code: 0
-  - name: MRtrix installation directory exists
-    command: test -d /opt/mrtrix3-3.0.3
-    expected_exit_code: 0
-  - name: ANTs installation directory exists
-    command: test -d /opt/ants-2.3.4
-    expected_exit_code: 0
-  - name: Convert3D installation directory exists
-    command: test -d /opt/convert3d-1.0.0
-    expected_exit_code: 0
-  - name: FSL environment is configured
-    command: test "$FSLDIR" = /opt/fsl-6.0.4
-    expected_exit_code: 0
-  - name: BRAID inference help starts
-    command: braid_one_sample_inference --help >/dev/null
-    expected_exit_code: 0
+  - name: Registration and diffusion tools load their shared libraries
+    command: |
+      set -e
+      # The tensor test below exercises the other binaries with image data.
+      assert_tools bet epi_reg fast flirt convert_xfm fnirt applywarp fslstats fslroi fslmerge dtifit eddy_openmp
+      assert_tools mrconvert mrtransform mrcalc mrinfo mrgrid
+      assert_tools antsRegistrationSyN.sh antsRegistration PrintHeader N4BiasFieldCorrection ImageMath c3d
+      # The SyN script locates these two tools through ANTSPATH.
+      for tool in antsRegistration PrintHeader; do
+        test "$ANTSPATH/$tool" -ef "$(command -v "$tool")"
+      done
+
+  - name: BRAID keeps gradients aligned and recovers a known diffusion tensor on the masked grid
+    timeout: 150
+    command: |
+      set -eu
+      work=$(mktemp -d)
+      trap 'rm -rf -- "$work"' EXIT
+      cd "$work"
+      export MRTRIX_NTHREADS=1 ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS=1
+      python3 - <<'PY'
+      import subprocess
+
+      import nibabel as nib
+      import numpy as np
+      from braid import calculate_dti_scalars as dti
+      from braid.scripts.braid_one_sample_inference import convert_to_brain_mask
+
+      grid = np.diag([2., 2., 2., 1.])
+      grid[:3, 3] = [-10, -12, -14]
+      x, y, z = np.indices((11, 13, 15))
+      baseline = 900 + 3*x + 2*y + z
+      labels = np.where((x > 1) & (x < 8) & (y > 2) & (z < 11), 1 + (z > 5), 0)
+      brain = labels != 0
+
+      def save(name, data):
+          nib.save(nib.Nifti1Image(data.astype(np.float32), grid), name)
+
+      def read(name):
+          image = nib.load(name)
+          np.testing.assert_allclose(image.affine, grid, atol=1e-4)
+          return image.get_fdata()
+
+      # Two b=0 volumes, nine directions and a higher shell interleaved with them.
+      g = np.array([[0,0,0], [1,0,0], [0,1,0], [0,0,1], [1,1,0], [1,0,1],
+                    [0,1,1], [1,-1,0], [1,0,-1], [0,1,-1], [0,0,0]], dtype=float)
+      g[1:-1] /= np.linalg.norm(g[1:-1], axis=1, keepdims=True)
+      b = np.array([0] + [1000]*9 + [0])
+      eigenvalues = np.array([0.0014, 0.0006, 0.0004])
+      signal = baseline[..., None] * np.exp(-b * (g**2 @ eigenvalues))
+      # Outside the mask, the two baselines differ so selecting just one fails.
+      signal[0, :, :, 0] -= 30
+      signal[0, :, :, -1] += 30
+      save("scan.nii.gz", np.insert(signal, 3, 42, axis=3))
+      np.savetxt("scan.bval", np.insert(b, 3, 1500)[None, :])
+      np.savetxt("scan.bvec", np.insert(g, 3, [1,0,0], axis=0).T)
+      shell = ("shell.nii.gz", "shell.bval", "shell.bvec")
+      dti.extract_single_shell("scan.nii.gz", "scan.bval", "scan.bvec", *shell, threshold=1500)
+      np.testing.assert_allclose(read(shell[0]), signal, rtol=1e-6)
+      np.testing.assert_array_equal(np.loadtxt(shell[1]), b)
+      np.testing.assert_allclose(np.loadtxt(shell[2]), g.T)
+      dti.extract_b0_volume(*shell, "b0.nii.gz")
+      np.testing.assert_allclose(read("b0.nii.gz"), baseline, atol=1e-4)
+
+      save("labels.nii.gz", labels)
+      convert_to_brain_mask("labels.nii.gz", "t1mask.nii.gz")
+      # A forward FLIRT translation of 4 mm moves the labels up two slices.
+      transform = np.eye(4)
+      transform[2, 3] = 4
+      np.savetxt("t1-to-b0.mat", transform)
+      subprocess.run(["c3d_affine_tool", "-ref", "b0.nii.gz", "-src", "t1mask.nii.gz",
+                      "t1-to-b0.mat", "-fsl2ras", "-oitk", "t1-to-b0.txt"], check=True)
+      dti.calculate_fa_md_maps(*shell, "b0.nii.gz", "t1mask.nii.gz", "t1-to-b0.txt",
+                              "mask.nii.gz", "dilated.nii.gz", "tensor.nii.gz", "fa.nii.gz", "md.nii.gz")
+      registered = np.zeros_like(brain)
+      registered[:, :, 2:] = brain[:, :, :-2]
+      np.testing.assert_array_equal(read("mask.nii.gz"), registered)
+      md = eigenvalues.mean()
+      fa = np.sqrt(1.5 * np.sum((eigenvalues - md)**2) / (eigenvalues @ eigenvalues))
+      for name, expected in [("fa", fa), ("md", md)]:
+          out = name + "_brain.nii.gz"
+          dti.apply_skull_strip_mask(name + ".nii.gz", "mask.nii.gz", out)
+          np.testing.assert_allclose(read(out), np.where(registered, expected, 0), rtol=1e-4, atol=1e-8)
+      PY
+
+  - name: Every cross-validation fold matches its manifest and has usable bias correction
+    timeout: 420
+    command: |
+      python3 - <<'PY'
+      import json
+      import math
+      from pathlib import Path
+
+      import yaml
+      from braid.utls import verify_downloaded_model_weights
+
+      root = Path("/opt/braid-v1.0")
+      manifest = json.loads((root / "md5.json").read_text())
+      # The upstream verifier logs missing files but only fails on a checksum mismatch.
+      for family, channels in [("gm-age-ours", 1), ("wm-age-affine", 2), ("wm-age-nonrigid", 2)]:
+          directory = root / family
+          config = yaml.safe_load((directory / "config.yaml").read_text())
+          assert config["model"]["n_input_channels"] == channels, family
+          for fold in range(1, 6):
+              stem = f"{family}-fold-{fold}"
+              weight = directory / (stem + ".pth")
+              assert weight.is_file() and weight.name in manifest[family], weight
+              correction = json.loads((directory / (stem + "-bc-params.json")).read_text())
+              assert math.isfinite(correction["slope"] * 50 + correction["intercept"]), stem
+      verify_downloaded_model_weights(root)
+      PY
+
+  - name: White matter inference is repeatable and responds to each reoriented diffusion map
+    timeout: 240
+    command: |
+      python3 - <<'PY'
+      from pathlib import Path
+      from tempfile import TemporaryDirectory
+
+      import nibabel as nib
+      import numpy as np
+      import torch
+      import yaml
+      from braid.evaluations import load_trained_model
+      from braid.scripts.braid_one_sample_inference import load_braid_sample
+
+      torch.set_num_threads(1)
+      x, y, z = np.indices((32, 36, 40))
+      fa = (1 + x + y) / 80
+      md = (1 + z) / 40000
+      ras = np.diag([1.5, 1.5, 1.5, 1.])
+      las = ras.copy()
+      las[0, 0], las[0, 3] = -1.5, 1.5 * (fa.shape[0] - 1)
+      with TemporaryDirectory() as tmp:
+          path_fa, path_md = Path(tmp) / "fa.nii.gz", Path(tmp) / "md.nii.gz"
+          nib.save(nib.Nifti1Image(fa[::-1], las), path_fa)
+          nib.save(nib.Nifti1Image(md[::-1], las), path_md)
+          image, features = load_braid_sample("DTI", path_fa, path_md, sex=1, race=2)
+      np.testing.assert_allclose(image.numpy(), np.stack([fa, md])[None], atol=1e-6)
+      np.testing.assert_array_equal(features.numpy(), [[0, 1, 0, 1, 0, 0]])
+
+      folder = Path("/opt/braid-v1.0/wm-age-affine")
+      config = yaml.safe_load((folder / "config.yaml").read_text())["model"]
+      model = load_trained_model(config["name"], config["mlp_hidden_layer_sizes"],
+                                 config["feature_vector_length"], config["n_input_channels"],
+                                 str(folder / "wm-age-affine-fold-1.pth"), device="cpu")
+      model.eval()
+      # Two identical inputs give a noise check. Halve each channel separately.
+      samples = image.repeat(4, 1, 1, 1, 1)
+      samples[2, 0] *= 0.5
+      samples[3, 1] *= 0.5
+      with torch.no_grad():
+          estimates = model(samples, features.repeat(4, 1))
+      assert estimates.shape == (4, 1) and torch.isfinite(estimates).all(), estimates
+      torch.testing.assert_close(estimates[0], estimates[1], rtol=0, atol=1e-4)
+      assert ((estimates[2:] - estimates[0]).abs() > 1e-3).all(), estimates
+      PY
+
+  - name: Directory wrapper passes scans, demographics and model paths to inference
+    timeout: 120
+    command: |
+      python3 - <<'PY'
+      import json
+      import os
+      from pathlib import Path
+      import subprocess
+      from tempfile import TemporaryDirectory
+
+      help_text = subprocess.check_output(["braid_one_sample_inference", "--help"], text=True)
+      for option in ("--dwi", "--t1w_mask", "--weights", "--outdir"):
+          assert option in help_text, option
+
+      with TemporaryDirectory() as tmp:
+          root = Path(tmp)
+          scans, out = root / "subject 1", root / "results"
+          scans.mkdir()
+          files = {"-d": "dwmri.nii.gz", "-v": "dwmri.bval", "-c": "dwmri.bvec",
+                   "-t": "T1w.nii.gz", "-tm": "T1w_seg.nii.gz"}
+          for name in files.values():
+              (scans / name).touch()
+          demographics = {"age": 52, "sex": 0, "race": None}
+          (scans / "demog.json").write_text(json.dumps(demographics))  # codespell:ignore demog
+
+          # Capture the child process arguments in the wrapper's own log.
+          capture = root / "braid_one_sample_inference"
+          capture.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+          capture.chmod(0o755)
+          template, weights = root / "MNI.nii.gz", root / "model weights"
+          subprocess.run(["braid_io_dir_wrapper", "-i", scans, "-o", out, "-m", template, "-w", weights],
+                         env={**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"]}, check=True)
+          args = (out / "log.txt").read_text().splitlines()
+          args.remove("-i")  # Keep intermediate images.
+          expected = {flag: str(scans / name) for flag, name in files.items()}
+          expected.update({"-m": str(template), "-w": str(weights), "-o": str(out), "-a": "52", "-s": "0"})
+          assert len(args) == 2 * len(expected) and dict(zip(args[::2], args[1::2])) == expected, args
+      PY
