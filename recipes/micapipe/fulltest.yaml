@@ -356,10 +356,13 @@ tests:
     command: MeasureMinMaxMean 3 ${t1w} 2>&1
     expected_output_contains: "Mean"
 
-  - name: ANTs CreateImage blank
-    description: Create blank image (crashes with null string bug in this ANTs version)
-    command: CreateImage 3 test_output/blank_ants.nii.gz 64x64x64 1 2>&1
-    expected_exit_code: 134
+  - name: ANTs creates a zero-valued volume on the reference grid
+    command: |
+      set -euo pipefail
+      CreateImage 3 "${t1w}" "${output_dir}/blank_ants.nii.gz" 0
+      fslstats "${output_dir}/blank_ants.nii.gz" -R | awk 'NF == 2 && $1 == 0 && $2 == 0 { valid=1 } END { exit !valid }'
+    validate:
+      - same_dimensions: ["${t1w}", "${output_dir}/blank_ants.nii.gz"]
 
   - name: ANTs MultiplyImages
     description: Multiply two images
@@ -718,11 +721,6 @@ tests:
     depends_on: FSL bet brain extraction
     validate:
       - output_exists: ${output_dir}/mask_dilate_wb.nii.gz
-
-  - name: Workbench volume resample
-    description: Resample volume (wb_command -volume-resample not in this wb_command version)
-    command: wb_command -volume-resample ${t1w} ${t2} CUBIC test_output/t1w_resample_wb.nii.gz 2>&1
-    expected_exit_code: 255
 
   # ==========================================================================
   # DCM2NIIX v1.0.20190902
