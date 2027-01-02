@@ -1,5 +1,5 @@
 name: deep-quality-estimation
-version: 0.0.3
+version: 0.0.5
 
 description: Deep Quality Estimation rates BraTS glioma segmentation quality on a one to six star scale.
 

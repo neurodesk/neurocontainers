@@ -1,5 +1,5 @@
 name: deep-quality-estimation
-version: 0.0.3
+version: 0.0.5
 
 tests:
   - name: package imports
