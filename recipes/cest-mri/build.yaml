@@ -1,5 +1,5 @@
 name: cest-mri
-version: "0.2.20261225"
+version: "0.2.20261230"
 
 copyright:
   - license: MIT
@@ -14,9 +14,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  cest_mri_version: "0.2.20261225"
-  cest_mri_descriptor_sha256: "59cd90c179621545a6aed908f52cf5b19a59e5f6e4e7647e42dbe7e6ea29e5b9"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  cest_mri_version: "0.2.20261230"
+  cest_mri_descriptor_sha256: "a292ee261c8b21b6687a1114cf2a18cc420cc550a2b8843e41c734291bdb05aa"
 
 auto_update:
   container_version: cest-mri
@@ -125,8 +125,8 @@ categories:
 
 files:
   - name: cest_mri_archive
-    url: https://github.com/neurodesk/webapps/releases/download/cest-mri-v{{ context.cest_mri_version }}/cest-mri-{{ context.cest_mri_version }}-linux-x64.tar.gz
-    sha256: 7fb7569dfdf07acf669355f3c7b02c22d959745b422642e800da947847ed0b95
+    url: "https://github.com/neurodesk/webapps/releases/download/cest-mri-v0.2.20261230/cest-mri-0.2.20261230-linux-x64.tar.gz"
+    sha256: "cd359d5db62edea901545da083f162a2b17a9a2d65a3a5e252410d8941fe7a53"
   - name: cestmri.py
     filename: cestmri.py
   - name: openrecon_profile.json
