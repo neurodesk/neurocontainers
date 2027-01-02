@@ -268,7 +268,7 @@ jobs:
     if: github.repository == 'neurodesk/neurocontainers'
     needs: config
     runs-on: ${{ fromJSON(inputs.runner) }}
-    timeout-minutes: 240
+    timeout-minutes: 360
     outputs:
       IMGDIFFERS: ${{ steps.imgcompare.outputs.IMGDIFFERS }}
 
