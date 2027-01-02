@@ -1,7 +1,7 @@
 {
   "apps": {
     "mrsimetabolicconnectome 1.0.0": {
-      "version": "20260629",
+      "version": "20270102",
       "exec": "",
       "apptainer_args": []
     }
