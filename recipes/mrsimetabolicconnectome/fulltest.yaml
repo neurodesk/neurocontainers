@@ -58,14 +58,21 @@ tests:
       - networkx
 
   - name: MRSI toolbox package imports
-    description: Verify internal toolbox modules import from the installed source tree.
+    description: Verify internal toolbox modules import from the installed source tree and use writable log/results paths outside /opt.
     command: |
       python - <<'PY'
+      import os
       import mrsitoolbox
       from mrsitoolbox.connectomics.mesim import MeSiM
       from mrsitoolbox.connectomics.network import NetBasedAnalysis
+      from mrsitoolbox.tools.datautils import DataUtils
       from mrsitoolbox.tools.imgtools import ImageTools
 
+      dutils = DataUtils()
+      assert not dutils.ANALOGPATH.startswith("/opt/"), dutils.ANALOGPATH
+      assert not dutils.ANARESULTSPATH.startswith("/opt/"), dutils.ANARESULTSPATH
+      assert os.access(dutils.ANALOGPATH, os.W_OK), dutils.ANALOGPATH
+      assert os.access(dutils.ANARESULTSPATH, os.W_OK), dutils.ANARESULTSPATH
       print(mrsitoolbox.__file__)
       print(MeSiM.__name__, NetBasedAnalysis.__name__, ImageTools.__name__)
       PY
@@ -75,34 +82,35 @@ tests:
 
   - name: Preprocessing registration help is available
     description: Verify the documented preprocessing script starts and exposes arguments.
-    command: python "$DEVANALYSEPATH/experiments/Preprocessing/registration_mrsi_to_t1.py" --help 2>&1 | head -40
+    command: python "$DEVANALYSEPATH/experiments/Preprocessing/registration_mrsi_to_t1.py" --help
+    expected_exit_code: 0
     expected_output_contains:
       - --group
       - --subject_id
 
   - name: T1 to MNI registration help is available
     description: Verify the MNI registration script starts and exposes arguments.
-    command: python "$DEVANALYSEPATH/experiments/Preprocessing/registration_t1_to_MNI.py" --help 2>&1 | head -40
+    command: python "$DEVANALYSEPATH/experiments/Preprocessing/registration_t1_to_MNI.py" --help
     expected_exit_code: 0
 
   - name: Population qmask help is available
     description: Verify the population qmask preprocessing script starts.
-    command: python "$DEVANALYSEPATH/experiments/Preprocessing/compute_pop_qmask.py" --help 2>&1 | head -40
+    command: python "$DEVANALYSEPATH/experiments/Preprocessing/compute_pop_qmask.py" --help
     expected_exit_code: 0
 
   - name: MetSiM subject pipeline help is available
     description: Verify the subject-level metabolic similarity pipeline starts.
-    command: python "$DEVANALYSEPATH/experiments/MetSiM_pipeline/construct_MetSiM_subject.py" --help 2>&1 | head -40
+    command: python "$DEVANALYSEPATH/experiments/MetSiM_pipeline/construct_MetSiM_subject.py" --help
     expected_exit_code: 0
 
   - name: MetSiM population pipeline help is available
     description: Verify the population-level metabolic similarity pipeline starts.
-    command: python "$DEVANALYSEPATH/experiments/MetSiM_pipeline/construct_MetSiM_pop.py" --help 2>&1 | head -40
+    command: python "$DEVANALYSEPATH/experiments/MetSiM_pipeline/construct_MetSiM_pop.py" --help
     expected_exit_code: 0
 
   - name: Parcel mapping script help is available
     description: Verify the MRSI parcel mapping script starts.
-    command: python "$DEVANALYSEPATH/experiments/MetSiM_pipeline/map_parcel_image_to_mrsi.py" --help 2>&1 | head -40
+    command: python "$DEVANALYSEPATH/experiments/MetSiM_pipeline/map_parcel_image_to_mrsi.py" --help
     expected_exit_code: 0
 
   - name: Network threshold by value works
