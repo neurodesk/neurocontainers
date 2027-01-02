@@ -375,6 +375,24 @@ def open_update_branches():
         page += 1
 
 
+def publish_verified_branch_commit(branch, message, changed_paths):
+    """Create ``branch`` at HEAD and publish ``changed_paths`` as a verified commit."""
+    from tools.github_verified_commit import commit_working_tree
+
+    url = commit_working_tree(
+        Path("."),
+        REPO,
+        branch,
+        message,
+        TOKEN,
+        pathspecs=changed_paths,
+        create_branch=True,
+    )
+    if url is None:
+        raise RuntimeError(f"No changes to commit for {branch}")
+    return url
+
+
 def open_pull_request(branch, base, title, body, labels=None):
     response = session.post(
         f"https://api.github.com/repos/{REPO}/pulls",
@@ -580,7 +598,6 @@ def submit_bump(
         open_pull_request(branch, base_branch, title, body, labels=["auto-update"])
         return "opened"
 
-    git("checkout", "-B", branch, base_branch)
     try:
         if plan:
             plan.apply()
@@ -603,9 +620,7 @@ def submit_bump(
             ],
             check=True,
         )
-        git("add", "--", *changed_paths)
-        git("commit", "-m", title)
-        git("push", "origin", branch)
+        publish_verified_branch_commit(branch, title, changed_paths)
         open_pull_request(branch, base_branch, title, body, labels=["auto-update"])
     finally:
         git("checkout", "--force", base_branch, check=False)

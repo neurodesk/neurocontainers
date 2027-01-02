@@ -706,6 +706,9 @@ def test_release_pr_labels_the_created_url_and_skips_unchanged_metadata(
 ):
     create = step(build["create-pr"], "Create Release File Pull Request")
     for changed in (True, False):
+        calls_file = tmp_path / "calls"
+        if calls_file.exists():
+            calls_file.unlink()
         result = shell(
             create,
             r"""
@@ -713,9 +716,11 @@ date() { echo 20261201-120000; }
 git() {
     case "$1" in
         ls-files) return 1 ;;
-        diff) return "$CHANGED" ;;
+        status) [[ $CHANGED == 1 ]] && echo "?? releases/demo_gpu/1.2.3.json" || true ;;
+        commit|push) echo "unexpected git $1" >&2; return 9 ;;
     esac
 }
+python3() { echo "python3 $*" >> calls; }
 gh() {
     if [[ $1 == pr && $2 == create ]]; then
         [[ "$*" != *--label* ]] || return 2
@@ -734,10 +739,70 @@ bash() { echo "$*" >> calls; }
         assert json.loads((tmp_path / "releases/demo_gpu/1.2.3.json").read_text()) == {
             "apps": {}
         }
-        assert (tmp_path / "calls").read_text().splitlines() == [
-            "created",
-            "workflows/add_pr_labels_with_retry.sh https://example.test/pull/123 automated release",
-        ]
+        if changed:
+            calls = calls_file.read_text().splitlines()
+            assert calls[0].startswith(
+                "python3 tools/github_verified_commit.py --branch release/demo_gpu-1.2.3-20261201-120000 --create-branch --token-env GH_TOKEN --path releases/demo_gpu/1.2.3.json "
+            )
+            assert calls[-2:] == [
+                "created",
+                "workflows/add_pr_labels_with_retry.sh https://example.test/pull/123 automated release",
+            ]
+        else:
+            assert not calls_file.exists()
+
+
+def test_process_issues_uses_verified_commit_with_co_author(tmp_path, shell):
+    job = workflow("process-issues")["jobs"]["process-contribution"]
+    commit_step = step(job, "Commit recipe change to new branch")
+    result = shell(
+        commit_step,
+        r"""
+python() { printf '%s\n' "$@" > args; }
+""",
+        BRANCH_NAME="contribution-42-demo",
+        RECIPE_ACTION="add",
+        RECIPE_NAME="demo",
+        FILE_PATH="recipes/demo/build.yaml",
+        ISSUE_NUMBER="42",
+        ISSUE_LOGIN="alice",
+        ISSUE_USER_ID="12345",
+        GITHUB_TOKEN="tok",
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "args").read_text().splitlines() == [
+        "tools/github_verified_commit.py",
+        "--branch",
+        "contribution-42-demo",
+        "--create-branch",
+        "--token-env",
+        "GITHUB_TOKEN",
+        "--path",
+        "recipes/demo/build.yaml",
+        "--message",
+        "Add recipe for demo from issue #42",
+        "--body",
+        "Co-authored-by: alice <12345+alice@users.noreply.github.com>",
+    ]
+
+
+def test_neurocontainers_workflows_never_git_commit_or_push():
+    """Every workflow writing commits to neurocontainers must use verified commits.
+
+    update-apps-json.yml is the only allowed git commit/push workflow because it
+    targets the external neurodesk/neurocommand repository queue branch.
+    """
+    offenders = []
+    for path in sorted(Path(".github/workflows").glob("*.yml")):
+        if path.name == "update-apps-json.yml":
+            continue
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job_name, job in (data.get("jobs") or {}).items():
+            for item in job.get("steps") or []:
+                run_script = item.get("run", "")
+                if re.search(r"\bgit\b[^\n]*\b(commit|push)\b", run_script):
+                    offenders.append(f"{path.name}:{job_name}:{item.get('name', '')}")
+    assert offenders == []
 
 
 def test_optional_mirrors_and_skip_simg_apply_to_their_downstream_jobs(build):

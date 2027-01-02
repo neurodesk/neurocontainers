@@ -34,6 +34,7 @@ def checkout(tmp_path, monkeypatch):
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     with fake_github(remote) as github:
         monkeypatch.setenv("GITHUB_GRAPHQL_URL", github.url)
+        monkeypatch.setenv("GITHUB_API_URL", github.rest_url)
         yield SimpleNamespace(
             root=root, github=github, base=git(root, "rev-parse", "HEAD")
         )
@@ -161,3 +162,125 @@ def test_missing_token_fails_without_a_request(checkout, monkeypatch):
 
     assert publish(checkout) == 1
     assert checkout.github.requests == []
+
+
+def test_create_branch_commits_selected_paths_with_body_and_custom_token(
+    checkout, monkeypatch
+):
+    change(checkout, "1.json", b'{"v": 9}\n')
+    change(checkout, "unselected.json", b'{"ignore": true}\n')
+    monkeypatch.setenv("PR_TOKEN", "pr-secret")
+
+    status = verified.main(
+        [
+            "--repo-root",
+            str(checkout.root),
+            "--repository",
+            "example/repo",
+            "--branch",
+            "release/tool-1.0",
+            "--create-branch",
+            "--token-env",
+            "PR_TOKEN",
+            "--path",
+            "releases/tool/1.json",
+            "--message",
+            "Add release file",
+            "--body",
+            "Co-authored-by: alice <1+alice@users.noreply.github.com>",
+        ]
+    )
+
+    assert status == 0
+    assert checkout.github.branch_exists("release/tool-1.0")
+    assert checkout.github.head("main") == checkout.base
+    assert (
+        checkout.github.git("rev-parse", "release/tool-1.0^").strip() == checkout.base
+    )
+    (request,) = checkout.github.requests
+    assert request["branch"]["branchName"] == "release/tool-1.0"
+    assert request["message"] == {
+        "headline": "Add release file",
+        "body": "Co-authored-by: alice <1+alice@users.noreply.github.com>",
+    }
+    assert [item["path"] for item in request["fileChanges"]["additions"]] == [
+        "releases/tool/1.json"
+    ]
+    assert checkout.github.authorizations == ["bearer pr-secret", "bearer pr-secret"]
+
+
+def test_create_branch_skips_ref_creation_when_files_are_unchanged(checkout):
+    change(checkout, "1.json", b'{"v": 1}\n')
+
+    assert publish(checkout, "--branch", "release/no-op", "--create-branch") == 0
+    assert not checkout.github.branch_exists("release/no-op")
+    assert checkout.github.ref_requests == []
+    assert checkout.github.requests == []
+
+
+def test_create_branch_fails_non_retryably_if_branch_already_exists(checkout, capsys):
+    change(checkout, "1.json", b'{"v": 5}\n')
+    checkout.github.create_ref("refs/heads/release/existing", checkout.base)
+
+    status = verified.main(
+        [
+            "--repo-root",
+            str(checkout.root),
+            "--repository",
+            "example/repo",
+            "--branch",
+            "release/existing",
+            "--create-branch",
+            "--message",
+            "Should not overwrite",
+        ]
+    )
+
+    assert status == 1
+    assert checkout.github.requests == []
+    assert "HTTP 422" in capsys.readouterr().err
+
+
+def test_create_branch_cleans_up_empty_ref_when_commit_fails(checkout):
+    change(checkout, "1.json", b'{"v": 6}\n')
+    checkout.github.replies.append((502, "bad gateway"))
+
+    status = verified.main(
+        [
+            "--repo-root",
+            str(checkout.root),
+            "--repository",
+            "example/repo",
+            "--branch",
+            "release/failed",
+            "--create-branch",
+            "--message",
+            "Transient failure",
+        ]
+    )
+
+    assert status == verified.EXIT_RETRY
+    assert not checkout.github.branch_exists("release/failed")
+
+
+def test_create_branch_keeps_ref_when_commit_applied_before_lost_response(checkout):
+    change(checkout, "1.json", b'{"v": 7}\n')
+    checkout.github.replies.append((502, None))
+
+    status = verified.main(
+        [
+            "--repo-root",
+            str(checkout.root),
+            "--repository",
+            "example/repo",
+            "--branch",
+            "release/lost-reply",
+            "--create-branch",
+            "--message",
+            "Lost reply",
+        ]
+    )
+
+    assert status == verified.EXIT_RETRY
+    assert checkout.github.branch_exists("release/lost-reply")
+    assert checkout.github.head("release/lost-reply") != checkout.base
