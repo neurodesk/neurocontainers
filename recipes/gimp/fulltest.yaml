@@ -10,12 +10,7 @@ setup:
 
     '
 tests:
-- name: gimp version
-  description: Verify the main GIMP binary starts and reports its version
-  command: dpkg-query -W -f='${Version}\n' gimp
-  expected_output_contains: ${package_version}
-- name: gimp-console version
-  description: Verify the console binary is present and reports the same version
+- name: Installed distribution version
   command: dpkg-query -W -f='${Version}\n' gimp
   expected_output_contains: ${package_version}
 - name: gimp help includes batch mode
@@ -72,9 +67,6 @@ tests:
     - red.png
     - "Exact RGB PNG roundtrip verified: 1024 red pixels"
   timeout: 120
-- name: installed distribution version
-  command: dpkg-query -W -f='${Version}\n' gimp
-  expected_output_contains: ${package_version}
 cleanup:
   script: '#!/usr/bin/env bash
 

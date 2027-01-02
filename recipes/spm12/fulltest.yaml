@@ -74,27 +74,17 @@ tests:
   # SPM12 VERSION AND STARTUP
   # ==========================================================================
   - name: SPM12 version check
-    description: Verify SPM12 reports correct version
     command: bash -lc '/opt/spm12/run_spm12.sh /opt/matlab-runtime/ --version 2>&1'
-    expected_output_contains: "SPM12"
+    expected_output_contains:
+      - "SPM12"
+      - "MATLAB"
+      - "${spm_revision}"
     timeout: 120
 
   - name: SPM12 help output
     description: Verify SPM12 help displays correctly
     command: bash -lc '/opt/spm12/run_spm12.sh /opt/matlab-runtime/ --help 2>&1'
     expected_output_contains: "Usage"
-    timeout: 120
-
-  - name: MATLAB version check
-    description: Verify MCR reports MATLAB version
-    command: bash -lc '/opt/spm12/run_spm12.sh /opt/matlab-runtime/ --version 2>&1'
-    expected_output_contains: "MATLAB"
-    timeout: 120
-
-  - name: SPM12 revision number
-    description: Verify SPM12 revision 7771
-    command: bash -lc '/opt/spm12/run_spm12.sh /opt/matlab-runtime/ --version 2>&1'
-    expected_output_contains: "${spm_revision}"
     timeout: 120
 
   # ==========================================================================
@@ -463,21 +453,11 @@ tests:
 
   - name: Run SPM12 smoothing
     description: Execute SPM12 smoothing via batch
-    command: |
-      bash -lc 'cd test_output && \
-      /opt/spm12/run_spm12.sh /opt/matlab-runtime/ batch spm_batch/smooth_batch.m 2>&1 | tail -30'
+    command: cd "${output_dir}" && /opt/spm12/run_spm12.sh /opt/matlab-runtime/ batch spm_batch/smooth_batch.m
     depends_on: Create smoothing batch file
     timeout: 300
     validate:
-      - output_exists: ${output_dir}/s6sub-01_T1w.nii
-
-  - name: Verify smoothed output dimensions
-    description: Check that smoothed image has same dimensions as input
-    command: |
-      bash -lc '/opt/spm12/run_spm12.sh /opt/matlab-runtime/ eval "V=spm_vol('\''$(pwd)/test_output/s6sub-01_T1w.nii'\''); disp(V.dim)" 2>&1 | tail -5'
-    depends_on: Run SPM12 smoothing
-    timeout: 180
-    expected_exit_code: 0
+      - same_dimensions: ["${output_dir}/sub-01_T1w.nii", "${output_dir}/s6sub-01_T1w.nii"]
 
   # ==========================================================================
   # SPM12 BATCH TESTS - IMAGE CALCULATOR
@@ -558,22 +538,6 @@ tests:
     timeout: 180
     expected_exit_code: 0
     expected_output_contains: "T1w"
-
-  - name: SPM12 get image dimensions
-    description: Read image dimensions using spm_vol
-    command: |
-      bash -lc '/opt/spm12/run_spm12.sh /opt/matlab-runtime/ eval "V=spm_vol('\''$(pwd)/test_output/sub-01_T1w.nii'\''); disp(V.dim)" 2>&1 | tail -5'
-    depends_on: Prepare uncompressed T1w for SPM12
-    timeout: 180
-    expected_exit_code: 0
-
-  - name: SPM12 get voxel size
-    description: Read voxel dimensions from header
-    command: |
-      bash -lc '/opt/spm12/run_spm12.sh /opt/matlab-runtime/ eval "V=spm_vol('\''$(pwd)/test_output/sub-01_T1w.nii'\''); disp(sqrt(sum(V.mat(1:3,1:3).^2)))" 2>&1 | tail -5'
-    depends_on: Prepare uncompressed T1w for SPM12
-    timeout: 180
-    expected_exit_code: 0
 
   - name: SPM12 read image data
     description: Read and report image statistics
@@ -710,25 +674,17 @@ tests:
   # ==========================================================================
   # NIPYPE INTEGRATION CHECK
   # ==========================================================================
-  - name: Python nipype SPM interface check
-    description: Verify nipype SPM interface is accessible
+  - name: Nipype smoothing uses the standalone SPM launcher
     command: |
-      python3 -c "
-      try:
-          import nipype.interfaces.spm as spm
-          print('nipype.interfaces.spm available')
-          print('Realign:', hasattr(spm, 'Realign'))
-          print('Coregister:', hasattr(spm, 'Coregister'))
-          print('Segment:', hasattr(spm, 'Segment'))
-          print('Smooth:', hasattr(spm, 'Smooth'))
-      except ImportError as e:
-          print('nipype spm import check:', str(e))
-      " 2>&1 || echo "Python nipype check complete"
-    expected_exit_code: 0
+      python - <<'PY'
+      from nipype.interfaces import spm
 
-  - name: Nipype SPM path configuration
-    description: Verify nipype can be configured for SPM standalone
-    command: "bash -lc 'python3 -c \"\ntry:\n    import nipype.interfaces.spm as spm\n    matlab_cmd = '\"'\"'/opt/spm12/run_spm12.sh /opt/matlab-runtime/ script'\"'\"'\n    spm.SPMCommand.set_mlab_paths(matlab_cmd=matlab_cmd, use_mcr=True)\n    print('\"'\"'Nipype SPM path configured successfully'\"'\"')\nexcept Exception as e:\n    print('\"'\"'Configuration test:'\"'\"', str(e))\n\" 2>&1 || echo \"Nipype config test complete\"'"
+      wrapper = "/opt/spm12/run_spm12.sh /opt/matlab-runtime/ script"
+      spm.SPMCommand.set_mlab_paths(matlab_cmd=wrapper, use_mcr=True)
+      smooth = spm.Smooth()
+      assert smooth.inputs.matlab_cmd == wrapper
+      assert smooth.inputs.use_mcr
+      PY
     expected_exit_code: 0
 
   # ==========================================================================
@@ -935,20 +891,6 @@ tests:
     description: Verify BIDS dataset handling function
     command: bash -lc 'test -f /opt/spm12/spm12_mcr/spm12/spm12/spm_BIDS.m && echo "spm_BIDS.m exists"'
     expected_output_contains: "spm_BIDS.m exists"
-
-  # ==========================================================================
-  # SPM12 OUTPUT STRUCTURE VERIFICATION
-  # ==========================================================================
-  - name: Verify test output directory structure
-    description: Check that test output directories were created
-    command: |
-      echo "=== Checking output directories ===" && \
-      ls -la test_output/ && \
-      echo "=== spm_batch directory ===" && \
-      ls test_output/spm_batch/ 2>/dev/null | head -10 || echo "spm_batch dir check" && \
-      echo "=== spm_work directory ===" && \
-      ls test_output/spm_work/ 2>/dev/null | head -10 || echo "spm_work dir check"
-    expected_exit_code: 0
 
 cleanup:
   script: |

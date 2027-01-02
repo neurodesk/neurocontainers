@@ -73,14 +73,14 @@ build:
         - CMAKE_BUILD_PARALLEL_LEVEL=2 j=2 pip install --no-cache-dir nipype pandas nilearn JCC 'numpy>2.0' 'psutil>=5.9.0' 'antspyx>=0.6.3' 'matplotlib>=3.8' 'dipy>=1.5.0' 'scipy>1.6.1'
 
     - run:
-        - python3 -m pip install --upgrade setuptools wheel
+        - python3 -m pip install --no-cache-dir --upgrade setuptools wheel uv
 
     - workdir: /opt
 
     - run:
         - git clone --branch release-{{ context.version }} https://github.com/nighres/nighres.git
         - cd nighres
-        - ./build.sh
+        - VIRTUAL_ENV=/opt/python-venv bash build.sh
         - pip install --no-deps .
         - python -c "import nighres, nighresjava"
 

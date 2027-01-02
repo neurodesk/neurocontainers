@@ -51,7 +51,6 @@ tests:
     expected_output_contains: "BARACUS version v${upstream_version}"
 
   - name: BARACUS BIDS mode help
-    description: Verify run_brain_age_bids.py help and arguments
     command: run_brain_age_bids.py --help
     expected_output_contains:
       - "Brain-Age Regression Analysis"
@@ -62,6 +61,8 @@ tests:
       - "--license_key"
       - "--freesurfer_dir"
       - "--models"
+      - "Liem2016__OCI_norm"
+      - "Liem2016__full_2samp_training"
 
   - name: BARACUS files mode help
     description: Verify run_brain_age_files.py help for direct file input
@@ -78,19 +79,6 @@ tests:
     description: Verify run_brain_age_files.py version
     command: run_brain_age_files.py --version
     expected_output_contains: "BARACUS version"
-
-  # ==========================================================================
-  # BARACUS MODEL OPTIONS
-  # ==========================================================================
-  - name: BARACUS model Liem2016 OCI norm
-    description: Verify Liem2016__OCI_norm model option is documented
-    command: run_brain_age_bids.py --help
-    expected_output_contains: "Liem2016__OCI_norm"
-
-  - name: BARACUS model Liem2016 full training
-    description: Verify Liem2016__full_2samp_training model option
-    command: run_brain_age_bids.py --help
-    expected_output_contains: "Liem2016__full_2samp_training"
 
   # ==========================================================================
   # FREESURFER CORE TOOLS - VERSION AND AVAILABILITY
@@ -369,19 +357,6 @@ tests:
     expected_output_contains: "mri_label2label"
 
   # ==========================================================================
-  # FREESURFER VISUALIZATION TOOLS
-  # ==========================================================================
-  - name: tkmedit availability
-    description: Check tkmedit volume viewer availability
-    command: which tkmedit 2>/dev/null || echo "tkmedit not in PATH"
-    expected_exit_code: 0
-
-  - name: tksurfer availability
-    description: Check tksurfer surface viewer availability
-    command: which tksurfer 2>/dev/null || echo "tksurfer not in PATH"
-    expected_exit_code: 0
-
-  # ==========================================================================
   # FREESURFER FILE FORMAT UTILITIES
   # ==========================================================================
   - name: mri_binarize help
@@ -425,11 +400,6 @@ tests:
       - "sub"
       - "mul"
       - "div"
-
-  - name: fscalc availability
-    description: Check FSL-style calculator availability
-    command: fscalc --help 2>&1 | head -20 || echo "fscalc checking"
-    expected_exit_code: 0
 
   # ==========================================================================
   # PYTHON ENVIRONMENT
@@ -525,14 +495,6 @@ tests:
     description: Check longitudinal base template tool
     command: recon-all --help 2>&1 | grep -A5 "Longitudinal"
     expected_output_contains: "Longitudinal"
-
-  # ==========================================================================
-  # FREESURFER DIFFUSION TOOLS
-  # ==========================================================================
-  - name: dmri_paths availability
-    description: Check diffusion MRI tools availability
-    command: which dmri_paths 2>/dev/null || echo "dmri_paths location check"
-    expected_exit_code: 0
 
   # ==========================================================================
   # ERROR HANDLING TESTS

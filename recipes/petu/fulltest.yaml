@@ -5,196 +5,221 @@ arm_torch_version: "2.6.0"
 weights_version: "1.0.0"
 
 tests:
-  - name: package imports
-    description: Guards the whole dependency resolve, which is the fragile part of this recipe.
-    command: python -c "import petu; print('import ok')"
-    expected_output_contains: "import ok"
-
-  - name: reports the packaged version
-    description: Guards against the venv resolving a different release than the recipe pins.
-    command: python -c "import importlib.metadata as md; print(md.version('petu'))"
-    expected_output_contains: "${version}"
-
-  - name: runs outside HOME
-    description: $HOME does not exist at container runtime; caches must point somewhere writable.
-    command: env HOME=/nonexistent python -c "import petu; print('no-home ok')"
-    expected_output_contains: "no-home ok"
-
-  - name: torch imports and computes on CPU
-    description: A CUDA-built torch must still work where no GPU is present.
-    command: python -c "import torch; print('torch', torch.__version__, (torch.ones(2)+1).sum().item())"
-    expected_output_contains: "4.0"
-
-  - name: model weights are bundled in the image
-    description: >-
-      The point of baking the weights in is that inference works offline; this
-      fails if a rebuild ever silently drops them.
-    command: python -c "import pathlib,petu as _m; root=pathlib.Path(_m.__file__).parent; dirs=[x for x in root.rglob('weights_v*') if x.is_dir()]; n=sum(f.stat().st_size for x in dirs for f in x.rglob('*') if f.is_file()) if dirs else 0; print('weights-mb', round(n/1e6))"
-    expected_output_contains: "weights-mb"
-
-  - name: bundled weights are the declared version
-    description: Guards against a rebuild shipping different weights than the readme states.
-    command: python -c "import pathlib,petu as _m; root=pathlib.Path(_m.__file__).parent; print([x.name for x in root.rglob('weights_v*') if x.is_dir()])"
-    expected_output_contains: "weights_v1.0.0"
-
-  - name: weights are pinned, not fetched at run time
-    description: >-
-      The Zenodo lookup is disabled at build time so the image cannot swap its
-      weights underneath a user; this fails if that patch is ever lost.
-    command: python -c "from petu.weights import _get_zenodo_metadata_and_archive_url as f; m,_u=f(); print('pinned' if m['version']=='1.0.0' else 'NOT-PINNED')"
-    expected_output_contains: "pinned"
-
-  - name: petu CLI is on PATH and renders help
-    description: >-
-      The CLI is added by this recipe rather than upstream, so nothing else
-      would catch it going missing or failing to import its dependencies.
-    command: petu --help
-    expected_output_contains: "usage: petu"
-
-  - name: the CLI selects a device instead of assuming CUDA
-    description: >-
-      Upstream defaults to device="cuda" and never falls back, so on a CPU-only
-      node inference died inside nnU-Net after the model had loaded. The CLI
-      must resolve a device itself. CI has no GPU, so this asserts it picks cpu.
+  - name: The module exposes only the PeTu CLI
     command: |
-      bash -c 'petu --help | grep -q -- "--device" && python -c "
-      import torch
-      print(\"device-would-be\", \"cuda\" if torch.cuda.is_available() else \"cpu\")
-      "'
-    expected_output_contains: "device-would-be cpu"
+      set -eu
+      test "$DEPLOY_BINS" = petu
+      petu --help
+    expected_output_contains:
+      - "usage: petu"
+      - "--device"
+      - "--threads"
 
-  - name: the CLI exposes thread control
-    description: >-
-      Without this the container used every core on the machine rather than the
-      cores the job was allocated, which oversubscribes shared nodes.
-    command: petu --help
-    expected_output_contains: "--threads"
-
-  - name: the container does not export a python interpreter
-    description: >-
-      Deploying the venv bin previously put python, python3 and python3.12 on
-      the user's PATH, silently shadowing their own interpreter for the rest of
-      the shell.
+  - name: Offline model selection works without a home directory
     command: |
-      bash -c 'grep -c "^DEPLOY_BINS=\"petu\"$" /dev/null 2>/dev/null; echo "deploy-bins=$DEPLOY_BINS"'
-    expected_output_contains: "deploy-bins=petu"
+      HOME=/nonexistent python - <<'PYTHON'
+      from importlib.metadata import distribution
+      from unittest.mock import patch
+
+      expected = distribution("petu").locate_file("petu/weights/weights_v${weights_version}")
+      blocked = AssertionError("unexpected network access")
+      with patch("requests.sessions.Session.request", side_effect=blocked) as network:
+          from petu.weights import check_weights_path
+          selected = check_weights_path()
+          network.assert_not_called()
+      assert expected.samefile(selected), selected
+      print(selected.name)
+      PYTHON
+    expected_output_contains: "weights_v${weights_version}"
 
   - name: Native CPU model dependency closure
     command: |
       python - <<'PYTHON'
-      import importlib.metadata as md
+      from importlib.metadata import version
       import platform
       import subprocess
       import sys
+
       import blosc2
       import numpy as np
       import torch
-      assert md.version('petu')=='${upstream_version}'
-      assert md.version('nnunetv2')=='2.5.2'
-      if platform.machine()=='aarch64':
-          assert torch.__version__=='${arm_torch_version}+cpu' and torch.version.cuda is None
-      values=np.arange(12,dtype=np.float32).reshape(3,4)
-      np.testing.assert_array_equal(torch.from_numpy(values).sum(dim=1).numpy(),[6,22,38])
-      array=np.arange(1024,dtype=np.int32)
-      np.testing.assert_array_equal(blosc2.unpack_array(blosc2.pack_array(array)),array)
-      subprocess.run([sys.executable,'-m','pip','check'],check=True)
-      print('PeTu CPU dependency closure and native tensor bridge passed')
-      PYTHON
-    expected_exit_code: 0
-    expected_output_contains: PeTu CPU dependency closure and native tensor bridge passed
 
-  - name: Analytical three-component probability and dust processing
+      assert version("petu") == "${upstream_version}"
+      assert version("nnunetv2") == "2.5.2"
+      if platform.machine() == "aarch64":
+          assert torch.__version__ == "${arm_torch_version}+cpu" and torch.version.cuda is None
+      values = np.arange(12, dtype=np.float32).reshape(3, 4)
+      np.testing.assert_array_equal(torch.from_numpy(values).sum(dim=1).numpy(), [6, 22, 38])
+      array = np.arange(1024, dtype=np.int32)
+      np.testing.assert_array_equal(blosc2.unpack_array(blosc2.pack_array(array)), array)
+      subprocess.run([sys.executable, "-m", "pip", "check"], check=True)
+      PYTHON
+
+  - name: Component masks preserve channel order, spatial axes and strict thresholds
     command: |
       python - <<'PYTHON'
       from pathlib import Path
       import tempfile
+
       import nibabel as nib
       import numpy as np
       from petu.model_handler import ModelHandler
-      with tempfile.TemporaryDirectory(prefix='petu-probability-') as directory:
-          root=Path(directory)
-          probabilities=np.array([[[[0.25,0.5,0.75],[0.8,0.1,0.6]],[[0.0,1.0,0.3],[0.7,0.4,0.5]]]]*3,dtype=np.float32)
-          affine=np.diag([1.0,2.0,3.0,1.0]);affine[:3,3]=[5,-8,11]
-          nib.save(nib.Nifti1Image(np.zeros((3,2,2),dtype=np.uint8),affine),root/'result.nii.gz')
-          np.savez_compressed(root/'result.npz',probabilities=probabilities)
-          handler=ModelHandler.__new__(ModelHandler)
-          *masks,saved_affine=handler.threshold_probabilities(root)
-          assert len(masks)==3
-          for mask,probability in zip(masks,probabilities):
-              np.testing.assert_array_equal(mask,(probability.transpose(2,1,0)>0.5).astype(np.int8))
-          np.testing.assert_array_equal(saved_affine,affine)
-          specks=np.zeros((9,9,9),dtype=np.int8);specks[1:3,1:3,1:3]=1;specks[7,7,7]=1
-          expected=specks.copy();expected[7,7,7]=0
-          handler.remove_dust(specks,threshold=2,connectivity=26)
-          np.testing.assert_array_equal(specks,expected)
-      print('All three PeTu threshold masks and connected-component filtering exact')
+
+      with tempfile.TemporaryDirectory(prefix="petu-probability-") as directory:
+          root = Path(directory)
+          # The probability archive uses channel, z, y, x. NIfTI uses x, y, z.
+          probabilities = np.zeros((3, 2, 3, 4), dtype=np.float32)
+          probabilities[:, 0, 0, 0] = 0.5
+          probabilities[0, 0, 1, 3] = 0.75
+          probabilities[1, 1, 2, 0] = 1.0
+          probabilities[2, 1, 0, 2] = 0.501
+          affine = np.diag([1.0, 2.0, 3.0, 1.0])
+          affine[:3, 3] = [5, -8, 11]
+          nib.save(nib.Nifti1Image(np.zeros((4, 3, 2), dtype=np.uint8), affine), root / "result.nii.gz")
+          np.savez_compressed(root / "result.npz", probabilities=probabilities)
+          handler = ModelHandler.__new__(ModelHandler)
+          et, cc, t2h, saved_affine = handler.threshold_probabilities(root)
+          np.testing.assert_array_equal(saved_affine, affine)
+          for mask, voxel in zip((et, cc, t2h), ((3, 1, 0), (0, 2, 1), (2, 0, 1))):
+              expected = np.zeros((4, 3, 2), dtype=np.int8)
+              expected[voxel] = 1
+              np.testing.assert_array_equal(mask, expected)
       PYTHON
-    expected_exit_code: 0
-    expected_output_contains: All three PeTu threshold masks and connected-component filtering exact
+
+  - name: Dust removal keeps diagonally connected voxels at the size cutoff
+    command: |
+      python - <<'PYTHON'
+      import numpy as np
+      from petu.model_handler import ModelHandler
+
+      mask = np.zeros((7, 7, 7), dtype=np.int8)
+      mask[1, 1, 1] = mask[2, 2, 2] = mask[5, 5, 5] = 1
+      ModelHandler.__new__(ModelHandler).remove_dust(mask, threshold=2, connectivity=26)
+      np.testing.assert_array_equal(np.argwhere(mask), [[1, 1, 1], [2, 2, 2]])
+      PYTHON
 
   - name: Full trained four-modality PeTu MRI inference
     description: >-
-      Run the actual default bundled four-modality nnU-Net model on complete
-      public240x240x155 BraTS images with unchanged inputs/checkpoints/default
-      augmentation. Assert all three binary masks and physical grids. This
-      adult skull-stripped runtime example does not validate paediatric
-      accuracy, optic-nerve anatomy or the recommended clinical population.
+      Run the bundled model on all four complete 240 x 240 x 155 BraTS volumes.
+      This adult, skull-stripped example checks the runtime and physical grids.
+      It cannot establish paediatric accuracy or performance on clinical scans.
+    timeout: 7500
     command: |
       python - <<'PYTHON'
       import hashlib
-      import json
+      from importlib.metadata import distribution
       import os
       from pathlib import Path
+      import shutil
       import subprocess
       import tempfile
       import urllib.request
-      import petu
+
       import nibabel as nib
       import numpy as np
 
       def digest(path):
-          h=hashlib.sha256()
-          with path.open('rb') as handle:
-              for chunk in iter(lambda:handle.read(1024*1024),b''): h.update(chunk)
-          return h.hexdigest()
-      fixtures = [{'modality': 't1c', 'url': 'https://raw.githubusercontent.com/BrainLesion/tutorials/99c5841fe8985e4004d3d5394ca9590a914e24e7/BraTS/data/segmentation/BraTS-GLI-00001-000/BraTS-GLI-00001-000-t1c.nii.gz', 'sha256': '4399faadcc45c8a4541313cdf88aced7d835ed59ac3078d950e0eac293d603f5'}, {'modality': 't2f', 'url': 'https://raw.githubusercontent.com/BrainLesion/tutorials/99c5841fe8985e4004d3d5394ca9590a914e24e7/BraTS/data/segmentation/BraTS-GLI-00001-000/BraTS-GLI-00001-000-t2f.nii.gz', 'sha256': '82aed8546af5e6d8d94fd91c56227abdcf6120130390d1556c4342a208980604'}, {'modality': 't1n', 'url': 'https://raw.githubusercontent.com/BrainLesion/tutorials/99c5841fe8985e4004d3d5394ca9590a914e24e7/BraTS/data/segmentation/BraTS-GLI-00001-000/BraTS-GLI-00001-000-t1n.nii.gz', 'sha256': 'e860924b936e301ddeba20409fbb59dde322475cb49328f1b46a9235c792e73e'}, {'modality': 't2w', 'url': 'https://raw.githubusercontent.com/BrainLesion/tutorials/99c5841fe8985e4004d3d5394ca9590a914e24e7/BraTS/data/segmentation/BraTS-GLI-00001-000/BraTS-GLI-00001-000-t2w.nii.gz', 'sha256': '4cd389cc57d12134a30a898c66532228126b9a7d0600ee578e82a32144528b51'}]
-      weights=Path(petu.__file__).parent/'weights'/'weights_v${weights_version}'
-      files=sorted(p for p in weights.rglob('*') if p.is_file())
-      assert files and sum(p.stat().st_size for p in files)>2000*1e6
-      model=weights/'t1c_fla_t1_t2'
-      for relative in ['dataset.json','plans.json','fold_all/checkpoint_final.pth']:
-          assert (model/relative).is_file(),relative
-      before={str(p.relative_to(weights)):digest(p) for p in files}
-      with tempfile.TemporaryDirectory(prefix='petu-full-mri-') as directory:
-          root=Path(directory);inputs={}
-          for fixture in fixtures:
-              destination=root/(fixture['modality']+'.nii.gz')
-              with urllib.request.urlopen(fixture['url'],timeout=120) as response:
-                  destination.write_bytes(response.read())
-              assert digest(destination)==fixture['sha256']
-              inputs[fixture['modality']]=destination
-          images={k:nib.load(p) for k,p in inputs.items()}
-          reference=images['t1c']
-          assert all(im.shape==(240,240,155) for im in images.values())
-          for im in images.values(): np.testing.assert_array_equal(im.affine,reference.affine)
-          outputs={label:root/(label+'.nii.gz') for label in ['et','cc','t2h']}
-          command=['petu','--device','cpu','--threads','2','-t1c',str(inputs['t1c']),'-fla',str(inputs['t2f']),'-t1',str(inputs['t1n']),'-t2',str(inputs['t2w'])]
-          for label,path in outputs.items(): command+=['--'+label,str(path)]
-          env=dict(os.environ,CUDA_VISIBLE_DEVICES='',OMP_NUM_THREADS='2',MKL_NUM_THREADS='2',nnUNet_compile='false')
-          subprocess.run(command,env=env,check=True,timeout=7200)
-          counts={}
-          for label,path in outputs.items():
-              image=nib.load(path);data=np.asanyarray(image.dataobj)
-              assert data.shape==(240,240,155) and np.isfinite(data).all()
-              assert set(np.unique(data)).issubset({0,1})
-              np.testing.assert_array_equal(image.affine,reference.affine)
-              np.testing.assert_array_equal(image.header.get_zooms(),reference.header.get_zooms())
-              counts[label]=int(data.sum());assert counts[label]<data.size
-          assert sum(counts.values())>0
-          assert {k:digest(p) for k,p in inputs.items()}=={f['modality']:f['sha256'] for f in fixtures}
-          assert {str(p.relative_to(weights)):digest(p) for p in files}==before
-          print('Full trained PeTu MRI inference passed '+json.dumps({'shape':[240,240,155],'component_voxels':counts,'unchanged_weight_files':len(files),'input_sha256':{k:digest(p) for k,p in inputs.items()},'mode':'t1c-fla-t1-t2','weights_version':'${weights_version}','scope':'Adult skull-stripped BraTS runtime example; paediatric accuracy unverified'},sort_keys=True))
+          with path.open("rb") as handle:
+              return hashlib.file_digest(handle, "sha256").hexdigest()
+
+      def weight_hashes(directory):
+          return {p.relative_to(directory): digest(p) for p in directory.rglob("*") if p.is_file()}
+
+      case = "BraTS-GLI-00001-000"
+      source = (
+          "https://raw.githubusercontent.com/BrainLesion/tutorials/"
+          "99c5841fe8985e4004d3d5394ca9590a914e24e7/BraTS/data/segmentation"
+      )
+      hashes = {
+          "t1c": "4399faadcc45c8a4541313cdf88aced7d835ed59ac3078d950e0eac293d603f5",
+          "t2f": "82aed8546af5e6d8d94fd91c56227abdcf6120130390d1556c4342a208980604",
+          "t1n": "e860924b936e301ddeba20409fbb59dde322475cb49328f1b46a9235c792e73e",
+          "t2w": "4cd389cc57d12134a30a898c66532228126b9a7d0600ee578e82a32144528b51",
+      }
+
+      # Locate the model without loading PyTorch into this process alongside the CLI.
+      weights = distribution("petu").locate_file("petu/weights/weights_v${weights_version}")
+      model = weights / "t1c_fla_t1_t2"
+      for relative in ("dataset.json", "plans.json", "fold_all/checkpoint_final.pth"):
+          assert (model / relative).is_file(), relative
+      before = weight_hashes(weights)
+      assert sum((weights / path).stat().st_size for path in before) > 2_000_000_000
+
+      with tempfile.TemporaryDirectory(prefix="petu-full-mri-") as directory:
+          root = Path(directory)
+          inputs = {}
+          for modality, checksum in hashes.items():
+              path = root / f"{modality}.nii.gz"
+              url = f"{source}/{case}/{case}-{modality}.nii.gz"
+              with urllib.request.urlopen(url, timeout=120) as response, path.open("wb") as target:
+                  shutil.copyfileobj(response, target)
+              assert digest(path) == checksum, modality
+              inputs[modality] = path
+
+          reference = nib.load(inputs["t1c"])
+          for path in inputs.values():
+              image = nib.load(path)
+              assert image.shape == (240, 240, 155), image.shape
+              np.testing.assert_array_equal(image.affine, reference.affine)
+
+          outputs = {key: root / f"{key}.nii.gz" for key in ("et", "cc", "t2h")}
+          command = [
+              "petu", "--threads", "2",
+              "-t1c", inputs["t1c"], "-fla", inputs["t2f"],
+              "-t1", inputs["t1n"], "-t2", inputs["t2w"],
+          ]
+          for label, path in outputs.items():
+              command.extend(["--" + label, path])
+
+          # Exercise automatic CPU selection and the CLI's thread limit.
+          env = dict(
+              os.environ, CUDA_VISIBLE_DEVICES="", nnUNet_compile="false",
+              OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", PYTHONFAULTHANDLER="1",
+          )
+          env.pop("nnUNet_def_n_proc", None)
+
+          def memory_snapshot():
+              for filename in ("/proc/meminfo", "/proc/vmstat", "/sys/fs/cgroup/memory.events"):
+                  path = Path(filename)
+                  if path.is_file():
+                      for line in path.read_text().splitlines():
+                          if line.startswith(("MemTotal:", "MemAvailable:", "oom_kill ")):
+                              print(filename, line, flush=True)
+              if Path("/dev/shm").is_dir():
+                  print("Shared memory", shutil.disk_usage("/dev/shm"), flush=True)
+
+          try:
+              subprocess.run(command, env=env, check=True)
+          except subprocess.CalledProcessError:
+              memory_snapshot()
+              raise
+
+          counts = {}
+          for label, path in outputs.items():
+              image = nib.load(path)
+              assert image.shape == reference.shape, (label, image.shape)
+              np.testing.assert_array_equal(image.affine, reference.affine)
+              np.testing.assert_array_equal(image.header.get_zooms(), reference.header.get_zooms())
+              data = np.asanyarray(image.dataobj)
+              assert np.isin(data, (0, 1)).all(), label
+              counts[label] = int(data.sum())
+
+          # Both architectures produced these reference counts in #3637. Broad,
+          # disjoint ranges detect empty, collapsed or swapped components while
+          # tolerating differences in numerical kernels.
+          print("Component voxel counts", counts)
+          for key, expected in {"cc": 3752, "et": 30681, "t2h": 134530}.items():
+              assert expected / 2 < counts[key] < 2 * expected, counts
+
+          # The bright FLAIR region in this case is off centre. A left-right
+          # flip or x/y swap preserves voxel counts, shape and header geometry.
+          flair = np.asanyarray(nib.load(inputs["t2f"]).dataobj)
+          t2h = np.asarray(nib.load(outputs["t2h"]).dataobj, dtype=bool)
+          signal = flair[t2h].mean()
+          for misplaced in (t2h[::-1], t2h.swapaxes(0, 1)):
+              assert signal > flair[misplaced].mean(), "T2H mask misaligned with FLAIR"
+
+          assert {key: digest(path) for key, path in inputs.items()} == hashes
+          assert weight_hashes(weights) == before
       PYTHON
-    expected_exit_code: 0
-    expected_output_contains: Full trained PeTu MRI inference passed
-    timeout: 7500
+    expected_output_contains: "running on cpu with 2 thread(s) (nnU-Net thread limit 2)"

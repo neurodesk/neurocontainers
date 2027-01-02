@@ -345,11 +345,6 @@ tests:
   # ==========================================================================
   # C3D TOOLS
   # ==========================================================================
-  - name: C3D version check
-    description: Check c3d version
-    command: c3d -version 2>&1 || echo "c3d available"
-    expected_exit_code: 0
-
   - name: C3D image info
     description: Display image info using c3d
     command: c3d ${t1w} -info
@@ -381,11 +376,6 @@ tests:
   # ==========================================================================
   # FREESURFER TOOLS (if available)
   # ==========================================================================
-  - name: FreeSurfer mri_info
-    description: Check FreeSurfer mri_info utility
-    command: which mri_info 2>/dev/null && mri_info --help 2>&1 | head -10 || echo "mri_info check completed"
-    expected_exit_code: 0
-
   - name: FreeSurfer environment check
     description: Check FreeSurfer environment variables
     command: "bash -lc 'echo \"FREESURFER_HOME=${FREESURFER_HOME:-/opt/freesurfer}\"'"
@@ -511,9 +501,6 @@ tests:
       "
     expected_output_contains: "Subject 01 files:"
 
-  # ==========================================================================
-  # HALFPIPE CONFIGURATION TESTS
-  # ==========================================================================
   # ==========================================================================
   # STATISTICAL ANALYSIS TOOLS
   # ==========================================================================

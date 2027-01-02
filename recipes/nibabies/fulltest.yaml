@@ -548,12 +548,12 @@ tests:
   # VERIFICATION TESTS
   # ==========================================================================
   - name: Verify brain extraction quality
-    description: Check that brain extraction produced reasonable output
+    description: Brain extraction must retain signal and exclude some nonzero voxels.
     command: |
-      orig_vol=$(fslstats ${t1w} -V | awk '{print $1}') && \
-      brain_vol=$(fslstats test_output/fsl/t1w_brain.nii.gz -V | awk '{print $1}') && \
-      ratio=$(echo "scale=2; $brain_vol / $orig_vol" | bc) && \
-      echo "Brain/Original volume ratio: $ratio"
+      set -e
+      before=$(fslstats "${t1w}" -V)
+      after=$(fslstats test_output/fsl/t1w_brain.nii.gz -V)
+      test "${after%% *}" -gt 0 && test "${after%% *}" -lt "${before%% *}"
     depends_on: BET brain extraction
     expected_exit_code: 0
 

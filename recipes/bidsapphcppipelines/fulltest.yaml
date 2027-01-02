@@ -51,12 +51,9 @@ tests:
   - name: BIDS App help
     description: Verify run.py help output
     command: python3 /run.py --help
-    expected_output_contains: "HCP Pipelines BIDS App"
-
-  - name: BIDS App stages list
-    description: Verify available processing stages in help
-    command: python3 /run.py --help
-    expected_output_contains: "PreFreeSurfer"
+    expected_output_contains:
+      - "HCP Pipelines BIDS App"
+      - "PreFreeSurfer"
 
   # ==========================================================================
   # HCP PIPELINES VERSION INFO
@@ -170,11 +167,6 @@ tests:
     description: Get CIFTI format explanation
     command: wb_command -cifti-help | head -20
     expected_output_contains: "CIFTI"
-
-  - name: Workbench volume info
-    description: Get volume information using wb_command
-    command: wb_command -nifti-information ${t2} -print-header | head -20
-    expected_exit_code: 0
 
   - name: Workbench volume create
     description: Create a blank volume

@@ -77,6 +77,8 @@ build:
         # first use; read the version from distribution metadata because these
         # packages do not all define __version__.
         - . "${VENV}/bin/activate" && python -c "import importlib.metadata as md; import petu; print('petu', md.version('petu'))"
+        # A single scan can exceed Docker's shared memory when passed to a worker.
+        - . "${VENV}/bin/activate" && python {{ get_file("configure_inference.py") }}
         # Bake the model weights into the image so inference runs offline and every
         # run uses the same weights. Adds ~2.8GB to the image.
         #
@@ -159,7 +161,8 @@ files:
                          help="torch device. Defaults to cuda when a GPU is present, "
                               "otherwise cpu.")
           p.add_argument("--threads", type=int, default=None,
-                         help="CPU threads. Defaults to every core on the machine. "
+                         help="CPU threads. Defaults to SLURM_CPUS_PER_TASK, then "
+                              "OMP_NUM_THREADS, then library defaults. "
                               "Under Slurm pass --threads $SLURM_CPUS_PER_TASK: the "
                               "module wrapper runs the container with --cleanenv, "
                               "so the scheduler's variables do not reach this CLI.")
@@ -196,10 +199,19 @@ files:
           if threads:
               os.environ["OMP_NUM_THREADS"] = str(threads)
               torch.set_num_threads(threads)
+              # Even in sequential mode nnU-Net reads its Torch thread limit on import.
+              limit = int(os.environ.get("nnUNet_def_n_proc", threads))
+              os.environ["nnUNet_def_n_proc"] = str(min(threads, limit))
+              os.environ.setdefault("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", str(threads))
 
           from petu import Inferer
+          from nnunetv2.configuration import default_num_processes
 
-          print(f"running on {device} with {torch.get_num_threads()} thread(s)", flush=True)
+          print(
+              f"running on {device} with {torch.get_num_threads()} thread(s) "
+              f"(nnU-Net thread limit {default_num_processes})",
+              flush=True,
+          )
           Inferer(device=device).infer(
               t1c=a.t1c, fla=a.fla, t1=a.t1, t2=a.t2,
               ET_segmentation_file=a.et,
@@ -217,6 +229,26 @@ files:
 
       if __name__ == "__main__":
           sys.exit(main())
+
+  - name: configure_inference.py
+    contents: |
+      from pathlib import Path
+
+      from petu import model_handler
+
+      # PeTu submits one case per call. Keep preprocessing and probability
+      # export in the same process as prediction, including for Python callers.
+      path = Path(model_handler.__file__)
+      source = path.read_text(encoding="utf-8")
+      original = "self.predictor.predict_from_files("
+      if source.count(original) != 1 or not hasattr(
+          model_handler.nnUNetPredictor, "predict_from_files_sequential"
+      ):
+          raise RuntimeError("Review PeTu's nnU-Net prediction API before upgrading")
+      path.write_text(
+          source.replace(original, "self.predictor.predict_from_files_sequential("),
+          encoding="utf-8",
+      )
 
   - name: pin_weights.py
     contents: |
@@ -286,14 +318,14 @@ readme: |-
 
   ### GPU and CPU
 
-  A GPU is used when present. On a CPU-only node the tool selects CPU
-  automatically; expect roughly 9 minutes per case on 4 cores, within 12 GB.
+  PeTu selects a GPU when available and otherwise runs on the CPU.
 
-  The thread count defaults to every core on the machine. Under Slurm pass
-  `--threads $SLURM_CPUS_PER_TASK` to stay inside your allocation: the module
-  wrapper runs the container with `--cleanenv`, so $SLURM_CPUS_PER_TASK and
-  $OMP_NUM_THREADS never reach the tool and a 4-CPU job would otherwise use
-  every core on the node. Force a device with `--device cpu` or `--device cuda`.
+  PeTu runs each case in one process so the scan and predictions do not
+  need to fit in Docker's shared memory. Use `--threads` to set the Torch
+  thread count. A lower `nnUNet_def_n_proc` still limits nnU-Net threads.
+  Under Slurm pass `--threads $SLURM_CPUS_PER_TASK` explicitly because the module
+  wrapper uses `--cleanenv` to clear scheduler variables. Force a device
+  with `--device cpu` or `--device cuda`.
 
   ### From Python
 
