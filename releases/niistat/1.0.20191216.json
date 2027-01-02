@@ -1,0 +1,12 @@
+{
+  "apps": {
+    "niistat 1.0.20191216": {
+      "version": "20270103",
+      "exec": "",
+      "apptainer_args": []
+    }
+  },
+  "categories": [
+    "statistics"
+  ]
+}
