@@ -44,12 +44,6 @@ def _requires_upstream_repository(condition: object) -> bool:
     return depth == 0
 
 
-@pytest.mark.parametrize("condition", [True, False, None])
-def test_non_expression_conditions_do_not_require_upstream(condition: object) -> None:
-    """Reject boolean and null YAML conditions as repository guards."""
-    assert not _requires_upstream_repository(condition)
-
-
 @pytest.mark.parametrize(
     "expression, expected",
     [

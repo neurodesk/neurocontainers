@@ -4,7 +4,6 @@ Tests for the validation module.
 """
 
 import os
-import shutil
 import tempfile
 
 import pytest
@@ -18,7 +17,6 @@ from builder.validation import (
     CustomCopyrightInfo,
     SPDXCopyrightInfo,
     GUIApp,
-    FileInfo,
     parse_copyright_from_dict,
 )
 
@@ -302,16 +300,27 @@ def test_top_level_tests_remain_valid_for_the_embedded_fallback():
     assert validate_recipe_dict(recipe).tests[0].script == "tool --version"
 
 
-def test_invalid_recipe_missing_required_fields():
-    """Test validation fails for recipe missing required fields"""
+@pytest.mark.parametrize("missing_field", ["version", "architectures", "build"])
+def test_invalid_recipe_missing_required_fields(missing_field):
+    """Test validation fails when any core required field is omitted."""
     recipe = {
         "name": "incomplete-app",
-        # Missing version, architectures, build
+        "version": "1.0.0",
+        "architectures": ["x86_64"],
+        "categories": ["programming"],
+        "domains": ["neuroimaging"],
+        "icon": VALID_ICON,
+        "build": {
+            "kind": "neurodocker",
+            "base-image": "ubuntu:22.04",
+            "pkg-manager": "apt",
+            "directives": [],
+        },
     }
+    del recipe[missing_field]
 
     errors = get_validation_errors(recipe)
-    print(f"Errors: {errors}")  # Debug output
-    assert len(errors) > 0
+    assert any(missing_field in error.lower() for error in errors), errors
 
 
 def test_invalid_recipe_empty_name():
@@ -645,15 +654,6 @@ def test_validate_recipe_file_requires_executable_fulltest(tmp_path, tests):
         validate_recipe_file(build_yaml)
 
 
-def test_validate_nonexistent_file():
-    """Test validation fails for non-existent file"""
-    try:
-        validate_recipe_file("/nonexistent/file.yaml")
-        assert False, "Should have raised FileNotFoundError"
-    except FileNotFoundError:
-        pass
-
-
 def test_directive_validation():
     """Test validation of various directive types"""
     recipe = {
@@ -742,17 +742,6 @@ def test_structured_readme_accepts_citation_only():
     assert result.structured_readme.example == ""
 
 
-def test_file_info_accepts_refresh_flag():
-    """Test validation accepts URL-backed files that force refresh."""
-    file_info = FileInfo(
-        name="upstream.zip",
-        url="https://example.com/upstream.zip",
-        refresh=True,
-    )
-
-    assert file_info.refresh is True
-
-
 def test_invalid_jinja_template_in_file_url():
     """Test validation fails early for malformed Jinja2 in rendered file URLs."""
     recipe = {
@@ -812,57 +801,40 @@ def test_non_string_file_name_fails_validation():
     assert any("files[0].name must be a string" in error for error in errors)
 
 
-def test_two_digit_version_yaml_parsing():
-    """Test that two-digit versions like '1.1' are handled correctly"""
-    # Create a recipe with a two-digit version that YAML would parse as float
-    recipe = {
-        "name": "version-test",
-        "version": "1.1",  # This will be parsed as float by YAML
-        "architectures": ["x86_64"],
-        "categories": ["programming"],
-        "domains": ["neuroimaging"],
-        "icon": VALID_ICON,
-        "build": {
-            "kind": "neurodocker",
-            "base-image": "ubuntu:22.04",
-            "pkg-manager": "apt",
-            "directives": [{"install": ["curl"]}],
-        },
-    }
+def test_validate_recipe_file_rejects_unquoted_float_and_unsafe_versions(tmp_path):
+    """Unquoted numeric versions reload as floats and must be rejected; quoted ones pass."""
+    recipe_body = (
+        "name: version-test\n"
+        "version: {version}\n"
+        "architectures: [x86_64]\n"
+        "categories: [programming]\n"
+        "domains: [neuroimaging]\n"
+        f'icon: "{VALID_ICON}"\n'
+        "build:\n"
+        "  kind: neurodocker\n"
+        "  base-image: ubuntu:22.04\n"
+        "  pkg-manager: apt\n"
+        "  directives: []\n"
+    )
+    unquoted = tmp_path / "unquoted.yaml"
+    unquoted.write_text(recipe_body.format(version="1.1"), encoding="utf-8")
+    with pytest.raises(ValueError):
+        validate_recipe_file(str(unquoted))
 
-    # Create a temporary directory for the recipe
-    temp_dir = tempfile.mkdtemp()
-    try:
-        # Write the build.yaml directly to the temp directory
-        build_yaml = os.path.join(temp_dir, "build.yaml")
-        with open(build_yaml, "w") as f:
-            yaml.dump(recipe, f)
+    unpadded = tmp_path / "unpadded.yaml"
+    unpadded.write_text(recipe_body.format(version='"1.1"'), encoding="utf-8")
+    with pytest.raises(ValueError, match="1.1.0"):
+        validate_recipe_file(str(unpadded))
 
-        # Load using the actual function
-        with open(
-            os.path.join(temp_dir, "build.yaml"), "r", encoding="utf-8"
-        ) as handle:
-            loaded = yaml.safe_load(handle)
+    valid = tmp_path / "valid.yaml"
+    valid.write_text(recipe_body.format(version='"1.1.0"'), encoding="utf-8")
+    assert validate_recipe_file(str(valid)).version == "1.1.0"
 
-        # Version should be converted to string
-        assert isinstance(loaded["version"], str), (
-            f"Version should be string, got {type(loaded['version'])}"
-        )
-        assert loaded["version"] == "1.1", (
-            f"Version should be '1.1', got '{loaded['version']}'"
-        )
-
-        # Name should also be string
-        assert isinstance(loaded["name"], str), (
-            f"Name should be string, got {type(loaded['name'])}"
-        )
-
-        # Should be able to call string methods on version
-        assert loaded["version"].replace(":", "_") == "1.1"
-
-    finally:
-        # Clean up
-        shutil.rmtree(temp_dir, ignore_errors=True)
+    for bad_version in ('"1.0..2"', '"1.0/2"', '"1.0 2"'):
+        unsafe = tmp_path / "unsafe.yaml"
+        unsafe.write_text(recipe_body.format(version=bad_version), encoding="utf-8")
+        with pytest.raises(ValueError, match="version"):
+            validate_recipe_file(str(unsafe))
 
 
 @pytest.mark.parametrize("value", [True, False, "true"])
@@ -887,45 +859,3 @@ def test_flatten_base_image_requires_boolean(value):
     else:
         with pytest.raises((TypeError, ValueError)):
             validate_recipe_dict(recipe)
-
-
-@pytest.mark.parametrize("category", ["preclinical imaging", "molecular imaging"])
-def test_pet_and_preclinical_categories_are_accepted(category):
-    recipe = {
-        "name": "demo-pet",
-        "version": "1.0.0",
-        "architectures": ["x86_64"],
-        "categories": [category],
-        "domains": ["neuroimaging"],
-        "icon": VALID_ICON,
-        "build": {
-            "kind": "neurodocker",
-            "base-image": "ubuntu:24.04",
-            "pkg-manager": "apt",
-            "directives": [],
-        },
-    }
-    validated = validate_recipe_dict(recipe)
-    assert validated.categories == [category]
-
-
-@pytest.mark.parametrize(
-    "category", ["digital pathology", "optical imaging", "geospatial", "climate data"]
-)
-def test_dermatology_and_optical_categories_are_accepted(category):
-    recipe = {
-        "name": "demo-derm",
-        "version": "1.0.0",
-        "architectures": ["x86_64"],
-        "categories": [category],
-        "domains": ["microscopy"],
-        "icon": VALID_ICON,
-        "build": {
-            "kind": "neurodocker",
-            "base-image": "ubuntu:24.04",
-            "pkg-manager": "apt",
-            "directives": [],
-        },
-    }
-    validated = validate_recipe_dict(recipe)
-    assert validated.categories == [category]

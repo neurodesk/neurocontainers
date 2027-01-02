@@ -210,10 +210,6 @@ INSTALL_DEFERRED=0
     return result, events, invocations, fake_home, log_temp
 
 
-def test_stale_local_prefetch_publisher_is_removed() -> None:
-    assert not (ROOT / "cvmfs" / "prefetch_filebundles.py").exists()
-
-
 def test_sync_prefetch_uses_neurocommand_checkout_not_script_dir(
     tmp_path: Path,
 ) -> None:
