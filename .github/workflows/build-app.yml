@@ -1,11 +1,6 @@
 name: build-app
 
-permissions:
-  contents: write
-  issues: write
-  pull-requests: write
-  packages: write
-  id-token: write
+permissions: {}
 
 on:
   workflow_call:
@@ -99,6 +94,8 @@ jobs:
     if: github.repository == 'neurodesk/neurocontainers'
     runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 10
+    permissions:
+      contents: read
     outputs:
       BUILDDATE: ${{ steps.envars.outputs.BUILDDATE }}
       SHORT_SHA: ${{ steps.envars.outputs.SHORT_SHA }}
@@ -117,64 +114,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Bootstrap build tooling
-        shell: bash
-        run: |
-          set -eu
-          # Idempotency check: skip when everything's already pre-baked
-          # (legacy self-hosted VMs). Runs in full on ARC pods and partially
-          # on github-hosted runners (forks).
-          if command -v docker >/dev/null 2>&1 \
-            && command -v aws >/dev/null 2>&1 \
-            && python3 -c "import swiftclient" 2>/dev/null \
-            && command -v gh >/dev/null 2>&1 \
-            && command -v jq >/dev/null 2>&1; then
-            echo "All build tooling already present; skipping bootstrap."
-            exit 0
-          fi
-          set -x
-          sudo apt-get update
-          APT_PACKAGES=(ca-certificates curl git gh jq python3 python3-pip python3-venv unzip)
-          if ! command -v docker >/dev/null 2>&1; then
-            APT_PACKAGES+=(docker.io)
-          fi
-          sudo apt-get install -y --no-install-recommends --no-upgrade "${APT_PACKAGES[@]}"
-          case "$(uname -m)" in
-            x86_64)
-              AWSCLI_ARCH=x86_64
-              ;;
-            aarch64|arm64)
-              AWSCLI_ARCH=aarch64
-              ;;
-            *)
-              echo "Unsupported machine architecture: $(uname -m)"
-              exit 1
-              ;;
-          esac
-          python3 -m venv "$RUNNER_TEMP/openstack-client-venv"
-          "$RUNNER_TEMP/openstack-client-venv/bin/python" -m pip install --upgrade pip
-          "$RUNNER_TEMP/openstack-client-venv/bin/python" -m pip install \
-            python-swiftclient python-keystoneclient
-          echo "$RUNNER_TEMP/openstack-client-venv/bin" >> "$GITHUB_PATH"
-          export PATH="$RUNNER_TEMP/openstack-client-venv/bin:$PATH"
-          # AWS CLI v2 — guarded so a pre-existing install isn't clobbered.
-          if ! command -v aws >/dev/null 2>&1; then
-            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-${AWSCLI_ARCH}.zip" \
-              -o /tmp/awscliv2.zip
-            unzip -q /tmp/awscliv2.zip -d /tmp
-            sudo /tmp/aws/install
-            rm -rf /tmp/aws /tmp/awscliv2.zip
-          fi
-          docker --version && aws --version
-          gh --version && jq --version && swift --version
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.11"
 
       - name: Install builder dependencies
-        run: |
-          PIP_BREAK_SYSTEM_PACKAGES=""
-          if python3 -m pip install --help | grep -q -- '--break-system-packages'; then
-            PIP_BREAK_SYSTEM_PACKAGES="--break-system-packages"
-          fi
-          python3 -m pip install ${PIP_BREAK_SYSTEM_PACKAGES} -r requirements.txt
+        run: python3 -m pip install -r requirements.txt
 
       - name: Set environment variables
         id: envars
@@ -273,10 +218,8 @@ jobs:
       IMGDIFFERS: ${{ steps.imgcompare.outputs.IMGDIFFERS }}
 
     permissions:
+      contents: read
       packages: write
-      id-token: write
-      contents: write
-      issues: write
     env:
       APPLICATION: ${{ inputs.application }}
       BUILDDATE: ${{ needs.config.outputs.BUILDDATE }}
@@ -313,52 +256,22 @@ jobs:
         shell: bash
         run: |
           set -eu
-          # Idempotency check: skip when everything's already pre-baked
-          # (legacy self-hosted VMs). Runs in full on ARC pods and partially
-          # on github-hosted runners (forks).
+          # Idempotency check: skip when everything's already pre-baked.
+          # Storage clients belong to the upload jobs, which install their own.
           if command -v docker >/dev/null 2>&1 \
-            && command -v aws >/dev/null 2>&1 \
-            && python3 -c "import swiftclient" 2>/dev/null \
-            && command -v gh >/dev/null 2>&1 \
-            && command -v jq >/dev/null 2>&1; then
+            && command -v git >/dev/null 2>&1 \
+            && python3 -m pip --version >/dev/null 2>&1; then
             echo "All build tooling already present; skipping bootstrap."
             exit 0
           fi
           set -x
           sudo apt-get update
-          APT_PACKAGES=(ca-certificates curl git gh jq python3 python3-pip python3-venv unzip)
+          APT_PACKAGES=(ca-certificates curl git python3 python3-pip)
           if ! command -v docker >/dev/null 2>&1; then
             APT_PACKAGES+=(docker.io)
           fi
           sudo apt-get install -y --no-install-recommends --no-upgrade "${APT_PACKAGES[@]}"
-          case "$(uname -m)" in
-            x86_64)
-              AWSCLI_ARCH=x86_64
-              ;;
-            aarch64|arm64)
-              AWSCLI_ARCH=aarch64
-              ;;
-            *)
-              echo "Unsupported machine architecture: $(uname -m)"
-              exit 1
-              ;;
-          esac
-          python3 -m venv "$RUNNER_TEMP/openstack-client-venv"
-          "$RUNNER_TEMP/openstack-client-venv/bin/python" -m pip install --upgrade pip
-          "$RUNNER_TEMP/openstack-client-venv/bin/python" -m pip install \
-            python-swiftclient python-keystoneclient
-          echo "$RUNNER_TEMP/openstack-client-venv/bin" >> "$GITHUB_PATH"
-          export PATH="$RUNNER_TEMP/openstack-client-venv/bin:$PATH"
-          # AWS CLI v2 — guarded so a pre-existing install isn't clobbered.
-          if ! command -v aws >/dev/null 2>&1; then
-            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-${AWSCLI_ARCH}.zip" \
-              -o /tmp/awscliv2.zip
-            unzip -q /tmp/awscliv2.zip -d /tmp
-            sudo /tmp/aws/install
-            rm -rf /tmp/aws /tmp/awscliv2.zip
-          fi
-          docker --version && aws --version
-          gh --version && jq --version && swift --version
+          docker --version && git --version && python3 -m pip --version
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -561,6 +474,8 @@ jobs:
         if: inputs.skip_docker_build != 'true'
         env:
           GH_REGISTRY: ${{ secrets.GH_REGISTRY }}
+          FORCE_PUSH_GHCR: ${{ inputs.force_push_ghcr }}
+          IMGDIFFERS: ${{ steps.imgcompare.outputs.IMGDIFFERS }}
         run: |
           # Always push :BUILDDATE so build-simg (and the downstream simg/OCI
           # jobs) can pull it. GHCR dedupes identical manifests, so re-pushing
@@ -569,7 +484,7 @@ jobs:
           # missing and build-simg fails with MANIFEST_UNKNOWN.
           docker push ghcr.io/${GH_REGISTRY}/${IMAGENAME}:${BUILDDATE}
           # Only advance :latest when the image actually changed (or forced).
-          if [ "${{ steps.imgcompare.outputs.IMGDIFFERS }}" = "true" ] || [ "${{ inputs.force_push_ghcr }}" = "true" ]; then
+          if [ "${IMGDIFFERS}" = "true" ] || [ "${FORCE_PUSH_GHCR}" = "true" ]; then
             docker tag ghcr.io/${GH_REGISTRY}/${IMAGENAME}:${BUILDDATE} ghcr.io/${GH_REGISTRY}/${IMAGENAME}:latest
             docker push ghcr.io/${GH_REGISTRY}/${IMAGENAME}:latest
           fi

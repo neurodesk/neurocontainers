@@ -60,7 +60,22 @@ jobs:
     outputs:
       targets: ${{ steps.matrix.outputs.targets }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Pull requests run the builder, workflow helpers and local actions from
+      # the base revision, and treat the head revision as data. Other events
+      # have no separate base, so both checkouts use the selected revision.
+      - name: Checkout trusted tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Checkout recipe source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: source
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.11'
@@ -68,7 +83,10 @@ jobs:
         run: python -m pip install pyyaml
       - name: Expand selected recipes and variants
         id: matrix
+        working-directory: source
         env:
+          PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
           REQUESTED_RECIPES: ${{ inputs.recipes }}
           ARCHITECTURE: ${{ inputs.architecture }}
           DEBUG: ${{ inputs.debug }}
@@ -85,7 +103,9 @@ jobs:
     runs-on: >-
       ${{ matrix.architecture == 'aarch64' &&
           (github.repository == 'neurodesk/neurocontainers' &&
-           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+           (github.event_name != 'pull_request' ||
+            (github.event.pull_request.head.repo.full_name == github.repository &&
+             !startsWith(github.event.pull_request.head.ref, 'contribution-'))) &&
            'ibm-arm-runners' || 'ubuntu-24.04-arm') ||
           (github.repository == 'neurodesk/neurocontainers' && inputs.x86-runner || 'ubuntu-22.04') }}
     timeout-minutes: 360
@@ -103,18 +123,28 @@ jobs:
       VERSION: ${{ matrix.version }}
       NEURO_CI_IMAGE: neurocontainer-check/${{ matrix.container }}:${{ github.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Checkout trusted tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Checkout recipe source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: source
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.11'
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install builder from this checkout
-        run: python -m pip install -e .
+      - name: Install builder dependencies
+        run: uv pip install --system -r trusted/requirements.txt
       - name: Install Apptainer
         if: inputs.run-tests
-        uses: ./.github/actions/setup-apptainer
+        uses: ./trusted/.github/actions/setup-apptainer
         with:
           apptainer-version: 1.4.3
       - name: Install runtime test data tooling
@@ -132,8 +162,12 @@ jobs:
           echo "APPTAINER_CACHEDIR=$RUNNER_TEMP/apptainer/cache" >> "$GITHUB_ENV"
           echo "APPTAINER_TMPDIR=$RUNNER_TEMP/apptainer/tmp" >> "$GITHUB_ENV"
       - name: Validate and stage recipe inputs
+        working-directory: source
+        env:
+          PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
         run: |
-          python builder/validation.py "recipes/$RECIPE/build.yaml"
+          python ../trusted/builder/validation.py "recipes/$RECIPE/build.yaml"
           python -m builder stage "$RECIPE" --recreate --download \
             --architecture "$ARCHITECTURE" --variant "$VARIANT"
       - name: Set up Blacksmith Docker builder
@@ -142,6 +176,10 @@ jobs:
         with:
           cache-key: recipes-ci-${{ matrix.container }}-${{ matrix.architecture }}
       - name: Build the selected container
+        working-directory: source
+        env:
+          PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
         run: |
           dockerfile=$(find "build/$CONTAINER" -maxdepth 1 -name '*.Dockerfile' -print -quit)
           test -n "$dockerfile"
@@ -157,16 +195,21 @@ jobs:
           cache: false
       - name: Convert the freshly built image for runtime tests
         if: inputs.run-tests
+        working-directory: source
         run: |
           set -euo pipefail
           mkdir -p "check/$CONTAINER/test-output/fulltest-containers"
-          CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' \
+          CGO_ENABLED=0 go build -C "$GITHUB_WORKSPACE/trusted" -trimpath -ldflags='-s -w' \
             -o "$RUNNER_TEMP/docker-save-to-simg" builder/docker-save-to-simg.go
           candidate="check/$CONTAINER/test-output/fulltest-containers/${CONTAINER}_${VERSION}.simg"
           docker save "$NEURO_CI_IMAGE" | TMPDIR="$RUNNER_TEMP" "$RUNNER_TEMP/docker-save-to-simg" - "$candidate.tmp"
           mv "$candidate.tmp" "$candidate"
       - name: Run deploy checks and the recipe runtime suite
         if: inputs.run-tests
+        working-directory: source
+        env:
+          PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
         run: |
           python -m workflows.release_test_runner \
             --recipe "$RECIPE" --version "$VERSION" \
@@ -177,7 +220,10 @@ jobs:
             --output-dir "check/$CONTAINER/test-output" --repo-root . --verbose
       - name: Record native runtime observation
         if: always() && inputs.run-tests
+        working-directory: source
         env:
+          PYTHONPATH: ${{ github.workspace }}/trusted
+          PYTHONSAFEPATH: "1"
           JOB_STATUS: ${{ job.status }}
         run: |
           python - <<'PYTHON'
@@ -207,13 +253,13 @@ jobs:
         with:
           name: recipe-check-${{ matrix.container }}-${{ github.sha }}
           path: |
-            check/${{ matrix.container }}/test-results.json
-            check/${{ matrix.container }}/test-output/*.json
-            check/${{ matrix.container }}/test-output/*.jsonl
-            check/${{ matrix.container }}/test-output/*.log
-            check/${{ matrix.container }}/test-output/fulltest-run-*/*.json
-            check/${{ matrix.container }}/test-output/fulltest-run-*/*.jsonl
-            check/${{ matrix.container }}/test-output/fulltest-run-*/*.log
-            check/${{ matrix.container }}/test-output/fulltest-run-*/*.yaml
+            source/check/${{ matrix.container }}/test-results.json
+            source/check/${{ matrix.container }}/test-output/*.json
+            source/check/${{ matrix.container }}/test-output/*.jsonl
+            source/check/${{ matrix.container }}/test-output/*.log
+            source/check/${{ matrix.container }}/test-output/fulltest-run-*/*.json
+            source/check/${{ matrix.container }}/test-output/fulltest-run-*/*.jsonl
+            source/check/${{ matrix.container }}/test-output/fulltest-run-*/*.log
+            source/check/${{ matrix.container }}/test-output/fulltest-run-*/*.yaml
           retention-days: 7
           if-no-files-found: ignore

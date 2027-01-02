@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -949,6 +950,129 @@ def test_release_summary_counts_single_and_multiple_artifact_layouts(tmp_path) -
         assert int(values["wasted_space"]) == (1 if layout == "multiple" else 0)
 
 
+def select_runner(job: dict, **context: object) -> str:
+    """Evaluate a runs-on expression for the given GitHub context values."""
+    expression = " ".join(job["runs-on"].split())
+    assert expression.startswith("${{") and expression.endswith("}}")
+    expression = expression[3:-2].replace("&&", " and ").replace("||", " or ")
+    expression = re.sub(r"!(?!=)", " not ", expression)
+    expression = re.sub(
+        r"\b(?:github|matrix|inputs)\.[\w.*-]+",
+        lambda name: f"context[{name[0]!r}]",
+        expression,
+    )
+    values = {
+        "github.repository": "neurodesk/neurocontainers",
+        "github.event_name": "pull_request",
+        "github.event.pull_request.head.repo.full_name": "neurodesk/neurocontainers",
+        "github.event.pull_request.head.ref": "update-demo",
+        "github.event.pull_request.labels.*.name": [],
+        "matrix.architecture": "aarch64",
+        "inputs.x86-runner": "selected-x86-pool",
+        **context,
+    }
+    return eval(  # noqa: S307 - the expression comes from this repository.
+        expression,
+        {"__builtins__": {}},
+        {
+            "context": values,
+            "contains": lambda items, item: item in items,
+            "startsWith": lambda text, prefix: text.startswith(prefix),
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("workflow_name", "job_name"),
+    [("recipes-ci", "verify"), ("pr-container-candidate", "candidate")],
+)
+def test_externally_authored_arm64_pull_requests_avoid_the_internal_pool(
+    workflow_name: str, job_name: str
+) -> None:
+    job = workflow(workflow_name)["jobs"][job_name]
+    head = "github.event.pull_request.head"
+    assert select_runner(job) == "ibm-arm-runners"
+    assert select_runner(job, **{f"{head}.ref": "fix-contribution-1"}) == (
+        "ibm-arm-runners"
+    )
+    for external in (
+        {f"{head}.repo.full_name": "someone/neurocontainers"},
+        {f"{head}.ref": "contribution-42-demo"},
+    ):
+        assert select_runner(job, **external) == "ubuntu-24.04-arm"
+
+
+def test_recipe_ci_dispatch_uses_the_internal_arm64_pool_only_upstream() -> None:
+    job = workflow("recipes-ci")["jobs"]["verify"]
+    dispatch = {
+        "github.event_name": "workflow_dispatch",
+        "github.event.pull_request.head.repo.full_name": "",
+        "github.event.pull_request.head.ref": "",
+    }
+    assert select_runner(job, **dispatch) == "ibm-arm-runners"
+    fork = {**dispatch, "github.repository": "someone/neurocontainers"}
+    assert select_runner(job, **fork) == "ubuntu-24.04-arm"
+    x86 = {**dispatch, "matrix.architecture": "x86_64"}
+    assert select_runner(job, **x86) == "selected-x86-pool"
+
+
+def test_recipe_ci_runs_repository_code_only_from_the_trusted_checkout() -> None:
+    for job in workflow("recipes-ci")["jobs"].values():
+        checkouts = {
+            item["with"]["path"]: item["with"]
+            for item in job["steps"]
+            if item.get("uses", "").startswith("actions/checkout@")
+        }
+        assert set(checkouts) == {"trusted", "source"}
+        assert "pull_request.base.sha" in checkouts["trusted"]["ref"]
+        assert "repository" not in checkouts["trusted"]
+        assert "pull_request.head.sha" in checkouts["source"]["ref"]
+        for item in checkouts.values():
+            assert item["persist-credentials"] is False
+        for item in job["steps"]:
+            if item.get("uses", "").startswith("./"):
+                assert item["uses"].startswith("./trusted/")
+            run = item.get("run", "")
+            # pip runs from the workspace root, which holds only the checkouts.
+            if "python" in run and "pip install" not in run:
+                assert item["env"]["PYTHONPATH"] == "${{ github.workspace }}/trusted"
+                assert item["env"]["PYTHONSAFEPATH"] == "1"
+
+
+def test_build_app_jobs_declare_their_own_token_permissions() -> None:
+    definition = workflow("build-app")
+    assert definition["permissions"] == {}
+    for name, job in definition["jobs"].items():
+        assert job.get("permissions"), f"{name} must declare permissions"
+    assert definition["jobs"]["config"]["permissions"] == {"contents": "read"}
+    assert definition["jobs"]["build-image"]["permissions"] == {
+        "contents": "read",
+        "packages": "write",
+    }
+
+
+@pytest.mark.parametrize(
+    ("differs", "force", "advances_latest"),
+    [("true", "", True), ("", "true", True), ("", "false", False)],
+)
+def test_ghcr_latest_moves_only_for_changed_or_forced_images(
+    tmp_path, shell, build, differs, force, advances_latest
+):
+    result = shell(
+        step(build["build-image"], "Push to GHCR"),
+        'docker() { echo "$*" >> calls; }',
+        GH_REGISTRY="neurodesk",
+        IMAGENAME="demo_1.0.0",
+        BUILDDATE="20270101",
+        IMGDIFFERS=differs,
+        FORCE_PUSH_GHCR=force,
+    )
+    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls[0] == "push ghcr.io/neurodesk/demo_1.0.0:20270101"
+    assert ("push ghcr.io/neurodesk/demo_1.0.0:latest" in calls) is advances_latest
+
+
 @pytest.mark.parametrize(
     ("workflow", "job_name"),
     [
@@ -965,7 +1089,7 @@ def test_fusion_arm64_routing_and_fork_fallback(workflow: str, job_name: str) ->
     if workflow == "cold-build-validation":
         assert "matrix.architecture == 'aarch64' && 'ibm-arm-runners'" in routing
         assert "matrix.architecture == 'aarch64' && 'ubuntu-24.04-arm'" in routing
-    else:
+    elif workflow == "test-setup-apptainer":
         assert routing.startswith(
             "${{ matrix.architecture == 'aarch64' && "
             "(github.repository == 'neurodesk/neurocontainers' && "
@@ -981,11 +1105,8 @@ def test_fusion_arm64_routing_and_fork_fallback(workflow: str, job_name: str) ->
 def test_candidate_arm64_uses_fusion_regardless_of_labels() -> None:
     path = Path(".github/workflows/pr-container-candidate.yml")
     job = yaml.safe_load(path.read_text())["jobs"]["candidate"]
-    assert " ".join(job["runs-on"].split()).startswith(
-        "${{ matrix.architecture == 'aarch64' && "
-        "(github.event.pull_request.head.repo.full_name == github.repository && "
-        "'ibm-arm-runners' || 'ubuntu-24.04-arm') || "
-    )
+    labels = {"github.event.pull_request.labels.*.name": ["ci-blacksmith-x86"]}
+    assert select_runner(job, **labels) == "ibm-arm-runners"
     assert "ci-github-arm" not in job["runs-on"]
     assert "ci-blacksmith-x86" in job["runs-on"]
 

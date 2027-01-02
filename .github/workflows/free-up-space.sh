@@ -1,67 +1,68 @@
 #!/bin/bash
+# Reclaim disk space on a CI runner before a large image conversion.
+#
+# This is best effort: runners differ in what they preinstall, so a missing
+# path or package must never fail the job that asked for more space.
+
+set -uo pipefail
 
 # Free disk space docker and swap (about 4GB)
-sudo swapoff -a
-sudo rm -f /swapfile
-sudo apt clean
-docker image ls -aq | xargs -r docker rmi
+sudo swapoff -a || true
+sudo rm -f /swapfile || true
+sudo apt-get clean || true
+docker image ls -aq | xargs -r docker rmi || true
 
-df -ha
-du -sh /opt
-du -sh "$AGENT_TOOLSDIRECTORY"
-df -ha
+df -h || true
+sudo du -sh /opt || true
+if [[ -n "${AGENT_TOOLSDIRECTORY:-}" ]]; then
+    du -sh "$AGENT_TOOLSDIRECTORY" || true
+fi
 
-# 30 GB
-sudo rm -rf /tmp/*
-sudo rm -rf /usr/share/dotnet
-sudo rm -rf /usr/local/lib/android
+# Toolchains that hosted images unpack outside the package manager.
+sudo rm -rf /tmp/* || true
+for path in \
+    /opt/az \
+    /opt/ghc \
+    /opt/google \
+    /opt/hhvm \
+    /opt/hostedtoolcache \
+    /opt/microsoft \
+    /opt/mssql-tools \
+    /opt/mssql-tools18 \
+    /opt/python-aws-sam-cli \
+    /opt/runner \
+    /usr/local/.ghcup \
+    /usr/local/lib/android \
+    /usr/local/share/boost \
+    /usr/local/share/chromium \
+    /usr/local/share/powershell \
+    /usr/share/dotnet \
+    /usr/share/swift; do
+    sudo rm -rf "$path" || true
+done
+ls -la /opt || true
 
-# 14G	/opt
-sudo rm -rf /opt/ghc
-sudo rm -rf /opt/google
-sudo rm -rf /opt/hhvm
-sudo rm -rf /opt/hostedtoolcache
-sudo rm -rf /opt/microsoft
-sudo rm -rf /opt/mssql-tools
-sudo rm -rf /opt/python-aws-sam-cli
-sudo rm -rf /opt/runner
-ls -la /opt
+# Packages preinstalled on Ubuntu 22.04 and 24.04 images. apt-get rejects the
+# whole request when one name is unknown, so only pass it installed packages.
+package_patterns=(
+    'ant' 'ant-optional' 'aspnetcore-*' 'azure-cli' 'clang-[0-9]*'
+    'clang-format-[0-9]*' 'clang-tidy-[0-9]*' 'dotnet-*' 'firefox'
+    'google-chrome-stable' 'google-cloud-cli' 'kubectl' 'lld-[0-9]*'
+    'lldb-[0-9]*' 'llvm-[0-9]*' 'microsoft-edge-stable' 'mono-*' 'msbuild'
+    'mssql-tools*' 'mysql-server*' 'php-*' 'php8.*' 'postgresql-[0-9]*'
+    'powershell' 'r-base*' 'ruby-full' 'sphinxsearch'
+    'temurin-*-jdk'
+)
+mapfile -t installed_packages < <(
+    # shellcheck disable=SC2016 # dpkg-query expands these fields itself.
+    dpkg-query --show --showformat='${db:Status-Abbrev} ${Package}\n' \
+        "${package_patterns[@]}" 2>/dev/null |
+        awk '$1 == "ii" { print $2 }' | sort -u
+)
+if ((${#installed_packages[@]} > 0)); then
+    sudo DEBIAN_FRONTEND=noninteractive apt-get remove -yq "${installed_packages[@]}" || true
+fi
+sudo apt-get autoremove -yq || true
+sudo apt-get autoclean -yq || true
 
-# Free disk space packages (about 20GB)
-sudo apt-get remove aria2 ansible azure-cli shellcheck rpm xorriso zsync \
-    clang-6.0 lld-6.0 clang-format-6.0 clang-8 lld-8 clang-format-8 \
-    clang-9 lldb-9 lld-9 clangd-9 clang-format-9 dotnet-sdk-3.0 dotnet-sdk-3.1=3.1.101-1 \
-    esl-erlang firefox g++-8 g++-9 gfortran-8 gfortran-9 google-chrome-stable \
-    google-cloud-sdk ghc-8.8.3 ghc-8.10.1 cabal-install-3.2 heroku imagemagick \
-    libmagickcore-dev libmagickwand-dev libmagic-dev ant ant-optional kubectl \
-    mercurial apt-transport-https mono-complete libmysqlclient-dev \
-    mysql-server mssql-tools unixodbc-dev yarn bazel chrpath libssl-dev libxft-dev \
-    libfreetype6 libfreetype6-dev libfontconfig1 libfontconfig1-dev php7.1 php7.1-bcmath \
-    php7.1-bz2 php7.1-cgi php7.1-cli php7.1-common php7.1-curl php7.1-dba \
-    php7.1-enchant php7.1-fpm php7.1-gd php7.1-gmp php7.1-imap php7.1-interbase php7.1-intl \
-    php7.1-json php7.1-ldap php7.1-mbstring php7.1-mcrypt php7.1-mysql php7.1-odbc \
-    php7.1-opcache php7.1-pgsql php7.1-phpdbg php7.1-pspell php7.1-readline php7.1-recode \
-    php7.1-snmp php7.1-soap php7.1-sqlite3 php7.1-sybase php7.1-tidy php7.1-xml \
-    php7.1-xmlrpc php7.1-xsl php7.1-zip php7.2 php7.2-bcmath php7.2-bz2 php7.2-cgi \
-    php7.2-cli php7.2-common php7.2-curl php7.2-dba php7.2-enchant php7.2-fpm \
-    php7.2-gd php7.2-gmp php7.2-imap php7.2-interbase php7.2-intl php7.2-json php7.2-ldap \
-    php7.2-mbstring php7.2-mysql php7.2-odbc php7.2-opcache php7.2-pgsql php7.2-phpdbg \
-    php7.2-pspell php7.2-readline php7.2-recode php7.2-snmp php7.2-soap php7.2-sqlite3 \
-    php7.2-sybase php7.2-tidy php7.2-xml php7.2-xmlrpc php7.2-xsl php7.2-zip php7.3 \
-    php7.3-bcmath php7.3-bz2 php7.3-cgi php7.3-cli php7.3-common php7.3-curl php7.3-dba \
-    php7.3-dev php7.3-enchant php7.3-fpm php7.3-gd php7.3-gmp php7.3-imap php7.3-interbase \
-    php7.3-intl php7.3-json php7.3-ldap php7.3-mbstring php7.3-mysql php7.3-odbc \
-    php7.3-opcache php7.3-pgsql php7.3-phpdbg php7.3-pspell php7.3-readline php7.3-recode \
-    php7.3-snmp php7.3-soap php7.3-sqlite3 php7.3-sybase php7.3-tidy php7.3-xml \
-    php7.3-xmlrpc php7.3-xsl php7.3-zip php7.4 php7.4-bcmath php7.4-bz2 php7.4-cgi \
-    php7.4-cli php7.4-common php7.4-curl php7.4-dba php7.4-dev php7.4-enchant php7.4-fpm \
-    php7.4-gd php7.4-gmp php7.4-imap php7.4-interbase php7.4-intl php7.4-json php7.4-ldap \
-    php7.4-mbstring php7.4-mysql php7.4-odbc php7.4-opcache php7.4-pgsql php7.4-phpdbg \
-    php7.4-pspell php7.4-readline php7.4-snmp php7.4-soap php7.4-sqlite3 php7.4-sybase \
-    php7.4-tidy php7.4-xml php7.4-xmlrpc php7.4-xsl php7.4-zip php-amqp php-apcu \
-    php-igbinary php-memcache php-memcached php-mongodb php-redis php-xdebug \
-    php-zmq snmp pollinate libpq-dev postgresql-client powershell ruby-full \
-    sphinxsearch subversion mongodb-org -yq
-    sudo apt-get autoremove -y
-    sudo apt-get autoclean -y
-    sudo rm -rf /usr/local/lib/android
+df -h || true

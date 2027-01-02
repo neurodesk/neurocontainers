@@ -538,5 +538,5 @@ jobs:
       - name: Cleanup
         if: always()
         run: |
-          rm -rf ${{ env.TEMP_DIR }}
+          rm -rf -- "${TEMP_DIR:?}"
           docker system prune -f || true

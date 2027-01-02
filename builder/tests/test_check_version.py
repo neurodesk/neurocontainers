@@ -6,12 +6,20 @@ belongs to some other project.
 """
 
 import importlib.util
+import io
+import re
+import threading
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import requests
 import yaml
+
+from builder import update_sources
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "check_version.py"
 spec = importlib.util.spec_from_file_location("check_version", MODULE_PATH)
@@ -618,3 +626,140 @@ def test_date_dependency_only_moves_forward_with_a_software_update(
     )
     assert [row["status"] for row in rows] == ["would-open"]
     assert (f"`2026-10-04` → `{observed_snapshot}`" in rows[0]["detail"]) is carried
+
+
+def test_parallel_lookups_report_in_recipe_order(tmp_path, monkeypatch, capsys):
+    """Later recipes answering first must not reorder rows, logs, or the PR limit."""
+    import json
+
+    names = [f"r{index}" for index in range(6)]
+    for name in names:
+        write_update_recipe(tmp_path, name, {"method": "pypi", "package": name})
+        recipe = tmp_path / "recipes" / name / "build.yaml"
+        recipe.write_text(recipe.read_text().replace("demo==", f"{name}=="))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(check_version, "REPO", None)
+    answered = {name: threading.Event() for name in names}
+    completed = []
+
+    def reversed_completion(config, session):
+        # Each lookup waits for the next recipe, so they finish last to first.
+        position = names.index(config["package"])
+        if position + 1 < len(names):
+            assert answered[names[position + 1]].wait(10)
+        completed.append(config["package"])
+        answered[config["package"]].set()
+        if config["package"] == "r2":
+            raise ValueError("no such project")
+        return SimpleNamespace(version="2.0.0", tag="2.0.0", url="https://example.test")
+
+    monkeypatch.setattr(check_version, "latest_version", reversed_completion)
+    monkeypatch.setattr(
+        check_version.sys,
+        "argv",
+        ["check_version", "--dry-run", "--max-prs", "2", "--json", "report.json"],
+    )
+    assert check_version.main() == 1
+    assert completed == names[::-1]
+    rows = json.loads((tmp_path / "report.json").read_text())
+    assert [(row["recipe"], row["status"]) for row in rows] == [
+        ("r0", "would-open"),
+        ("r1", "would-open"),
+        ("r2", "error"),
+        ("r3", "deferred"),
+        ("r4", "deferred"),
+        ("r5", "deferred"),
+    ]
+    log = capsys.readouterr().out.splitlines()
+    assert [line.split(":")[0] for line in log if re.match(r"r\d: ", line)] == names
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_concurrent_recipes_share_one_lookup_per_policy(monkeypatch, fails):
+    calls = []
+    release = threading.Event()
+
+    def lookup(config, session):
+        calls.append(config["package"])
+        assert release.wait(10)
+        if fails:
+            raise ValueError("rate limited")
+        return config["package"]
+
+    monkeypatch.setattr(check_version, "latest_version", lookup)
+    cache = check_version.VersionCache()
+    shared = {"method": "pypi", "package": "shared"}
+    reordered = dict(reversed(shared.items()))
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        pending = [
+            pool.submit(cache.latest, config) for config in (shared, reordered) * 2
+        ]
+        other = pool.submit(cache.latest, {"method": "pypi", "package": "other"})
+        while len(calls) < 2:  # The second policy starts while the first waits.
+            time.sleep(0.01)
+        release.set()
+        outcomes = [future.exception() or future.result() for future in pending]
+        other.exception()
+    assert sorted(calls) == ["other", "shared"]
+    assert {str(outcome) for outcome in outcomes} == {
+        "rate limited" if fails else "shared"
+    }
+
+
+def test_each_worker_thread_reuses_its_own_session(monkeypatch):
+    barrier = threading.Barrier(3)
+
+    def sessions():
+        barrier.wait(10)
+        return check_version.worker_session(), check_version.worker_session()
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        pairs = [future.result() for future in [pool.submit(sessions) for _ in "abc"]]
+    assert all(first is second for first, second in pairs)
+    assert len({id(first) for first, _ in pairs} | {id(check_version.session)}) == 4
+
+
+@pytest.mark.parametrize("host", ["api.github.com", "pypi.org"])
+def test_requests_to_one_host_are_throttled_across_sessions(monkeypatch, host):
+    """Every worker owns a session, so the limit has to hold between them."""
+    limit = update_sources.HOST_CONCURRENCY.get(
+        host, update_sources.DEFAULT_HOST_CONCURRENCY
+    )
+    lock = threading.Lock()
+    active, peak = Counter(), Counter()
+    elsewhere = threading.Event()
+
+    def send(self, request, stream=False, **kwargs):
+        name = request.url.split("/")[2]
+        if name == "elsewhere.test":
+            elsewhere.set()
+        else:
+            with lock:
+                active[name] += 1
+                peak[name] = max(peak[name], active[name])
+            assert elsewhere.wait(10)
+            time.sleep(0.02)
+            with lock:
+                active[name] -= 1
+        response = check_version.requests.Response()
+        response.status_code = 200
+        response.raw = io.BytesIO(b"body")
+        response.request, response.url = request, request.url
+        return response
+
+    monkeypatch.setattr(update_sources.HTTPAdapter, "send", send)
+
+    def fetch(name):
+        with check_version.requests.Session() as session:
+            session.trust_env = False
+            update_sources.configure_read_retries(session)
+            return session.get(f"https://{name}/").text
+
+    with ThreadPoolExecutor(max_workers=9) as pool:
+        busy = [pool.submit(fetch, host) for _ in range(8)]
+        while active[host] < limit:
+            time.sleep(0.01)
+        # A saturated host must not hold up requests to another one.
+        assert pool.submit(fetch, "elsewhere.test").result(timeout=10) == "body"
+        assert [future.result(timeout=10) for future in busy] == ["body"] * 8
+    assert peak[host] == limit
