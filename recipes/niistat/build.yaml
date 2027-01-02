@@ -40,14 +40,13 @@ build:
 
     - run:
         - |
-          curl -L --fail -o /tmp/libsvm-v318.tar.gz https://github.com/cjlin1/libsvm/archive/refs/tags/v318.tar.gz
           mkdir -p /tmp/libsvm-v318
-          tar -xzf /tmp/libsvm-v318.tar.gz -C /tmp/libsvm-v318 --strip-components 1
+          tar -xzf {{ get_file("libsvm") }} -C /tmp/libsvm-v318 --strip-components 1
           cp /tmp/libsvm-v318/svm.cpp /tmp/libsvm-v318/svm.h /opt/niistat-{{ context.version }}/
           cd /opt/niistat-{{ context.version }}/libsvm
           octave --no-gui --eval "make; exit(0);"
           test -f svmtrain.mex -a -f svmpredict.mex -a -f libsvmread.mex -a -f libsvmwrite.mex
-          rm -rf /tmp/libsvm-v318 /tmp/libsvm-v318.tar.gz
+          rm -rf /tmp/libsvm-v318
 
     - workdir: /opt
 
@@ -68,6 +67,8 @@ deploy:
 files:
   - name: v
     url: https://github.com/neurolabusc/NiiStat/archive/refs/tags/v{{ context.version }}.tar.gz
+  - name: libsvm
+    url: https://github.com/cjlin1/libsvm/archive/refs/tags/v318.tar.gz
   - name: SPMinOctave.m
     contents: |
       %% Store current working directory
