@@ -27,7 +27,7 @@ domains.
 | --- | --- |
 | [clinica](../recipes/clinica/build.yaml) | Clinical neuroimaging PET pipelines (`pet-linear`, `pet-volume`, `pet-surface`) |
 | [freesurfer](../recipes/freesurfer/build.yaml) | Bundles PETSurfer (`gtmseg`, `mri_gtmpvc`, `mri_coreg`) |
-| [spm12](../recipes/spm12/build.yaml), [spm12bi](../recipes/spm12bi/build.yaml), [spm25](../recipes/spm25/build.yaml) | Native PET/SPECT spatial normalization and voxel-wise statistics |
+| [spm12](../recipes/spm12/build.yaml), [spm25](../recipes/spm25/build.yaml) (`spm12bi` retired) | Native PET/SPECT spatial normalization and voxel-wise statistics |
 | [dcm2niix](../recipes/dcm2niix/build.yaml), [dicomtools](../recipes/dicomtools/build.yaml), [bidstools](../recipes/bidstools/build.yaml), [ezbids](../recipes/ezbids/build.yaml), [bidscoin](../recipes/bidscoin/build.yaml) | DICOM/ECAT/Interfile conversion (`dcm2niix`, `dcmtk`, `xmedcon`/`medcon`), Bruker conversion (`Bru2Nii` in `bidstools`), and BIDS curation (`ezbids` bundles `pypet2bids` with `dcm2niix4pet`) |
 | [totalsegmentator](../recipes/totalsegmentator/build.yaml) | CT/MR whole-body organ segmentation commonly paired with PET/CT |
 | [slicer](../recipes/slicer/build.yaml), [mipav](../recipes/mipav/build.yaml), [itksnap](../recipes/itksnap/build.yaml), [quantiphyse](../recipes/quantiphyse/build.yaml) | Visualization, multimodal overlay, ROI delineation, and quantitative analysis |
@@ -95,7 +95,7 @@ so Neurodesktop users retain seamless access to them.
 ### 1. Core PET & molecular imaging recipes (`neuroimaging`, `preclinical`, `molecular-imaging` — 14 recipes)
 
 * `amide`, `clinica`, `freesurfer`, `kinfitr`, `moosez`, `petfit`, `petprep`,
-  `petpvc`, `pypet2bids`, `spm12`, `spm12bi`, `spm25`, `stir`, `tpcclib`
+  `petpvc`, `pypet2bids`, `spm12`, `spm12bi` (retired), `spm25`, `stir`, `tpcclib`
 
 ### 2. Core preclinical / small-animal MRI recipes (`neuroimaging`, `preclinical` — 5 recipes)
 
