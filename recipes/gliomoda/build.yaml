@@ -77,6 +77,8 @@ build:
         # first use; read the version from distribution metadata because these
         # packages do not all define __version__.
         - . "${VENV}/bin/activate" && python -c "import importlib.metadata as md; import gliomoda; print('gliomoda', md.version('gliomoda'))"
+        # A single scan can exceed Docker's shared memory when passed to a worker.
+        - . "${VENV}/bin/activate" && python {{ get_file("configure_inference.py") }}
         # Bake the model weights into the image so inference runs offline and every
         # run uses the same weights. Adds ~3.3GB to the image.
         #
@@ -337,6 +339,11 @@ files:
           if threads:
               os.environ["OMP_NUM_THREADS"] = str(threads)
               torch.set_num_threads(threads)
+              # Even in sequential mode nnU-Net reads its Torch thread limit on import.
+              raw_limit = os.environ.get("nnUNet_def_n_proc", "")
+              limit = int(raw_limit) if raw_limit.isdigit() and int(raw_limit) > 0 else threads
+              os.environ["nnUNet_def_n_proc"] = str(min(threads, limit))
+              os.environ.setdefault("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", str(threads))
 
           from gliomoda import Inferer
 
@@ -354,6 +361,25 @@ files:
 
       if __name__ == "__main__":
           sys.exit(main())
+  - name: configure_inference.py
+    contents: |
+      from pathlib import Path
+
+      from gliomoda import model_handler
+
+      # GlioMODA submits one case per call. Keep preprocessing and segmentation
+      # export in the same process as prediction, including for Python callers.
+      path = Path(model_handler.__file__)
+      source = path.read_text(encoding="utf-8")
+      original = "self.predictor.predict_from_files("
+      if source.count(original) != 1 or not hasattr(
+          model_handler.nnUNetPredictor, "predict_from_files_sequential"
+      ):
+          raise RuntimeError("Review GlioMODA's nnU-Net prediction API before upgrading")
+      path.write_text(
+          source.replace(original, "self.predictor.predict_from_files_sequential("),
+          encoding="utf-8",
+      )
   - name: pin_weights.py
     contents: |
       # Appended to upstream's weights module by the neurocontainers recipe.
