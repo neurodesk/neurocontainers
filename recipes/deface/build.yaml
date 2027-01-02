@@ -1,5 +1,5 @@
 name: deface
-version: "1.8.20261227"
+version: "1.8.20261230"
 
 copyright:
   - license: BSD-2-Clause
@@ -19,9 +19,9 @@ variables:
   openrecon_python_tools_commit: "17fe6fbf1bb645112e2ad0023eb4f42afb36421e"
   openrecon_siemens_commit: "055eefc09dfa77fbf11fff85979dea9ef2879ba5"
   openrecon_ismrmrd_version: "1.15.0"
-  base_image_digest: sha256:2edbbc5dc405e9612ba3584ce95480277e3eb374407b5505fe26f17df77c7dbc
-  deface_version: "1.8.20261227"
-  deface_descriptor_sha256: "9a0fd0142ad1cc5f668591216ddbe2209a6eaf67fe35537e67841a93e862a792"
+  base_image_digest: "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+  deface_version: "1.8.20261230"
+  deface_descriptor_sha256: "3fcf9040d7eb4e375268d8424b189c3a19daa351f81a156eaf7b29f2cc7bda86"
 
 auto_update:
   container_version: deface
@@ -130,8 +130,8 @@ categories:
 
 files:
   - name: deface_archive
-    url: https://github.com/neurodesk/webapps/releases/download/deface-v{{ context.deface_version }}/deface-{{ context.deface_version }}-linux-x64.tar.gz
-    sha256: da8ceef6153d1f7ff5a28f783de71395e789418f5cc0c3af59acd823ce1e88d7
+    url: "https://github.com/neurodesk/webapps/releases/download/deface-v1.8.20261230/deface-1.8.20261230-linux-x64.tar.gz"
+    sha256: "f4e12805688eb90b585b430a109222c599cd3f3f5cab911ccde24909308ffb5f"
   - name: deface.py
     filename: deface.py
   - name: openrecon_profile.json
