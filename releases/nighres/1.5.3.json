@@ -1,7 +1,7 @@
 {
   "apps": {
     "nighres 1.5.3": {
-      "version": "20261122",
+      "version": "20270102",
       "exec": "",
       "apptainer_args": []
     }
