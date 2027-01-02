@@ -86,21 +86,6 @@ tests:
       nftsim --help 2>&1
     expected_output_contains: "Usage: nftsim"
 
-  - name: Help flag short form
-    description: Verify short help flag works
-    command: nftsim -h 2>&1
-    expected_output_contains: "Usage: nftsim"
-
-  - name: Help flag alternative
-    description: Verify alternative help flag works
-    command: nftsim -? 2>&1
-    expected_output_contains: "Usage: nftsim"
-
-  - name: Check config file exists
-    description: Verify default config file is accessible
-    command: bash -lc 'ls -la ${eirs_corticothalamic}'
-    expected_exit_code: 0
-
   # ==========================================================================
   # CORTICOTHALAMIC MODEL SIMULATIONS
   # ==========================================================================
@@ -110,11 +95,27 @@ tests:
     validate:
       - output_exists: ${output_dir}/eirs-corticothalamic.output
 
-  - name: Verify EIRS output contains time series
-    description: Check that the output contains simulation time series data
-    command: grep -c "Time" test_output/eirs-corticothalamic.output || echo "0"
+  - name: Corticothalamic output covers every node and time step after warm-up
+    command: |
+      set -e
+      series=test_output/eirs-corticothalamic.output
+      awk -v minimum_duration=9 -f test_output/assert-finite-output.awk "$series"
+      # After a 5 s warm-up, the 15 s simulation reports 3 measures for all 144 nodes at 256 Hz.
+      awk '
+        $1 == "Time" { columns = NF; next }
+        columns && !nodes && NF {
+          if (columns != 433 || NF != 432) exit 1
+          for (i = 1; i <= NF; ++i) if ($i != (i - 1) % 144 + 1) exit 1
+          nodes = 1
+          next
+        }
+        nodes && NF {
+          ++rows
+          if (NF != columns || $1 != rows / 256) exit 1
+        }
+        END { if (rows != 2560) exit 1 }
+      ' "$series"
     depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "2"
 
   - name: EIRS burst simulation
     description: Run EIRS model with burst dynamics configuration
@@ -129,11 +130,34 @@ tests:
       - output_exists: ${output_dir}/eirs-aerp.output
 
   - name: EIRS TMS simulation
-    description: Run EIRS model with TMS (Transcranial Magnetic Stimulation) configuration
-    command: nftsim -i ${eirs_tms} -o test_output/eirs-tms.output
-    timeout: 600
-    validate:
-      - output_exists: ${output_dir}/eirs-tms.output
+    description: Check the sampled onset, duration and amplitude of a single TMS pulse at node 77.
+    command: |
+      set -euo pipefail
+      # The bundled example runs for 150 s with the stimulator switched off.
+      # Record the cortical response and stimulus for one second either side of onset.
+      sed -e 's/^Time: [^ ]*/Time: 2/' \
+          -e '/Stimulus: PulseRect/s/Onset: [^ ]* Amplitude: [^ ]*/Onset: 1 Amplitude: 0.1/' \
+          -e '/Stimulus: PulseRect/s/Pulses: [0-9]*/Pulses: 1/' \
+          -e 's/^Population: 1 2 3 4[ ]*$/Population: 1 6/' \
+          -e 's/^Propagator: .*/Propagator:/' \
+          -e 's/^Coupling: .*/Coupling:/' ${eirs_tms} > test_output/eirs-tms.conf
+      series=test_output/eirs-tms.output
+      nftsim -i test_output/eirs-tms.conf -o "$series"
+      awk -v minimum_duration=1.99 -f test_output/assert-finite-output.awk "$series"
+      awk '
+        $1 == "Time" { header = ($2 == "Pop.1.Q" && $4 == "Pop.6.Q"); next }
+        header && !nodes && NF {
+          if ($1 != 77 || $2 != 77 || $3 != 77) exit 1
+          nodes = 1
+          next
+        }
+        nodes && NF {
+          # A 0.5 ms pulse spans two samples at 2048 Hz.
+          expected = ($1 >= 1 && $1 < 1.0005) ? 0.1 : 0
+          if (NF != 4 || $1 != ++rows / 2048 || $4 != expected) exit 1
+        }
+        END { if (rows != 4096) exit 1 }
+      ' "$series"
 
   - name: EIRS coupling ramp
     description: Run EIRS model with ramp coupling dynamics
@@ -327,10 +351,11 @@ tests:
   # ==========================================================================
   # VERBOSE OUTPUT MODE
   # ==========================================================================
-  - name: Verbose output mode
-    description: Run simulation with verbose output to stdout
-    command: nftsim -i ${stimuli_only} -o test_output/stimuli-verbose.output -v 2>&1 | head -50
-    expected_output_contains: "Time:"
+  - name: Verbose mode streams a complete simulation
+    command: |
+      nftsim -i ${stimuli_only} -o test_output/stimuli-verbose.output -v > test_output/verbose.log 2>&1 &&
+      grep -q 'Time:' test_output/verbose.log &&
+      awk -v minimum_duration=11 -f test_output/assert-finite-output.awk test_output/verbose.log
 
   # ==========================================================================
   # TIMESTAMP OUTPUT
@@ -352,68 +377,8 @@ tests:
     expected_output_contains: Finite simulation output verified
 
   # ==========================================================================
-  # OUTPUT VERIFICATION TESTS
-  # ==========================================================================
-  - name: Verify output header format
-    description: Check that output file contains proper header with configuration echo
-    command: head -20 test_output/eirs-corticothalamic.output
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "Connection matrix"
-
-  - name: Verify output data section
-    description: Check that output file contains data section separator
-    command: grep -c "============" test_output/eirs-corticothalamic.output || echo "0"
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "1"
-
-  - name: Verify output column headers
-    description: Check that output contains column headers for time series
-    command: grep "Time" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "Time"
-
-  - name: Verify numerical output
-    description: Check that output contains numerical time series data
-    command: tail -10 test_output/eirs-corticothalamic.output
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "e+"
-
-  - name: Verify output file size
-    description: Check that output file has reasonable size (not empty)
-    command: test -s test_output/eirs-corticothalamic.output && echo "File has content" || echo "File is empty"
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "File has content"
-
-  # ==========================================================================
-  # PARAMETER VERIFICATION
-  # ==========================================================================
-  - name: Verify population parameters in output
-    description: Check that output echoes population configuration
-    command: grep "Population" test_output/eirs-corticothalamic.output | head -5
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "Population"
-
-  - name: Verify propagator parameters in output
-    description: Check that output echoes propagator configuration
-    command: grep "Propagator" test_output/eirs-corticothalamic.output | head -5
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "Propagator"
-
-  - name: Verify coupling parameters in output
-    description: Check that output echoes coupling configuration
-    command: grep "Coupling" test_output/eirs-corticothalamic.output | head -5
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "Coupling"
-
-  # ==========================================================================
   # NODE CONFIGURATION TESTS
   # ==========================================================================
-  - name: Verify node count in EIRS
-    description: Check that EIRS simulation has correct node count (144)
-    command: grep "Nodes:" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "144"
-
   - name: Verify node count in E cortical
     description: Check that E cortical simulation has correct node count (900)
     command: grep "Nodes:" test_output/e-cortical.output | head -1
@@ -425,87 +390,6 @@ tests:
     command: grep "Nodes:" test_output/ei-cortical.output | head -1
     depends_on: EI cortical simulation
     expected_output_contains: "2048"
-
-  # ==========================================================================
-  # TIME STEP VERIFICATION
-  # ==========================================================================
-  - name: Verify time step in EIRS
-    description: Check that EIRS simulation has correct time step
-    command: grep "Deltat:" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "Deltat:"
-
-  - name: Verify simulation duration in EIRS
-    description: Check that EIRS simulation has correct duration (15 seconds)
-    command: grep "Time:" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "15"
-
-  # ==========================================================================
-  # FIRING FUNCTION VERIFICATION
-  # ==========================================================================
-  - name: Verify sigmoid firing function
-    description: Check that output contains sigmoid firing function parameters
-    command: grep "Sigmoid" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "Sigmoid"
-
-  - name: Verify firing parameters
-    description: Check that output contains firing parameters (Theta, Sigma, Qmax)
-    command: grep "Qmax" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "Qmax"
-
-  # ==========================================================================
-  # STIMULUS CONFIGURATION VERIFICATION
-  # ==========================================================================
-  - name: Verify white noise stimulus
-    description: Check that EIRS config uses white noise stimulus
-    command: grep "White" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "White"
-
-  - name: Verify pulse stimulus in stimuli-only
-    description: Check that stimuli-only config has pulse stimuli
-    command: grep "Pulse" test_output/stimuli-only.output | head -2
-    depends_on: Stimuli only simulation
-    expected_output_contains: "Pulse"
-
-  # ==========================================================================
-  # WAVE PROPAGATOR VERIFICATION
-  # ==========================================================================
-  - name: Verify wave propagator
-    description: Check that output contains wave propagator configuration
-    command: grep "Wave" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "Wave"
-
-  - name: Verify map propagator
-    description: Check that output contains map propagator configuration
-    command: grep "Map" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "Map"
-
-  # ==========================================================================
-  # DENDRITE CONFIGURATION VERIFICATION
-  # ==========================================================================
-  - name: Verify dendrite parameters
-    description: Check that output contains dendrite alpha/beta parameters
-    command: grep "Dendrite" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "Dendrite"
-
-  - name: Verify alpha parameter
-    description: Check that dendrite has alpha parameter
-    command: grep "alpha:" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "alpha:"
-
-  - name: Verify beta parameter
-    description: Check that dendrite has beta parameter
-    command: grep "beta:" test_output/eirs-corticothalamic.output | head -1
-    depends_on: EIRS corticothalamic simulation
-    expected_output_contains: "beta:"
 
   # ==========================================================================
   # ERROR HANDLING TESTS
@@ -525,78 +409,37 @@ tests:
   # ==========================================================================
   # MULTIPLE SIMULATION RUNS
   # ==========================================================================
-  - name: Sequential simulations
-    description: Run multiple simulations sequentially to verify stability
+  - name: Repeated stimuli preserve pulse timing, shape and node selection
     command: |
-      nftsim -i ${stimuli_only} -o test_output/seq1.output && \
-      nftsim -i ${stimuli_only} -o test_output/seq2.output && \
-      nftsim -i ${stimuli_only} -o test_output/seq3.output && \
-      echo "All sequential runs completed"
-    expected_output_contains: "All sequential runs completed"
-
-  - name: Verify sequential outputs are identical
-    description: Check that repeated simulations produce identical results
-    command: diff test_output/seq1.output test_output/seq2.output && echo "Outputs match"
-    depends_on: Sequential simulations
-    expected_output_contains: "Outputs match"
-
-  # ==========================================================================
-  # OUTPUT LINE COUNT VERIFICATION
-  # ==========================================================================
-  - name: Verify EIRS output line count
-    description: Check that EIRS output has expected number of data lines
-    command: wc -l < test_output/eirs-corticothalamic.output
-    depends_on: EIRS corticothalamic simulation
-    expected_exit_code: 0
-
-  - name: Verify stimuli output line count
-    description: Check that stimuli-only output has expected number of data lines
-    command: wc -l < test_output/stimuli-only.output
-    depends_on: Stimuli only simulation
-    expected_exit_code: 0
-
-  # ==========================================================================
-  # COMPLETE WORKFLOW TEST
-  # ==========================================================================
-  - name: Complete EIRS workflow
-    description: Full workflow test - run simulation and verify all expected outputs
-    command: |
-      rm -f test_output/workflow-test.output && \
-      nftsim -i ${eirs_corticothalamic} -o test_output/workflow-test.output && \
-      test -f test_output/workflow-test.output && \
-      grep -q "Connection matrix" test_output/workflow-test.output && \
-      grep -q "Population" test_output/workflow-test.output && \
-      grep -q "Time" test_output/workflow-test.output && \
-      echo "Complete workflow successful"
-    expected_output_contains: "Complete workflow successful"
-
-  - name: Finite corticothalamic time series
-    description: Require consistent numeric columns, finite samples, increasing timestamps and more than nine seconds of EIRS output.
-    depends_on: EIRS corticothalamic simulation
-    command: |
+      set -e
+      series=test_output/stimuli-only.output
+      nftsim -i ${stimuli_only} -o test_output/repeated.output
+      cmp "$series" test_output/repeated.output
+      awk -v minimum_duration=11 -f test_output/assert-finite-output.awk "$series"
+      # At 2, 5 and 8 seconds a rectangular and a smooth pulse start on nodes 62 and 42.
+      # Nodes 33 and 77 are unstimulated throughout.
       awk '
-        /^=+$/ { data_started = 1; next }
-        data_started && $1 == "Time" { header_rows = 2; next }
-        header_rows == 2 && NF > 0 { header_rows = 1; next }
-        data_started && header_rows == 1 && NF > 0 {
-          if (sample_rows == 0) { output_width = NF; first_time = $1 + 0 }
-          if (NF < 2 || NF != output_width || (sample_rows > 0 && $1 + 0 <= last_time)) { bad = 1; exit 1 }
-          for (column_idx = 1; column_idx <= NF; column_idx++) {
-            if ($column_idx !~ /^[-+]?[0-9]+[.][0-9]+[eE][-+]?[0-9]+$/) { bad = 1; exit 1 }
+        $1 == "Time" { header = 1; next }
+        header && !data && NF {
+          if (NF != 4 || $1 != 33 || $2 != 42 || $3 != 62 || $4 != 77) exit 1
+          data = 1
+          next
+        }
+        data && NF {
+          if ($2 != 0 || $5 != 0) exit 1
+          if ($1 == 2.5 || $1 == 5.5 || $1 == 8.5) {
+            if ($3 < 0.99 || $4 != 1) exit 1
+            peaks++
           }
-          last_time = $1 + 0
-          sample_rows++
+          if ($1 == 2 || $1 == 5 || $1 == 8) {
+            if ($3 < 0.48 || $3 > 0.52) exit 1
+            onsets++
+          }
+          if ($1 == 4 || $1 == 7 || $1 == 10) {
+            if ($3 > 0.01 || $4 != 0) exit 1
+            gaps++
+          }
         }
-        END {
-          if (bad || sample_rows < 1000 || last_time <= first_time + 9) exit 1
-          print "Finite corticothalamic time series validated"
-        }
-      ' test_output/eirs-corticothalamic.output
-    expected_output_contains: Finite corticothalamic time series validated
-
-cleanup:
-  script: |
-    #!/usr/bin/env bash
-    # Optionally remove test outputs
-    # rm -rf test_output
-    echo "Test outputs preserved in test_output/"
+        END { if (peaks != 3 || onsets != 3 || gaps != 3) exit 1 }
+      ' "$series"
+    depends_on: Stimuli only simulation

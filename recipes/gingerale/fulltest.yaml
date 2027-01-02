@@ -240,24 +240,12 @@ tests:
   # BASIC FUNCTIONALITY - getALE2
   # ==========================================================================
   - name: getALE2 usage/help
-    description: Display getALE2 command usage and options
     command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getALE2 2>&1'"
-    expected_output_contains: "getALE2 usage"
-
-  - name: getALE2 required parameters
-    description: Verify required parameter documentation
-    command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getALE2 2>&1'"
-    expected_output_contains: "Foci_Text"
-
-  - name: getALE2 mask options
-    description: Verify mask parameter documentation
-    command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getALE2 2>&1'"
-    expected_output_contains: "-mask="
-
-  - name: getALE2 threshold options
-    description: Verify thresholding method options
-    command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getALE2 2>&1'"
-    expected_output_contains: "Thresholding Method"
+    expected_output_contains:
+      - "getALE2 usage"
+      - "Foci_Text"
+      - "-mask="
+      - "Thresholding Method"
 
   # ==========================================================================
   # BASIC ALE ANALYSIS
@@ -403,12 +391,9 @@ tests:
   - name: getClustersOnly usage/help
     description: Display getClustersOnly command usage and options
     command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getClustersOnly 2>&1'"
-    expected_output_contains: "required arguments"
-
-  - name: getClustersOnly optional parameters
-    description: Verify optional parameter documentation
-    command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getClustersOnly 2>&1'"
-    expected_output_contains: "-min="
+    expected_output_contains:
+      - "required arguments"
+      - "-min="
 
   - name: Basic cluster detection
     description: Detect clusters from thresholded ALE image
@@ -435,19 +420,11 @@ tests:
   # getClustersStats - CLUSTER STATISTICS
   # ==========================================================================
   - name: getClustersStats usage/help
-    description: Display getClustersStats command usage and options
     command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getClustersStats 2>&1'"
-    expected_output_contains: "getClustersStats usage"
-
-  - name: getClustersStats required parameters
-    description: Verify required image parameter documentation
-    command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getClustersStats 2>&1'"
-    expected_output_contains: "Cluster_Image"
-
-  - name: getClustersStats optional parameters
-    description: Verify optional parameter documentation
-    command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getClustersStats 2>&1'"
-    expected_output_contains: "-mni"
+    expected_output_contains:
+      - "getClustersStats usage"
+      - "Cluster_Image"
+      - "-mni"
 
   - name: Basic cluster statistics
     description: Generate cluster statistics with Talairach labels
@@ -481,19 +458,11 @@ tests:
   # getALE2Contrast - CONTRAST ANALYSIS
   # ==========================================================================
   - name: getALE2Contrast usage/help
-    description: Display getALE2Contrast command usage and options
     command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getALE2Contrast 2>&1'"
-    expected_output_contains: "getALE2Contrast usage"
-
-  - name: getALE2Contrast required parameters
-    description: Verify required parameter documentation
-    command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getALE2Contrast 2>&1'"
-    expected_output_contains: "ALE_1"
-
-  - name: getALE2Contrast optional parameters
-    description: Verify optional parameter documentation
-    command: "bash -lc 'java -cp /opt/gingerale/gingerale.jar org.brainmap.meta.getALE2Contrast 2>&1'"
-    expected_output_contains: "-perm="
+    expected_output_contains:
+      - "getALE2Contrast usage"
+      - "ALE_1"
+      - "-perm="
 
   # Create ALE images for contrast analysis
   - name: ALE for contrast dataset 1 (motor)
@@ -562,9 +531,16 @@ tests:
   # FILE FORMAT HANDLING
   # ==========================================================================
   - name: NIfTI output format
-    description: Verify output is valid NIfTI format by checking file exists and has content
+    description: Check the ALE image's NIfTI-1 file signature.
     depends_on: Basic ALE analysis (Talairach)
-    command: test -s test_output/gingerale/ale_results/motor_tal_ALE.nii && od -N4 -A x -t x1 test_output/gingerale/ale_results/motor_tal_ALE.nii 2>&1 | head -1
+    command: |
+      set -euo pipefail
+      image=test_output/gingerale/ale_results/motor_tal_ALE.nii
+      # A single-file NIfTI-1 image carries the n+1 signature at byte 344.
+      od -An -j344 -N4 -tu1 "$image" | awk '
+        $1 == 110 && $2 == 43 && $3 == 49 && $4 == 0 { valid = 1 }
+        END { exit !valid }
+      '
     expected_exit_code: 0
 
   - name: Text output format
