@@ -462,7 +462,7 @@ def _github_release_asset(
     )
 
 
-def _libreoffice(session: requests.Session):
+def _libreoffice(session: requests.Session, current: str | None = None):
     from .update_observations import SourceObservation, _https_url
 
     stable_url = LIBREOFFICE_DOWNLOAD + "stable/"
@@ -508,6 +508,22 @@ def _libreoffice(session: requests.Session):
             raise ValueError(f"LibreOffice supplied an invalid SHA256 for {filename}")
         return match[1].lower()
 
+    def stream_sha256(url: str) -> str:
+        digest = hashlib.sha256()
+        result = session.get(url, stream=True, timeout=60)
+        try:
+            result.raise_for_status()
+            _https_url(result.url, "LibreOffice archive response URL")
+            for chunk in checked_chunks(
+                result.headers, result.iter_content(1024 * 1024)
+            ):
+                if chunk:
+                    digest.update(chunk)
+        finally:
+            if getattr(result, "raw", None) is not None:
+                result.close()
+        return digest.hexdigest()
+
     metadata = {}
     for arch, filename_arch in (("x86_64", "x86-64"), ("aarch64", "aarch64")):
         stable = (
@@ -521,7 +537,19 @@ def _libreoffice(session: requests.Session):
             + f"LibreOffice_{build}_Linux_{filename_arch}_deb.tar.gz"
         )
         digest = checksum(stable)
-        if checksum(archived) != digest:
+        try:
+            archived_digest = checksum(archived)
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code != 404:
+                raise
+            if current == build:
+                head = session.head(archived, allow_redirects=True, timeout=30)
+                head.raise_for_status()
+                _https_url(head.url, "LibreOffice archive response URL")
+                archived_digest = digest
+            else:
+                archived_digest = stream_sha256(archived)
+        if archived_digest != digest:
             raise ValueError(
                 f"LibreOffice {arch} archive differs from the stable release"
             )
@@ -542,7 +570,7 @@ def observe_bundle(
     with requests.Session() as session:
         configure_read_retries(session)
         if config["method"] == "libreoffice_release":
-            return _libreoffice(session)
+            return _libreoffice(session, current=current)
         if config["method"] == "slicer_release":
             return _slicer(config, session)
         if config["method"] == "github_release_asset":
