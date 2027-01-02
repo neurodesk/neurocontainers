@@ -1,6 +1,7 @@
 """Discover stable upstream versions from explicit recipe update sources."""
 
 import re
+import threading
 from dataclasses import dataclass
 from datetime import date
 from typing import Iterable, Iterator
@@ -51,10 +52,43 @@ PACKAGE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
 NPM_PACKAGE = re.compile(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*")
 
 
+# GitHub asks integrations to avoid concurrent requests and applies secondary
+# rate limits per minute, so it gets fewer slots than other upstreams.
+HOST_CONCURRENCY = {"api.github.com": 2}
+DEFAULT_HOST_CONCURRENCY = 4
+_host_slots: dict[str, threading.BoundedSemaphore] = {}
+_host_slots_lock = threading.Lock()
+
+
+def _slots_for(host: str) -> threading.BoundedSemaphore:
+    with _host_slots_lock:
+        if host not in _host_slots:
+            _host_slots[host] = threading.BoundedSemaphore(
+                HOST_CONCURRENCY.get(host, DEFAULT_HOST_CONCURRENCY)
+            )
+        return _host_slots[host]
+
+
+class HostThrottledAdapter(HTTPAdapter):
+    """Limit simultaneous requests to one host across every session.
+
+    The slot covers retries and their backoff, and the body of a buffered
+    response. Streamed bodies are read by the caller after the slot is released,
+    so a caller can make another request while it is still reading one.
+    """
+
+    def send(self, request, stream=False, **kwargs):
+        with _slots_for((urlsplit(request.url).hostname or "").lower()):
+            response = super().send(request, stream=stream, **kwargs)
+            if not stream and not response.is_redirect:
+                response.content  # Buffer the body before releasing the slot.
+            return response
+
+
 def configure_read_retries(session: requests.Session) -> None:
     session.mount(
         "https://",
-        HTTPAdapter(
+        HostThrottledAdapter(
             max_retries=Retry(
                 total=3,
                 backoff_factor=0.5,

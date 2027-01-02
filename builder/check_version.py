@@ -5,7 +5,9 @@ import re
 import subprocess
 import traceback
 import sys
+import threading
 from collections import Counter
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
 
@@ -38,11 +40,27 @@ def dbg(*args):
 
 TOKEN = os.getenv("GITHUB_TOKEN")
 REPO = os.getenv("GITHUB_REPOSITORY")
-session = requests.Session()
-configure_read_retries(session)
-session.headers.update({"Accept": "application/vnd.github+json"})
-if TOKEN:
-    session.headers.update({"Authorization": f"Bearer {TOKEN}"})
+MAX_WORKERS = 8
+
+
+def github_session():
+    new_session = requests.Session()
+    configure_read_retries(new_session)
+    new_session.headers.update({"Accept": "application/vnd.github+json"})
+    if TOKEN:
+        new_session.headers.update({"Authorization": f"Bearer {TOKEN}"})
+    return new_session
+
+
+session = github_session()
+_worker = threading.local()
+
+
+def worker_session():
+    """Return this thread's session; requests does not support sharing one."""
+    if not hasattr(_worker, "session"):
+        _worker.session = github_session()
+    return _worker.session
 
 
 # return true if have newer version,false if is up to date and none if need manual check
@@ -617,6 +635,51 @@ def unreachable_upstream(exc: BaseException) -> bool:
     )
 
 
+class VersionCache:
+    """Look up each distinct update policy once, including failed lookups."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._lookups = {}
+
+    def latest(self, config):
+        key = json.dumps(config, sort_keys=True)
+        with self._lock:
+            lookup = self._lookups.get(key)
+            owner = lookup is None
+            if owner:
+                lookup = self._lookups[key] = Future()
+        if owner:
+            # The request runs outside the lock so other policies can proceed.
+            try:
+                lookup.set_result(latest_version(config, worker_session()))
+            except BaseException as exc:
+                lookup.set_exception(exc)
+        return lookup.result()
+
+
+def look_up_recipe(path, cache):
+    """Read one recipe and query its upstream without printing or editing files.
+
+    Returns the recipe data, the update plan or upstream release, and the
+    exception that stopped the lookup. The caller reports them in recipe order.
+    """
+    data = None
+    try:
+        data = yaml.safe_load(path.read_text())
+        if not isinstance(data, dict):
+            raise ValueError("recipe must be a YAML mapping")
+        validate_update_policy(data, recipe_path=path)
+        config = data["auto_update"]
+        if config.get("frozen") or config["method"] == "manual":
+            return data, None, None
+        if config["method"] == "sources":
+            return data, plan_sources(path, worker_session()), None
+        return data, cache.latest(config), None
+    except Exception as exc:
+        return data, None, exc
+
+
 def write_report(rows, report_path=None):
     if report_path:
         Path(report_path).write_text(json.dumps(rows, indent=2) + "\n")
@@ -648,6 +711,97 @@ def write_report(rows, report_path=None):
     if summary_path := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(summary_path, "a", encoding="utf-8") as handle:
             handle.write(report)
+
+
+def report_lookup(path, data, found, error, rows, candidates):
+    """Record and print one recipe's result, and queue it if it can be bumped."""
+    row = {
+        "recipe": path.parent.name,
+        "current": "",
+        "upstream": "",
+        "status": "error",
+        "detail": "",
+    }
+    rows.append(row)
+    try:
+        if isinstance(data, dict):
+            row["current"] = str(data.get("version", ""))
+        if error is not None:
+            raise error
+        config = data["auto_update"]
+        if config.get("frozen"):
+            row.update(status="frozen", detail=config["reason"])
+            print(f"{row['recipe']}: {row['status']} {row['detail']}", flush=True)
+            return
+        if config["method"] == "sources":
+            plan = found
+            if plan is None:
+                row.update(
+                    status="current" if config.get("sources") else "repository",
+                    detail="Repository changes trigger candidate builds."
+                    if "local" in config
+                    else "",
+                )
+            elif plan.held:
+                row.update(
+                    status="dependency-held",
+                    detail="Ships with the next software update: "
+                    + "; ".join(plan.changes),
+                )
+            else:
+                release = UpstreamRelease(
+                    plan.next_version,
+                    plan.fingerprint,
+                    ", ".join(plan.upstream_urls),
+                )
+                row.update(
+                    status="available",
+                    upstream=plan.next_version,
+                    detail="; ".join(plan.changes),
+                )
+                candidates.append((path, data, release, plan.next_version, row, plan))
+            print(f"{row['recipe']}: {row['status']} {row['detail']}", flush=True)
+            return
+        if config["method"] == "manual":
+            row.update(status="manual", detail=config["reason"])
+            return
+        release = found
+        if release is None:
+            raise ValueError(
+                "no stable version found upstream; check source and version filter"
+            )
+        row["upstream"] = release.version
+        row["tag"] = release.tag
+        row["url"] = release.url
+        if config.get("mode") == "notify":
+            row.update(status="needs-recipe-change", detail=config["reason"])
+            return
+        installed = data.get("variables", {}).get(
+            config.get("version_variable"), row["current"]
+        )
+        comparison = newer(str(installed), release.version)
+        if comparison is None:
+            raise ValueError(
+                "cannot compare the recipe version with the upstream version"
+            )
+        if not comparison:
+            row["status"] = "current"
+            return
+        new_version = tag_to_recipe_version(release.version, row["current"])
+        if not new_version:
+            raise ValueError("upstream version is not safe for a recipe bump")
+        row["status"] = "available"
+        candidates.append((path, data, release, new_version, row, None))
+    except Exception as exc:
+        detail = f"{type(exc).__name__}: {exc}"
+        if unreachable_upstream(exc):
+            row.update(
+                status="deferred",
+                detail=f"Upstream unreachable; retried on the next run. {detail}",
+            )
+        else:
+            row.update(status="error", detail=detail)
+    print(f"{row['recipe']}: {row['status']} {row['detail']}", flush=True)
 
 
 def main():
@@ -684,112 +838,18 @@ def main():
         base_branch = head if head and head != "HEAD" else base_branch
     rows = []
     candidates = []
-    cache = {}
     paths = sorted(Path("recipes").glob("*/build.y*ml"))
     if args.recipes:
         unknown = set(args.recipes) - {path.parent.name for path in paths}
         if unknown:
             parser.error(f"unknown recipes: {', '.join(sorted(unknown))}")
         paths = [path for path in paths if path.parent.name in args.recipes]
-    for path in paths:
-        row = {
-            "recipe": path.parent.name,
-            "current": "",
-            "upstream": "",
-            "status": "error",
-            "detail": "",
-        }
-        rows.append(row)
-        try:
-            data = yaml.safe_load(path.read_text())
-            if not isinstance(data, dict):
-                raise ValueError("recipe must be a YAML mapping")
-            row["current"] = str(data.get("version", ""))
-            validate_update_policy(data, recipe_path=path)
-            config = data["auto_update"]
-            if config.get("frozen"):
-                row.update(status="frozen", detail=config["reason"])
-                print(f"{row['recipe']}: {row['status']} {row['detail']}", flush=True)
-                continue
-            if config["method"] == "sources":
-                plan = plan_sources(path, session)
-                if plan is None:
-                    row.update(
-                        status="current" if config.get("sources") else "repository",
-                        detail="Repository changes trigger candidate builds."
-                        if "local" in config
-                        else "",
-                    )
-                elif plan.held:
-                    row.update(
-                        status="dependency-held",
-                        detail="Ships with the next software update: "
-                        + "; ".join(plan.changes),
-                    )
-                else:
-                    release = UpstreamRelease(
-                        plan.next_version,
-                        plan.fingerprint,
-                        ", ".join(plan.upstream_urls),
-                    )
-                    row.update(
-                        status="available",
-                        upstream=plan.next_version,
-                        detail="; ".join(plan.changes),
-                    )
-                    candidates.append(
-                        (path, data, release, plan.next_version, row, plan)
-                    )
-                print(f"{row['recipe']}: {row['status']} {row['detail']}", flush=True)
-                continue
-            if config["method"] == "manual":
-                row.update(status="manual", detail=config["reason"])
-                continue
-            key = json.dumps(config, sort_keys=True)
-            if key not in cache:
-                try:
-                    cache[key] = latest_version(config, session)
-                except (requests.RequestException, ValueError) as exc:
-                    cache[key] = exc
-            release = cache[key]
-            if isinstance(release, Exception):
-                raise release
-            if release is None:
-                raise ValueError(
-                    "no stable version found upstream; check source and version filter"
-                )
-            row["upstream"] = release.version
-            row["tag"] = release.tag
-            row["url"] = release.url
-            if config.get("mode") == "notify":
-                row.update(status="needs-recipe-change", detail=config["reason"])
-                continue
-            installed = data.get("variables", {}).get(
-                config.get("version_variable"), row["current"]
-            )
-            comparison = newer(str(installed), release.version)
-            if comparison is None:
-                raise ValueError(
-                    "cannot compare the recipe version with the upstream version"
-                )
-            if not comparison:
-                row["status"] = "current"
-                continue
-            new_version = tag_to_recipe_version(release.version, row["current"])
-            if not new_version:
-                raise ValueError("upstream version is not safe for a recipe bump")
-            row["status"] = "available"
-            candidates.append((path, data, release, new_version, row, None))
-        except Exception as exc:
-            detail = f"{type(exc).__name__}: {exc}"
-            if unreachable_upstream(exc):
-                row.update(
-                    status="deferred",
-                    detail=f"Upstream unreachable; retried on the next run. {detail}",
-                )
-            else:
-                row.update(status="error", detail=detail)
-        print(f"{row['recipe']}: {row['status']} {row['detail']}", flush=True)
+    cache = VersionCache()
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        # map() yields in recipe order, whichever upstream answers first.
+        lookups = pool.map(lambda path: look_up_recipe(path, cache), paths)
+        for path, (data, found, error) in zip(paths, lookups):
+            report_lookup(path, data, found, error, rows, candidates)
 
     opened = 0
     open_branches = None

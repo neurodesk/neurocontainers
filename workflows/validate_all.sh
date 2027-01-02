@@ -27,13 +27,13 @@ for dir in "$REPO_ROOT/recipes"/*/; do
     total_recipes=$((total_recipes + 1))
     echo -n "Validating ${name}... "
     
-    if python3 "$REPO_ROOT/builder/validation.py" "${dir}build.yaml" > /dev/null 2>&1; then
+    if output=$(python3 "$REPO_ROOT/builder/validation.py" "${dir}build.yaml" 2>&1); then
         echo "✓"
         valid_recipes=$((valid_recipes + 1))
     else
         echo "✗"
         echo "  Error details:"
-        python3 "$REPO_ROOT/builder/validation.py" "${dir}build.yaml" 2>&1 | sed 's/^/    /'
+        printf '%s\n' "$output" | sed 's/^/    /'
         invalid_recipes=$((invalid_recipes + 1))
     fi
 done
