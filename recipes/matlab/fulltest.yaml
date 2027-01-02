@@ -10,7 +10,8 @@ tests:
     description: Display MATLAB command line help (no license needed)
     command: matlab -help 2>&1
     expected_output_contains: "Usage:"
-    expected_exit_code: 0
+    # The MATLAB launcher script exits 1 after printing its usage text.
+    expected_exit_code: 1
 
   - name: MEX help
     description: Display MEX compiler help (no license needed)
@@ -51,7 +52,8 @@ tests:
 
       toolbox = Path("${matlab_root}") / "toolbox"
       required = {
-          "matlab": ("fft", "imread"),
+          # fft itself is built in and has no file, so check the shipped fft2.
+          "matlab": ("fft2", "imread"),
           "images": ("edge",),
           "signal": ("butter",),
           "stats": ("fitlm", "kmeans"),
@@ -88,6 +90,7 @@ tests:
   - name: The runtime ships the engine, array and numerical libraries
     command: |
       python3 - <<'PY'
+      import ctypes
       from pathlib import Path
 
       root = Path("${matlab_root}")
@@ -96,10 +99,12 @@ tests:
           library = native / f"lib{name}.so"
           with library.open("rb") as stream:
               assert stream.read(4) == b"\x7fELF", library
-      for pattern in ("libmkl*.so*", "libtbb*.so*", "libhdf5*.so*", "libz.so*"):
+      for pattern in ("libmkl*.so*", "libtbb*.so*", "libhdf5*.so*"):
           assert any(p.is_file() and p.stat().st_size
                      for directory in (native, root / "sys/os/glnxa64")
                      for p in directory.glob(pattern)), pattern
+      # MATLAB uses the distribution's zlib; loading its minizip resolves that link.
+      ctypes.CDLL(str(native / "libminizip-ng.so.1"))
       for language in ("java", "python"):
           assert any((root / "extern/engines" / language).iterdir()), language
       assert any((native / "mexopts").iterdir())
