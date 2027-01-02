@@ -323,3 +323,19 @@ retired:
       description: >-
         Lesion Identification with Neighborhood Data Analysis. LINDA is an R
         package for automatic segmentation of chronic stroke lesions.
+  - recipe: spm12bi
+    domains: [neuroimaging, preclinical, molecular-imaging]
+    reason: >-
+      Legacy EOL Ubuntu 16.04 recipe wrapping UCL's precompiled
+      spm12_latest_BI_Linux_R2019b.zip archive (moved upstream to
+      utopia/dev/soon_gone/). Both the R2019b (r8157) and R2020a (r8396)
+      encrypted .ctf builds crash in the bundled SnPM13 toolbox
+      (snpm_bch_ui_PairT brace-indexing spm_cfg_factorial_design().val) on
+      batch/help initialization, and maintained spm12, spm25, cat12, conn, and
+      physio recipes cover these workflows; the existing latest release remains
+      available in releases/ and on CVMFS.
+    catalog:
+      categories:
+        - functional imaging
+        - molecular imaging
+      description: SPM12 standalone with Matlab Compiler Runtime
