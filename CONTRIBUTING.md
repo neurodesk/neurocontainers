@@ -51,6 +51,47 @@ If you're using GitHub Copilot or other AI-powered coding assistants, comprehens
 4. **Commit your changes** with clear, descriptive commit messages
 5. **Submit a pull request** with a detailed description of your changes
 
+## Signing Commits
+
+Commits that reach `main` should be signed and show **Verified** on GitHub. Sign
+your own commits with an SSH or GPG key; set this up once per machine.
+
+SSH signing needs Git 2.34 or newer:
+
+```bash
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/id_ed25519.pub
+git config --global commit.gpgsign true
+```
+
+For GPG, find your key ID with `gpg --list-secret-keys --keyid-format=long`:
+
+```bash
+git config --global gpg.format openpgp
+git config --global user.signingkey <key-id>
+git config --global commit.gpgsign true
+```
+
+Then add the public key to your GitHub account under **Settings > SSH and GPG
+keys**. An SSH key must be added with the type **Signing Key**, even if it is
+already there for authentication. The committer email must be a verified email on
+your account (your `@users.noreply.github.com` address works).
+
+To sign commits you already made on a branch, then update its pull request:
+
+```bash
+git rebase --force-rebase --gpg-sign "$(git merge-base origin/main HEAD)"
+git push --force-with-lease
+```
+
+When `main` [requires signed commits](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-signed-commits),
+unsigned commits on a pull request branch can block merging it, even with squash
+merge. Do not use **Rebase and merge**: GitHub does not sign the commits it
+rebases.
+
+Automation does not hold signing keys. A workflow that writes to `main` must use
+`tools/github_verified_commit.py`, which creates a commit that GitHub signs.
+
 ## Code Style and Quality
 
 - **Python**: Follow PEP 8 style guidelines, use type hints
