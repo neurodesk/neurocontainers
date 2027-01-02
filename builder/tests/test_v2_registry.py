@@ -541,7 +541,7 @@ def test_audit_cli_writes_json_and_markdown_outputs(tmp_path, monkeypatch, capsy
     )
 
     def resolve(image):
-        if image.startswith("ghcr.io"):
+        if image.partition("/")[0] == "ghcr.io":
             raise RegistryError("Manifest demo:1.0.0_20261003: HTTP 401")
         return v2_registry.SifReference(
             image, "sha256:" + "1" * 64, "sha256:" + "2" * 64, "sha256:" + "3" * 64
