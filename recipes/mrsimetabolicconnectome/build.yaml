@@ -45,11 +45,94 @@ build:
         version: latest
         install_path: /opt/miniconda
     - run:
+        - /opt/miniconda/bin/python {{ get_file("patch_writable_paths.py") }} /opt/MRSI-Metabolic-Connectome
         - cd /opt/MRSI-Metabolic-Connectome
         - CONDA_PLUGINS_USE_SHARDED_REPODATA=false conda env create -n mrsitooldemo_env -f environment.yaml
+        - DEVANALYSEPATH=/opt/MRSI-Metabolic-Connectome /opt/miniconda/envs/mrsitooldemo_env/bin/python -c "from mrsitoolbox.tools.datautils import DataUtils; d = DataUtils(); assert not d.ANALOGPATH.startswith('/opt/'), d.ANALOGPATH; assert not d.ANARESULTSPATH.startswith('/opt/'), d.ANARESULTSPATH; print('writable paths ok:', d.ANALOGPATH, d.ANARESULTSPATH)"
+        - rm -rf /tmp/mrsimetabolicconnectome-*
+        - chmod -R a+rX /opt/MRSI-Metabolic-Connectome /opt/miniconda
     - environment:
         DEVANALYSEPATH: /opt/MRSI-Metabolic-Connectome
         PATH: /opt/miniconda/envs/mrsitooldemo_env/bin:$PATH
+
+files:
+  - name: patch_writable_paths.py
+    contents: |
+      from pathlib import Path
+      import sys
+
+
+      def replace_once(path: Path, old: str, new: str) -> None:
+          source = path.read_text(encoding="utf-8")
+          if source.count(old) != 1:
+              raise RuntimeError(f"Expected 1 occurrence in {path}, found {source.count(old)}")
+          path.write_text(source.replace(old, new, 1), encoding="utf-8")
+
+
+      root = Path(sys.argv[1])
+
+      datautils = root / "mrsitoolbox" / "tools" / "datautils.py"
+      old_datautils = "\n".join(
+          [
+              '        self.ANARESULTSPATH = join(self.DEVANALYSEPATH, "results")',
+              '        self.DEVDATAPATH    = join(self.DEVANALYSEPATH, "data")',
+              '        self.ANALOGPATH     = join(self.DEVANALYSEPATH, "logs")',
+              '        self.BIDS_STRUCTURE_PATH = join(self.DEVANALYSEPATH, "data", "structure.json")',
+              "",
+              "        # Create necessary directories if they don't exist",
+              "        os.makedirs(self.ANALOGPATH, exist_ok=True)",
+              "        os.makedirs(self.ANARESULTSPATH, exist_ok=True)",
+          ]
+      )
+      new_datautils = "\n".join(
+          [
+              "        import tempfile",
+              "",
+              "        def _writable_dir(env_var, subdir):",
+              "            explicit = os.getenv(env_var)",
+              "            if explicit and str(explicit).strip():",
+              "                return str(Path(explicit).expanduser())",
+              "            dev_abs = os.path.abspath(self.DEVANALYSEPATH)",
+              '            if not dev_abs.startswith("/opt/") and os.access(dev_abs, os.W_OK):',
+              "                return join(self.DEVANALYSEPATH, subdir)",
+              '            return join(tempfile.gettempdir(), f"mrsimetabolicconnectome-{os.getuid()}", subdir)',
+              "",
+              '        self.ANARESULTSPATH = _writable_dir("ANARESULTSPATH", "results")',
+              '        self.DEVDATAPATH    = join(self.DEVANALYSEPATH, "data")',
+              '        self.ANALOGPATH     = _writable_dir("ANALOGPATH", "logs")',
+              '        self.BIDS_STRUCTURE_PATH = join(self.DEVANALYSEPATH, "data", "structure.json")',
+              "",
+              "        # Create necessary directories if they don't exist",
+              "        os.makedirs(self.ANALOGPATH, exist_ok=True)",
+              "        os.makedirs(self.ANARESULTSPATH, exist_ok=True)",
+          ]
+      )
+      replace_once(datautils, old_datautils, new_datautils)
+
+      preprocess = root / "experiments" / "Preprocessing" / "preprocess.py"
+      old_preprocess = "\n".join(
+          [
+              '_candidate_log_dirs = [join(PROJECT_ROOT, "log"), join(PROJECT_ROOT, "logs")]',
+              "for _log_dir in _candidate_log_dirs:",
+              "    if exists(_log_dir):",
+              "        LOG_DIR = _log_dir",
+              "        break",
+              "else:",
+              "    LOG_DIR = _candidate_log_dirs[0]",
+              "os.makedirs(LOG_DIR, exist_ok=True)",
+          ]
+      )
+      new_preprocess = "\n".join(
+          [
+              "LOG_DIR = dutils.ANALOGPATH",
+              "os.makedirs(LOG_DIR, exist_ok=True)",
+          ]
+      )
+      replace_once(preprocess, old_preprocess, new_preprocess)
+
+deploy:
+  bins:
+    - python
 readme: |-
   ----------------------------------
   ## mrsimetabolicconnectome/1.0.0 ##
