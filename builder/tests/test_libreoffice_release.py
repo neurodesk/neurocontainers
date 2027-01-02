@@ -265,6 +265,4 @@ def test_uses_head_check_when_sidecar_404_and_current_matches_build(published):
     result = bundles._libreoffice(session, current="26.8.0.3")
     assert result.version == "26.8.0.3"
     assert session.head.call_count == 2
-    assert not any(
-        call.kwargs.get("stream") for call in session.get.call_args_list
-    )
+    assert not any(call.kwargs.get("stream") for call in session.get.call_args_list)
